@@ -13,7 +13,7 @@ import {Recall} from "./Recall.sol";
  * @title ConsignmentBase
  * @notice Shared consignment automaton, mandate snapshot, recall, settlement split, and payout.
  *
- * @dev Spec: docs/research/commerce-model-2026.md §3.1, §4, §5.1, §6, §8–§9, §11 G3, §13a.5.
+ * @dev Spec: docs/contracts/SPEC.md §I.5 commerce invariant index (C3/C6, RC1, G1, G3).
  *      Inherits Mandate + Recall + ClaimablePayouts + OwnableUpgradeable. Does not inherit BondedChallenge
  *      (settlement challenge is ascending/HELD-only). Settlement notes / external confirmation
  *      belong to fixed mode, not here (§4.4).
@@ -307,7 +307,7 @@ abstract contract ConsignmentBase is Mandate, Recall, ClaimablePayouts, Reentran
         _withdrawClaim(asset);
     }
 
-    // ---- Split (§5.1 / §13a.5) ----
+    // ---- Split (SPEC §I.5 C6) ----
 
     /// @dev Arithmetic from the open-time fee snapshot. Modes call when funds are ready.
     function _computeSplit(uint256 settledAmount, uint256 tokenId) internal view returns (SplitResult memory) {
@@ -390,7 +390,7 @@ abstract contract ConsignmentBase is Mandate, Recall, ClaimablePayouts, Reentran
         return (settled * (_BPS_DENOM - cutBps)) / _BPS_DENOM;
     }
 
-    /// @dev Single BelowFloor site for agented open, setPrice, and settle (C6 / §5.1).
+    /// @dev Single BelowFloor site for agented open, setPrice, and settle (SPEC §I.5 C6).
     /// Commission: platform takes a floored first cut; owner is one floored fraction of
     /// settled (monotonic in S — S32); agent takes the residual (truncation dust).
     function _computeAgentedSplitAmounts(

@@ -1,5 +1,5 @@
 /**
- * F-2 Commons queue row model (docs/research/vincent-flywheel.md §4.3).
+ * F-2 Commons queue row model (docs/architecture/vincent-commons.md#f-2).
  *
  * Candidates are the derived vds-pattern claims (attribute + value rows);
  * schema/binding declarations follow their patterns at epoch build (F-3).
@@ -92,7 +92,7 @@ export function orderCommonsCandidates(
 }
 
 export type CommonsThreshold = {
-  /** §4.3 review policy: 1 when a record verifier accepted, else 2 independent. */
+  /** F-2 review policy: 1 when a record verifier accepted, else 2 independent. */
   required: 1 | 2;
   met: boolean;
   /** An accepting reviewer is the verifier of record of a source passport. */

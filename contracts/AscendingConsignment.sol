@@ -25,7 +25,7 @@ interface IKarProActive {
  * @title AscendingConsignment
  * @notice Ascending (auction) selling mode: BINDING, HELD, settlement challenge, two-phase reversal.
  *
- * @dev Spec: docs/research/commerce-model-2026.md §4.2–§4.3, §7.3–§7.4, §11 G3/G4, §13a.1.
+ * @dev Spec: docs/contracts/SPEC.md §I.5 (ascending lifecycle; commerce C4, G1, G3, G4).
  *      Settlement challenge is BondedChallenge — this contract supplies eligibility, exclusions,
  *      forfeit recipient, and the four handlers only. No second challenge state machine here.
  *

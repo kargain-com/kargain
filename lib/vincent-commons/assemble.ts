@@ -1,8 +1,8 @@
 /**
- * F-3a offline epoch-batch assembler (docs/research/vincent-flywheel.md
- * §4.3–§4.4, §10.1 F-3a refinement). Pure core: all I/O — relay queries,
- * attested kind 0 resolution, `isActiveVerifier` chain reads — is injected;
- * network code lives in scripts/vincent-assemble.ts.
+ * F-3a offline epoch-batch assembler
+ * (docs/architecture/vincent-commons.md#f-3a). Pure core: all I/O — relay
+ * queries, attested kind 0 resolution, `isActiveVerifier` chain reads — is
+ * injected; network code lives in scripts/vincent-assemble.ts.
  *
  * Adjudicated semantics (2026-07-15):
  *
@@ -16,12 +16,12 @@
  *   the attester's later reject) → gate 2 `isActiveVerifier` snapshot at
  *   assembly time. Fail-closed: an attester without an attested binding is
  *   not counted at all — surfaced report-only as `unattested-attester` when
- *   those accepts alone would have met the threshold (F-3c); NS-5.2 Nostr
- *   identity rotation invalidates that attester's standing verdicts until
- *   re-attestation (known consequence).
+ *   those accepts alone would have met the threshold (F-3c). Nostr identity
+ *   rotation invalidates that attester's standing verdicts until
+ *   re-attestation (known consequence of gate 1; see vincent-commons.md#f-3a).
  *
- * - **tMet rule (deterministic reading of the §4.3 window):** tMet is the
- *   smallest `created_at` t such that the standing accepts (latest
+ * - **tMet rule (deterministic reading of the F-2 optimistic window):** tMet
+ *   is the smallest `created_at` t such that the standing accepts (latest
  *   fully-gated verdict per attester) with `created_at ≤ t` satisfy the
  *   threshold rule — a chronological prefix walk over the current standing
  *   set; any verdict change recomputes everything. Late supporting accepts
@@ -34,7 +34,7 @@
  *
  * - **Documented limitation:** `created_at` is client-set — colluding
  *   active verifiers can backdate accepts to burn through the window. Same
- *   threat model as flywheel §5 event 8 (advisory data + §4.4 client
+ *   threat model as vincent-commons.md (advisory data + F-4 client
  *   acceptance bar + competing publisher chains); relay first-seen
  *   hardening is P2 territory, not built here.
  */

@@ -8,7 +8,7 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
  * @title BondedChallenge
  * @notice Native ETH bonded challenge primitive with CH1–CH6 mechanics.
  *
- * @dev Spec source: docs/research/commerce-model-2026.md §7 + §13a.1.
+ * @dev Spec: docs/contracts/SPEC.md §I.5 (bonded challenge / G1 window capture).
  *      Phase is derived inside the primitive from (openedAt + captured window).
  *      Routing happens inside the primitive; instance handlers run after routing and after state clear.
  *      Bond amount is asked of the instance at open and captured into Challenge (§11 entry freeze).

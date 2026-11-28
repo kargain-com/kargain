@@ -1,9 +1,9 @@
 /**
- * F-2.1 document-based `wmi` claim proposals (docs/research/vincent-flywheel.md
- * §10.2). Unknown WMIs cannot be derived from observations — the fact core is
- * authored by a verifier who sighted a document (CoC, registration, or type
- * approval) and travels as a Nostr kind 31861 proposal
- * (lib/nostr/commons-claims.ts).
+ * F-2.1 document-based `wmi` claim proposals
+ * (docs/architecture/vincent-commons.md#f-2-1). Unknown WMIs cannot be derived
+ * from observations — the fact core is authored by a verifier who sighted a
+ * document (CoC, registration, or type approval) and travels as a Nostr kind
+ * 31861 proposal (lib/nostr/commons-claims.ts).
  *
  * Pure module: no transport, no React.
  */
@@ -24,7 +24,8 @@ export type WmiClaimBuildResult =
 const COUNTRY_ALPHA2_RE = /^[A-Z]{2}$/;
 
 /**
- * Build a PROTOCOL §4.2 `wmi` fact core from document-sighted inputs.
+ * Build a PROTOCOL.md#42-claim-types `wmi` fact core from document-sighted inputs
+ * (https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md#42-claim-types).
  *
  * - Inputs are trimmed; `manufacturer` is required.
  * - Empty `country` / `vehicleType` become `null` — the keys are

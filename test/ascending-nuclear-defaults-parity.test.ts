@@ -1,8 +1,8 @@
 /**
- * Assert Nuclear Ascending deploy constants match the normative model
- * (docs/research/commerce-model-2026.md §11 / §7.3).
+ * Assert Nuclear Ascending deploy constants match SPEC §I.5
+ * (Ascending Nuclear initialize defaults; commerce G1 / C4).
  *
- * Fails if scripts/lib/verify-constructor-args.ts drifts from the model
+ * Fails if scripts/lib/verify-constructor-args.ts drifts from SPEC
  * without updating these expected values (or vice versa).
  */
 import assert from "node:assert/strict";

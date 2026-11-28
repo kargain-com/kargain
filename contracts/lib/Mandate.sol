@@ -5,7 +5,7 @@ pragma solidity ^0.8.28;
  * @title Mandate
  * @notice Owner standing authorisation for one agent over one passport.
  *
- * @dev Spec: docs/research/commerce-model-2026.md §5, §13a.2; invariants M1–M3, C1–C5.
+ * @dev Spec: docs/contracts/SPEC.md §I.5 commerce invariant index (M1–M3, C1–C5).
  *      Grant/revoke touch mandate storage. Concessions write the consignment snapshot only.
  */
 abstract contract Mandate {

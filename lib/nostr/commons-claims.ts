@@ -18,11 +18,12 @@ import {
 import { publishSignedEvent } from "@/lib/nostr/publish-event";
 
 /**
- * F-2.1 Vincent Commons claim proposals (docs/research/vincent-flywheel.md
- * §10.2). Kind 31861 parameterized replaceable events carry an authored `wmi`
- * fact core: `d` = claimHash, `w` = WMI for discovery, content = JCS-canonical
- * claim. Integrity is content-addressing — the claim is unsigned by design;
- * trust comes from the kind 31860 endorse reviews attached to the claimHash.
+ * F-2.1 Vincent Commons claim proposals
+ * (docs/architecture/vincent-commons.md#f-2-1). Kind 31861 parameterized
+ * replaceable events carry an authored `wmi` fact core: `d` = claimHash,
+ * `w` = WMI for discovery, content = JCS-canonical claim. Integrity is
+ * content-addressing — the claim is unsigned by design; trust comes from the
+ * kind 31860 endorse reviews attached to the claimHash.
  */
 export const COMMONS_CLAIM_PROPOSAL_KIND = 31861;
 

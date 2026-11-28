@@ -330,7 +330,7 @@ describe("deriveClaims — input gate", () => {
 });
 
 describe("sortClaimsForJsonl", () => {
-  it("orders by (type, key fields, claimHash) per PROTOCOL §7.2", async () => {
+  it("orders by (type, key fields, claimHash) per PROTOCOL.md#72-rules", async () => {
     const { claims } = await deriveClaims([NA_OBSERVATION, EU_OBSERVATION]);
     const shuffled = [...claims].reverse();
     const sorted = sortClaimsForJsonl(shuffled);

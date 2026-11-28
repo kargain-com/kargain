@@ -1,9 +1,7 @@
 /**
  * Messaging R1 — executable behavioral contract (pure machine / reconcile / effects).
  *
- * Activation defects and target architecture:
- * docs/research/messaging-activation-audit-2026.md
- * Runtime types: lib/messaging/ports.ts
+ * Runtime types / ports: lib/messaging/ports.ts
  */
 
 import assert from "node:assert/strict";

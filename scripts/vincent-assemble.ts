@@ -1,6 +1,6 @@
 /**
- * F-3a Vincent Commons batch assembler CLI (docs/research/vincent-flywheel.md
- * §4.3–§4.4, §10.1 F-3a refinement). Usable by any active verifier.
+ * F-3a Vincent Commons batch assembler CLI
+ * (docs/architecture/vincent-commons.md#f-3a). Usable by any active verifier.
  *
  * Reads VERIFIED observations from the Ponder HTTP API, the shared review
  * pool (kinds 31860/31861) from the Nostr relay set, snapshots

@@ -15,7 +15,8 @@ import { categoryLabel } from "@/lib/design/instrument-classes";
 
 /**
  * Inline propose-from-document form. The document itself is never uploaded
- * or described beyond the sighting confirmation (PII, PROTOCOL §4.7).
+ * or described beyond the sighting confirmation (PII,
+ * https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md#47-evidence-rules).
  */
 export function ProposeWmiForm({
   wmi,

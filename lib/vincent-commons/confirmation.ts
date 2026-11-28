@@ -1,6 +1,8 @@
 /**
  * F-3c Vincent Commons epoch confirmation documents
- * (docs/research/vincent-flywheel.md §4.4, PROTOCOL §6 ManifestAttestation).
+ * (docs/architecture/vincent-commons.md#f-3c;
+ * https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md#6-review-and-acceptance
+ * ManifestAttestation).
  *
  * A confirmation records that an independent active verifier rebuilt a
  * published epoch byte-for-byte (`rebuilt` — the only kind that carries
@@ -24,7 +26,7 @@ export const COMMONS_CONFIRMATION_KIND = 31862;
 
 export type CommonsConfirmationKind = "rebuilt";
 
-/** Confirmation wire format — PROTOCOL §6 ManifestAttestation as a signed document. */
+/** Confirmation wire format — PROTOCOL.md#6-review-and-acceptance ManifestAttestation as a signed document. */
 export type CommonsConfirmation = {
   schemaVersion: "1.0";
   manifest: string;

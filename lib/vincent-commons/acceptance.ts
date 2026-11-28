@@ -1,12 +1,12 @@
 /**
- * F-4 client acceptance-bar evaluator (flywheel §4.4, §10.1 F-4 refinement).
+ * F-4 client acceptance-bar evaluator (docs/architecture/vincent-commons.md#f-4).
  *
  * Pure module: no network, no viem — fixture-testable. Inputs are registry
  * epoch chains (registry-reads.ts) and gate-verified confirmation attesters
  * (hooks/use-commons-confirmations.ts); the policy is the pinned
  * `VINCENT_REGISTRY.acceptancePolicy` descriptor.
  *
- * Scope note — review-policy compliance of the claim set (§4.3 thresholds)
+ * Scope note — review-policy compliance of the claim set (F-2 thresholds)
  * is checkable only against the Arweave archive, so it is out of scope for
  * the in-app evaluator; it is verified by confirmers rebuilding the epoch
  * (vincent COMMUNITY-CANON.md). Likewise `manifest-unverified` is a
@@ -164,7 +164,7 @@ export type PinnedRootComparison = "matches-pinned" | "switch-pending";
 /**
  * Compare the best eligible root to the pinned dataset root. The result is
  * informational, not a trust state: switching the pin stays a recorded
- * maintainer edit (lib/passport/vincent-dataset.ts, flywheel §10.3).
+ * maintainer edit (lib/passport/vincent-dataset.ts; vincent-commons.md#f-4).
  */
 export function comparePinnedRoot(
   bestRoot: string,

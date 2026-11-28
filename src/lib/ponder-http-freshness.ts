@@ -1,7 +1,7 @@
 /**
  * Indexer → edge HTTP freshness classes.
  *
- * This is **not** Truth layers T1–T6 (see docs/REFERENCE.md). T3 owns
+ * This is **not** Truth layers (see docs/architecture/overview.md#truth-layers). T3 owns
  * app → indexer reads via Next `"use cache"` + tags + `updateTag` from `syncReads`.
  * These classes own response `Cache-Control` / `ETag` on the Ponder Hono API
  * for Cloudflare (and conditional revalidation). Names deliberately omit a

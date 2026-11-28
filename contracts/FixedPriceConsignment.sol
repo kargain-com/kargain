@@ -18,7 +18,7 @@ import {Erc20Admission} from "./lib/Erc20Admission.sol";
  * @title FixedPriceConsignment
  * @notice Fixed-price selling mode: stated price (asset or fiat), on-chain buy, external confirmation.
  *
- * @dev Spec: docs/research/commerce-model-2026.md §3.2, §4.0–§4.5, §5.1, §11 G3/G4, §13a.5.
+ * @dev Spec: docs/contracts/SPEC.md §I.5 (fixed-price lifecycle; commerce C6, C7, G3, G4).
  *      UUPS; owner = timelock after Nuclear handoff; guardian pauses and may revoke payment tokens (G3).
  *      Pause gates open (base) + buy only. Payment admission is checked at open; in-flight buy uses
  *      retained config even after soft revoke. No verifier-admission gate (N2). No HELD / protection
@@ -39,7 +39,7 @@ contract FixedPriceConsignment is ConsignmentBase, UUPSUpgradeable, IERC721Recei
     uint32 public constant MIN_FEED_STALENESS = 60;
     /// @dev Upper governance bound for per-feed tolerances. Must admit
     ///      `FEED_STALENESS_MULTIPLIER × max(observedMaxGap, publishedHeartbeat)` for daily-heartbeat
-    ///      feeds (see commerce-model P4). 72h = room for 2× ~24h with observation overshoot;
+    ///      feeds (see SPEC §I.5 P4). 72h = room for 2× ~24h with observation overshoot;
     ///      48h was exactly 2×86400 with zero slack when observed gap exceeds published heartbeat.
     uint32 public constant MAX_FEED_STALENESS = 259_200; // 72 hours
 

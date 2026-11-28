@@ -310,6 +310,40 @@ describe("ConsignmentBase (N0–N4, O1, C1–C7, M1–M3, RC1)", () => {
     assert.equal(await harness.read.consignmentPriceOf([TOKEN_DIRECT]), 1n);
   });
 
+  it("C3: OFFERED runner may raise and lower price within C6; stranger and owner refused on agented", async () => {
+    await grantMargin(FLOOR);
+    await openMandate(PRICE);
+    const raised = PRICE + 500_000n;
+    const lowered = PRICE - 100_000n;
+    await harness.write.setPrice([TOKEN, raised], { account: agent.account });
+    assert.equal(await harness.read.consignmentPriceOf([TOKEN]), raised);
+    await harness.write.setPrice([TOKEN, lowered], { account: agent.account });
+    assert.equal(await harness.read.consignmentPriceOf([TOKEN]), lowered);
+
+    await assert.rejects(
+      harness.write.setPrice([TOKEN, PRICE], { account: stranger.account }),
+      revertsWith("NotConsignmentRunner"),
+    );
+    await assert.rejects(
+      harness.write.setPrice([TOKEN, PRICE], { account: owner.account }),
+      revertsWith("NotConsignmentRunner"),
+    );
+
+    // Margin C6: after-platform must clear floor (PLATFORM_FEE_BPS = 250).
+    // floor / (1 - 0.025) = 1_000_000 / 0.975 → min pass 1_025_641.
+    await assert.rejects(
+      harness.write.setPrice([TOKEN, 1_025_640n], { account: agent.account }),
+      revertsWith("BelowFloor"),
+    );
+    await harness.write.setPrice([TOKEN, 1_025_641n], { account: agent.account });
+    assert.equal(await harness.read.consignmentPriceOf([TOKEN]), 1_025_641n);
+
+    await openDirect(PRICE);
+    const directRaised = PRICE + 1n;
+    await harness.write.setPrice([TOKEN_DIRECT, directRaised], { account: owner.account });
+    assert.equal(await harness.read.consignmentPriceOf([TOKEN_DIRECT]), directRaised);
+  });
+
   it("open asks Intent.OpenConsignment via setMay (not a per-intent virtual)", async () => {
     // Intent.OpenConsignment = 1
     await harness.write.setMay([TOKEN_DIRECT, 1, false]);
