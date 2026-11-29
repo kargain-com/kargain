@@ -15,20 +15,14 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+# shellcheck source=lib/harness-postgres.sh
+source "${ROOT}/scripts/lib/harness-postgres.sh"
 
 E2E_PG_NAME="${KARGAIN_E2E_PG_NAME:-kargain-e2e-pg}"
 E2E_PG_PORT="${KARGAIN_E2E_PG_PORT:-55432}"
 E2E_PG_PASSWORD="${KARGAIN_E2E_PG_PASSWORD:-e2e_local}"
 E2E_NODE_LOG="${KARGAIN_E2E_NODE_LOG:-/tmp/kargain-e2e-node.log}"
 E2E_PONDER_LOG="${KARGAIN_E2E_PONDER_LOG:-/tmp/kargain-e2e-ponder.log}"
-
-POSTGRES_IMAGE="$(
-  node --import tsx -e "import { POSTGRES_IMAGE } from './lib/architecture/postgres-pin.ts'; console.log(POSTGRES_IMAGE)"
-)"
-if [[ -z "${POSTGRES_IMAGE}" ]]; then
-  echo "ERROR: could not read POSTGRES_IMAGE from lib/architecture/postgres-pin.ts" >&2
-  exit 1
-fi
 
 NODE_PID=""
 PONDER_PID=""
@@ -101,34 +95,11 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "==> Starting ephemeral Postgres (${E2E_PG_NAME} on :${E2E_PG_PORT}, ${POSTGRES_IMAGE})…"
-docker rm -f -v "${E2E_PG_NAME}" >/dev/null 2>&1 || true
-docker run -d --name "${E2E_PG_NAME}" \
-  -e POSTGRES_USER=ponder \
-  -e POSTGRES_PASSWORD="${E2E_PG_PASSWORD}" \
-  -e POSTGRES_DB=kargain_ponder \
-  -p "127.0.0.1:${E2E_PG_PORT}:5432" \
-  "${POSTGRES_IMAGE}" >/dev/null
-STARTED_E2E_PG=1
-
-# Wait for a real query on POSTGRES_DB — pg_isready can succeed against the
-# temporary init server before kargain_ponder exists (then the server shuts down).
-PG_READY=0
-for _ in $(seq 1 90); do
-  if docker exec "${E2E_PG_NAME}" \
-    psql -U ponder -d kargain_ponder -v ON_ERROR_STOP=1 -c 'SELECT 1' \
-    >/dev/null 2>&1; then
-    PG_READY=1
-    break
-  fi
-  sleep 1
-done
-if [[ "${PG_READY}" != "1" ]]; then
-  echo "ERROR: Postgres did not become ready" >&2
-  docker logs --tail 80 "${E2E_PG_NAME}" >&2 || true
+if ! harness_postgres_start "${E2E_PG_NAME}" ponder "${E2E_PG_PASSWORD}" kargain_ponder "${E2E_PG_PORT}"; then
   print_harness_logs
   exit 1
 fi
+STARTED_E2E_PG=1
 
 export DATABASE_URL="postgresql://ponder:${E2E_PG_PASSWORD}@127.0.0.1:${E2E_PG_PORT}/kargain_ponder"
 # Local writer schema; product SQL qualifies through src/lib/ponder-writer-schema.ts.

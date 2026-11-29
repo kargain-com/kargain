@@ -38,12 +38,13 @@ cleanup_stand_payer() {
 trap cleanup_stand_payer EXIT INT TERM
 
 ensure_live_payer() {
-  if [[ -n "${SOLANA_KEYPAIR:-}" && -f "${SOLANA_KEYPAIR}" ]]; then
-    return 0
-  fi
+  # Always create a fresh ephemeral payer — ignore any pre-set SOLANA_KEYPAIR.
   if ! command -v solana-keygen >/dev/null 2>&1; then
     echo "ERROR: solana-keygen required for live stand (Agave CLI on PATH)" >&2
     exit 1
+  fi
+  if [[ -n "${STAND_PAYER}" && -f "${STAND_PAYER}" ]]; then
+    rm -f "${STAND_PAYER}"
   fi
   STAND_PAYER="$(mktemp "${TMPDIR:-/tmp}/kargain-svm-stand-payer.XXXXXX.json")"
   solana-keygen new --no-bip39-passphrase -o "$STAND_PAYER" --force >/dev/null

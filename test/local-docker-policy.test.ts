@@ -14,6 +14,7 @@ import { LOCAL_OUTPUT_DIRECTORIES } from "../lib/architecture/generated-output-r
 import {
   DOCKER_CLEAN_SCRIPT,
   DOCKER_OWNED_SCRIPTS,
+  HARNESS_POSTGRES_SCRIPT,
   PERMITTED_UNSCOPED_REMOVALS,
   dockerCleanRefusal,
   dockerHarnesses,
@@ -22,6 +23,9 @@ import {
   gitignoreToDockerignorePattern,
   harnessCleanupDefect,
   harnessCleanupDefects,
+  harnessPostgresTcpReadinessDefect,
+  harnessSourcedScriptsDefect,
+  harnessSourcedScriptsDefects,
   ignoreSyncDefects,
   pruneRemovalDefects,
   scriptRunsDocker,
@@ -239,6 +243,55 @@ describe("local-docker policy", () => {
       }),
       ["local output .ponder/ missing from .gitignore"],
     );
+  });
+
+  it("5 live: e2e + svm-ingest source harness-postgres; readiness is TCP", () => {
+    assert.deepEqual(harnessSourcedScriptsDefects(trackedShellScripts()), []);
+    const pg = readFileSync(path.join(ROOT, HARNESS_POSTGRES_SCRIPT), "utf8");
+    assert.equal(harnessPostgresTcpReadinessDefect(pg), null);
+    assert.ok(
+      DOCKER_OWNED_SCRIPTS.some(
+        (s) =>
+          s.class === "harness" &&
+          s.script === "scripts/e2e-local.sh" &&
+          (s.sourcedScripts ?? []).includes(HARNESS_POSTGRES_SCRIPT),
+      ),
+    );
+    assert.ok(
+      DOCKER_OWNED_SCRIPTS.some(
+        (s) =>
+          s.class === "harness" &&
+          s.script === "scripts/svm-ingest-local.sh" &&
+          (s.sourcedScripts ?? []).includes(HARNESS_POSTGRES_SCRIPT),
+      ),
+    );
+  });
+
+  it("5 constructed: missing source and Unix-socket-only probe are red then green", () => {
+    const e2e = readFileSync(path.join(ROOT, "scripts/e2e-local.sh"), "utf8");
+    assert.equal(harnessSourcedScriptsDefect(e2e, E2E_HARNESS), null);
+
+    const noSource = e2e.replace(
+      /source "\$\{ROOT\}\/scripts\/lib\/harness-postgres\.sh"\n/,
+      "",
+    );
+    assert.notEqual(noSource, e2e);
+    assert.equal(
+      harnessSourcedScriptsDefect(noSource, E2E_HARNESS),
+      `harness does not source ${HARNESS_POSTGRES_SCRIPT}`,
+    );
+
+    const pg = readFileSync(path.join(ROOT, HARNESS_POSTGRES_SCRIPT), "utf8");
+    assert.equal(harnessPostgresTcpReadinessDefect(pg), null);
+
+    // Planted negative: strip -h 127.0.0.1 (Unix-socket-only probe).
+    const unixOnly = pg.replace(/psql -h 127\.0\.0\.1/g, "psql");
+    assert.notEqual(unixOnly, pg);
+    assert.equal(
+      harnessPostgresTcpReadinessDefect(unixOnly),
+      "harness-postgres readiness must use psql -h 127.0.0.1 (TCP)",
+    );
+    assert.equal(harnessPostgresTcpReadinessDefect(pg), null);
   });
 
   it("docker:clean refuses when no harness or target is developer stack", () => {

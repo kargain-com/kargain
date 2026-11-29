@@ -6,15 +6,13 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+# shellcheck source=lib/harness-postgres.sh
+source "${ROOT}/scripts/lib/harness-postgres.sh"
 
 INGEST_PG_NAME="${KARGAIN_SVM_INGEST_PG_NAME:-kargain-svm-ingest-pg}"
 INGEST_PG_PORT="${KARGAIN_SVM_INGEST_PG_PORT:-55433}"
 INGEST_PG_PASSWORD="${KARGAIN_SVM_INGEST_PG_PASSWORD:-test}"
 STARTED_PG=0
-
-POSTGRES_IMAGE="$(
-  node --import tsx -e "import { POSTGRES_IMAGE } from './lib/architecture/postgres-pin.ts'; console.log(POSTGRES_IMAGE)"
-)"
 
 cleanup() {
   if [[ "${STARTED_PG}" == "1" ]]; then
@@ -28,32 +26,8 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "==> Starting ephemeral Postgres (${INGEST_PG_NAME} on :${INGEST_PG_PORT})…"
-docker rm -f -v "${INGEST_PG_NAME}" >/dev/null 2>&1 || true
-docker run -d --name "${INGEST_PG_NAME}" \
-  -e POSTGRES_USER=test \
-  -e POSTGRES_PASSWORD="${INGEST_PG_PASSWORD}" \
-  -e POSTGRES_DB=kargain_test \
-  -p "127.0.0.1:${INGEST_PG_PORT}:5432" \
-  "${POSTGRES_IMAGE}" >/dev/null
+harness_postgres_start "${INGEST_PG_NAME}" test "${INGEST_PG_PASSWORD}" kargain_test "${INGEST_PG_PORT}"
 STARTED_PG=1
-
-# Wait for a real query on POSTGRES_DB (pg_isready can race the init server).
-PG_READY=0
-for _ in $(seq 1 90); do
-  if docker exec "${INGEST_PG_NAME}" \
-    psql -U test -d kargain_test -v ON_ERROR_STOP=1 -c 'SELECT 1' \
-    >/dev/null 2>&1; then
-    PG_READY=1
-    break
-  fi
-  sleep 1
-done
-if [[ "${PG_READY}" != "1" ]]; then
-  echo "ERROR: Postgres did not become ready (${INGEST_PG_NAME})" >&2
-  docker logs "${INGEST_PG_NAME}" 2>&1 | tail -n 80 >&2 || true
-  exit 1
-fi
 
 export RAW_SENTINEL_DATABASE_URL="postgresql://test:${INGEST_PG_PASSWORD}@127.0.0.1:${INGEST_PG_PORT}/kargain_test"
 

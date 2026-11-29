@@ -11,6 +11,14 @@ import { LOCAL_OUTPUT_DIRECTORIES } from "./generated-output-roots";
 export const DOCKER_CLEAN_SCRIPT = "scripts/docker-clean.ts" as const;
 export const DEVELOPER_STACK_PROJECT = "kargain" as const;
 
+/**
+ * Shared shell lib: ephemeral Postgres start + TCP readiness for named-container
+ * harnesses. Sourced — not a top-level Docker owner (trap teardown stays in the
+ * harness so cleanup policy sees `docker rm -f -v`).
+ */
+export const HARNESS_POSTGRES_SCRIPT =
+  "scripts/lib/harness-postgres.sh" as const;
+
 export type DockerScriptClass = "harness" | "developer_stack" | "server";
 
 export type DockerHarness = {
@@ -27,6 +35,11 @@ export type DockerHarness = {
    * this harness builds (e.g. rehearsal `com.kargain.ponder.repository=…`).
    */
   readonly imageLabels?: readonly string[];
+  /**
+   * Repo-relative shell libs this harness sources for start/ready (not second
+   * docker owners). Empty/omitted when the harness owns docker run inline.
+   */
+  readonly sourcedScripts?: readonly string[];
 };
 
 export type DockerDeveloperStack = {
@@ -53,6 +66,7 @@ export const DOCKER_OWNED_SCRIPTS: readonly DockerOwnedScript[] = [
     composeProject: null,
     containerNames: ["kargain-e2e-pg"],
     imageRepositories: [],
+    sourcedScripts: [HARNESS_POSTGRES_SCRIPT],
   },
   {
     script: "scripts/svm-ingest-local.sh",
@@ -60,6 +74,7 @@ export const DOCKER_OWNED_SCRIPTS: readonly DockerOwnedScript[] = [
     composeProject: null,
     containerNames: ["kargain-svm-ingest-pg"],
     imageRepositories: [],
+    sourcedScripts: [HARNESS_POSTGRES_SCRIPT],
   },
   {
     script: "scripts/ponder-deploy-rehearsal.sh",
@@ -205,13 +220,39 @@ export function dockerScriptClassificationDefects(
       defects.push(`${s.script}: listed in the owner but not among scanned files`);
       continue;
     }
-    if (!scriptRunsDocker(file.source)) {
-      defects.push(
-        `${s.script}: listed as ${s.class} but does not run a Docker trigger verb`,
-      );
+    if (scriptRunsDocker(file.source)) continue;
+    // Named-container harnesses may delegate docker run to a registered
+    // sourced helper (e.g. harness-postgres) — start lives there; trap
+    // teardown stays in the harness.
+    if (
+      s.class === "harness" &&
+      harnessDelegatesDockerToSourcedHelper(file.source, s)
+    ) {
+      continue;
     }
+    defects.push(
+      `${s.script}: listed as ${s.class} but does not run a Docker trigger verb`,
+    );
   }
   return defects.sort();
+}
+
+/**
+ * True when a harness lists sourcedScripts, sources each, and for the
+ * Postgres helper invokes `harness_postgres_start` (docker run lives there).
+ */
+export function harnessDelegatesDockerToSourcedHelper(
+  source: string,
+  harness: DockerHarness,
+): boolean {
+  const helpers = harness.sourcedScripts ?? [];
+  if (helpers.length === 0) return false;
+  if (harnessSourcedScriptsDefect(source, harness) != null) return false;
+  const active = shellActiveLines(source).join("\n");
+  if (helpers.includes(HARNESS_POSTGRES_SCRIPT)) {
+    return /\bharness_postgres_start\b/.test(active);
+  }
+  return true;
 }
 
 /** Match `trap <fn> EXIT INT TERM` (fn is a shell function name). */
@@ -474,6 +515,67 @@ export function harnessCleanupDefects(
     if (d) defects.push(`${h.script}: ${d}`);
   }
   return defects.sort();
+}
+
+/**
+ * Harnesses that list sourcedScripts must `source` each path (literal or
+ * via `${ROOT}/…`). Missing source is red — the helper owns start/ready.
+ */
+export function harnessSourcedScriptsDefect(
+  source: string,
+  harness: DockerHarness,
+): string | null {
+  const listed = harness.sourcedScripts ?? [];
+  if (listed.length === 0) return null;
+  const active = shellActiveLines(source).join("\n");
+  for (const rel of listed) {
+    // Match `source …/scripts/lib/harness-postgres.sh` (ROOT-prefixed or not).
+    const suffix = rel.replace(/^scripts\//, "");
+    const escaped = suffix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (
+      !new RegExp(`\\bsource\\b[^\\n]*${escaped}`).test(active)
+    ) {
+      return `harness does not source ${rel}`;
+    }
+  }
+  return null;
+}
+
+export function harnessSourcedScriptsDefects(
+  files: ReadonlyArray<{ path: string; source: string }>,
+  owned: readonly DockerOwnedScript[] = DOCKER_OWNED_SCRIPTS,
+): string[] {
+  const defects: string[] = [];
+  for (const h of dockerHarnesses(owned)) {
+    if ((h.sourcedScripts ?? []).length === 0) continue;
+    const file = files.find((f) => f.path === h.script);
+    if (!file) {
+      defects.push(`${h.script}: harness source missing`);
+      continue;
+    }
+    const d = harnessSourcedScriptsDefect(file.source, h);
+    if (d) defects.push(`${h.script}: ${d}`);
+  }
+  return defects.sort();
+}
+
+/**
+ * Shared Postgres helper must probe readiness over TCP inside the container
+ * (`psql -h 127.0.0.1`). Unix-socket-only probes are red (init-server race).
+ */
+export function harnessPostgresTcpReadinessDefect(source: string): string | null {
+  // Look for a readiness probe: docker exec … psql … -h 127.0.0.1
+  const active = shellActiveLines(source).join("\n");
+  if (!/\bpsql\b/.test(active)) {
+    return "harness-postgres lacks psql readiness probe";
+  }
+  // Require -h 127.0.0.1 (or -h127.0.0.1) on a psql line in the same
+  // docker-exec readiness path — not merely somewhere in the file.
+  const hasTcp = /psql\b[^\n]*-h\s*127\.0\.0\.1/.test(active);
+  if (!hasTcp) {
+    return "harness-postgres readiness must use psql -h 127.0.0.1 (TCP)";
+  }
+  return null;
 }
 
 /** Tokenize a shell `docker …` active line into argv after `docker`. */

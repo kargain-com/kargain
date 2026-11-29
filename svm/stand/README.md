@@ -15,7 +15,7 @@
 
 Host simulation (`host-sim.ts`) always runs under the stand suite and proves relay identity, compose fail-closed, clear-before-state, VerificationReset-from-VERIFIED, URI travel, records-on-writing-chain.
 
-Live path (`live-roundtrip.ts`, `KARGAIN_SVM_STAND_LIVE=1`) **requires** a healthy validator and **fails** (does not soft-skip) if Core CPI mint/unlock fails. `run-stand.sh` creates an ephemeral `SOLANA_KEYPAIR` for the fee payer (required under LIVE). Price accounts are fixture-backed by default; `KARGAIN_SVM_STAND_PRICE_CLONE=1` opts into a Devnet clone (failed clone is red).
+Live path (`live-roundtrip.ts`) **requires** a healthy validator and **fails** (does not soft-skip) if Core CPI mint/unlock fails. Fee payer is harness-owned: `run-stand.sh` always creates an ephemeral `SOLANA_KEYPAIR` (overwrites any pre-set value); `standPayerKeypairPath` reads that env only — no developer default wallet. Price accounts are fixture-backed by default; `KARGAIN_SVM_STAND_PRICE_CLONE=1` opts into a Devnet clone (failed clone is red).
 
 ## Toolchain: Agave + dual load paths
 
@@ -77,18 +77,7 @@ Instruction data: `LzReceive { src_eid, sender, nonce, guid, message }`. Entrypo
 ./svm/stand/run-stand.sh --live-both
 ```
 
-Or manually:
-
-```bash
-# Preload:
-./svm/stand/start-validator.sh
-KARGAIN_SVM_STAND_LIVE=1 pnpm test:svm-stand:suite
-
-# Upgradeable:
-KARGAIN_SVM_STAND_LOAD=upgradeable ./svm/stand/start-validator.sh
-./svm/stand/deploy-stand-programs.sh
-KARGAIN_SVM_STAND_LIVE=1 pnpm test:svm-stand:suite
-```
+Manual live runs go through `run-stand.sh` (it creates the payer). Do not point suites at a developer `id.json`.
 
 Live scenario (same assertions both load paths):
 
