@@ -1,10 +1,13 @@
 /**
- * F-2 Vincent Commons review documents (docs/research/vincent-flywheel.md §4.3).
+ * F-2 Vincent Commons review documents
+ * (docs/architecture/vincent-commons.md#f-2).
  *
- * `endorse` is exactly the PROTOCOL §4.9 attestation — built and verified via
- * `@kargain/vincent/protocol`. `reject` follows the same JCS signing-payload
- * discipline (EIP-191 recover must equal `attester`) with a local mirror,
- * because the npm `AttestationKind` union is `'endorse'`-only in v0.8.0.
+ * `endorse` is exactly the Vincent protocol §4.9 attestation — built and
+ * verified via `@kargain/vincent/protocol`
+ * (https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md#49-attestations).
+ * `reject` follows the same JCS signing-payload discipline (EIP-191 recover
+ * must equal `attester`) with a local mirror, because the npm
+ * `AttestationKind` union is `'endorse'`-only in v0.8.0.
  *
  * Pure module: Nostr transport lives in lib/nostr/commons-reviews.ts.
  */
@@ -22,7 +25,7 @@ export const COMMONS_REVIEW_KIND = 31860;
 
 export type CommonsReviewKind = "endorse" | "reject";
 
-/** Review wire format — for `endorse` identical to the §4.9 attestation. */
+/** Review wire format — for `endorse` identical to the Vincent protocol §4.9 attestation. */
 export type CommonsReview = {
   schemaVersion: "1.0";
   claim: string;
@@ -127,7 +130,7 @@ export function parseCommonsReview(json: unknown): CommonsReviewParseResult {
 }
 
 /**
- * Verify a review signature. Endorse delegates to the npm §4.9 verifier;
+ * Verify a review signature. Endorse delegates to the npm Vincent protocol §4.9 verifier;
  * reject mirrors it: valid EIP-55 attester, EIP-191 recover over the JCS
  * payload must equal `attester` exactly.
  */

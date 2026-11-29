@@ -1,5 +1,6 @@
 /**
- * Pure model builders for the Commons publishers panel (flywheel §9 F-2.2).
+ * Pure model builders for the Commons publishers panel
+ * (docs/architecture/vincent-commons.md#f-2-2).
  * No network, no viem — fixture-testable. Chain reads live in
  * `registry-reads.ts`; this module only shapes their results for the UI.
  */

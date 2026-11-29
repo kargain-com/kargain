@@ -1,8 +1,8 @@
 /**
- * F-3a offline epoch-batch assembler (docs/research/vincent-flywheel.md
- * §4.3–§4.4, §10.1 F-3a refinement). Pure core: all I/O — relay queries,
- * attested kind 0 resolution, `isActiveVerifier` chain reads — is injected;
- * network code lives in scripts/vincent-assemble.ts.
+ * F-3a offline epoch-batch assembler
+ * (docs/architecture/vincent-commons.md#f-3a). Pure core: all I/O — relay
+ * queries, attested kind 0 resolution, `isActiveVerifier` chain reads — is
+ * injected; network code lives in scripts/vincent-assemble.ts.
  *
  * Adjudicated semantics (2026-07-15):
  *
@@ -16,12 +16,12 @@
  *   the attester's later reject) → gate 2 `isActiveVerifier` snapshot at
  *   assembly time. Fail-closed: an attester without an attested binding is
  *   not counted at all — surfaced report-only as `unattested-attester` when
- *   those accepts alone would have met the threshold (F-3c); NS-5.2 Nostr
- *   identity rotation invalidates that attester's standing verdicts until
- *   re-attestation (known consequence).
+ *   those accepts alone would have met the threshold (F-3c). Nostr identity
+ *   rotation invalidates that attester's standing verdicts until
+ *   re-attestation (known consequence of gate 1; see vincent-commons.md#f-3a).
  *
- * - **tMet rule (deterministic reading of the §4.3 window):** tMet is the
- *   smallest `created_at` t such that the standing accepts (latest
+ * - **tMet rule (deterministic reading of the F-2 optimistic window):** tMet
+ *   is the smallest `created_at` t such that the standing accepts (latest
  *   fully-gated verdict per attester) with `created_at ≤ t` satisfy the
  *   threshold rule — a chronological prefix walk over the current standing
  *   set; any verdict change recomputes everything. Late supporting accepts
@@ -34,9 +34,10 @@
  *
  * - **Documented limitation:** `created_at` is client-set — colluding
  *   active verifiers can backdate accepts to burn through the window. Same
- *   threat model as flywheel §5 event 8 (advisory data + §4.4 client
+ *   threat model as vincent-commons.md (advisory data + F-4 client
  *   acceptance bar + competing publisher chains); relay first-seen
  *   hardening is P2 territory, not built here.
+ * Pin: https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md#72-rules
  */
 import type { Event, Filter } from "nostr-tools";
 
@@ -156,7 +157,7 @@ export type AssemblyReport = {
   };
   accepted: AssemblyAcceptedEntry[];
   excluded: AssemblyExclusion[];
-  /** Derive-level conflicts — both sides excluded before review (§4.3.5). */
+  /** Derive-level conflicts — both sides excluded before review (docs/architecture/vincent-commons.md#f-2 conflicts). */
   conflicts: DeriveConflict[];
   baseline: { published: number; subtracted: number };
 };
@@ -184,7 +185,7 @@ export type AttestationArchiveEntry = {
 export type AttestationArchive = Record<string, AttestationArchiveEntry>;
 
 export type AssemblyResult = {
-  /** Accepted fact cores in canonical §7.2 order, baseline subtracted. */
+  /** Accepted fact cores in canonical Vincent protocol §7.2 order, baseline subtracted. */
   acceptedClaims: Claim[];
   archive: AttestationArchive;
   report: AssemblyReport;
@@ -249,7 +250,7 @@ function standingRejecters(
 
 /**
  * Prefix-walk decision shared by pattern and wmi claims. `thresholdMet`
- * evaluates the §4.3 / §10.2 rule on the accepts seen so far; tMet is the
+ * evaluates the docs/architecture/vincent-commons.md#f-2 / #f-2-1 rule on the accepts seen so far; tMet is the
  * created_at of the accept that first satisfies it.
  */
 function decideClaim(options: {
@@ -535,7 +536,7 @@ export async function assembleCommunityBatch(
 
   // e. Accepted set: patterns + their group's schema/binding declarations
   //    (only for groups with ≥1 accepted pattern — mirrors the F-1 rule) +
-  //    accepted wmi claims, then baseline subtraction and §7.2 sort.
+  //    accepted wmi claims, then baseline subtraction and Vincent protocol §7.2 sort.
   const acceptedSchemaRefs = new Set<string>();
   for (const hash of acceptedPatternHashes) {
     const claim = claimByHash.get(hash);

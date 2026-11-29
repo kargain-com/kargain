@@ -1,8 +1,8 @@
 /**
- * Assert Nuclear Ascending deploy constants match the normative model
- * (docs/research/commerce-model-2026.md §11 / §7.3).
+ * Assert Nuclear Ascending deploy constants match SPEC §I.5
+ * (Ascending Nuclear initialize defaults; commerce G1 / C4).
  *
- * Fails if scripts/lib/verify-constructor-args.ts drifts from the model
+ * Fails if scripts/lib/verify-constructor-args.ts drifts from SPEC
  * without updating these expected values (or vice versa).
  */
 import assert from "node:assert/strict";
@@ -21,7 +21,7 @@ import {
   ASCENDING_MIN_PROTECTION_WINDOW,
 } from "../scripts/lib/verify-constructor-args.ts";
 
-/** Normative model §11 / §7.3 — single expected set for Nuclear. */
+/** Normative SPEC §I.5 Ascending Nuclear initialize defaults — single expected set. */
 const MODEL = {
   extensionWindowSec: 900n,
   minIncrementBps: 300n,
@@ -34,7 +34,7 @@ const MODEL = {
   challengeBondWei: parseEther("0.01"),
 } as const;
 
-describe("Ascending Nuclear defaults ↔ model §11 parity", () => {
+describe("Ascending Nuclear defaults ↔ SPEC §I.5 parity", () => {
   it("extension window is 900 seconds", () => {
     assert.equal(ASCENDING_EXTENSION_WINDOW, MODEL.extensionWindowSec);
   });

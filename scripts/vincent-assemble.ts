@@ -1,6 +1,6 @@
 /**
- * F-3a Vincent Commons batch assembler CLI (docs/research/vincent-flywheel.md
- * §4.3–§4.4, §10.1 F-3a refinement). Usable by any active verifier.
+ * F-3a Vincent Commons batch assembler CLI
+ * (docs/architecture/vincent-commons.md#f-3a). Usable by any active verifier.
  *
  * Reads VERIFIED observations from the Ponder HTTP API, the shared review
  * pool (kinds 31860/31861) from the Nostr relay set, snapshots
@@ -18,9 +18,10 @@
  *     [--rpc-url https://sepolia.base.org]
  *
  * Outputs to --out:
- *   accepted-community-claims.jsonl   fact cores, §7.2 order, baseline subtracted
+ *   accepted-community-claims.jsonl   fact cores, Vincent protocol §7.2 order, baseline subtracted
  *   attestation-archive.json          claimHash → signed reviews + proposal events
  *   assembly-report.json              counts + excluded-with-reasons
+ * Pin: https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md#72-rules
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

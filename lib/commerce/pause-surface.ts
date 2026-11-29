@@ -52,7 +52,7 @@ export function deriveGuardianPauseControl(input: {
   };
 }
 
-/** Actions this mode refuses while paused (G3 / §13a.6). */
+/** Actions this mode refuses while paused (SPEC §I.5 commerce G3). */
 export function pauseBlockedActions(mode: CommerceMode): readonly string[] {
   switch (mode) {
     case "fixedPrice":

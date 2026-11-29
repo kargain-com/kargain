@@ -1,6 +1,8 @@
 /**
- * F-3c Vincent Commons epoch confirmation CLI (docs/research/vincent-flywheel.md
- * §4.4, PROTOCOL §6 ManifestAttestation). Usable by any active verifier.
+ * F-3c Vincent Commons epoch confirmation CLI
+ * (docs/architecture/vincent-commons.md#f-3c;
+ * https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md#6-review-and-acceptance
+ * ManifestAttestation). Usable by any active verifier.
  *
  * Reads one epoch from VincentAnchorRegistry, fetches its manifest and dataset
  * JSONL, verifies manifest hash + publisher signature + dataset hashes, and

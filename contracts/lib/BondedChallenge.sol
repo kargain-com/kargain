@@ -8,10 +8,10 @@ import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol
  * @title BondedChallenge
  * @notice Native ETH bonded challenge primitive with CH1–CH6 mechanics.
  *
- * @dev Spec source: docs/research/commerce-model-2026.md §7 + §13a.1.
+ * @dev Spec: docs/contracts/SPEC.md §I.5 (bonded challenge / G1 window capture).
  *      Phase is derived inside the primitive from (openedAt + captured window).
  *      Routing happens inside the primitive; instance handlers run after routing and after state clear.
- *      Bond amount is asked of the instance at open and captured into Challenge (§11 entry freeze).
+ *      Bond amount is asked of the instance at open and captured into Challenge (SPEC §I.5 commerce G1 entry freeze).
  *
  *      Config is one-shot via `_configureBondedChallenge` (KarPassport ctor or UUPS initialize).
  *      Unconfigured open is inexpressible: `_openChallenge` reverts `ChallengeNotConfigured`.
@@ -166,7 +166,7 @@ abstract contract BondedChallenge is ClaimablePayouts, ReentrancyGuard {
         _requireChallengeActionAllowed(subjectId);
         Challenge memory c = _requireActiveChallenge(subjectId);
         _requireWithinWindow(c);
-        // Exclusion before qualification (§13a.1): a party who is also a professional learns they are
+        // Exclusion before qualification (SPEC BondedChallenge): a party who is also a professional learns they are
         // a party; a non-party who is not qualified learns they are not a professional.
         _requireNotExcludedJudge(subjectId, c);
         _requireQualifiedJudge(subjectId);

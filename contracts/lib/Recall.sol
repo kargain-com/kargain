@@ -5,12 +5,12 @@ pragma solidity ^0.8.28;
  * @title Recall
  * @notice Owner structural remedy against an agent who will not sell (OFFERED, agented only).
  *
- * @dev Spec: docs/research/commerce-model-2026.md §6, §11, §13a.3; invariant RC1.
+ * @dev Spec: docs/contracts/SPEC.md §I.5 commerce invariant index (RC1).
  *      Agent withdrawal is not part of this library — it is an ordinary OFFERED exit.
  *      Cooldown is a non-governed constant (carried 7 days from existing escrows).
  */
 abstract contract Recall {
-    /// @dev Carried from legacy commerce recall cooldown. Model §11 leaves the duration unnamed.
+    /// @dev Carried from legacy commerce recall cooldown. SPEC §I.5 leaves the duration as this constant.
     uint256 internal constant RECALL_COOLDOWN = 7 days;
 
     mapping(uint256 tokenId => uint256) internal recallRequestedAt;

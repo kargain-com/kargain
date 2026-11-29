@@ -20,7 +20,7 @@ import {
   type ProtocolOwner,
 } from "@/lib/web3/protocol-address";
 
-/** Selling modes deployed against a passport (commerce model §2). */
+/** Selling modes deployed against a passport (SPEC §I.5). */
 export type CommerceMode = "fixedPrice" | "ascending";
 
 export const COMMERCE_MODES: readonly CommerceMode[] = ["fixedPrice", "ascending"];
@@ -102,7 +102,7 @@ export function resolveCommerceMode(
   return { status: "configured", address, namespace };
 }
 
-/** Non-empty sentence for a mode-absence cause (§4.21). */
+/** Non-empty sentence for a mode-absence cause (design-spec §4.21). */
 export function commerceModeAbsentCopy(cause: CommerceModeAbsentCause): string {
   switch (cause) {
     case "unresolved_namespace":

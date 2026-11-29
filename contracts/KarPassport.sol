@@ -31,7 +31,7 @@ interface IKarProStaking {
 ///         encumbrance permission (`may`), and append-only records.
 /// @dev Verification challenge state machine lives in BondedChallenge. This contract supplies
 ///      eligibility, exclusion, qualification, bond amount, and domain terminals (lapse/stand).
-///      Spec: commerce-model §7.2, §9, §13a.1, §13a.4. Nuclear #2 redeploy for live cutover.
+///      Spec: docs/contracts/SPEC.md (verification challenge + encumbrance). Nuclear #2 redeploy for live cutover.
 /// @custom:version 1.11.0-rc.1
 contract KarPassport is ERC721URIStorage, Ownable, BondedChallenge, IKarPassportEncumbrance {
     string public constant VERSION = "1.11.0-rc.1";
@@ -376,7 +376,7 @@ contract KarPassport is ERC721URIStorage, Ownable, BondedChallenge, IKarPassport
         emit PassportVerified(tokenId, msg.sender);
     }
 
-    /// @notice Open a verification challenge (BondedChallenge). Exact bond; anyone eligible (§7.2).
+    /// @notice Open a verification challenge (BondedChallenge). Exact bond; anyone eligible (SPEC verification challenge).
     function open(uint256 tokenId) public payable override nonReentrant {
         _requireExists(tokenId);
         Status current = passportStatus[tokenId];

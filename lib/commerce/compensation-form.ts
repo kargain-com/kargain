@@ -2,7 +2,7 @@
  * Compensation form meaning — owner/agent money consequences live here,
  * not in whichever dialog renders the grant terms step.
  *
- * Mirrors commerce-model §5: margin pays the owner exactly the floor;
+ * Mirrors SPEC §I.5 C6 / compensation: margin pays the owner exactly the floor;
  * commission takes a granted rate and leaves the remainder with the owner.
  */
 

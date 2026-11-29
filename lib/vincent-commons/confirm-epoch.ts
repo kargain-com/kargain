@@ -1,5 +1,5 @@
 /**
- * F-3c pure rebuild gate (docs/research/vincent-flywheel.md §4.4).
+ * F-3c pure rebuild gate (docs/architecture/vincent-commons.md#f-3c).
  *
  * Verifies a published epoch end-to-end against its on-chain anchor tuple:
  * manifest integrity (hash + publisher signature), anchor↔manifest dataset

@@ -289,7 +289,7 @@ export const REVERSAL_ABANDONMENT_CONSEQUENCE =
 
 /**
  * Permissionless release — funds follow the consignment split; the caller
- * receives nothing and pays gas (model §4.3 / clearHoldForRelease).
+ * receives nothing and pays gas (SPEC §I.5 ascending HELD / clearHoldForRelease).
  */
 export const RELEASE_FUNDS_CONSEQUENCE =
   "Funds go to the parties on the consignment's terms. The caller receives nothing and pays only gas.";

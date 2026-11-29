@@ -15,7 +15,7 @@ import {
   type DeploymentManifest,
 } from "./load-deployment.js";
 
-/** Platform fee — 0.1% (10 bps). Matches AscendingConsignment deploy + commerce-model §11 / SPEC. */
+/** Platform fee — 0.1% (10 bps). Matches AscendingConsignment deploy + SPEC §I.5 (Ascending Nuclear defaults / G1). */
 export const AUCTION_PLATFORM_FEE_BPS = 10n;
 
 /** Must match `scripts/deploy.ts` nuclear constants (FixedPriceConsignment platform fee). */
@@ -27,7 +27,7 @@ export {
 } from "./chainlink-feeds.js";
 export const DISPUTE_DEPOSIT = DECLARED_DISPUTE_DEPOSIT_WEI;
 
-/** Ascending nuclear defaults (governance-mutable after deploy; model §11 / §7.3). */
+/** Ascending nuclear defaults (governance-mutable after deploy; SPEC §I.5 G1 / C4). */
 export const ASCENDING_CHALLENGE_BOND = DECLARED_ASCENDING_CHALLENGE_BOND_WEI;
 export const ASCENDING_CHALLENGE_WINDOW = 14n * 24n * 60n * 60n;
 export const ASCENDING_MIN_DURATION = 3n * 24n * 60n * 60n;

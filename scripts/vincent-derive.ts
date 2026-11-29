@@ -1,5 +1,5 @@
 /**
- * F-1 Vincent Commons derivation CLI (docs/research/vincent-flywheel.md §4.2).
+ * F-1 Vincent Commons derivation CLI (docs/architecture/vincent-commons.md#f-1).
  *
  * Reads VERIFIED passports from the Ponder HTTP API, fetches full metadata
  * JSON from each tokenUri (engine/modelVariant are not in the Ponder table),

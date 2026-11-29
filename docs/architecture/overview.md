@@ -72,4 +72,4 @@ Service → runtime owner (not duplicated in the AGENTS table):
 | strfry | Compose `strfry` + Dockerfile.strfry |
 | Tunnel | Compose `cloudflared` (fronts `ponder:42069`) |
 
-The product key is the commercial namespace, never `chainId` alone. Further depth: [indexer README](../indexer/README.md), [design spec](../design-spec.md), [ADRs](../adr/README.md).
+The product key is the commercial namespace, never `chainId` alone. Further depth: [indexer README](../indexer/README.md), [design spec](../design-spec.md), [Vincent Commons](vincent-commons.md), [ADRs](../adr/README.md).
