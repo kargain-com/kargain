@@ -11,10 +11,20 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  AREA_GATE_MAP,
+  AREA_KEYS,
   CI_GATE_SCRIPTS,
   DEPLOY_MACHINE_VERIFY_SUITES,
+  GATE_PREREQUISITES,
   TOOLCHAIN_GATES,
+  areaGatesInCiOrder,
+  ciGatesInCiOrder,
+  ciYamlGateOrderMismatch,
+  findAreaMembershipHoles,
   findCiReachabilityHoles,
+  fullGateSet,
+  type AreaGateEntry,
+  type AreaKey,
 } from "../lib/architecture/ci-verify-partition.ts";
 import { listTestSuiteFiles } from "../lib/architecture/hardhat-test-suites.ts";
 
@@ -196,6 +206,151 @@ describe("gate membership policy", () => {
       false,
       "deploy-machine member must not be a hole",
     );
+  });
+
+  it("every full-set gate belongs to at least one area; union equals full set; app has no TOOLCHAIN", () => {
+    assert.deepEqual(
+      findAreaMembershipHoles(),
+      [],
+      `area membership holes: ${JSON.stringify(findAreaMembershipHoles())}`,
+    );
+    const full = fullGateSet();
+    const covered = new Set<string>();
+    for (const area of AREA_KEYS) {
+      for (const gate of AREA_GATE_MAP[area].gates) covered.add(gate);
+    }
+    assert.deepEqual([...covered].sort(), [...full].sort());
+    for (const gate of AREA_GATE_MAP.app.gates) {
+      assert.equal(
+        gate in TOOLCHAIN_GATES,
+        false,
+        `app must not include TOOLCHAIN gate ${gate}`,
+      );
+    }
+    assert.equal("test:verify" in PKG.scripts, true);
+    assert.equal(full.has("test:verify" as never), false);
+  });
+
+  it("constructed: orphan gate outside all areas is red", () => {
+    const planted: Record<AreaKey, AreaGateEntry> = {
+      app: { gates: AREA_GATE_MAP.app.gates },
+      contracts: { gates: AREA_GATE_MAP.contracts.gates },
+      svm: { gates: AREA_GATE_MAP.svm.gates },
+      indexer: {
+        gates: AREA_GATE_MAP.indexer.gates.filter((g) => g !== "test:ponder"),
+      },
+    };
+    const holes = findAreaMembershipHoles(planted);
+    assert.ok(
+      holes.some((h) => h.kind === "orphan_gate" && h.gate === "test:ponder"),
+      `expected orphan test:ponder; got ${JSON.stringify(holes)}`,
+    );
+  });
+
+  it("constructed: app carrying a TOOLCHAIN gate is red", () => {
+    const planted: Record<AreaKey, AreaGateEntry> = {
+      app: { gates: [...AREA_GATE_MAP.app.gates, "test:e2e"] },
+      contracts: { gates: AREA_GATE_MAP.contracts.gates },
+      svm: { gates: AREA_GATE_MAP.svm.gates },
+      indexer: { gates: AREA_GATE_MAP.indexer.gates },
+    };
+    const holes = findAreaMembershipHoles(planted);
+    assert.ok(
+      holes.some((h) => h.kind === "app_toolchain" && h.gate === "test:e2e"),
+      `expected app_toolchain test:e2e; got ${JSON.stringify(holes)}`,
+    );
+  });
+
+  it("areaGatesInCiOrder closes under GATE_PREREQUISITES (compile before test:ci)", () => {
+    for (const area of ["app", "svm", "indexer"] as const) {
+      const gates = areaGatesInCiOrder(area);
+      assert.ok(
+        gates.includes("compile"),
+        `${area} resolved list must include compile`,
+      );
+      assert.ok(
+        gates.includes("test:ci"),
+        `${area} resolved list must include test:ci`,
+      );
+      assert.ok(
+        gates.indexOf("compile") < gates.indexOf("test:ci"),
+        `${area}: compile must precede test:ci`,
+      );
+    }
+  });
+
+  it("constructed: empty closure prereqs leave areas missing compile", () => {
+    const holes = findAreaMembershipHoles(
+      AREA_GATE_MAP,
+      GATE_PREREQUISITES,
+      {},
+    );
+    assert.ok(
+      holes.some(
+        (h) =>
+          h.kind === "area_missing_prerequisite" &&
+          h.prerequisite === "compile" &&
+          h.gate === "test:ci",
+      ),
+      `expected area_missing_prerequisite compile; got ${JSON.stringify(holes)}`,
+    );
+  });
+
+  it("constructed: prerequisite after dependent in canonical order is red", () => {
+    const planted = {
+      ...GATE_PREREQUISITES,
+      compile: ["test:ci"] as const,
+    };
+    const holes = findAreaMembershipHoles(AREA_GATE_MAP, planted);
+    assert.ok(
+      holes.some(
+        (h) =>
+          h.kind === "prerequisite_order" &&
+          h.gate === "compile" &&
+          h.prerequisite === "test:ci",
+      ),
+      `expected prerequisite_order; got ${JSON.stringify(holes)}`,
+    );
+  });
+
+  it("ci.yml gate step order matches ciGatesInCiOrder", () => {
+    const yaml = fs.readFileSync(
+      path.join(ROOT, ".github/workflows/ci.yml"),
+      "utf8",
+    );
+    assert.equal(
+      ciYamlGateOrderMismatch(yaml),
+      null,
+      `ci.yml order mismatch: ${JSON.stringify(ciYamlGateOrderMismatch(yaml))}`,
+    );
+    assert.ok(ciGatesInCiOrder().includes("compile"));
+  });
+
+  it("constructed: swapped ci.yml gate steps are red", () => {
+    const live = fs.readFileSync(
+      path.join(ROOT, ".github/workflows/ci.yml"),
+      "utf8",
+    );
+    assert.equal(ciYamlGateOrderMismatch(live), null);
+    const forced = live.replace(
+      /(run:\s*pnpm\s+)typecheck(\s*\n[\s\S]*?run:\s*pnpm\s+)lint/,
+      "$1lint$2typecheck",
+    );
+    const mismatch = ciYamlGateOrderMismatch(forced);
+    assert.ok(
+      mismatch != null,
+      "planted swap of typecheck/lint must fail ciYamlGateOrderMismatch",
+    );
+    assert.notDeepEqual(mismatch!.actual, mismatch!.expected);
+  });
+
+  it("package.json gates:* scripts invoke the derived runner", () => {
+    for (const area of AREA_KEYS) {
+      assert.equal(
+        PKG.scripts[`gates:${area}`],
+        `node --import tsx scripts/run-gates-area.ts ${area}`,
+      );
+    }
   });
 });
 

@@ -45,14 +45,14 @@ Measured on public Devnet RPC from the program address signature list and the up
 
 Earlier same-slot txs at 504726193 write ELF into that buffer (BPFLoader write path); the upgrade ix is the one above.
 
-Post-upgrade gates (founder, same day): `verify:svm-authority` 6/6; `verify:svm-binary-identity --eid=40168` 6/6 empty padding — only `kar_passport` digest moved.
+Post-upgrade gates (maintainer, same day): `verify:svm-authority` 6/6; `verify:svm-binary-identity --eid=40168` 6/6 empty padding — only `kar_passport` digest moved.
 
 ## Post-upgrade product proof
 
 | Check | Result (2026-09-28) |
 |---|---|
 | `GET https://ponder.kargain.com/passports/680578402303991407182949611694767742177517764613` | **HTTP 200** — `entityOrigin: "minted"`, `chainId` / `custodyChain` **2000040168**, `custodyUnresolved: null`, owner `D87ok…` |
-| svm-ingest `GET :42100/ready` | **Not re-probed from the executor workstation** (port is VPS-local; no SSH host for the deploy machine in this environment). Prior founder measurement at U9.0 mint time was ready with `lagSlots: 0`. The passport GET above is the public proof that projection still serves the pre-upgrade subject after the ELF change. |
+| svm-ingest `GET :42100/ready` | **Not re-probed from the executor workstation** (port is VPS-local; no SSH host for the deploy machine in this environment). Prior maintainer measurement at U9.0 mint time was ready with `lagSlots: 0`. The passport GET above is the public proof that projection still serves the pre-upgrade subject after the ELF change. |
 
 ## Deliberate non-effects
 

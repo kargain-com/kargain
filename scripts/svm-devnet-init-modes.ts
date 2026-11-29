@@ -1,5 +1,5 @@
 /**
- * One-shot Devnet InitConfig for FixedPrice + Ascending (founder ops helper).
+ * One-shot Devnet InitConfig for FixedPrice + Ascending (maintainer ops helper).
  * Not a product door — run then shred. Uses encodeSvmInstruction + deriveSvmPda.
  * Roles + bond/window/fee come from `svm-mode-init-params` only.
  */

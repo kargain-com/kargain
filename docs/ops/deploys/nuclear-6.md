@@ -6,7 +6,7 @@
 
 **Status: HISTORICAL / NEVER CUT OVER** (August 29, 2026). Parallel stack beside then-live Nuclear #4 (and Nuclear #5); **superseded by Nuclear #7 / S9-A**. Do **not** edit `COMMERCIAL_ACTIVE` toward N6. App / indexer serve Nuclear #7 + Solana. See [nuclear-7.md](./nuclear-7.md).
 
-**Local only.** Empty-testnet full redeploy (same class as Nuclear #5). Manifests: `deployments/84532.json` · `deployments/11155111.json` (gitignored). N5 manifests preserved under `docs/ops/deploys/archive/nuclear-5-*.manifest.json` (local).
+**Local only.** Empty-testnet full redeploy (same class as Nuclear #5). Manifests: `deployments/84532.json` · `deployments/11155111.json` (gitignored). N5 manifests were local-only (not tracked under `docs/ops/deploys/archive/`).
 
 **Reason:** declare and enforce passport metadata URI ceiling **160** UTF-8 bytes on-chain (write + leave) so SVM over-ceiling inbound cannot become a permanently unexecutable destination tx (>1232). See SPEC §I.13 + D-20; headroom S4a-2 h=3 (production 18-meta computed **1208**/1232).
 
@@ -253,7 +253,7 @@ Does **not** apply to Sourcify (accepted). Applies to **Basescan/Etherscan** as 
 
 Sourcify Match remains a **first-class** public audit route for this parallel stack (table below) even while explorers stay red.
 
-**Repeat list:** founder runs nuclear-7.md (identical-source redeploy + evidence guard + explorer + Sourcify) → **then** S4b against **N7** hub → S9 cutover later.
+**Repeat list:** maintainer runs nuclear-7.md (identical-source redeploy + evidence guard + explorer + Sourcify) → **then** S4b against **N7** hub → S9 cutover later.
 
 ---
 

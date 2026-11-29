@@ -1,7 +1,7 @@
 /**
  * S8-E 9.1 / 9.2 bind-modes door — in-memory fixtures only (no RPC).
  * Pins: four planned actions ≡ encoder+PDA owners; already-registered skip;
- * foreign binding refuses by name; prefixes are the architect-decided ones;
+ * foreign binding refuses by name; prefixes are fp-ans and asc-ans;
  * measured readback fields come from owning decoders (no script hand-parse).
  */
 import assert from "node:assert/strict";
@@ -195,7 +195,7 @@ function assertBytesEqual(a: Uint8Array, b: Uint8Array, label: string): void {
 }
 
 describe("svm-devnet-bind-modes prefixes", () => {
-  it("architect-decided prefixes are fp-ans and asc-ans within crate max", () => {
+  it("fixed prefixes are fp-ans and asc-ans within crate max", () => {
     assert.equal(FIXED_PRICE_SEED_PREFIX, "fp-ans");
     assert.equal(ASCENDING_SEED_PREFIX, "asc-ans");
     assert.ok(FIXED_PRICE_SEED_PREFIX.length > 0);

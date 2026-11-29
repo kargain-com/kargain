@@ -13,7 +13,7 @@
  * sourceGitHead in evidence = manifest gitHead from resolveDeployArtifact.
  *
  * --dry-run: show + UA + capacity + digests + retention + payer cost; no deploy, no evidence write.
- * Live upgrades pass --no-auto-extend (capacity must already fit; extend is founder-approved).
+ * Live upgrades pass --no-auto-extend (capacity must already fit; extend is maintainer-approved).
  */
 
 import { spawnSync } from "node:child_process";

@@ -57,7 +57,7 @@ const {
   sendAndConfirmTransaction,
 } = require("@solana/web3.js") as typeof import("@solana/web3.js");
 
-/** Architect-decided answer seed prefixes for registry entries. */
+/** Fixed answer seed prefixes for registry entries (fp-ans / asc-ans). */
 export const FIXED_PRICE_SEED_PREFIX = "fp-ans" as const;
 export const ASCENDING_SEED_PREFIX = "asc-ans" as const;
 

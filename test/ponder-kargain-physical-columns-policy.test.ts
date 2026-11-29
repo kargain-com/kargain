@@ -183,7 +183,7 @@ describe("ponder kargain physical columns", () => {
   });
 
   it("master production browse path is Drizzle, not historical camelCase raw SQL", () => {
-    // Reachable proof that the live product path Claude cited is not the raw SQL file.
+    // Reachable proof that the live product path is not the raw SQL file.
     const masterBrowse = path.join(ROOT, "src/lib/ponder-consignment-browse.ts");
     assert.ok(fs.existsSync(masterBrowse));
     const drizzleBrowse = read("src/lib/ponder-consignment-browse.ts");

@@ -1563,8 +1563,13 @@ concurrency:
     const yaml = readFileSync(CI_WF, "utf8");
     assert.match(
       yaml,
+      /pnpm install:svm-lab/,
+      "CI must call install:svm-lab so svm/tsconfig can resolve @solana/spl-token",
+    );
+    assert.doesNotMatch(
+      yaml,
       /pnpm --dir svm\/lab install --frozen-lockfile/,
-      "CI must install svm/lab so svm/tsconfig can resolve @solana/spl-token",
+      "CI must not inline the lab install; package.json install:svm-lab is the owner",
     );
     // Pin expectation: mutable tags replaced by full commit SHAs (issue #17).
     assert.match(yaml, /actions\/checkout@[0-9a-f]{40}/);
@@ -1608,16 +1613,13 @@ jobs:
         run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
 `;
-    assert.doesNotMatch(
-      planted,
-      /pnpm --dir svm\/lab install --frozen-lockfile/,
-    );
-    // Live policy: absence of the lab install line is the defect.
+    assert.doesNotMatch(planted, /pnpm install:svm-lab/);
+    // Live policy: absence of install:svm-lab is the defect.
     const live = readFileSync(CI_WF, "utf8");
-    assert.match(live, /pnpm --dir svm\/lab install --frozen-lockfile/);
+    assert.match(live, /pnpm install:svm-lab/);
     assert.notEqual(
-      /pnpm --dir svm\/lab install --frozen-lockfile/.test(planted),
-      /pnpm --dir svm\/lab install --frozen-lockfile/.test(live),
+      /pnpm install:svm-lab/.test(planted),
+      /pnpm install:svm-lab/.test(live),
     );
   });
 
@@ -1843,15 +1845,26 @@ describe("workflow push path coverage", () => {
     assert.equal(workflowPathsCover(["*.js"], "app.js"), true);
     assert.equal(workflowPathsCover(["*.js"], "src/app.js"), false);
     assert.equal(workflowPathsCover(["**.js"], "src/js/app.js"), true);
-    assert.equal(workflowPathsCover(["docs/*"], "docs/README.md"), true);
-    assert.equal(workflowPathsCover(["docs/*"], "docs/mona/octocat.txt"), false);
-    assert.equal(workflowPathsCover(["docs/**"], "docs/mona/octocat.txt"), true);
+    // Neutral root `fixture-root/` is neither tracked nor gitignored — path
+    // semantics only; documents root carries no meaning here.
+    assert.equal(workflowPathsCover(["fixture-root/*"], "fixture-root/README.md"), true);
     assert.equal(
-      workflowPathsCover(["docs/**/*.md"], "docs/README.md"),
+      workflowPathsCover(["fixture-root/*"], "fixture-root/mona/octocat.txt"),
+      false,
+    );
+    assert.equal(
+      workflowPathsCover(["fixture-root/**"], "fixture-root/mona/octocat.txt"),
       true,
     );
     assert.equal(
-      workflowPathsCover(["docs/**/*.md"], "docs/a/markdown/file.md"),
+      workflowPathsCover(["fixture-root/**/*.md"], "fixture-root/README.md"),
+      true,
+    );
+    assert.equal(
+      workflowPathsCover(
+        ["fixture-root/**/*.md"],
+        "fixture-root/a/markdown/file.md",
+      ),
       true,
     );
     assert.equal(workflowPathsCover(["**/README.md"], "README.md"), true);
@@ -1868,7 +1881,7 @@ describe("workflow push path coverage", () => {
     const excluded = ["*.md", "!README.md"];
     assert.equal(workflowPathsCover(excluded, "hello.md"), true);
     assert.equal(workflowPathsCover(excluded, "README.md"), false);
-    assert.equal(workflowPathsCover(excluded, "docs/hello.md"), false);
+    assert.equal(workflowPathsCover(excluded, "fixture-root/hello.md"), false);
     const reincluded = ["*.md", "!README.md", "README*"];
     assert.equal(workflowPathsCover(reincluded, "README.md"), true);
     assert.equal(workflowPathsCover(reincluded, "README.doc"), true);

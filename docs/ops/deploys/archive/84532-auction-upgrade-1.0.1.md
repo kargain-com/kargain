@@ -2,7 +2,7 @@
 
 > **HISTORICAL.** AuctionEscrow retired. Live stack: [nuclear-4.md](../nuclear-4.md) · SPEC I.9.
 
-Maintainer rehearsal: first `Timelock48h`-gated UUPS upgrade of AuctionEscrow. **Cursor never runs live txs** — use this runbook only as history.
+Maintainer rehearsal: first `Timelock48h`-gated UUPS upgrade of AuctionEscrow. Historical runbook only — do not use for live transactions.
 
 | | |
 |--|--|
@@ -10,7 +10,7 @@ Maintainer rehearsal: first `Timelock48h`-gated UUPS upgrade of AuctionEscrow. *
 | Proxy (unchanged) | [`0xB13D264368C8cbcc8EC973D1E5DDBa435eA458Ce`](https://sepolia.basescan.org/address/0xB13D264368C8cbcc8EC973D1E5DDBa435eA458Ce) |
 | Live impl before upgrade | [`0x8e87749CE61569ACFc60058fFAc2122A97466c5A`](https://sepolia.basescan.org/address/0x8e87749CE61569ACFc60058fFAc2122A97466c5A) (`1.0.0-draft`) |
 | Timelock (`upgradeAuthority`) | [`0x9319e223ff31c954A940b14F04025B56A53ED384`](https://sepolia.basescan.org/address/0x9319e223ff31c954A940b14F04025B56A53ED384) — deployer is sole proposer + executor; **48h** min delay |
-| Script | `pnpm upgrade:auction` → [`scripts/upgrade-auction.ts`](../../../scripts/upgrade-auction.ts) (`HARDHAT_NETWORK=baseSepolia node --import tsx`; pass `-- --deploy-impl` etc.) |
+| Script | `pnpm upgrade:auction` → [`scripts/upgrade-auction.ts` at `b2e05d8`](https://github.com/kargain-com/kargain/blob/b2e05d8ff0471ba4a6f55449bd93fdbda3b239d5/scripts/upgrade-auction.ts) (historical; removed after AuctionEscrow retirement) (`HARDHAT_NETWORK=baseSepolia node --import tsx`; pass `-- --deploy-impl` etc.) |
 | Pending file (local, gitignored) | `deployments/84532.pending-auction-impl.json` |
 
 **Unchanged after upgrade:** proxy address, app/`SEPOLIA_ACTIVE` proxy row, Ponder addresses, indexer start block. **No reindex** (events unchanged). Only the implementation behind the proxy and the manifest `auctionEscrowImpl` / `contractVersions.AuctionEscrow` change.
@@ -93,7 +93,7 @@ Expect AuctionEscrow VERSION check (`g`) → `1.0.1-draft`; authority / `isAucti
 
 ### 7. Post-execute doc updates (after smoke green)
 
-1. [`docs/contracts/SPEC.md`](../../contracts/SPEC.md) **I.9.1** — replace AuctionEscrow **impl** row address + version with the new impl (`1.0.1-draft`). Proxy row stays the same address; bump its version label to `1.0.1-draft` if you document live VERSION.
+1. [`docs/contracts/SPEC.md`](../../../contracts/SPEC.md) **I.9.1** — replace AuctionEscrow **impl** row address + version with the new impl (`1.0.1-draft`). Proxy row stays the same address; bump its version label to `1.0.1-draft` if you document live VERSION.
 2. SPEC **I.1** matrix — drop the parenthetical note that 84532 still runs `1.0.0-draft` (source and live now match).
 3. Optional: fill the “Live result” table below on this runbook with commit, impl address, op id, execute tx.
 

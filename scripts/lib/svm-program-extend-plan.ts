@@ -1,5 +1,5 @@
 /**
- * Sole owner of “how many bytes to allocate” for a founder-approved
+ * Sole owner of “how many bytes to allocate” for a maintainer-approved
  * `solana program extend` before upgrade-in-place.
  *
  * Policy (commercial-census extend): target capacity = ceil(artifactBytes × 5/4)
@@ -232,7 +232,7 @@ export function assertExtendCapacityReadable(args: {
   }
 }
 
-/** Sum of per-row rent Δ lamports (founder total for dry-run approval). */
+/** Sum of per-row rent Δ lamports (maintainer total for dry-run approval). */
 export function sumExtendRentDeltaLamports(
   rows: readonly { estimatedRentDeltaLamports: number }[],
 ): number {
@@ -327,7 +327,7 @@ function formatExtendPlanSection(
 }
 
 /**
- * Founder-facing dry-run report: required, then headroom, then none;
+ * Maintainer-facing dry-run report: required, then headroom, then none;
  * each group totals its rentΔ; final combined = required + headroom.
  */
 export function formatExtendPlanReport(

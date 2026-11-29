@@ -1,5 +1,5 @@
 /**
- * Founder-approved program-data extend (125 % of new artifact). Separate from
+ * Maintainer-approved program-data extend (125 % of new artifact). Separate from
  * upgrade-in-place — never auto-invoked by the upgrade path.
  *
  * Usage:

@@ -1,6 +1,6 @@
 # S8-E — Devnet: mode configs, passport binding, encumbrance registration
 
-Operation run by the founder on 2026-09-23, after the six-program in-place upgrade from `4fd0b92`.
+Operation run by the maintainer on 2026-09-23, after the six-program in-place upgrade from `4fd0b92`.
 Namespace 2 000 040 168 (Solana Devnet, EID 40168). No program was deployed or upgraded here; no
 registry row, deploy slot or ingest floor changed.
 

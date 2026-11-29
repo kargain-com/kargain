@@ -1021,7 +1021,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "svm-program-extend-plan",
     owner: "scripts/lib/svm-program-extend-plan.ts",
-    rule: "Founder-approved program-data extend ADDITIONAL_BYTES = ceil(artifact×5/4) − deployed; accepted --programs = commercial census evidence keys only; each row kind required|headroom|none from measured artifact vs deployed (never program-name lists); upgrade path never calls extend",
+    rule: "Maintainer-approved program-data extend ADDITIONAL_BYTES = ceil(artifact×5/4) − deployed; accepted --programs = commercial census evidence keys only; each row kind required|headroom|none from measured artifact vs deployed (never program-name lists); upgrade path never calls extend",
     guardTests: ["svm-program-extend-plan-policy.test.ts"],
   },
   {
@@ -1120,6 +1120,13 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     owner: "lib/architecture/local-docker.ts",
     rule: "Scripts that run Docker are classified; harnesses trap and remove with volumes; unscoped prune only where assigned; .dockerignore ⊇ .gitignore build-context form",
     guardTests: ["local-docker-policy.test.ts"],
+  },
+  {
+    id: "path-document-refs",
+    owner:
+      "lib/architecture/path-document-refs.ts · lib/architecture/generated-output-roots.ts",
+    rule: "Markdown relative links resolve; documents-root paths and globs resolve; ignored TS/JS path literals lie under declared generated-output roots; LOCAL_OUTPUT_DIRECTORIES is derived from that declaration",
+    guardTests: ["path-document-refs-policy.test.ts"],
   },
   {
     id: "svm-6d2-measure",

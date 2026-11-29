@@ -23,13 +23,13 @@ Accepted design (do not reopen):
   - `getSlot(confirmed) = 493947281`
   - required start slot `490463509` retained
 
-## Founder enable (execution order)
+## Maintainer enable (execution order)
 
 ### 1. Deploy the cutover commit on the VPS
 
 - **Changes:** app + indexer + `svm-ingest` image sources now include the Solana commercial row and bootstrap/retention ingest code.
 - **Verify:** `git rev-parse HEAD` matches the accepted cutover commit; `git status` clean for tracked paths.
-- **Undo:** `git checkout` / `git reset --hard` to the pre-cutover commit (founder controls push/revert). Product registry reverts with that commit.
+- **Undo:** `git checkout` / `git reset --hard` to the pre-cutover commit (maintainer controls push/revert). Product registry reverts with that commit.
 
 ### 2. Confirm runtime inputs
 

@@ -1,6 +1,6 @@
 # S9-0 — Devnet FixedPrice + Ascending (commerce programs)
 
-**Status: READY (code)** — founder runs live deploy before S9-A / S9-B.
+**Status: READY (code)** — maintainer runs live deploy before S9-A / S9-B.
 
 Standing UA: [svm-devnet.md](./svm-devnet.md) — S4–S9 deployer retains upgrade authority.
 
@@ -10,7 +10,7 @@ Standing UA: [svm-devnet.md](./svm-devnet.md) — S4–S9 deployer retains upgra
 
 S9 readiness requires lots, portfolios, and claims on three networks. Passport+gateway+staking alone cannot satisfy that criterion. Ingest follows **six** commercial programs and refuses when any program id or `blocks` start slot is missing (`lib/svm/ingest-config.ts` → `assertSvmCommercialStack` at the **ingest entry** only).
 
-## Founder order
+## Maintainer order
 
 ### 1. Preconditions
 
@@ -80,7 +80,7 @@ Ingest start slot = **`min(deploySlot)`** over the six commercial keys.
 - Redeploying **one** program with a **higher** `deploySlot` does **not** move the cursor (min stays with the earliest).
 - Raising the minimum (all six, or rewriting the earliest program’s slot) **permanently skips** earlier slots for raw ingest without a raw rebuild.
 
-## Init / admit (founder)
+## Init / admit (maintainer)
 
 Mode config init (USDC mint Circle Devnet `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`, platform/forfeit sinks, Pyth pins for fiat) follows the same ownership as S6 LIVE stand — use stand scripts adapted for Devnet program ids. Record evidence before S9-A registry row.
 

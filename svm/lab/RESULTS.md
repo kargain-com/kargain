@@ -379,7 +379,7 @@ Fixtures: `lab-*.bin` + `local-five.json`. Decoder = same offsets as chain.
 - **No** product code under `svm/crates/` or `svm/programs/` for this task
 - **No** SPEC / D-07 normative edit
 - **No** Devnet transaction that changed state (reads + local validator only)
-- Next product work (founder sequencing): **#3b** asset-only FixedPrice; **#5** fiat blocked until this measurement informs the form
+- Next product work (sequencing): **#3b** asset-only FixedPrice; **#5** fiat blocked until this measurement informs the form
 
 ## S7a structured event budget (2026-09-01) — **MEASURED**
 
@@ -448,5 +448,5 @@ Fixtures: `lab-*.bin` + `local-five.json`. Decoder = same offsets as chain.
 
 Client TransferV1 on LiteSVM is **not** a replacement (ForceRecall / OpenDirect are program CPI). Prefer none. **Stand impact:** neither → no stand change this step. Named blocker remains in-process CPI TransferV1 + validator unix_timestamp.
 
-**Scope:** no `svm/programs` · `svm/crates` · product tree. No HANDOFF/SESSION. No push.
+**Scope:** no `svm/programs` · `svm/crates` · product tree. No push.
 

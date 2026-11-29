@@ -10,10 +10,10 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { LOCAL_OUTPUT_DIRECTORIES } from "../lib/architecture/generated-output-roots.ts";
 import {
   DOCKER_CLEAN_SCRIPT,
   DOCKER_OWNED_SCRIPTS,
-  LOCAL_OUTPUT_DIRECTORIES,
   PERMITTED_UNSCOPED_REMOVALS,
   dockerCleanRefusal,
   dockerHarnesses,
