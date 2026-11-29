@@ -38,13 +38,18 @@ docker run -d --name "${INGEST_PG_NAME}" \
   "${POSTGRES_IMAGE}" >/dev/null
 STARTED_PG=1
 
-for _ in $(seq 1 60); do
-  if docker exec "${INGEST_PG_NAME}" pg_isready -U test -d kargain_test >/dev/null 2>&1; then
+# Wait for a real query on POSTGRES_DB (pg_isready can race the init server).
+PG_READY=0
+for _ in $(seq 1 90); do
+  if docker exec "${INGEST_PG_NAME}" \
+    psql -U test -d kargain_test -v ON_ERROR_STOP=1 -c 'SELECT 1' \
+    >/dev/null 2>&1; then
+    PG_READY=1
     break
   fi
   sleep 1
 done
-if ! docker exec "${INGEST_PG_NAME}" pg_isready -U test -d kargain_test >/dev/null 2>&1; then
+if [[ "${PG_READY}" != "1" ]]; then
   echo "ERROR: Postgres did not become ready (${INGEST_PG_NAME})" >&2
   docker logs "${INGEST_PG_NAME}" 2>&1 | tail -n 80 >&2 || true
   exit 1

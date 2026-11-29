@@ -111,13 +111,19 @@ docker run -d --name "${E2E_PG_NAME}" \
   "${POSTGRES_IMAGE}" >/dev/null
 STARTED_E2E_PG=1
 
-for _ in $(seq 1 60); do
-  if docker exec "${E2E_PG_NAME}" pg_isready -U ponder -d kargain_ponder >/dev/null 2>&1; then
+# Wait for a real query on POSTGRES_DB — pg_isready can succeed against the
+# temporary init server before kargain_ponder exists (then the server shuts down).
+PG_READY=0
+for _ in $(seq 1 90); do
+  if docker exec "${E2E_PG_NAME}" \
+    psql -U ponder -d kargain_ponder -v ON_ERROR_STOP=1 -c 'SELECT 1' \
+    >/dev/null 2>&1; then
+    PG_READY=1
     break
   fi
   sleep 1
 done
-if ! docker exec "${E2E_PG_NAME}" pg_isready -U ponder -d kargain_ponder >/dev/null 2>&1; then
+if [[ "${PG_READY}" != "1" ]]; then
   echo "ERROR: Postgres did not become ready" >&2
   docker logs --tail 80 "${E2E_PG_NAME}" >&2 || true
   print_harness_logs

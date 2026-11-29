@@ -294,7 +294,8 @@ jobs:
           ln -sfn "$HOME/.local/share/solana/install/solana-release" \
             "$HOME/.local/share/solana/install/active_release"
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
-          solana --version
+          # GITHUB_PATH applies to subsequent steps only — verify with absolute path.
+          "$HOME/.local/share/solana/install/active_release/bin/solana" --version
 
       - name: test:svm
         run: pnpm test:svm

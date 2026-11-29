@@ -55,10 +55,12 @@ describe("hardhat test suites partition (Unit G)", () => {
       (HARDHAT_NATIVE_SUITES as readonly string[]).includes(HARDHAT_E2E_SUITE),
       false,
     );
-    const e2eBody = PKG.scripts["test:e2e"];
-    assert.ok(e2eBody);
+    // Gate is the harness shell; suite file is named on the inner :suite script.
+    assert.ok(PKG.scripts["test:e2e"]);
+    const e2eSuiteBody = PKG.scripts["test:e2e:suite"];
+    assert.ok(e2eSuiteBody);
     assert.ok(
-      parseTestFilesFromScriptBody(e2eBody).includes(HARDHAT_E2E_SUITE),
+      parseTestFilesFromScriptBody(e2eSuiteBody).includes(HARDHAT_E2E_SUITE),
     );
   });
 

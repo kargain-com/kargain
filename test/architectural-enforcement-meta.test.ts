@@ -128,12 +128,14 @@ describe("architectural enforcement meta", () => {
     // Pin the known non-choke-point enforcement suites so silence cannot grow.
     // These guard coverage / layer invariants that are not sole-module owners.
     const knownWithoutChokepoint = [
+      "ci-affected-areas-policy.test.ts",
       "gate-membership-policy.test.ts",
       "messaging-contract.test.ts",
       "kargain.contracts.test.ts",
       "notification-state-coverage.test.ts",
       "profile-publish-coverage.test.ts",
       "server-action-home-concurrency-policy.test.ts",
+      "stand-price-clone-policy.test.ts",
       "svm-metadata-digest-sentinel-policy.test.ts",
     ].sort();
     assert.deepEqual(
