@@ -1122,6 +1122,13 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: ["local-docker-policy.test.ts"],
   },
   {
+    id: "path-document-refs",
+    owner:
+      "lib/architecture/path-document-refs.ts · lib/architecture/generated-output-roots.ts",
+    rule: "Markdown relative links resolve; documents-root paths and globs resolve; ignored TS/JS path literals lie under declared generated-output roots; LOCAL_OUTPUT_DIRECTORIES is derived from that declaration",
+    guardTests: ["path-document-refs-policy.test.ts"],
+  },
+  {
     id: "svm-6d2-measure",
     owner: "svm/lab/scripts/measure-6d2.ts",
     rule: "6d-2 time-proof measure names H1–H4 and TransferV1 isolation A/B/C; policy pins names only (no live LiteSVM/validator gate)",

@@ -201,8 +201,9 @@ function docsGlobToRegExp(glob: string): RegExp {
 }
 
 /**
- * Rule 2: in tracked text files, `docs/…` paths resolve; globs under docs/
- * match at least one tracked file. Caller skips .gitignore / .dockerignore.
+ * Rule 2: in tracked text files, paths under the documents root resolve; globs
+ * under that root match at least one tracked file. Caller skips .gitignore /
+ * .dockerignore.
  */
 export function scanDocumentsRootRefs(
   file: string,
