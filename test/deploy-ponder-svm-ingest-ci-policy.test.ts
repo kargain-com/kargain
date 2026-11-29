@@ -24,7 +24,6 @@ import {
   isVacuousGreenOnAbsentDeploymentsSource,
   missingCiYamlGateSteps,
   missingCiYamlJobs,
-  missingCiYamlToolchainGateSteps,
   parseVerifyMembers,
 } from "../lib/architecture/ci-verify-partition.ts";
 import {
@@ -1686,6 +1685,17 @@ concurrency:
       ),
       "absent job must be red (no fallback)",
     );
+
+    const dualJob = live.replace(
+      /( {2}e2e:[\s\S]*?run: pnpm test:e2e\n)/,
+      "$1\n      - name: test:svm\n        run: pnpm test:svm\n",
+    );
+    assert.ok(
+      findCiYamlJobMismatches(dualJob).some(
+        (h) => h.kind === "gate_order" && h.jobId === "e2e",
+      ),
+      "same gate (test:svm) in a second job must be gate_order red",
+    );
   });
 
   it("ci.yml has no workflow_dispatch (dispatch reaches CI via workflow_call)", () => {
@@ -1753,9 +1763,16 @@ jobs:
     assert.deepEqual(findCiJobOverlapHoles(), []);
     const yaml = readFileSync(CI_WF, "utf8");
     assert.deepEqual(missingCiYamlJobs(yaml), []);
-    assert.deepEqual(missingCiYamlToolchainGateSteps(yaml), []);
+    assert.deepEqual(findCiYamlJobMismatches(yaml), []);
     assert.ok(/^\s{2}gates:\s*$/m.test(yaml), "aggregator job `gates` required");
     assert.ok(CI_JOBS.some((j) => j.id === "always-on"));
+    for (const job of CI_JOBS) {
+      if (job.area == null) {
+        assert.equal(job.runFlag, null);
+      } else {
+        assert.ok(job.runFlag, `${job.id} must declare runFlag`);
+      }
+    }
   });
 
   it("both deploy workflows place SSH under the deploy job", () => {

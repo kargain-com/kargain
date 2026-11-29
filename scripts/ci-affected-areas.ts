@@ -12,9 +12,9 @@ import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 
 import {
+  CI_JOBS,
   computeAffectedAreas,
   type AffectedAreasResult,
-  type CiJobId,
 } from "../lib/architecture/ci-verify-partition.ts";
 
 export function parseNameStatusLines(stdout: string): string[] {
@@ -58,16 +58,19 @@ export function collectChangedFilesFromGit(args: {
 
 export function githubOutputLines(result: AffectedAreasResult): string[] {
   const jobs = result.toolchainJobs;
-  const has = (id: CiJobId) => (jobs.includes(id) ? "true" : "false");
-  return [
+  const lines = [
     `affected=${result.affected.join(",")}`,
     `unmatched=${result.unmatched ? "true" : "false"}`,
     `run_all_toolchain=${result.runAllToolchain ? "true" : "false"}`,
     `toolchain_jobs=${jobs.join(",")}`,
-    `run_e2e=${has("e2e")}`,
-    `run_svm=${has("svm")}`,
-    `run_svm_ingest=${has("svm-ingest")}`,
   ];
+  for (const job of CI_JOBS) {
+    if (job.runFlag == null) continue;
+    lines.push(
+      `${job.runFlag}=${jobs.includes(job.id) ? "true" : "false"}`,
+    );
+  }
+  return lines;
 }
 
 function writeGithubOutput(lines: string[]): void {

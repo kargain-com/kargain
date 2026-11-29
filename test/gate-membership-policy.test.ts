@@ -44,6 +44,103 @@ const PKG = JSON.parse(
   fs.readFileSync(path.join(ROOT, "package.json"), "utf8"),
 ) as { scripts: Record<string, string> };
 
+const TOOLCHAIN_CLOSURE_GRAPH_ROOTS = [
+  "src",
+  "lib",
+  "scripts",
+  "svm-ingest",
+  "test",
+  "svm",
+] as const;
+
+/** Live static-import + process-root closure for a path-filtered toolchain area. */
+function toolchainAreaPathClosure(
+  area: "contracts" | "svm" | "indexer",
+  jobId: CiJobId,
+): string[] {
+  const graph = buildStaticImportGraph(TOOLCHAIN_CLOSURE_GRAPH_ROOTS, ROOT);
+
+  function listFilesUnder(relDir: string): string[] {
+    const abs = path.join(ROOT, relDir);
+    if (!fs.existsSync(abs)) return [];
+    const out: string[] = [];
+    const walk = (dir: string) => {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+          if (ent.name === "node_modules" || ent.name === "target") continue;
+          walk(full);
+        } else {
+          out.push(path.relative(ROOT, full).replace(/\\/g, "/"));
+        }
+      }
+    };
+    walk(abs);
+    return out;
+  }
+
+  function resolveLocalSpec(fromRel: string, spec: string): string | null {
+    let base = spec.startsWith("@/")
+      ? spec.slice(2)
+      : path
+          .normalize(path.join(path.dirname(fromRel), spec))
+          .replace(/\\/g, "/");
+    base = base.replace(/\.(js|mjs|cjs)$/, "");
+    for (const cand of [
+      base,
+      `${base}.ts`,
+      `${base}.tsx`,
+      `${base}/index.ts`,
+    ]) {
+      if (fs.existsSync(path.join(ROOT, cand))) return cand;
+    }
+    return null;
+  }
+
+  function bfsFrom(seeds: Iterable<string>): string[] {
+    const visited = new Set<string>();
+    const queue = [...seeds];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      if (visited.has(current)) continue;
+      if (!fs.existsSync(path.join(ROOT, current))) continue;
+      visited.add(current);
+      const node = graph.get(current);
+      if (node) {
+        for (const dep of node.localDeps) {
+          if (!visited.has(dep)) queue.push(dep);
+        }
+        continue;
+      }
+      if (!/\.(?:ts|tsx)$/.test(current)) continue;
+      const source = fs.readFileSync(path.join(ROOT, current), "utf8");
+      const importRe =
+        /(?:import|export)\s+(?:type\s+)?(?:[^"'();]+?\s+from\s+)?["']([^"']+)["']/g;
+      let m: RegExpExecArray | null;
+      while ((m = importRe.exec(source)) !== null) {
+        const spec = m[1]!;
+        if (!spec.startsWith(".") && !spec.startsWith("@/")) continue;
+        const resolved = resolveLocalSpec(current, spec);
+        if (resolved && !visited.has(resolved)) queue.push(resolved);
+      }
+    }
+    return [...visited].sort();
+  }
+
+  const job = CI_JOBS.find((j) => j.id === jobId)!;
+  const seeds = new Set<string>();
+  for (const gate of job.gates) {
+    if (gate === "test:svm") continue;
+    for (const f of filesForCiGateScript(gate, PKG.scripts)) seeds.add(f);
+  }
+  const process = TOOLCHAIN_PROCESS_ENTRY_ROOTS[area];
+  for (const e of process.tsEntries) seeds.add(e);
+  for (const root of process.dirRoots) {
+    for (const f of listFilesUnder(root.replace(/\/$/, ""))) seeds.add(f);
+  }
+  return bfsFrom(seeds);
+}
+
 /** Mirrors docs/engineering/gates.md change-type rows (targeted ship gates). */
 export const TARGETED_GATE_SCRIPTS = [
   "test:verify",
@@ -530,109 +627,12 @@ describe("gate membership policy", () => {
   });
 
   it("live toolchain path closures have zero other-area-only holes", () => {
-    const graphRoots = [
-      "src",
-      "lib",
-      "scripts",
-      "svm-ingest",
-      "test",
-      "svm",
-    ] as const;
-    // Build once — collectStaticImportClosure rebuilds the graph per entry.
-    const graph = buildStaticImportGraph(graphRoots, ROOT);
-
-    function listFilesUnder(relDir: string): string[] {
-      const abs = path.join(ROOT, relDir);
-      if (!fs.existsSync(abs)) return [];
-      const out: string[] = [];
-      const walk = (dir: string) => {
-        for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-          const full = path.join(dir, ent.name);
-          if (ent.isDirectory()) {
-            if (ent.name === "node_modules" || ent.name === "target") continue;
-            walk(full);
-          } else {
-            out.push(path.relative(ROOT, full).replace(/\\/g, "/"));
-          }
-        }
-      };
-      walk(abs);
-      return out;
-    }
-
-    function resolveLocalSpec(fromRel: string, spec: string): string | null {
-      let base = spec.startsWith("@/")
-        ? spec.slice(2)
-        : path
-            .normalize(path.join(path.dirname(fromRel), spec))
-            .replace(/\\/g, "/");
-      base = base.replace(/\.(js|mjs|cjs)$/, "");
-      for (const cand of [
-        base,
-        `${base}.ts`,
-        `${base}.tsx`,
-        `${base}/index.ts`,
-      ]) {
-        if (fs.existsSync(path.join(ROOT, cand))) return cand;
-      }
-      return null;
-    }
-
-    function bfsFrom(seeds: Iterable<string>): string[] {
-      const visited = new Set<string>();
-      const queue = [...seeds];
-      while (queue.length > 0) {
-        const current = queue.shift()!;
-        if (visited.has(current)) continue;
-        if (!fs.existsSync(path.join(ROOT, current))) continue;
-        visited.add(current);
-        const node = graph.get(current);
-        if (node) {
-          for (const dep of node.localDeps) {
-            if (!visited.has(dep)) queue.push(dep);
-          }
-          continue;
-        }
-        // Repo-root TS (ponder.config.ts) — one-hop into the graph.
-        if (!/\.(?:ts|tsx)$/.test(current)) continue;
-        const source = fs.readFileSync(path.join(ROOT, current), "utf8");
-        const importRe =
-          /(?:import|export)\s+(?:type\s+)?(?:[^"'();]+?\s+from\s+)?["']([^"']+)["']/g;
-        let m: RegExpExecArray | null;
-        while ((m = importRe.exec(source)) !== null) {
-          const spec = m[1]!;
-          if (!spec.startsWith(".") && !spec.startsWith("@/")) continue;
-          const resolved = resolveLocalSpec(current, spec);
-          if (resolved && !visited.has(resolved)) queue.push(resolved);
-        }
-      }
-      return [...visited].sort();
-    }
-
-    function closureForArea(
-      area: "contracts" | "svm" | "indexer",
-      jobId: CiJobId,
-    ): string[] {
-      const job = CI_JOBS.find((j) => j.id === jobId)!;
-      const seeds = new Set<string>();
-      for (const gate of job.gates) {
-        if (gate === "test:svm") continue;
-        for (const f of filesForCiGateScript(gate, PKG.scripts)) seeds.add(f);
-      }
-      const process = TOOLCHAIN_PROCESS_ENTRY_ROOTS[area];
-      for (const e of process.tsEntries) seeds.add(e);
-      for (const root of process.dirRoots) {
-        for (const f of listFilesUnder(root.replace(/\/$/, ""))) seeds.add(f);
-      }
-      return bfsFrom(seeds);
-    }
-
     for (const [area, jobId] of [
       ["contracts", "e2e"],
       ["svm", "svm"],
       ["indexer", "svm-ingest"],
     ] as const) {
-      const closure = closureForArea(area, jobId);
+      const closure = toolchainAreaPathClosure(area, jobId);
       const holes = findAreaPathClosureHoles({
         area,
         closureFiles: closure,
@@ -655,18 +655,20 @@ describe("gate membership policy", () => {
         paths: AREA_GATE_MAP.indexer.paths.filter((p) => p !== "lib/web3/**"),
       },
     };
+    const closure = toolchainAreaPathClosure("indexer", "svm-ingest");
     const holes = findAreaPathClosureHoles({
       area: "indexer",
-      closureFiles: ["lib/web3/commercial-active.ts"],
+      closureFiles: closure,
       map: planted,
     });
     assert.ok(
-      holes.some(
-        (h) =>
-          h.file === "lib/web3/commercial-active.ts" &&
-          h.reason === "matches_other_area_only",
-      ),
-      `expected live-glob plant red; got ${JSON.stringify(holes)}`,
+      holes.length > 0 &&
+        holes.every((h) => h.reason === "matches_other_area_only"),
+      `expected live-closure holes against planted map; got ${JSON.stringify(holes.slice(0, 10))}`,
+    );
+    assert.ok(
+      holes.some((h) => h.file.startsWith("lib/web3/")),
+      `expected a lib/web3/* hole; got ${JSON.stringify(holes.slice(0, 10))}`,
     );
   });
 

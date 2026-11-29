@@ -107,6 +107,11 @@ export type CiJobEntry = {
   readonly area: AreaKey | null;
   /** Ordered gate scripts this job runs via `pnpm <gate>`. */
   readonly gates: readonly FullGateScript[];
+  /**
+   * Affected-areas / job `if:` output flag for path-filtered jobs.
+   * null = always-on (never path-filtered).
+   */
+  readonly runFlag: string | null;
 };
 
 /**
@@ -117,6 +122,7 @@ export const CI_JOBS: readonly CiJobEntry[] = [
   {
     id: "always-on",
     area: null,
+    runFlag: null,
     gates: [
       "compile",
       "typecheck",
@@ -128,16 +134,19 @@ export const CI_JOBS: readonly CiJobEntry[] = [
   {
     id: "e2e",
     area: "contracts",
+    runFlag: "run_e2e",
     gates: ["test:e2e"],
   },
   {
     id: "svm",
     area: "svm",
+    runFlag: "run_svm",
     gates: ["test:svm", "test:svm-stand"],
   },
   {
     id: "svm-ingest",
     area: "indexer",
+    runFlag: "run_svm_ingest",
     gates: ["test:svm-ingest"],
   },
 ];
@@ -811,11 +820,6 @@ export function extractCiJobYaml(
   return rest.slice(0, next);
 }
 
-/** @deprecated Use extractCiJobYaml("always-on"). Absent job → empty string. */
-export function extractAlwaysOnJobYaml(yaml: string): string {
-  return extractCiJobYaml(yaml, "always-on") ?? "";
-}
-
 /** Ordered `run: pnpm <gate>` steps inside a job body. */
 export function ciYamlJobGateStepOrder(jobBody: string): string[] {
   const out: string[] = [];
@@ -846,6 +850,21 @@ export function expectedCiJobGateSteps(
   return [...extras, ...job.gates];
 }
 
+/** Full-gate-set members ∪ every declared prerequisite (for YAML step filtering). */
+export function ciYamlComparableGateNames(
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+  prereqs: Partial<
+    Record<FullGateScript, readonly FullGateScript[]>
+  > = GATE_PREREQUISITES,
+): ReadonlySet<string> {
+  const names = new Set<string>(fullGateSet(jobs));
+  for (const preList of Object.values(prereqs)) {
+    if (preList == null) continue;
+    for (const pre of preList) names.add(pre);
+  }
+  return names;
+}
+
 export type CiYamlJobMismatch =
   | { kind: "missing_job"; jobId: string }
   | {
@@ -858,17 +877,19 @@ export type CiYamlJobMismatch =
   | { kind: "gates_missing_always" }
   | { kind: "gates_needs"; actual: string[]; expected: string[] };
 
-/** Output flag name for a path-filtered toolchain job. */
-export function toolchainJobRunFlag(jobId: CiJobId): string | null {
-  if (jobId === "e2e") return "run_e2e";
-  if (jobId === "svm") return "run_svm";
-  if (jobId === "svm-ingest") return "run_svm_ingest";
-  return null;
+/** Output flag name for a path-filtered toolchain job (from CI_JOBS.runFlag). */
+export function toolchainJobRunFlag(
+  jobId: CiJobId,
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+): string | null {
+  return jobs.find((j) => j.id === jobId)?.runFlag ?? null;
 }
 
 /**
  * Job-by-job ci.yml checks against CI_JOBS + aggregator `gates`.
  * An absent job is red (never a whole-document fallback).
+ * Any full-set / prerequisite `run: pnpm` step outside the job's expected
+ * list is a mismatch (a gate planted in a second job is red).
  */
 export function findCiYamlJobMismatches(
   yaml: string,
@@ -878,6 +899,7 @@ export function findCiYamlJobMismatches(
   > = GATE_PREREQUISITES,
 ): CiYamlJobMismatch[] {
   const holes: CiYamlJobMismatch[] = [];
+  const comparable = ciYamlComparableGateNames(jobs, prereqs);
   for (const job of jobs) {
     const body = extractCiJobYaml(yaml, job.id);
     if (body == null) {
@@ -886,7 +908,7 @@ export function findCiYamlJobMismatches(
     }
     const expected = expectedCiJobGateSteps(job, prereqs);
     const actual = ciYamlJobGateStepOrder(body).filter((name) =>
-      expected.includes(name as FullGateScript),
+      comparable.has(name),
     );
     if (
       actual.length !== expected.length ||
@@ -900,7 +922,7 @@ export function findCiYamlJobMismatches(
       });
     }
     if (job.area != null) {
-      const flag = toolchainJobRunFlag(job.id);
+      const flag = job.runFlag;
       const expectedIf = `needs.affected-areas.outputs.${flag} == 'true'`;
       if (flag == null || !body.includes(`if: ${expectedIf}`)) {
         holes.push({
@@ -954,29 +976,6 @@ export function missingCiYamlJobs(
     if (extractCiJobYaml(yaml, job.id) == null) missing.push(job.id);
   }
   if (extractCiJobYaml(yaml, "gates") == null) missing.push("gates");
-  return missing;
-}
-
-/**
- * @deprecated Prefer findCiYamlJobMismatches — gate must appear in its own job.
- * Kept for planted callers that strip a gate from the whole file.
- */
-export function missingCiYamlToolchainGateSteps(
-  yaml: string,
-  jobs: readonly CiJobEntry[] = CI_JOBS,
-): string[] {
-  const missing: string[] = [];
-  for (const job of jobs) {
-    if (job.area == null) continue;
-    const body = extractCiJobYaml(yaml, job.id);
-    if (body == null) {
-      for (const gate of job.gates) missing.push(gate);
-      continue;
-    }
-    for (const gate of job.gates) {
-      if (!yamlHasPnpmGateStep(body, gate)) missing.push(gate);
-    }
-  }
   return missing;
 }
 
