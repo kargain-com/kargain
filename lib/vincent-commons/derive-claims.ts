@@ -40,7 +40,7 @@ export type DeriveDeps = {
   lookupWmi?: (vinOrWmi: string) => Promise<WmiInfo | null>;
 };
 
-/** Claim attribute names emitted by F-1 (subset of the PROTOCOL.md#42-claim-types registry). */
+/** Claim attribute names emitted by F-1 (subset of the Vincent protocol §4.2 claim-type registry). */
 export type DerivedAttribute =
   | "model"
   | "series"
@@ -417,7 +417,7 @@ export async function deriveClaims(
     }
   }
 
-  // Batch-level dedupe by claimHash, then canonical PROTOCOL.md#72-rules sort.
+  // Batch-level dedupe by claimHash, then canonical Vincent protocol §7.2 sort.
   const byHash = new Map<string, Claim>();
   for (const claim of claims) {
     byHash.set(claimHash(claim), claim);
@@ -431,7 +431,7 @@ export async function deriveClaims(
     else if (claim.type === "vds-pattern") dedupCounts.vdsPattern += 1;
   }
 
-  // Sources map keys follow the canonical PROTOCOL.md#72-rules claim order; tokenIds sorted.
+  // Sources map keys follow the canonical Vincent protocol §7.2 claim order; tokenIds sorted.
   const sources: DeriveSources = {};
   for (const claim of deduped) {
     const hash = claimHash(claim);

@@ -1,6 +1,6 @@
 # Vincent Commons
 
-Verifier-governed advisory dataset pipeline: individual publication, post-publication confirmation, client acceptance bar. Normative claim / attestation / epoch wire formats live in the public Vincent protocol ([PROTOCOL.md v1.2](https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md)); this document is the Kargain product design for the units cited in code.
+Verifier-governed advisory dataset pipeline: individual publication, post-publication confirmation, client acceptance bar. Normative claim / attestation / epoch wire formats live in the public Vincent protocol ([Vincent protocol v1.2](https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md)); this document is the Kargain product design for the units cited in code.
 
 Owner modules: [`lib/vincent-commons/`](../../lib/vincent-commons/), CLIs under `scripts/vincent-*.ts`, dataset pin [`lib/passport/vincent-dataset.ts`](../../lib/passport/vincent-dataset.ts). UI contract: [design-spec KarPro Commons](../design-spec.md).
 

@@ -24,7 +24,7 @@ export type WmiClaimBuildResult =
 const COUNTRY_ALPHA2_RE = /^[A-Z]{2}$/;
 
 /**
- * Build a PROTOCOL.md#42-claim-types `wmi` fact core from document-sighted inputs
+ * Build a Vincent protocol §4.2 `wmi` fact core from document-sighted inputs
  * (https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md#42-claim-types).
  *
  * - Inputs are trimmed; `manufacturer` is required.

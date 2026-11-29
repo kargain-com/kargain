@@ -331,7 +331,7 @@ describe("deriveClaims — input gate", () => {
 
 describe("sortClaimsForJsonl", () => {
   // https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md#72-rules
-  it("orders by (type, key fields, claimHash) per PROTOCOL.md#72-rules", async () => {
+  it("orders by (type, key fields, claimHash) per Vincent protocol §7.2", async () => {
     const { claims } = await deriveClaims([NA_OBSERVATION, EU_OBSERVATION]);
     const shuffled = [...claims].reverse();
     const sorted = sortClaimsForJsonl(shuffled);

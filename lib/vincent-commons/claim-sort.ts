@@ -1,5 +1,5 @@
 /**
- * Canonical JSONL claim ordering per Vincent PROTOCOL.md#72-rules
+ * Canonical JSONL claim ordering per Vincent protocol §7.2
  * (https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md#72-rules):
  * (claim type, key fields, claim hash). Mirrors the reference compiler
  * comparator, restricted to the VDS claim types F-1 derivation emits.

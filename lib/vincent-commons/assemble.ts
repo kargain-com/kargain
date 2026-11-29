@@ -37,6 +37,7 @@
  *   threat model as vincent-commons.md (advisory data + F-4 client
  *   acceptance bar + competing publisher chains); relay first-seen
  *   hardening is P2 territory, not built here.
+ * Pin: https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md#72-rules
  */
 import type { Event, Filter } from "nostr-tools";
 
@@ -184,7 +185,7 @@ export type AttestationArchiveEntry = {
 export type AttestationArchive = Record<string, AttestationArchiveEntry>;
 
 export type AssemblyResult = {
-  /** Accepted fact cores in canonical PROTOCOL.md#72-rules order, baseline subtracted. */
+  /** Accepted fact cores in canonical Vincent protocol §7.2 order, baseline subtracted. */
   acceptedClaims: Claim[];
   archive: AttestationArchive;
   report: AssemblyReport;
@@ -535,7 +536,7 @@ export async function assembleCommunityBatch(
 
   // e. Accepted set: patterns + their group's schema/binding declarations
   //    (only for groups with ≥1 accepted pattern — mirrors the F-1 rule) +
-  //    accepted wmi claims, then baseline subtraction and PROTOCOL.md#72-rules sort.
+  //    accepted wmi claims, then baseline subtraction and Vincent protocol §7.2 sort.
   const acceptedSchemaRefs = new Set<string>();
   for (const hash of acceptedPatternHashes) {
     const claim = claimByHash.get(hash);

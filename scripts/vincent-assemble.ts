@@ -18,9 +18,10 @@
  *     [--rpc-url https://sepolia.base.org]
  *
  * Outputs to --out:
- *   accepted-community-claims.jsonl   fact cores, PROTOCOL.md#72-rules order, baseline subtracted
+ *   accepted-community-claims.jsonl   fact cores, Vincent protocol §7.2 order, baseline subtracted
  *   attestation-archive.json          claimHash → signed reviews + proposal events
  *   assembly-report.json              counts + excluded-with-reasons
+ * Pin: https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md#72-rules
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";

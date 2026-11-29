@@ -5,6 +5,7 @@
  * schema/binding declarations follow their patterns at epoch build (F-3).
  * Pure helpers — the KarPro Commons section supplies derivation output and
  * verified review tallies.
+ * Pin: https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md#72-rules
  */
 import { claimHash, type Claim } from "@kargain/vincent/protocol";
 
@@ -21,7 +22,7 @@ export type CommonsCandidate = {
   tokenIds: string[];
 };
 
-/** Pattern-claim rows in canonical PROTOCOL.md#72-rules order, joined to (WMI, year) groups. */
+/** Pattern-claim rows in canonical Vincent protocol §7.2 order, joined to (WMI, year) groups. */
 export function buildCommonsCandidates(
   claims: readonly Claim[],
   sources: DeriveSources,
