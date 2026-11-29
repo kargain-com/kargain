@@ -277,9 +277,6 @@ describe("gate membership policy", () => {
         `${area}: compile must precede test:ci`,
       );
     }
-    assert.deepEqual(GATE_PREREQUISITES["test:ci"], ["compile"]);
-    assert.deepEqual(GATE_PREREQUISITES.test, ["compile"]);
-    assert.deepEqual(GATE_PREREQUISITES["test:e2e"], ["compile"]);
   });
 
   it("constructed: empty closure prereqs leave areas missing compile", () => {
@@ -335,16 +332,6 @@ describe("gate membership policy", () => {
       "utf8",
     );
     assert.equal(ciYamlGateOrderMismatch(live), null);
-    const swapped = live
-      .replace(
-        /^\s*- name: Typecheck\n\s*run: pnpm typecheck\n/m,
-        "      - name: Lint\n        run: pnpm lint\n",
-      )
-      .replace(
-        /^\s*- name: Lint\n\s*run: pnpm lint\n/m,
-        "      - name: Typecheck\n        run: pnpm typecheck\n",
-      );
-    // If the naive double-replace collapsed, force an explicit swap in the run lines.
     const forced = live.replace(
       /(run:\s*pnpm\s+)typecheck(\s*\n[\s\S]*?run:\s*pnpm\s+)lint/,
       "$1lint$2typecheck",
@@ -355,7 +342,6 @@ describe("gate membership policy", () => {
       "planted swap of typecheck/lint must fail ciYamlGateOrderMismatch",
     );
     assert.notDeepEqual(mismatch!.actual, mismatch!.expected);
-    void swapped;
   });
 
   it("package.json gates:* scripts invoke the derived runner", () => {

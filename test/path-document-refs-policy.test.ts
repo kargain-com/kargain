@@ -22,6 +22,7 @@ import {
 } from "../lib/architecture/generated-output-roots.ts";
 import {
   collectStringLiterals,
+  looksLikeRepoRelativePath,
   scanTree,
   type PathDocumentScanContext,
 } from "../lib/architecture/path-document-refs.ts";
@@ -55,12 +56,7 @@ function liveContext(): {
     if (!/\.(?:[cm]?[jt]sx?|mjs)$/.test(file)) continue;
     for (const lit of collectStringLiterals(file, source)) {
       const n = lit.replace(/^\.\//, "").replace(/\\/g, "/").trim();
-      if (n.length < 2) continue;
-      if (n.startsWith("/") || n.startsWith("~/")) continue;
-      if (n.includes("://")) continue;
-      if (/[*?[]/.test(n)) continue;
-      if (!(n.includes("/") || n.endsWith("/"))) continue;
-      if (n.startsWith("../") || n.includes("/../")) continue;
+      if (!looksLikeRepoRelativePath(n)) continue;
       if (pathUnderGeneratedRoot(n, GENERATED_OUTPUT_ROOTS)) continue;
       warm.push(n);
     }
@@ -152,19 +148,33 @@ describe("path-document-refs policy", () => {
     );
   });
 
+  it("constructed: git check-ignore outside a git repository throws", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-nongit-"));
+    try {
+      assert.throws(
+        () => gitCheckIgnoredPaths(tmp, ["build-out/x"]),
+        (err: unknown) =>
+          err instanceof Error &&
+          err.message.includes("git check-ignore failed") &&
+          err.message.includes(tmp),
+      );
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("constructed: ignored literal under undeclared root is red then green (git-backed, nested)", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-pathdoc-"));
     try {
       execFileSync("git", ["init", "-q"], { cwd: tmp });
-      // Build ignore names without planting live-scan defects in this file.
-      const nestedDir = ["cov", "erage"].join("");
-      const ignoreBody = ["build-out/", `${nestedDir}/`, "scratch-cache/"].join(
-        "\n",
+      // Names the repo .gitignore does not ignore — plain literals only.
+      fs.writeFileSync(
+        path.join(tmp, ".gitignore"),
+        "build-out/\nnested-ignored/\nscratch-cache/\n",
+        "utf8",
       );
-      fs.writeFileSync(path.join(tmp, ".gitignore"), `${ignoreBody}\n`, "utf8");
       const isIgnored = (p: string) => gitCheckIgnoredPaths(tmp, [p]).has(p);
-      const nestedPath = ["lib", nestedDir, "x"].join("/");
-      assert.equal(isIgnored(nestedPath), true);
+      assert.equal(isIgnored("lib/nested-ignored/x"), true);
       assert.equal(isIgnored("scratch-cache/tmp"), true);
       assert.equal(isIgnored("build-out/tmp"), true);
 
@@ -176,7 +186,7 @@ describe("path-document-refs policy", () => {
         documentsRoot: "notes/",
       };
       const planted = new Map([
-        ["lib/example.ts", `const p = ${JSON.stringify(nestedPath)};\n`],
+        ["lib/example.ts", 'const p = "lib/nested-ignored/x";\n'],
       ]);
       const red = scanTree(planted, ctx);
       assert.ok(
@@ -187,6 +197,44 @@ describe("path-document-refs policy", () => {
         ["lib/example.ts", 'const p = "build-out/tmp";\n'],
       ]);
       assert.deepEqual(scanTree(fixed, ctx), []);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("constructed: nested path under unanchored ignore is red when only root prefix is declared", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-pathdoc-depth-"));
+    try {
+      execFileSync("git", ["init", "-q"], { cwd: tmp });
+      // Same unanchored directory name as the live compile root; join so this
+      // tracked test file never holds a contiguous ignored path literal.
+      const nested = ["lib", "artifacts", "x"].join("/");
+      fs.writeFileSync(path.join(tmp, ".gitignore"), "artifacts/\n", "utf8");
+      const isIgnored = (p: string) => gitCheckIgnoredPaths(tmp, [p]).has(p);
+      assert.equal(isIgnored(nested), true);
+      assert.equal(
+        pathUnderGeneratedRoot(nested, [
+          { root: "artifacts/", producingCommand: "pnpm compile" },
+        ]),
+        false,
+      );
+
+      const ctx: PathDocumentScanContext = {
+        trackedFiles: new Set(["lib/example.ts"]),
+        isIgnored,
+        generatedRoots: [
+          { root: "artifacts/", producingCommand: "pnpm compile" },
+        ],
+        documentsRoot: "notes/",
+      };
+      const planted = new Map([
+        ["lib/example.ts", `const p = ${JSON.stringify(nested)};\n`],
+      ]);
+      const red = scanTree(planted, ctx);
+      assert.ok(
+        red.some((d) => d.rule === 3 && d.detail.includes("undeclared root")),
+        `expected rule 3 for nested artifacts path; got ${JSON.stringify(red)}`,
+      );
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

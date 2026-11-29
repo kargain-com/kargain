@@ -14,8 +14,6 @@ import path from "node:path";
 import ts from "typescript";
 
 import {
-  DOCUMENTS_ROOT,
-  GENERATED_OUTPUT_ROOTS,
   pathUnderGeneratedRoot,
   type GeneratedOutputRoot,
 } from "./generated-output-roots";
@@ -25,9 +23,9 @@ export type PathDocumentScanContext = {
   trackedFiles: ReadonlySet<string>;
   /** Whether a repository-relative path is ignored (gitignore / git). */
   isIgnored: (repoRelPath: string) => boolean;
-  /** Generated-output roots under test (live: GENERATED_OUTPUT_ROOTS). */
+  /** Generated-output roots under test (live: generated-output-roots owner). */
   generatedRoots: readonly GeneratedOutputRoot[];
-  /** Documents root prefix (live: DOCUMENTS_ROOT). */
+  /** Documents root prefix (live: DOCUMENTS_ROOT from generated-output-roots). */
   documentsRoot: string;
 };
 
@@ -297,10 +295,14 @@ export function scanGeneratedOutputLiterals(
   return defects;
 }
 
-function looksLikeRepoRelativePath(s: string): boolean {
+/** Candidate filter for Rule-3 path-shaped string literals (and live warm-up). */
+export function looksLikeRepoRelativePath(s: string): boolean {
   if (s.length < 2) return false;
   if (/\s/.test(s)) return false;
   if (s.includes("\n") || s.includes("\0")) return false;
+  if (/["'`]/.test(s)) return false;
+  if (s.startsWith("@")) return false;
+  if (s.includes("://")) return false;
   if (s.startsWith("/") || s.startsWith("~/")) return false;
   if (s === ".." || s.startsWith("../") || s.includes("/../") || s.endsWith("/..")) {
     return false;
@@ -338,5 +340,3 @@ export function scanTree(
   }
   return defects;
 }
-
-export { DOCUMENTS_ROOT, GENERATED_OUTPUT_ROOTS };

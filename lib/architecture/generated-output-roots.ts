@@ -92,6 +92,8 @@ export function probePathForGeneratedRoot(root: string): string {
 function isRepoRelativeSafe(p: string): boolean {
   const n = p.replace(/\\/g, "/").replace(/^\.\//, "");
   if (n.length === 0 || n === ".") return false;
+  if (/["'`\n\0]/.test(n) || /\s/.test(n)) return false;
+  if (n.startsWith("@") || n.includes("://")) return false;
   if (n.startsWith("/") || n.startsWith("~/")) return false;
   if (n === ".." || n.startsWith("../") || n.includes("/../") || n.endsWith("/..")) {
     return false;
@@ -102,7 +104,8 @@ function isRepoRelativeSafe(p: string): boolean {
 /**
  * Batched `git check-ignore --no-index --stdin`. Returns the set of paths
  * git reports as ignored. Paths that leave the repository are skipped.
- * Empty stdin → empty set.
+ * Empty stdin → empty set. Exit status must be 0 (some ignored) or 1 (none);
+ * any other status or spawn failure throws naming the cwd and paths.
  */
 export function gitCheckIgnoredPaths(
   cwd: string,
@@ -129,22 +132,21 @@ export function gitCheckIgnoredPaths(
         encoding: "utf8",
       },
     );
-    // Exit 0 = some ignored; 1 = none ignored.
-    if (result.status === 0 || result.status === 1) {
-      for (const line of (result.stdout ?? "").split("\n")) {
-        const t = line.trim();
-        if (t.length > 0) out.add(t);
-      }
-      continue;
-    }
-    // Chunk failed (symlink / pathspec) — fall back to per-path; skip fatals.
-    for (const p of chunk) {
-      const one = spawnSync(
-        "git",
-        ["check-ignore", "--no-index", "--stdin"],
-        { cwd, input: `${p}\n`, encoding: "utf8" },
+    if (result.error) {
+      throw new Error(
+        `git check-ignore failed in ${cwd} for [${chunk.join(", ")}]: ${result.error.message}`,
       );
-      if (one.status === 0) out.add(p);
+    }
+    // Exit 0 = some ignored; 1 = none ignored.
+    if (result.status !== 0 && result.status !== 1) {
+      const detail = (result.stderr ?? "").trim() || `status ${result.status}`;
+      throw new Error(
+        `git check-ignore failed in ${cwd} for [${chunk.join(", ")}]: ${detail}`,
+      );
+    }
+    for (const line of (result.stdout ?? "").split("\n")) {
+      const t = line.trim();
+      if (t.length > 0) out.add(t);
     }
   }
   return out;
@@ -217,19 +219,10 @@ export function pathUnderGeneratedRoot(
 
 function rootIncludesPath(root: string, n: string): boolean {
   if (!root.includes("*")) {
+    // Declared roots are repository paths produced by their command
+    // (`pnpm compile` writes the root `artifacts/`). Match by prefix from
+    // the repository root only — never as a segment at arbitrary depth.
     const r = root.replace(/\/$/, "");
-    // Unanchored directory roots (gitignore form without leading `/`): match
-    // as a path segment at any depth — `artifacts/` covers
-    // `pkg/.../artifacts/foo.json`.
-    if (root.endsWith("/") && !root.startsWith("/")) {
-      return (
-        n === r ||
-        n === root ||
-        n.startsWith(`${r}/`) ||
-        n.includes(`/${r}/`) ||
-        n.endsWith(`/${r}`)
-      );
-    }
     return n === r || n === root || n.startsWith(`${r}/`) || n.startsWith(root);
   }
   // Glob root: convert to regex anchored at start.
