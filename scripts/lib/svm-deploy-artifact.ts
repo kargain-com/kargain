@@ -3,6 +3,8 @@
  * (--arch + --sbf-out-dir), and shipping build provenance (manifest).
  *
  * Stand preload = arch v0 → svm/target/deploy (e_flags 0x0); no manifest.
+ * Stand upgradeable = arch v3 → svm/target/deploy-v3 (e_flags 0x3); no shipping
+ *   manifest (harness programs allowed — mocks / money / consignment).
  * Shipping = arch v3 → svm/target/deploy-v3 (e_flags 0x3) + deploy-artifact.manifest.json.
  */
 
@@ -33,7 +35,10 @@ export const SHIPPING_E_FLAGS = 0x3;
 
 const GIT_HEAD_HEX = /^[0-9a-f]{40}$/i;
 
-export type DeployArtifactPurpose = "stand_preload" | "upgradeable_ship";
+export type DeployArtifactPurpose =
+  | "stand_preload"
+  | "stand_upgradeable"
+  | "upgradeable_ship";
 
 export type DeployArtifactPurposeSpec = {
   purpose: DeployArtifactPurpose;
@@ -52,6 +57,12 @@ export const DEPLOY_ARTIFACT_PURPOSES: Record<
     arch: "v0",
     outDirRel: STAND_DEPLOY_DIR_REL,
     requiredEFlags: STAND_PRELOAD_E_FLAGS,
+  },
+  stand_upgradeable: {
+    purpose: "stand_upgradeable",
+    arch: "v3",
+    outDirRel: SHIPPING_DEPLOY_DIR_REL,
+    requiredEFlags: SHIPPING_E_FLAGS,
   },
   upgradeable_ship: {
     purpose: "upgradeable_ship",
@@ -262,7 +273,7 @@ function loadManifest(manifestPath: string): DeployArtifactManifest | null {
 /**
  * Resolve `{stem}.so` under soDir (default = purpose out dir).
  * `upgradeable_ship` also enforces shipping provenance (manifest / sha / HEAD).
- * `stand_preload` is arch-only (stand attests git separately).
+ * `stand_preload` / `stand_upgradeable` are arch-only (stand attests git separately).
  */
 export function resolveDeployArtifact(args: {
   purpose: DeployArtifactPurpose;
@@ -377,7 +388,7 @@ export function resolveDeployArtifact(args: {
     };
   }
 
-  // stand_preload — arch only
+  // stand_preload / stand_upgradeable — arch only
   if (!existsSync(soPath)) {
     return fail({
       cause: "artifact_missing",

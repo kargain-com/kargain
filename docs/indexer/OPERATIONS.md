@@ -208,7 +208,7 @@ The maintainer schedules changes that need an uncached backfill (a new chain, an
 Examples that **do not** restart Ponder:
 
 - **`svm-ingest/**` / `Dockerfile.svm-ingest` only** — separate compose service; CI [`.github/workflows/deploy-svm-ingest.yml`](../../.github/workflows/deploy-svm-ingest.yml) runs `docker compose build svm-ingest && docker compose up -d --force-recreate svm-ingest` and **never** builds or restarts Ponder. [`.github/workflows/deploy-ponder.yml`](../../.github/workflows/deploy-ponder.yml) must **not** list `svm-ingest/**` or `Dockerfile.svm-ingest` (they are not Ponder inputs). Files under `lib/svm/` that the executable graph reaches **are** Ponder inputs and match that workflow's `paths`; the executable identity, not the path list, decides whether the run restarts the writer.
-- **VPS deploys wait on trunk CI.** Both deploy workflows `needs: gates` ([`ci.yml`](../../.github/workflows/ci.yml): compile → typecheck → lint → `test:ci` → build). Full live-manifest match (`commercial-active-manifest-policy`) stays on the deploy machine via `pnpm test:verify`; CI runs the derived partition without that suite.
+- **VPS deploys wait on trunk CI.** Both deploy workflows `needs: gates` ([`ci.yml`](../../.github/workflows/ci.yml): required aggregator over always-on + path-filtered toolchain jobs). Full live-manifest match (`commercial-active-manifest-policy`) stays on the deploy machine via `pnpm test:verify`; CI runs the derived partition without that suite.
 - Frontend-only, Irys, Basescan verify, shell / nav / filter UI, notifications / watchlist frontend changes.
 
 ---

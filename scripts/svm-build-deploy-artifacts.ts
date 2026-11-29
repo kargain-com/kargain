@@ -5,9 +5,10 @@
  *   pnpm svm:build-artifacts -- --purpose upgradeable_ship --programs kar_passport
  *   pnpm svm:build-artifacts -- --purpose upgradeable_ship
  *   pnpm svm:build-artifacts -- --purpose stand_preload --programs kar_passport,kar_gateway
+ *   pnpm svm:build-artifacts -- --purpose stand_upgradeable --programs mock-endpoint,kar-passport,…
  *
  * Shipping --programs: census evidence keys only (default = whole census).
- * Stand --programs: crate dirs or stems (harness allowed); required when purpose is stand_preload.
+ * Stand --programs: crate dirs or stems (harness allowed); required for stand_*.
  */
 
 import {
@@ -39,7 +40,7 @@ function main(): void {
   const purposeRaw = arg("--purpose");
   if (!(purposeRaw in DEPLOY_ARTIFACT_PURPOSES)) {
     throw new Error(
-      `${CALLER}: --purpose must be stand_preload|upgradeable_ship (got ${purposeRaw})`,
+      `${CALLER}: --purpose must be stand_preload|stand_upgradeable|upgradeable_ship (got ${purposeRaw})`,
     );
   }
   const purpose = purposeRaw as DeployArtifactPurpose;
@@ -71,7 +72,7 @@ function main(): void {
   } else {
     if (programsCsv === undefined || programsCsv.trim() === "") {
       throw new Error(
-        `${CALLER}: --programs required for stand_preload (crate dirs or stems)`,
+        `${CALLER}: --programs required for ${purpose} (crate dirs or stems)`,
       );
     }
     const entries = programsCsv

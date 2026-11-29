@@ -14,6 +14,9 @@
 #   ./svm/stand/run-stand.sh --live-both
 #
 # Assumes Agave CLI on PATH (or ~/.local/share/solana/install/active_release/bin).
+# Price accounts are fixture-backed by default; KARGAIN_SVM_STAND_PRICE_CLONE=1
+# opts into a Devnet clone (a failed clone is red, never a fixture fallback).
+# Cargo tests are not run here (CI's SVM gates own them).
 #
 # Isolation: refuses if 8899/8900 already accepting, or if Hardhat :8545 is up
 # unless KARGAIN_SVM_STAND_EVM=1. Residual: foreign Node workers that do not hold
@@ -23,6 +26,8 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 export PATH="${HOME}/.local/share/solana/install/active_release/bin:${PATH}"
 export NODE_PATH="${ROOT}/svm/lab/node_modules${NODE_PATH:+:$NODE_PATH}"
+
+STAND_SUITE=(env NODE_PATH=svm/lab/node_modules node --import tsx --test --test-concurrency=1 test/svm-stand.test.ts)
 
 MODE=host
 case "${1:-}" in
@@ -72,7 +77,8 @@ build_arch() {
   local arch="$1"
   local purpose
   if [[ "$arch" == "v3" ]]; then
-    purpose=upgradeable_ship
+    # Stand upgradeable load: v3 → deploy-v3, harness programs allowed (not shipping census).
+    purpose=stand_upgradeable
   else
     purpose=stand_preload
   fi
@@ -152,22 +158,23 @@ run_live() {
     KARGAIN_SVM_STAND_DEPLOY_DIR="$deploy_dir" ./svm/stand/deploy-stand-programs.sh
   fi
 
-  echo "==> pnpm test:svm-stand (LIVE=1 load=$load — Core CPI required)"
-  KARGAIN_SVM_STAND_LIVE=1 KARGAIN_SVM_STAND_LOAD="$load" KARGAIN_SVM_STAND_DEPLOY_DIR="$deploy_dir" pnpm test:svm-stand
+  echo "==> svm-stand suite (LIVE=1 load=$load — Core CPI required)"
+  if ! KARGAIN_SVM_STAND_LIVE=1 KARGAIN_SVM_STAND_LOAD="$load" KARGAIN_SVM_STAND_DEPLOY_DIR="$deploy_dir" "${STAND_SUITE[@]}"; then
+    echo "svm-stand suite failed (load=$load) — validator log tail ($VAL_LOG):" >&2
+    tail -n 120 "$VAL_LOG" >&2 || true
+    exit 1
+  fi
 
   cleanup
   trap - EXIT
 }
 
-echo "==> cargo test (svm workspace)"
-(cd svm && cargo test)
-
 if [[ "$MODE" == "host" ]]; then
   # Host path still needs some .so for imports that check file presence? host-sim does not.
   # Keep a cheap v0 build so artifacts exist for optional local probes.
   build_arch v0
-  echo "==> pnpm test:svm-stand (host only; live skipped)"
-  pnpm test:svm-stand
+  echo "==> svm-stand suite (host only; live skipped)"
+  "${STAND_SUITE[@]}"
   echo "    Tip: ./svm/stand/run-stand.sh --live | --live-upgradeable | --live-both"
 elif [[ "$MODE" == "both" ]]; then
   run_live preload

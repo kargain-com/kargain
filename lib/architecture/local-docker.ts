@@ -55,6 +55,13 @@ export const DOCKER_OWNED_SCRIPTS: readonly DockerOwnedScript[] = [
     imageRepositories: [],
   },
   {
+    script: "scripts/svm-ingest-local.sh",
+    class: "harness",
+    composeProject: null,
+    containerNames: ["kargain-svm-ingest-pg"],
+    imageRepositories: [],
+  },
+  {
     script: "scripts/ponder-deploy-rehearsal.sh",
     class: "harness",
     composeProject: "kargain-rehearsal",

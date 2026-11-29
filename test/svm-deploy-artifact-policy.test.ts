@@ -355,12 +355,17 @@ describe("svm-deploy-artifact-policy", () => {
       STAND_DEPLOY_DIR_REL,
     );
     assert.equal(
+      DEPLOY_ARTIFACT_PURPOSES.stand_upgradeable.outDirRel,
+      SHIPPING_DEPLOY_DIR_REL,
+    );
+    assert.equal(
       DEPLOY_ARTIFACT_PURPOSES.upgradeable_ship.outDirRel,
       SHIPPING_DEPLOY_DIR_REL,
     );
     assert.equal(STAND_DEPLOY_DIR_REL, "svm/target/deploy");
     assert.equal(SHIPPING_DEPLOY_DIR_REL, "svm/target/deploy-v3");
     assert.equal(DEPLOY_ARTIFACT_PURPOSES.stand_preload.arch, "v0");
+    assert.equal(DEPLOY_ARTIFACT_PURPOSES.stand_upgradeable.arch, "v3");
     assert.equal(DEPLOY_ARTIFACT_PURPOSES.upgradeable_ship.arch, "v3");
   });
 

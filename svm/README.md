@@ -8,10 +8,10 @@ Local Solana programs and shared crates for the KarPassport / bridge gateway por
 | Layer | Pin | Notes |
 |-------|-----|-------|
 | Host Rust (`cargo test`) | **1.85.0** via [`rust-toolchain.toml`](rust-toolchain.toml) and repo `.tool-versions` | Workspace host builds only |
-| Solana Devnet `getVersion` | **`4.3.0-beta.2`** (read **2026-08-29** against `https://api.devnet.solana.com`) | Authoritative for S4b |
-| Local Agave / `solana-cli` | **`4.3.0-beta.2`** (`agave-install init 4.3.0-beta.2`) | Must match Devnet for upgradeable proof |
-| `cargo-build-sbf` | **4.2.0** (ships with that Agave) | |
-| platform-tools | **v1.56** | SBF rustc 1.89.0 under `~/.cache/solana/v1.56/` |
+| Solana Devnet `getVersion` | read against Devnet when measuring S4b | Must match the Agave pin below for upgradeable proof |
+| Local Agave / `solana-cli` | sole owner [`lib/architecture/agave-pin.ts`](../lib/architecture/agave-pin.ts) | CI downloads the linux x64 archive and verifies sha256 |
+| `cargo-build-sbf` | ships with that Agave release | |
+| platform-tools | see `AGAVE_PLATFORM_TOOLS_VERSION` in the Agave pin | SBF rustc under `~/.cache/solana/<version>/` |
 | Upgradeable-loader builds | **`cargo-build-sbf --arch v3`** | Required after SIMD-0500; `v0`/`v1`/`v2` → `sbpf_version … not enabled` |
 | Stand preload path (legacy) | `--arch v0` + `solana-test-validator --bpf-program` | Still used by default stand; bypasses upgradeable loader |
 

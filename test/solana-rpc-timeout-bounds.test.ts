@@ -6,9 +6,14 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { describe, it } from "node:test";
-import { access } from "node:fs/promises";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+
+import { COMMERCIAL_ACTIVE } from "../lib/web3/commercial-active.ts";
+import { namespaceFromLayerZeroEid } from "../lib/web3/kargain-namespace.ts";
+import { SVM_COMMERCIAL_PROGRAM_CENSUS } from "../lib/svm/ingest-config.ts";
 
 import {
   isSolanaRpcUnreachableError,
@@ -420,13 +425,34 @@ describe("CLI binary identity hang → named non-zero line", () => {
     assert.doesNotMatch(outText, /https?:\/\//);
   });
 
-  it("maps unreachable to svm_binary_identity_rpc_unreachable (exit 1)", async (t) => {
-    try {
-      await access(path.join(ROOT, "deployments/svm-40168.json"));
-    } catch {
-      t.skip("deployments/svm-40168.json absent — CLI evidence gate");
-      return;
+  it("maps unreachable to svm_binary_identity_rpc_unreachable (exit 1)", async () => {
+    const eid = 40168;
+    const namespace = namespaceFromLayerZeroEid(eid);
+    const stack = COMMERCIAL_ACTIVE[namespace];
+    assert.ok(stack && stack.vm === "svm");
+
+    const digest =
+      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const programs: Record<
+      string,
+      { programId: string; soSha256: string; sourceGitHead: string; soBytes: number }
+    > = {};
+    for (const row of SVM_COMMERCIAL_PROGRAM_CENSUS) {
+      const programId = stack[row.stackField];
+      assert.ok(typeof programId === "string" && programId.length > 0);
+      programs[row.evidenceKey] = {
+        programId,
+        soSha256: digest,
+        sourceGitHead: "deadbeef",
+        soBytes: 64,
+      };
     }
+    const evidenceDir = await mkdtemp(path.join(tmpdir(), "kargain-svm-evid-"));
+    await writeFile(
+      path.join(evidenceDir, `svm-${eid}.json`),
+      JSON.stringify({ cluster: "devnet", eid, programs }, null, 2),
+      "utf8",
+    );
 
     const server = createServer((_req, _res) => {
       // Accept and never answer.
@@ -451,6 +477,7 @@ describe("CLI binary identity hang → named non-zero line", () => {
           env: {
             ...process.env,
             SOLANA_RPC_URL: hangUrl,
+            KARGAIN_DEPLOYMENTS_DIR: evidenceDir,
           },
           stdio: ["ignore", "pipe", "pipe"],
         },
@@ -474,6 +501,7 @@ describe("CLI binary identity hang → named non-zero line", () => {
       await new Promise<void>((resolve, reject) => {
         server.close((e) => (e ? reject(e) : resolve()));
       });
+      await rm(evidenceDir, { recursive: true, force: true });
     }
   });
 

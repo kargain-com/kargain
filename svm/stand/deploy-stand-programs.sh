@@ -5,7 +5,7 @@
 # No Devnet writes.
 #
 # Prerequisites: validator up at RPC; artifacts built via svm:build-artifacts
-# --purpose upgradeable_ship.
+# --purpose stand_upgradeable (or upgradeable_ship for commercial-only).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEPLOY="${KARGAIN_SVM_STAND_DEPLOY_DIR:-$ROOT/target/deploy-v3}"
@@ -46,7 +46,7 @@ deploy_one() {
   local so="$DEPLOY/${name}.so"
   local kp="$DEPLOY/${name}-keypair.json"
   if [[ ! -f "$so" || ! -f "$kp" ]]; then
-    echo "missing $so or $kp — build via pnpm svm:build-artifacts -- --purpose upgradeable_ship" >&2
+    echo "missing $so or $kp — build via pnpm svm:build-artifacts -- --purpose stand_upgradeable" >&2
     exit 1
   fi
   local pid

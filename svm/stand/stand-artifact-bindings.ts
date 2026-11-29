@@ -145,7 +145,7 @@ function standLoadMode(): "preload" | "upgradeable" {
 }
 
 function purposeForLoadMode(loadMode: "preload" | "upgradeable"): DeployArtifactPurpose {
-  return loadMode === "preload" ? "stand_preload" : "upgradeable_ship";
+  return loadMode === "preload" ? "stand_preload" : "stand_upgradeable";
 }
 
 function isStandPreloadProgram(name: string): name is StandPreloadProgram {

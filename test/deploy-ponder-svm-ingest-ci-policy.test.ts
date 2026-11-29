@@ -11,13 +11,18 @@ import yaml from "js-yaml";
 
 import {
   CI_GATE_SCRIPTS,
+  CI_JOBS,
   DEPLOY_MACHINE_VERIFY_SUITES,
-  TOOLCHAIN_GATES,
+  TOOLCHAIN_JOB_GATES,
+  ciReachableTestFiles,
   ciRunnableVacuousDeploymentsViolation,
   ciVerifyMembers,
+  findCiJobOverlapHoles,
   findVerifyPartitionHoles,
   isVacuousGreenOnAbsentDeploymentsSource,
   missingCiYamlGateSteps,
+  missingCiYamlJobs,
+  missingCiYamlToolchainGateSteps,
   parseVerifyMembers,
 } from "../lib/architecture/ci-verify-partition.ts";
 import {
@@ -1643,22 +1648,21 @@ jobs:
     );
   });
 
-  it("TOOLCHAIN_GATES are named exclusions, never CI_GATE_SCRIPTS members", () => {
-    for (const gate of Object.keys(TOOLCHAIN_GATES) as (keyof typeof TOOLCHAIN_GATES)[]) {
+  it("toolchain-job gates are not always-on CI_GATE_SCRIPTS members; CI_JOBS has no overlaps", () => {
+    for (const gate of TOOLCHAIN_JOB_GATES) {
       assert.equal(
         (CI_GATE_SCRIPTS as readonly string[]).includes(gate),
         false,
-        `${gate} must not be a trunk CI gate`,
+        `${gate} must not be an always-on CI_GATE_SCRIPTS member`,
       );
-      assert.ok(
-        TOOLCHAIN_GATES[gate].length > 0,
-        `${gate} must carry a reason`,
-      );
-      assert.ok(
-        PKG.scripts[gate],
-        `${gate} must exist in package.json scripts`,
-      );
+      assert.ok(PKG.scripts[gate], `${gate} must exist in package.json scripts`);
     }
+    assert.deepEqual(findCiJobOverlapHoles(), []);
+    const yaml = readFileSync(CI_WF, "utf8");
+    assert.deepEqual(missingCiYamlJobs(yaml), []);
+    assert.deepEqual(missingCiYamlToolchainGateSteps(yaml), []);
+    assert.ok(/^\s{2}gates:\s*$/m.test(yaml), "aggregator job `gates` required");
+    assert.ok(CI_JOBS.some((j) => j.id === "always-on"));
   });
 
   it("both deploy workflows place SSH under the deploy job", () => {
@@ -1723,8 +1727,33 @@ it("vacuous", () => {
     );
   });
 
-  it("live CI members are not vacuous-green on absent deployments", () => {
-    for (const rel of ciVerifyMembers(PKG.scripts)) {
+  it("constructed: t.skip on absent deployments is vacuous-green (red when CI-runnable)", () => {
+    const planted = `
+import { access } from "node:fs/promises";
+import path from "node:path";
+it("maps unreachable", async (t) => {
+  try {
+    await access(path.join(ROOT, "deployments/svm-40168.json"));
+  } catch {
+    t.skip("deployments/svm-40168.json absent — CLI evidence gate");
+    return;
+  }
+  assert.equal(1, 0);
+});
+`;
+    assert.equal(isVacuousGreenOnAbsentDeploymentsSource(planted), true);
+    assert.equal(
+      ciRunnableVacuousDeploymentsViolation({
+        source: planted,
+        declaredCiRunnable: true,
+      }),
+      "CI-runnable suite passes vacuously when deployments/ is absent",
+    );
+  });
+
+  it("live CI-reachable members are not vacuous-green on absent deployments", () => {
+    const reachable = ciReachableTestFiles(PKG.scripts);
+    for (const rel of reachable) {
       // This suite embeds planted fixtures for instrument 5.
       if (rel === "test/deploy-ponder-svm-ingest-ci-policy.test.ts") continue;
       const source = readFileSync(join(ROOT, rel), "utf8");

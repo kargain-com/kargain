@@ -6,6 +6,7 @@ on:
   pull_request:
     branches: [master]
   workflow_call:
+  workflow_dispatch:
 
 # Least privilege for GITHUB_TOKEN. Jobs do not need write. This workflow
 # does not read VPS credentials or other repository secret values.
@@ -22,7 +23,61 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
-  gates:
+  affected-areas:
+    runs-on: ubuntu-latest
+    outputs:
+      toolchain_jobs: ${{ steps.compute.outputs.toolchain_jobs }}
+      run_e2e: ${{ steps.compute.outputs.run_e2e }}
+      run_svm: ${{ steps.compute.outputs.run_svm }}
+      run_svm_ingest: ${{ steps.compute.outputs.run_svm_ingest }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Enable pnpm via corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.6.5 --activate
+
+      - name: Install (frozen, for affected-areas script)
+        run: pnpm install --frozen-lockfile
+
+      - name: Compute affected areas
+        id: compute
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            RESULT="$(node --import tsx scripts/ci-affected-areas.ts --force-all)"
+          else
+            # Added / modified / deleted / either side of a rename.
+            git diff --name-status --find-renames "$PR_BASE_SHA...$PR_HEAD_SHA" \
+              | awk '{
+                  status=$1
+                  if (status ~ /^R/) { print $2; print $3; next }
+                  print $2
+                }' > /tmp/changed-files.txt
+            RESULT="$(node --import tsx scripts/ci-affected-areas.ts $(cat /tmp/changed-files.txt))"
+          fi
+          echo "$RESULT"
+          JOBS="$(node -e 'const j=JSON.parse(process.argv[1]); process.stdout.write((j.toolchainJobs||[]).join(","))' "$RESULT")"
+          echo "toolchain_jobs=${JOBS}" >> "$GITHUB_OUTPUT"
+          echo "run_e2e=$(node -e 'const j=JSON.parse(process.argv[1]); process.stdout.write(j.toolchainJobs.includes("e2e")?"true":"false")' "$RESULT")" >> "$GITHUB_OUTPUT"
+          echo "run_svm=$(node -e 'const j=JSON.parse(process.argv[1]); process.stdout.write(j.toolchainJobs.includes("svm")?"true":"false")' "$RESULT")" >> "$GITHUB_OUTPUT"
+          echo "run_svm_ingest=$(node -e 'const j=JSON.parse(process.argv[1]); process.stdout.write(j.toolchainJobs.includes("svm-ingest")?"true":"false")' "$RESULT")" >> "$GITHUB_OUTPUT"
+
+  always-on:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -167,3 +222,169 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+  e2e:
+    needs: [affected-areas]
+    if: needs.affected-areas.outputs.run_e2e == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Enable pnpm via corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.6.5 --activate
+
+      - name: Install
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm install:svm-lab
+
+      - name: Compile Hardhat artifacts
+        run: pnpm compile
+
+      - name: test:e2e
+        run: pnpm test:e2e
+
+  svm:
+    needs: [affected-areas]
+    if: needs.affected-areas.outputs.run_svm == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Enable pnpm via corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.6.5 --activate
+
+      - name: Install
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm install:svm-lab
+
+      - name: Read Agave pin
+        id: agave
+        run: |
+          set -euo pipefail
+          VERSION="$(node --import tsx -e "import { AGAVE_VERSION } from './lib/architecture/agave-pin.ts'; console.log(AGAVE_VERSION)")"
+          ARCHIVE="$(node --import tsx -e "import { AGAVE_LINUX_X64_ARCHIVE } from './lib/architecture/agave-pin.ts'; console.log(AGAVE_LINUX_X64_ARCHIVE)")"
+          SHA="$(node --import tsx -e "import { AGAVE_LINUX_X64_SHA256 } from './lib/architecture/agave-pin.ts'; console.log(AGAVE_LINUX_X64_SHA256)")"
+          URL="$(node --import tsx -e "import { AGAVE_RELEASE_DOWNLOAD_URL } from './lib/architecture/agave-pin.ts'; console.log(AGAVE_RELEASE_DOWNLOAD_URL)")"
+          CACHE_KEY="$(node --import tsx -e "import { agavePlatformToolsCacheKey } from './lib/architecture/agave-pin.ts'; console.log(agavePlatformToolsCacheKey())")"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "archive=${ARCHIVE}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${SHA}" >> "$GITHUB_OUTPUT"
+          echo "url=${URL}" >> "$GITHUB_OUTPUT"
+          echo "cache_key=${CACHE_KEY}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Solana platform-tools
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            ~/.cache/solana
+          key: ${{ runner.os }}-${{ steps.agave.outputs.cache_key }}
+          restore-keys: |
+            ${{ runner.os }}-agave-
+
+      - name: Install Agave (checksum-verified)
+        env:
+          AGAVE_ARCHIVE: ${{ steps.agave.outputs.archive }}
+          AGAVE_SHA256: ${{ steps.agave.outputs.sha256 }}
+          AGAVE_URL: ${{ steps.agave.outputs.url }}
+        run: |
+          set -euo pipefail
+          curl -sSL -o "$AGAVE_ARCHIVE" "$AGAVE_URL"
+          echo "${AGAVE_SHA256}  ${AGAVE_ARCHIVE}" | sha256sum -c -
+          mkdir -p "$HOME/.local/share/solana/install"
+          tar -xjf "$AGAVE_ARCHIVE" -C "$HOME/.local/share/solana/install"
+          # Archive extracts to solana-release/; link as active_release for PATH convention.
+          ln -sfn "$HOME/.local/share/solana/install/solana-release" \
+            "$HOME/.local/share/solana/install/active_release"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+          solana --version
+
+      - name: test:svm
+        run: pnpm test:svm
+
+      - name: test:svm-stand
+        run: pnpm test:svm-stand
+
+  svm-ingest:
+    needs: [affected-areas]
+    if: needs.affected-areas.outputs.run_svm_ingest == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Enable pnpm via corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.6.5 --activate
+
+      - name: Install
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm install:svm-lab
+
+      - name: test:svm-ingest
+        run: pnpm test:svm-ingest
+
+  gates:
+    needs: [affected-areas, always-on, e2e, svm, svm-ingest]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Enable pnpm via corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.6.5 --activate
+
+      - name: Install (frozen, for aggregator script)
+        run: pnpm install --frozen-lockfile
+
+      - name: Aggregate
+        env:
+          AFFECTED_AREAS_CONCLUSION: ${{ needs.affected-areas.result }}
+          ALWAYS_ON_CONCLUSION: ${{ needs.always-on.result }}
+          E2E_CONCLUSION: ${{ needs.e2e.result }}
+          SVM_CONCLUSION: ${{ needs.svm.result }}
+          SVM_INGEST_CONCLUSION: ${{ needs.svm-ingest.result }}
+          AFFECTED_TOOLCHAIN_JOBS: ${{ needs.affected-areas.outputs.toolchain_jobs }}
+        run: node --import tsx scripts/ci-gates-aggregate.ts
