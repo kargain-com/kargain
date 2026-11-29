@@ -795,9 +795,14 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "svm-stand-confirm-readiness",
     owner:
-      "svm/stand/stand-tx-confirm.ts · svm/stand/stand-validator-ready.ts · svm/stand/run-stand.sh",
-    rule: "StandConfirmOutcome from signature status vs lastValidBlockHeight (landed_ok | landed_with_error raw err | stand_blockhash_expired | timeout | tx_failed); expiry retries bounded only; refusal facade skipPreflight; typed StandConnection/Transaction (no any / eslint-disable in svm/stand); RPC+websocket readiness named refuse; isolation refuses ports in use / Hardhat :8545 unless STAND_EVM",
-    guardTests: ["svm-stand-confirm-readiness-policy.test.ts"],
+      "svm/stand/stand-tx-confirm.ts · svm/stand/stand-validator-ready.ts · svm/stand/run-stand.sh · svm/stand/deploy-stand-programs.sh · svm/stand/prepare-price-accounts.sh · svm/stand/stand-artifact-bindings.ts",
+    rule: "StandConfirmOutcome from signature status vs lastValidBlockHeight (landed_ok | landed_with_error raw err | stand_blockhash_expired | timeout | tx_failed); expiry retries bounded only; refusal facade skipPreflight; typed StandConnection/Transaction (no any / eslint-disable in svm/stand); RPC+websocket readiness named refuse; isolation refuses ports in use / Hardhat :8545 unless STAND_EVM; harness always creates SOLANA_KEYPAIR (standPayerKeypairPath reads that env only); price accounts fixture-default (opt-in clone fails red); deploy-stand-programs never solana config set — every call passes -u/--keypair; airdrop failure red",
+    guardTests: [
+      "svm-stand-confirm-readiness-policy.test.ts",
+      "stand-payer-policy.test.ts",
+      "stand-price-clone-policy.test.ts",
+      "stand-deploy-config-policy.test.ts",
+    ],
   },
   {
     id: "svm-stand-tx-refusal",
@@ -1009,7 +1014,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "svm-deploy-artifact",
     owner: "scripts/lib/svm-deploy-artifact.ts",
-    rule: "Sole SBF artifact owner: stand_preload → svm/target/deploy e_flags 0x0 (arch only; stand attests git); upgradeable_ship → svm/target/deploy-v3 e_flags 0x3 + deploy-artifact.manifest.json (gitHead/sha256); cargo-build-sbf only via --arch + --sbf-out-dir; upgrade/extend resolve refuse dirty/stale/sha/arch by name and write sourceGitHead from manifest only; no --so-dir; no dual soPathForEvidenceKey",
+    rule: "Sole SBF artifact owner: stand_preload → svm/target/deploy e_flags 0x0 (arch only; stand attests git); stand_upgradeable → svm/target/stand-v3 e_flags 0x3 (arch only; harness programs; no shipping manifest); upgradeable_ship → svm/target/deploy-v3 e_flags 0x3 + deploy-artifact.manifest.json (gitHead/sha256); cargo-build-sbf only via --arch + --sbf-out-dir; upgrade/extend resolve refuse dirty/stale/sha/arch by name and write sourceGitHead from manifest only; no --so-dir; no dual soPathForEvidenceKey",
     guardTests: ["svm-deploy-artifact-policy.test.ts"],
   },
   {
@@ -1043,13 +1048,14 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "deploy-ponder-svm-ingest-ci",
     owner:
-      ".github/workflows/ci.yml · .github/workflows/deploy-ponder.yml · .github/workflows/deploy-svm-ingest.yml · lib/architecture/ci-verify-partition.ts · scripts/lib/workflow-push-paths.ts · scripts/ponder-deploy.sh · scripts/lib/svm-ingest-readiness-probe.ts",
-    rule: "Trunk CI (ci.yml) runs compile/typecheck/lint/every CI_GATE_SCRIPTS member/build (sole owner lib/architecture/ci-verify-partition); Install includes svm/lab frozen-lockfile (svm/tsconfig paths); deploy workflows needs: gates via workflow_call; test:ci = test:verify ∖ DEPLOY_MACHINE_VERIFY_SUITES; TOOLCHAIN_GATES (svm/svm-stand/svm-ingest/e2e) are named exclusions not trunk CI; Ponder never lists svm-ingest paths; svm-ingest never builds ponder; ponder deploy job is require-master plus one SSH step that locks, checks out DEPLOY_SHA and execs scripts/ponder-deploy.sh with the dispatch operation passed by env (no inline evidence, docker, or install in the workflow), and the host script runs only git, docker and bash builtins (no compose build, no unscoped image prune); svm-ingest deploy probes /ready via scripts/lib/svm-ingest-readiness-probe.ts (HTTP 200 only); secrets context and job-level secrets: only inside jobs.deploy of .github/workflows/deploy-ponder.yml and deploy-svm-ingest.yml (sole owner deploy-vps-secret-policy); those workflows allow only push to master (push keys ⊆ branches|paths|paths-ignore) and workflow_dispatch; each gates job is exactly uses ./.github/workflows/ci.yml; each deploy job needs: gates and has no if; per-service concurrency + server .deploy.lock flock; SHA-pinned checkout; deploy_evidence lines; on.push.paths is parsed and matched only by scripts/lib/workflow-push-paths.ts; every Ponder deploy input (executable graph, executable artifacts, package.json) and every svm-ingest deploy input (svm-ingest:start closure, Dockerfile.svm-ingest, package.json, pnpm-lock.yaml) matches one",
+      ".github/workflows/ci.yml · .github/workflows/deploy-ponder.yml · .github/workflows/deploy-svm-ingest.yml · lib/architecture/ci-verify-partition.ts · scripts/ci-affected-areas.ts · scripts/ci-gates-aggregate.ts · scripts/lib/workflow-push-paths.ts · scripts/ponder-deploy.sh · scripts/lib/svm-ingest-readiness-probe.ts",
+    rule: "Trunk CI (ci.yml) declares CI_JOBS (always-on + e2e + svm + svm-ingest) with required aggregator job gates (sole owner lib/architecture/ci-verify-partition); always-on runs compile/typecheck/lint/every CI_GATE_SCRIPTS member/build; Install includes svm/lab frozen-lockfile (svm/tsconfig paths); toolchain jobs run pnpm test:e2e / test:svm+test:svm-stand / test:svm-ingest; pull_request path filters via AREA_GATE_MAP.paths + ci-affected-areas (non-PR including workflow_call runs every job); deploy workflows needs: gates via workflow_call; test:ci = test:verify ∖ DEPLOY_MACHINE_VERIFY_SUITES; outside CI only DEPLOY_MACHINE_VERIFY_SUITES and opt-in test:vincent:live; Ponder never lists svm-ingest paths; svm-ingest never builds ponder; ponder deploy job is require-master plus one SSH step that locks, checks out DEPLOY_SHA and execs scripts/ponder-deploy.sh with the dispatch operation passed by env (no inline evidence, docker, or install in the workflow), and the host script runs only git, docker and bash builtins (no compose build, no unscoped image prune); svm-ingest deploy probes /ready via scripts/lib/svm-ingest-readiness-probe.ts (HTTP 200 only); secrets context and job-level secrets: only inside jobs.deploy of .github/workflows/deploy-ponder.yml and deploy-svm-ingest.yml (sole owner deploy-vps-secret-policy); those workflows allow only push to master (push keys ⊆ branches|paths|paths-ignore) and workflow_dispatch; each gates job is exactly uses ./.github/workflows/ci.yml; each deploy job needs: gates and has no if; per-service concurrency + server .deploy.lock flock; SHA-pinned checkout; deploy_evidence lines; on.push.paths is parsed and matched only by scripts/lib/workflow-push-paths.ts; every Ponder deploy input (executable graph, executable artifacts, package.json) and every svm-ingest deploy input (svm-ingest:start closure, Dockerfile.svm-ingest, package.json, pnpm-lock.yaml) matches one",
     guardTests: [
       "deploy-ponder-svm-ingest-ci-policy.test.ts",
       "deploy-vps-secret-policy.test.ts",
       "ensure-svm-lab-modules.test.ts",
       "svm-ingest-readiness-probe.test.ts",
+      "ci-affected-areas-policy.test.ts",
     ],
   },
   {
@@ -1118,8 +1124,11 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "local-docker",
     owner: "lib/architecture/local-docker.ts",
-    rule: "Scripts that run Docker are classified; harnesses trap and remove with volumes; unscoped prune only where assigned; .dockerignore ⊇ .gitignore build-context form",
-    guardTests: ["local-docker-policy.test.ts"],
+    rule: "Scripts that run Docker are classified; harnesses trap and remove with volumes; unscoped prune only where assigned; .dockerignore ⊇ .gitignore build-context form; harness-postgres sourced_helper owns start/TCP ready; STARTED before create so readiness timeout still rm -v",
+    guardTests: [
+      "local-docker-policy.test.ts",
+      "harness-postgres-teardown-policy.test.ts",
+    ],
   },
   {
     id: "path-document-refs",

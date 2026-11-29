@@ -14,25 +14,132 @@ import {
   AREA_GATE_MAP,
   AREA_KEYS,
   CI_GATE_SCRIPTS,
+  CI_JOBS,
   DEPLOY_MACHINE_VERIFY_SUITES,
   GATE_PREREQUISITES,
-  TOOLCHAIN_GATES,
+  HARNESS_INNER_SUITE_SCRIPT,
+  TOOLCHAIN_JOB_GATES,
+  TOOLCHAIN_PROCESS_ENTRY_ROOTS,
   areaGatesInCiOrder,
   ciGatesInCiOrder,
   ciYamlGateOrderMismatch,
+  decideGatesAggregator,
+  filesForCiGateScript,
   findAreaMembershipHoles,
+  findCiJobOverlapHoles,
   findCiReachabilityHoles,
   fullGateSet,
+  computeAffectedAreas,
+  findAreaPathClosureHoles,
   type AreaGateEntry,
   type AreaKey,
+  type CiJobId,
 } from "../lib/architecture/ci-verify-partition.ts";
 import { listTestSuiteFiles } from "../lib/architecture/hardhat-test-suites.ts";
+import { buildStaticImportGraph } from "./policy-scan-helpers.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TEST_DIR = path.join(ROOT, "test");
 const PKG = JSON.parse(
   fs.readFileSync(path.join(ROOT, "package.json"), "utf8"),
 ) as { scripts: Record<string, string> };
+
+const TOOLCHAIN_CLOSURE_GRAPH_ROOTS = [
+  "src",
+  "lib",
+  "scripts",
+  "svm-ingest",
+  "test",
+  "svm",
+] as const;
+
+/** Live static-import + process-root closure for a path-filtered toolchain area. */
+function toolchainAreaPathClosure(
+  area: "contracts" | "svm" | "indexer",
+  jobId: CiJobId,
+): string[] {
+  const graph = buildStaticImportGraph(TOOLCHAIN_CLOSURE_GRAPH_ROOTS, ROOT);
+
+  function listFilesUnder(relDir: string): string[] {
+    const abs = path.join(ROOT, relDir);
+    if (!fs.existsSync(abs)) return [];
+    const out: string[] = [];
+    const walk = (dir: string) => {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, ent.name);
+        if (ent.isDirectory()) {
+          if (ent.name === "node_modules" || ent.name === "target") continue;
+          walk(full);
+        } else {
+          out.push(path.relative(ROOT, full).replace(/\\/g, "/"));
+        }
+      }
+    };
+    walk(abs);
+    return out;
+  }
+
+  function resolveLocalSpec(fromRel: string, spec: string): string | null {
+    let base = spec.startsWith("@/")
+      ? spec.slice(2)
+      : path
+          .normalize(path.join(path.dirname(fromRel), spec))
+          .replace(/\\/g, "/");
+    base = base.replace(/\.(js|mjs|cjs)$/, "");
+    for (const cand of [
+      base,
+      `${base}.ts`,
+      `${base}.tsx`,
+      `${base}/index.ts`,
+    ]) {
+      if (fs.existsSync(path.join(ROOT, cand))) return cand;
+    }
+    return null;
+  }
+
+  function bfsFrom(seeds: Iterable<string>): string[] {
+    const visited = new Set<string>();
+    const queue = [...seeds];
+    while (queue.length > 0) {
+      const current = queue.shift()!;
+      if (visited.has(current)) continue;
+      if (!fs.existsSync(path.join(ROOT, current))) continue;
+      visited.add(current);
+      const node = graph.get(current);
+      if (node) {
+        for (const dep of node.localDeps) {
+          if (!visited.has(dep)) queue.push(dep);
+        }
+        continue;
+      }
+      if (!/\.(?:ts|tsx)$/.test(current)) continue;
+      const source = fs.readFileSync(path.join(ROOT, current), "utf8");
+      const importRe =
+        /(?:import|export)\s+(?:type\s+)?(?:[^"'();]+?\s+from\s+)?["']([^"']+)["']/g;
+      let m: RegExpExecArray | null;
+      while ((m = importRe.exec(source)) !== null) {
+        const spec = m[1]!;
+        if (!spec.startsWith(".") && !spec.startsWith("@/")) continue;
+        const resolved = resolveLocalSpec(current, spec);
+        if (resolved && !visited.has(resolved)) queue.push(resolved);
+      }
+    }
+    return [...visited].sort();
+  }
+
+  const job = CI_JOBS.find((j) => j.id === jobId)!;
+  const seeds = new Set<string>();
+  for (const gate of job.gates) {
+    if (gate === "test:svm") continue;
+    for (const f of filesForCiGateScript(gate, PKG.scripts)) seeds.add(f);
+  }
+  const process = TOOLCHAIN_PROCESS_ENTRY_ROOTS[area];
+  for (const e of process.tsEntries) seeds.add(e);
+  for (const root of process.dirRoots) {
+    for (const f of listFilesUnder(root.replace(/\/$/, ""))) seeds.add(f);
+  }
+  return bfsFrom(seeds);
+}
 
 /** Mirrors docs/engineering/gates.md change-type rows (targeted ship gates). */
 export const TARGETED_GATE_SCRIPTS = [
@@ -162,12 +269,13 @@ describe("gate membership policy", () => {
     assert.ok(CI_GATE_SCRIPTS.includes("test:ci"));
     assert.ok(CI_GATE_SCRIPTS.includes("test:unit"));
     assert.ok(CI_GATE_SCRIPTS.includes("test"));
-    assert.ok("test:svm-ingest" in TOOLCHAIN_GATES);
-    assert.ok("test:e2e" in TOOLCHAIN_GATES);
+    assert.ok(TOOLCHAIN_JOB_GATES.includes("test:svm-ingest"));
+    assert.ok(TOOLCHAIN_JOB_GATES.includes("test:e2e"));
     assert.equal(DEPLOY_MACHINE_VERIFY_SUITES.length, 1);
+    assert.deepEqual(findCiJobOverlapHoles(), []);
   });
 
-  it("constructed: file in neither CI nor TOOLCHAIN nor deploy-machine is red", () => {
+  it("constructed: file in neither CI job nor deploy-machine is red", () => {
     const scripts: Record<string, string> = {
       "test:verify":
         "node --import tsx --test test/commercial-active-manifest-policy.test.ts",
@@ -181,8 +289,9 @@ describe("gate membership policy", () => {
         scripts[gate] = "node --import tsx --test";
       }
     }
-    for (const gate of Object.keys(TOOLCHAIN_GATES)) {
+    for (const gate of TOOLCHAIN_JOB_GATES) {
       scripts[gate] = "node --import tsx --test";
+      scripts[`${gate}:suite`] = "node --import tsx --test";
     }
     const holes = findCiReachabilityHoles({
       allTestFiles: [
@@ -208,7 +317,7 @@ describe("gate membership policy", () => {
     );
   });
 
-  it("every full-set gate belongs to at least one area; union equals full set; app has no TOOLCHAIN", () => {
+  it("every full-set gate belongs to at least one area; union equals full set; app has no toolchain-job gate", () => {
     assert.deepEqual(
       findAreaMembershipHoles(),
       [],
@@ -220,11 +329,12 @@ describe("gate membership policy", () => {
       for (const gate of AREA_GATE_MAP[area].gates) covered.add(gate);
     }
     assert.deepEqual([...covered].sort(), [...full].sort());
+    const toolchain = new Set<string>(TOOLCHAIN_JOB_GATES);
     for (const gate of AREA_GATE_MAP.app.gates) {
       assert.equal(
-        gate in TOOLCHAIN_GATES,
+        toolchain.has(gate),
         false,
-        `app must not include TOOLCHAIN gate ${gate}`,
+        `app must not include toolchain-job gate ${gate}`,
       );
     }
     assert.equal("test:verify" in PKG.scripts, true);
@@ -233,11 +343,15 @@ describe("gate membership policy", () => {
 
   it("constructed: orphan gate outside all areas is red", () => {
     const planted: Record<AreaKey, AreaGateEntry> = {
-      app: { gates: AREA_GATE_MAP.app.gates },
-      contracts: { gates: AREA_GATE_MAP.contracts.gates },
-      svm: { gates: AREA_GATE_MAP.svm.gates },
+      app: { gates: AREA_GATE_MAP.app.gates, paths: AREA_GATE_MAP.app.paths },
+      contracts: {
+        gates: AREA_GATE_MAP.contracts.gates,
+        paths: AREA_GATE_MAP.contracts.paths,
+      },
+      svm: { gates: AREA_GATE_MAP.svm.gates, paths: AREA_GATE_MAP.svm.paths },
       indexer: {
         gates: AREA_GATE_MAP.indexer.gates.filter((g) => g !== "test:ponder"),
+        paths: AREA_GATE_MAP.indexer.paths,
       },
     };
     const holes = findAreaMembershipHoles(planted);
@@ -247,17 +361,140 @@ describe("gate membership policy", () => {
     );
   });
 
-  it("constructed: app carrying a TOOLCHAIN gate is red", () => {
+  it("constructed: app carrying a toolchain-job gate is red", () => {
     const planted: Record<AreaKey, AreaGateEntry> = {
-      app: { gates: [...AREA_GATE_MAP.app.gates, "test:e2e"] },
-      contracts: { gates: AREA_GATE_MAP.contracts.gates },
-      svm: { gates: AREA_GATE_MAP.svm.gates },
-      indexer: { gates: AREA_GATE_MAP.indexer.gates },
+      app: {
+        gates: [...AREA_GATE_MAP.app.gates, "test:e2e"],
+        paths: AREA_GATE_MAP.app.paths,
+      },
+      contracts: {
+        gates: AREA_GATE_MAP.contracts.gates,
+        paths: AREA_GATE_MAP.contracts.paths,
+      },
+      svm: { gates: AREA_GATE_MAP.svm.gates, paths: AREA_GATE_MAP.svm.paths },
+      indexer: {
+        gates: AREA_GATE_MAP.indexer.gates,
+        paths: AREA_GATE_MAP.indexer.paths,
+      },
     };
     const holes = findAreaMembershipHoles(planted);
     assert.ok(
       holes.some((h) => h.kind === "app_toolchain" && h.gate === "test:e2e"),
       `expected app_toolchain test:e2e; got ${JSON.stringify(holes)}`,
+    );
+  });
+
+  it("constructed: gate in two CI jobs is red", () => {
+    const planted = CI_JOBS.map((j) =>
+      j.id === "e2e" ? { ...j, gates: ["test:e2e", "test:svm"] as const } : j,
+    );
+    const holes = findCiJobOverlapHoles(planted);
+    assert.ok(
+      holes.some((h) => h.gate === "test:svm" && h.jobs.includes("e2e")),
+      `expected overlap on test:svm; got ${JSON.stringify(holes)}`,
+    );
+  });
+
+  it("unmatched file forces all toolchain jobs; UI-only does not", () => {
+    const ui = computeAffectedAreas({
+      changedFiles: ["components/ui/button.tsx"],
+    });
+    assert.equal(ui.runAllToolchain, false);
+    assert.deepEqual(ui.toolchainJobs, []);
+
+    const unmatched = computeAffectedAreas({
+      changedFiles: ["totally-unmapped/file.ts"],
+    });
+    assert.equal(unmatched.unmatched, true);
+    assert.equal(unmatched.runAllToolchain, true);
+    assert.ok(unmatched.toolchainJobs.includes("e2e"));
+    assert.ok(unmatched.toolchainJobs.includes("svm"));
+    assert.ok(unmatched.toolchainJobs.includes("svm-ingest"));
+
+    const svmOnly = computeAffectedAreas({
+      changedFiles: ["svm/Cargo.toml"],
+    });
+    assert.deepEqual(svmOnly.toolchainJobs, ["svm"]);
+
+    const ingestOnly = computeAffectedAreas({
+      changedFiles: ["svm-ingest/main.ts"],
+    });
+    assert.ok(ingestOnly.toolchainJobs.includes("svm-ingest"));
+  });
+
+  it("aggregator: skip while affected / failed job / cancelled is red; unaffected skip is green", () => {
+    const base = {
+      affectedAreas: "success" as const,
+      alwaysOn: "success" as const,
+      toolchain: {
+        e2e: "success" as const,
+        svm: "success" as const,
+        "svm-ingest": "success" as const,
+      },
+      affectedToolchainJobs: ["e2e", "svm", "svm-ingest"] as const,
+    };
+    assert.equal(decideGatesAggregator(base).ok, true);
+
+    assert.equal(
+      decideGatesAggregator({
+        ...base,
+        toolchain: { ...base.toolchain, svm: "skipped" },
+      }).ok,
+      false,
+    );
+    assert.match(
+      decideGatesAggregator({
+        ...base,
+        toolchain: { ...base.toolchain, svm: "skipped" },
+      }).reason,
+      /skipped while affected/,
+    );
+
+    assert.equal(
+      decideGatesAggregator({
+        ...base,
+        toolchain: { ...base.toolchain, e2e: "failure" },
+      }).ok,
+      false,
+    );
+    assert.equal(
+      decideGatesAggregator({
+        ...base,
+        toolchain: { ...base.toolchain, e2e: "cancelled" },
+      }).ok,
+      false,
+    );
+    assert.equal(
+      decideGatesAggregator({
+        ...base,
+        affectedAreas: "failure",
+      }).ok,
+      false,
+    );
+
+    assert.equal(
+      decideGatesAggregator({
+        ...base,
+        toolchain: { ...base.toolchain, svm: "skipped" },
+        affectedToolchainJobs: ["e2e", "svm-ingest"],
+      }).ok,
+      true,
+    );
+
+    assert.equal(
+      decideGatesAggregator({
+        ...base,
+        affectedAreas: "skipped",
+      }).ok,
+      false,
+      "skipped affected-areas must be red",
+    );
+    assert.match(
+      decideGatesAggregator({
+        ...base,
+        affectedAreas: "skipped",
+      }).reason,
+      /affected-areas skipped/,
     );
   });
 
@@ -351,6 +588,104 @@ describe("gate membership policy", () => {
         `node --import tsx scripts/run-gates-area.ts ${area}`,
       );
     }
+  });
+
+  it("constructed: area path closure hole is red", () => {
+    const planted: Record<AreaKey, AreaGateEntry> = {
+      app: AREA_GATE_MAP.app,
+      contracts: {
+        ...AREA_GATE_MAP.contracts,
+        // Drop src/** so e2e process roots only match indexer.
+        paths: AREA_GATE_MAP.contracts.paths.filter((p) => p !== "src/**"),
+      },
+      svm: AREA_GATE_MAP.svm,
+      indexer: AREA_GATE_MAP.indexer,
+    };
+    const holes = findAreaPathClosureHoles({
+      area: "contracts",
+      closureFiles: ["src/index.ts"],
+      map: planted,
+    });
+    assert.ok(
+      holes.some(
+        (h) =>
+          h.area === "contracts" &&
+          h.file === "src/index.ts" &&
+          h.reason === "matches_other_area_only",
+      ),
+      `expected closure hole; got ${JSON.stringify(holes)}`,
+    );
+  });
+
+  it("lib/web3/commercial-active.ts alone runs every toolchain job", () => {
+    const r = computeAffectedAreas({
+      changedFiles: ["lib/web3/commercial-active.ts"],
+    });
+    assert.ok(r.toolchainJobs.includes("e2e"));
+    assert.ok(r.toolchainJobs.includes("svm"));
+    assert.ok(r.toolchainJobs.includes("svm-ingest"));
+  });
+
+  it("live toolchain path closures have zero other-area-only holes", () => {
+    for (const [area, jobId] of [
+      ["contracts", "e2e"],
+      ["svm", "svm"],
+      ["indexer", "svm-ingest"],
+    ] as const) {
+      const closure = toolchainAreaPathClosure(area, jobId);
+      const holes = findAreaPathClosureHoles({
+        area,
+        closureFiles: closure,
+      });
+      assert.deepEqual(
+        holes,
+        [],
+        `${area}/${jobId} path closure holes (${holes.length}): ${JSON.stringify(holes.slice(0, 25))}`,
+      );
+    }
+  });
+
+  it("constructed: removing a live needed glob from the map is red", () => {
+    const planted: Record<AreaKey, AreaGateEntry> = {
+      app: AREA_GATE_MAP.app,
+      contracts: AREA_GATE_MAP.contracts,
+      svm: AREA_GATE_MAP.svm,
+      indexer: {
+        ...AREA_GATE_MAP.indexer,
+        paths: AREA_GATE_MAP.indexer.paths.filter((p) => p !== "lib/web3/**"),
+      },
+    };
+    const closure = toolchainAreaPathClosure("indexer", "svm-ingest");
+    const holes = findAreaPathClosureHoles({
+      area: "indexer",
+      closureFiles: closure,
+      map: planted,
+    });
+    assert.ok(
+      holes.length > 0 &&
+        holes.every((h) => h.reason === "matches_other_area_only"),
+      `expected live-closure holes against planted map; got ${JSON.stringify(holes.slice(0, 10))}`,
+    );
+    assert.ok(
+      holes.some((h) => h.file.startsWith("lib/web3/")),
+      `expected a lib/web3/* hole; got ${JSON.stringify(holes.slice(0, 10))}`,
+    );
+  });
+
+  it("harness inner suite scripts are declared once; missing inner throws", () => {
+    for (const [gate, inner] of Object.entries(HARNESS_INNER_SUITE_SCRIPT)) {
+      assert.ok(PKG.scripts[inner!], `${gate} → ${inner} must exist`);
+      assert.ok(
+        filesForCiGateScript(gate, PKG.scripts).length > 0 ||
+          gate === "test:svm",
+      );
+    }
+    const withoutInner = { ...PKG.scripts };
+    delete withoutInner["test:e2e:suite"];
+    assert.throws(
+      () => filesForCiGateScript("test:e2e", withoutInner),
+      /missing inner suite/,
+    );
   });
 });
 

@@ -3,7 +3,6 @@
 #
 # Usage (from repo root):
 #   ./scripts/e2e-local.sh                    # full strict: chain + indexer assertions
-#   KARGAIN_E2E_CHAIN_ONLY=1 ./scripts/e2e-local.sh   # chain lifecycle only (loud skip)
 #
 # Strict mode needs Docker Postgres: passport entity / provenance / custody UNION
 # reads use `pg` + DATABASE_URL (PGlite alone cannot serve those HTTP paths).
@@ -16,15 +15,25 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
+# shellcheck source=lib/harness-postgres.sh
+source "${ROOT}/scripts/lib/harness-postgres.sh"
 
-CHAIN_ONLY="${KARGAIN_E2E_CHAIN_ONLY:-0}"
 E2E_PG_NAME="${KARGAIN_E2E_PG_NAME:-kargain-e2e-pg}"
 E2E_PG_PORT="${KARGAIN_E2E_PG_PORT:-55432}"
 E2E_PG_PASSWORD="${KARGAIN_E2E_PG_PASSWORD:-e2e_local}"
+E2E_NODE_LOG="${KARGAIN_E2E_NODE_LOG:-/tmp/kargain-e2e-node.log}"
+E2E_PONDER_LOG="${KARGAIN_E2E_PONDER_LOG:-/tmp/kargain-e2e-ponder.log}"
 
 NODE_PID=""
 PONDER_PID=""
 STARTED_E2E_PG=0
+
+print_harness_logs() {
+  echo "---- Hardhat node log (tail) ----" >&2
+  tail -n 80 "${E2E_NODE_LOG}" 2>/dev/null >&2 || true
+  echo "---- Ponder log (tail) ----" >&2
+  tail -n 80 "${E2E_PONDER_LOG}" 2>/dev/null >&2 || true
+}
 
 cleanup() {
   if [[ -n "${PONDER_PID}" ]] && kill -0 "${PONDER_PID}" 2>/dev/null; then
@@ -41,20 +50,31 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "==> Starting Hardhat node…"
-npx hardhat node > /tmp/kargain-e2e-node.log 2>&1 &
+npx hardhat node > "${E2E_NODE_LOG}" 2>&1 &
 NODE_PID=$!
 
+HARDHAT_READY=0
 for _ in $(seq 1 30); do
   if curl -sf -X POST -H "Content-Type: application/json" \
     --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' \
     http://127.0.0.1:8545 >/dev/null 2>&1; then
-      break
-    fi
+    HARDHAT_READY=1
+    break
+  fi
   sleep 1
 done
+if [[ "${HARDHAT_READY}" != "1" ]]; then
+  echo "ERROR: Hardhat node did not answer eth_chainId on :8545 within 30s" >&2
+  print_harness_logs
+  exit 1
+fi
 
 echo "==> Deploying to localhost…"
-pnpm deploy:local
+if ! pnpm deploy:local; then
+  echo "ERROR: pnpm deploy:local failed" >&2
+  print_harness_logs
+  exit 1
+fi
 
 eval "$(node --import tsx "$ROOT/scripts/lib/print-local-env.ts")"
 # Partial PONDER_* address exports break ponder.config (normalizeLocal needs the
@@ -70,39 +90,15 @@ export PONDER_START_BLOCK_31337=0
 export PONDER_SQL_API_URL="${PONDER_SQL_API_URL:-http://localhost:42069}"
 unset PONDER_PGLITE_DIR
 
-if [[ "${CHAIN_ONLY}" == "1" ]]; then
-  export KARGAIN_E2E_CHAIN_ONLY=1
-  echo "==> KARGAIN_E2E_CHAIN_ONLY=1 — skipping Ponder; chain lifecycle only"
-  echo "==> Running E2E lifecycle test (chain-only)…"
-  pnpm test:e2e
-  echo "==> E2E (chain-only) passed."
-  exit 0
-fi
-
 if ! command -v docker >/dev/null 2>&1; then
   echo "ERROR: docker is required for strict e2e (DATABASE_URL for UNION reads)" >&2
-  echo "       (Run chain-only: KARGAIN_E2E_CHAIN_ONLY=1 ./scripts/e2e-local.sh)" >&2
   exit 1
 fi
 
-echo "==> Starting ephemeral Postgres (${E2E_PG_NAME} on :${E2E_PG_PORT})…"
-docker rm -f -v "${E2E_PG_NAME}" >/dev/null 2>&1 || true
-docker run -d --name "${E2E_PG_NAME}" \
-  -e POSTGRES_USER=ponder \
-  -e POSTGRES_PASSWORD="${E2E_PG_PASSWORD}" \
-  -e POSTGRES_DB=kargain_ponder \
-  -p "127.0.0.1:${E2E_PG_PORT}:5432" \
-  postgres:16-alpine >/dev/null
+# Ownership before create — readiness timeout must still tear down.
 STARTED_E2E_PG=1
-
-for _ in $(seq 1 60); do
-  if docker exec "${E2E_PG_NAME}" pg_isready -U ponder -d kargain_ponder >/dev/null 2>&1; then
-    break
-  fi
-  sleep 1
-done
-if ! docker exec "${E2E_PG_NAME}" pg_isready -U ponder -d kargain_ponder >/dev/null 2>&1; then
-  echo "ERROR: Postgres did not become ready" >&2
+if ! harness_postgres_start "${E2E_PG_NAME}" ponder "${E2E_PG_PASSWORD}" kargain_ponder "${E2E_PG_PORT}"; then
+  print_harness_logs
   exit 1
 fi
 
@@ -115,7 +111,7 @@ docker exec -i "${E2E_PG_NAME}" psql -U ponder -d kargain_ponder \
   < "$ROOT/svm-ingest/db/projection-schema.sql" >/dev/null
 
 echo "==> Starting Ponder (Postgres)…"
-pnpm ponder:dev > /tmp/kargain-e2e-ponder.log 2>&1 &
+pnpm ponder:dev > "${E2E_PONDER_LOG}" 2>&1 &
 PONDER_PID=$!
 
 echo "==> Waiting for Ponder /ready (up to 120s)…"
@@ -129,8 +125,8 @@ for _ in $(seq 1 120); do
 done
 if [[ "${PONDER_READY}" != "1" ]]; then
   echo "ERROR: ${PONDER_SQL_API_URL}/ready did not return 200 within 120s" >&2
-  echo "       See /tmp/kargain-e2e-ponder.log" >&2
-  echo "       (Run chain-only: KARGAIN_E2E_CHAIN_ONLY=1 ./scripts/e2e-local.sh)" >&2
+  echo "       See ${E2E_PONDER_LOG}" >&2
+  print_harness_logs
   exit 1
 fi
 echo "==> Ponder ready"
@@ -138,6 +134,9 @@ echo "==> Ponder ready"
 export KARGAIN_E2E_STRICT=1
 
 echo "==> Running E2E lifecycle test (strict: chain + indexer)…"
-pnpm test:e2e
+if ! pnpm test:e2e:suite; then
+  print_harness_logs
+  exit 1
+fi
 
 echo "==> E2E passed."

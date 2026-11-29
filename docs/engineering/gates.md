@@ -44,7 +44,9 @@ Deploy-path changes also prove deploy policy suites (`test:verify`, including su
 
 **Every suite is reachable from a gate.** Helper units that are not a layer live in `test:unit`. If you cannot name the group for something you are about to modify, the map is missing a row — add it. Do not park the file in the architectural-policy group for lack of a home.
 
-**`pnpm test:ci`** is derived: `test:verify` minus the deploy-machine enumerator in [`lib/architecture/ci-verify-partition.ts`](../../lib/architecture/ci-verify-partition.ts) — not a second file list. Membership is enforced by [`test/gate-membership-policy.test.ts`](../../test/gate-membership-policy.test.ts) (with Hardhat partition policy). Do not hand-copy suite membership from `package.json` or [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml); the scripts and the partition module are the owners.
+**`pnpm test:ci`** is derived: `test:verify` minus the deploy-machine enumerator in [`lib/architecture/ci-verify-partition.ts`](../../lib/architecture/ci-verify-partition.ts) — not a second file list. Membership and CI job layout (`CI_JOBS`, area path filters, aggregator) are enforced by [`test/gate-membership-policy.test.ts`](../../test/gate-membership-policy.test.ts) and [`test/deploy-ponder-svm-ingest-ci-policy.test.ts`](../../test/deploy-ponder-svm-ingest-ci-policy.test.ts) (with Hardhat partition policy). Do not hand-copy suite membership from `package.json` or [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml); the scripts and the partition module are the owners.
+
+Toolchain gates (`test:e2e`, `test:svm`, `test:svm-stand`, `test:svm-ingest`) are self-contained harness commands: contributors and CI run the same `pnpm <gate>`.
 
 ## Reading gate results
 

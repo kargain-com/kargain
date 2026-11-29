@@ -16,11 +16,10 @@ and does not restate it.
 1. Open or pick a GitHub issue.
 2. Follow the branch and PR rules in
    [`AGENTS.md` § How work flows](AGENTS.md#how-work-flows).
-3. CI runs positioned gates ∪ `CI_GATE_SCRIPTS` (see
+3. CI runs every `CI_JOBS` member (always-on plus path-filtered toolchain
+   jobs for e2e / svm / svm-ingest — see
    [`lib/architecture/ci-verify-partition.ts`](lib/architecture/ci-verify-partition.ts)).
-   `TOOLCHAIN_GATES` (`test:svm`, `test:svm-stand`, `test:svm-ingest`,
-   `test:e2e`) are not yet in trunk CI; report them in PR **Evidence** until
-   #24. Review reads CI on the PR head.
+   The required check is the `gates` aggregator. Review reads CI on the PR head.
 4. Only the maintainer merges.
 
 Useful labels: `good first issue`, `area:*` (`app`, `contracts`, `svm`,

@@ -7,18 +7,19 @@
 | Layer | Command | Needs |
 |-------|---------|-------|
 | Program / crate unit tests | `pnpm test:svm` (`cargo test` in `svm/`) | Rust toolchain |
-| Host both-direction + relay identity | `pnpm test:svm-stand` | Node / tsx |
-| **Live Core CPI round trip** | `./svm/stand/run-stand.sh --live` | Agave CLI + BPF builds |
+| **Stand gate (preload + upgradeable)** | `pnpm test:svm-stand` → `./svm/stand/run-stand.sh --live-both` | Agave CLI + BPF builds |
+| Single live load path | `./svm/stand/run-stand.sh --live` / `--live-upgradeable` | Agave CLI + BPF builds |
+| Host suite only (inner) | `pnpm test:svm-stand:suite` | Node / tsx |
 | ONFT wire vectors (TS ↔ Rust) | `pnpm test:bridge` (`onft-conformance`) | Node |
 | Dual Hardhat EndpointV2Mock | `pnpm test` (Hardhat suite) | `test/KarPassportBridgeGateway.test.ts` |
 
-Host simulation (`host-sim.ts`) always runs under `test:svm-stand` and proves relay identity, compose fail-closed, clear-before-state, VerificationReset-from-VERIFIED, URI travel, records-on-writing-chain.
+Host simulation (`host-sim.ts`) always runs under the stand suite and proves relay identity, compose fail-closed, clear-before-state, VerificationReset-from-VERIFIED, URI travel, records-on-writing-chain.
 
-Live path (`live-roundtrip.ts`, `KARGAIN_SVM_STAND_LIVE=1`) **requires** a healthy validator and **fails** (does not soft-skip) if Core CPI mint/unlock fails.
+Live path (`live-roundtrip.ts`) **requires** a healthy validator and **fails** (does not soft-skip) if Core CPI mint/unlock fails. Fee payer is harness-owned: `run-stand.sh` always creates an ephemeral `SOLANA_KEYPAIR` (overwrites any pre-set value); `standPayerKeypairPath` reads that env only — no developer default wallet. Price accounts are fixture-backed by default; `KARGAIN_SVM_STAND_PRICE_CLONE=1` opts into a Devnet clone (failed clone is red).
 
-## Toolchain: Agave 4.3 + dual load paths
+## Toolchain: Agave + dual load paths
 
-**Devnet / local Agave (2026-08-29):** `4.3.0-beta.2`. Full pins: [`svm/README.md`](../README.md).
+Agave / platform-tools pin: sole owner [`lib/architecture/agave-pin.ts`](../../lib/architecture/agave-pin.ts) (see [`svm/README.md`](../README.md)).
 
 | Path | Build | Load | Authority |
 |------|-------|------|-----------|
@@ -76,18 +77,7 @@ Instruction data: `LzReceive { src_eid, sender, nonce, guid, message }`. Entrypo
 ./svm/stand/run-stand.sh --live-both
 ```
 
-Or manually:
-
-```bash
-# Preload:
-./svm/stand/start-validator.sh
-KARGAIN_SVM_STAND_LIVE=1 pnpm test:svm-stand
-
-# Upgradeable:
-KARGAIN_SVM_STAND_LOAD=upgradeable ./svm/stand/start-validator.sh
-./svm/stand/deploy-stand-programs.sh
-KARGAIN_SVM_STAND_LIVE=1 pnpm test:svm-stand
-```
+Manual live runs go through `run-stand.sh` (it creates the payer). Do not point suites at a developer `id.json`.
 
 Live scenario (same assertions both load paths):
 

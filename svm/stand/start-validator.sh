@@ -4,15 +4,14 @@
 # Upgradeable mode (KARGAIN_SVM_STAND_LOAD=upgradeable): Core+noop only —
 #   deploy the four programs afterward with deploy-stand-programs.sh.
 #
-# Price accounts: prepare-price-accounts.sh injects receiver-owned PriceUpdateV2
-# (Devnet clone preferred; fixture fallback). No Kargain program writes price.
-#
-# No Devnet writes (clone is read-only).
+# Price accounts: prepare-price-accounts.sh injects fixture PriceUpdateV2 by
+# default; KARGAIN_SVM_STAND_PRICE_CLONE=1 opts into a Devnet clone (failed
+# clone is red). No Kargain program writes price.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STAND="$(cd "$(dirname "$0")" && pwd)"
 FIXTURES="$ROOT/lab/fixtures"
-# Preload default = stand v0 dir; upgradeable run-stand exports deploy-v3.
+# Preload default = stand v0 dir; upgradeable run-stand exports stand-v3.
 DEPLOY="${KARGAIN_SVM_STAND_DEPLOY_DIR:-$ROOT/target/deploy}"
 export PATH="${HOME}/.local/share/solana/install/active_release/bin:${PATH}"
 

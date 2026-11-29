@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Prepare receiver-owned PriceUpdateV2 accounts for the local stand validator.
-# Preferred: clone the Devnet sponsored SOL/USD account.
-# Fallback: write --account JSON from committed fixtures (same receiver owner).
+# Default: write --account JSON from committed fixtures (receiver-owned); no network.
+# Opt-in: KARGAIN_SVM_STAND_PRICE_CLONE=1 clones the Devnet sponsored SOL/USD
+# account instead. A failed opt-in clone (timeout, owner mismatch, unavailable)
+# exits 1 — there is no silent fallback to the fixture.
 # Never uses a Kargain program to write price bytes.
 set -euo pipefail
 
@@ -60,24 +62,27 @@ open(out, "w").write(json.dumps(payload, indent=2) + "\n")
 PY
 }
 
-# Preferred: dump live Devnet fresh account (receiver-owned).
-CLONE_TMP="$(mktemp)"
-if timeout 25 solana account "$FRESH_ADDR" -u "$DEVNET_RPC" --output json -o "$CLONE_TMP" >/dev/null 2>&1; then
-  # Verify owner matches receiver before accepting.
-  OWNER_GOT="$(python3 -c "import json; print(json.load(open('$CLONE_TMP'))['account']['owner'])")"
-  if [[ "$OWNER_GOT" == "$RECEIVER" ]]; then
-    cp "$CLONE_TMP" "$OUT_DIR/fresh.json"
-    PATH_TAKEN=clone
-  else
-    echo "stand price: clone owner mismatch ($OWNER_GOT ≠ $RECEIVER) — using fixture" >&2
+# Opt-in only: dump live Devnet fresh account (receiver-owned). Any failure is red.
+if [[ "${KARGAIN_SVM_STAND_PRICE_CLONE:-}" == "1" ]]; then
+  CLONE_TMP="$(mktemp)"
+  if ! timeout 25 solana account "$FRESH_ADDR" -u "$DEVNET_RPC" --output json -o "$CLONE_TMP" >/dev/null 2>&1; then
+    rm -f "$CLONE_TMP"
+    echo "stand price: KARGAIN_SVM_STAND_PRICE_CLONE=1 but Devnet clone failed (timeout or unavailable): $FRESH_ADDR @ $DEVNET_RPC" >&2
+    exit 1
   fi
-else
-  echo "stand price: Devnet clone unavailable — using fixture fallback" >&2
+  OWNER_GOT="$(python3 -c "import json; print(json.load(open('$CLONE_TMP'))['account']['owner'])")"
+  if [[ "$OWNER_GOT" != "$RECEIVER" ]]; then
+    rm -f "$CLONE_TMP"
+    echo "stand price: KARGAIN_SVM_STAND_PRICE_CLONE=1 but clone owner mismatch ($OWNER_GOT != $RECEIVER)" >&2
+    exit 1
+  fi
+  cp "$CLONE_TMP" "$OUT_DIR/fresh.json"
+  rm -f "$CLONE_TMP"
+  PATH_TAKEN=clone
 fi
-rm -f "$CLONE_TMP"
 
 NOW="$(date +%s)"
-if [[ "$PATH_TAKEN" != "clone" ]]; then
+if [[ "$PATH_TAKEN" == "fixture" ]]; then
   # Fresh fixture: patch publish_time to now-30 so admit is deterministic offline.
   write_account_json "$FRESH_ADDR" "$FIXTURES/$FRESH_BIN" "$OUT_DIR/fresh.json" "$((NOW - 30))"
 fi

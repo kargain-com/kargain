@@ -24,7 +24,10 @@ import {
 } from "./stand-tx-confirm.ts";
 import { expectStandTransactionRefusal } from "./stand-tx-refusal.ts";
 import { svmProgramErrorName } from "../../lib/web3/svm-program-errors.ts";
-import { standDeployDir } from "./stand-artifact-bindings.ts";
+import {
+  standDeployDir,
+  standPayerKeypairPath,
+} from "./stand-artifact-bindings.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.resolve(__dirname, "../lab/package.json"));
@@ -646,13 +649,11 @@ export async function assertAnswersOpen(
 }
 
 /**
- * Stand deployer key — same as live-roundtrip / live-verifier
- * (`SOLANA_KEYPAIR` or `~/.config/solana/id.json`). Passport config authority
+ * Stand deployer key — {@link standPayerKeypairPath}. Passport config authority
  * on a shared validator is this key; random payers cannot AddEncumbranceSource.
  */
 export function loadStandDeployerKeypair(): Kp {
-  const p =
-    process.env.SOLANA_KEYPAIR ?? `${process.env.HOME}/.config/solana/id.json`;
+  const p = standPayerKeypairPath();
   const raw = JSON.parse(readFileSync(p, "utf8")) as number[];
   return Keypair.fromSecretKey(Uint8Array.from(raw));
 }

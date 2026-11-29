@@ -32,8 +32,10 @@ import {
   standRequestAirdropAndConfirm,
   confirmStandSentSignature,
 } from "./stand-tx-confirm.ts";
-import { withStandArtifactBindings,
-  standDeployDir
+import {
+  withStandArtifactBindings,
+  standDeployDir,
+  standPayerKeypairPath,
 } from "./stand-artifact-bindings.ts";
 import type { StandArtifactBindings } from "./stand-artifact-bindings.ts";
 import { tokenIdFromParts } from "../../lib/web3/bridge/onft-msg-codec.ts";
@@ -176,9 +178,7 @@ export async function runLiveVerifierFlow(opts?: {
   }
 
   const connection = new Connection(RPC, "confirmed");
-  const payer = loadKeypair(
-    process.env.SOLANA_KEYPAIR ?? `${process.env.HOME}/.config/solana/id.json`,
-  );
+  const payer = loadKeypair(standPayerKeypairPath());
   const bal = await connection.getBalance(payer.publicKey);
   if (bal < 3e9) {
     await standRequestAirdropAndConfirm(connection, payer.publicKey, 5 * 1e9);

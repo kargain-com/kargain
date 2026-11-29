@@ -14,6 +14,9 @@
 #   ./svm/stand/run-stand.sh --live-both
 #
 # Assumes Agave CLI on PATH (or ~/.local/share/solana/install/active_release/bin).
+# Price accounts are fixture-backed by default; KARGAIN_SVM_STAND_PRICE_CLONE=1
+# opts into a Devnet clone (a failed clone is red, never a fixture fallback).
+# Cargo tests are not run here (CI's SVM gates own them).
 #
 # Isolation: refuses if 8899/8900 already accepting, or if Hardhat :8545 is up
 # unless KARGAIN_SVM_STAND_EVM=1. Residual: foreign Node workers that do not hold
@@ -23,6 +26,31 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 export PATH="${HOME}/.local/share/solana/install/active_release/bin:${PATH}"
 export NODE_PATH="${ROOT}/svm/lab/node_modules${NODE_PATH:+:$NODE_PATH}"
+
+# Ephemeral fee-payer owned by this harness (removed on exit). Live suites
+# require SOLANA_KEYPAIR — never a developer default wallet path.
+STAND_PAYER=""
+cleanup_stand_payer() {
+  if [[ -n "${STAND_PAYER}" && -f "${STAND_PAYER}" ]]; then
+    rm -f "${STAND_PAYER}"
+  fi
+}
+trap cleanup_stand_payer EXIT INT TERM
+
+ensure_live_payer() {
+  # Always create a fresh ephemeral payer — ignore any pre-set SOLANA_KEYPAIR.
+  if ! command -v solana-keygen >/dev/null 2>&1; then
+    echo "ERROR: solana-keygen required for live stand (Agave CLI on PATH)" >&2
+    exit 1
+  fi
+  if [[ -n "${STAND_PAYER}" && -f "${STAND_PAYER}" ]]; then
+    rm -f "${STAND_PAYER}"
+  fi
+  STAND_PAYER="$(mktemp "${TMPDIR:-/tmp}/kargain-svm-stand-payer.XXXXXX.json")"
+  solana-keygen new --no-bip39-passphrase -o "$STAND_PAYER" --force >/dev/null
+  export SOLANA_KEYPAIR="$STAND_PAYER"
+  echo "==> stand payer ${SOLANA_KEYPAIR}"
+}
 
 MODE=host
 case "${1:-}" in
@@ -72,7 +100,8 @@ build_arch() {
   local arch="$1"
   local purpose
   if [[ "$arch" == "v3" ]]; then
-    purpose=upgradeable_ship
+    # Stand upgradeable load: v3 → stand-v3, harness programs allowed (not shipping census).
+    purpose=stand_upgradeable
   else
     purpose=stand_preload
   fi
@@ -126,12 +155,13 @@ run_live() {
     arch=v0
   fi
 
+  ensure_live_payer
   assert_isolation
   build_arch "$arch"
 
   local deploy_dir="$ROOT/svm/target/deploy"
   if [[ "$load" == "upgradeable" ]]; then
-    deploy_dir="$ROOT/svm/target/deploy-v3"
+    deploy_dir="$ROOT/svm/target/stand-v3"
   fi
   export KARGAIN_SVM_STAND_DEPLOY_DIR="$deploy_dir"
 
@@ -139,11 +169,12 @@ run_live() {
   VAL_LOG="$(mktemp -t kargain-svm-stand.XXXXXX.log)"
   KARGAIN_SVM_STAND_LOAD="$load" KARGAIN_SVM_STAND_DEPLOY_DIR="$deploy_dir" ./svm/stand/start-validator.sh >"$VAL_LOG" 2>&1 &
   VAL_PID=$!
-  cleanup() {
+  cleanup_live() {
     kill "$VAL_PID" 2>/dev/null || true
     wait "$VAL_PID" 2>/dev/null || true
+    cleanup_stand_payer
   }
-  trap cleanup EXIT
+  trap cleanup_live EXIT INT TERM
 
   wait_validator "$VAL_PID" "$VAL_LOG"
 
@@ -152,22 +183,24 @@ run_live() {
     KARGAIN_SVM_STAND_DEPLOY_DIR="$deploy_dir" ./svm/stand/deploy-stand-programs.sh
   fi
 
-  echo "==> pnpm test:svm-stand (LIVE=1 load=$load — Core CPI required)"
-  KARGAIN_SVM_STAND_LIVE=1 KARGAIN_SVM_STAND_LOAD="$load" KARGAIN_SVM_STAND_DEPLOY_DIR="$deploy_dir" pnpm test:svm-stand
+  echo "==> svm-stand suite (LIVE=1 load=$load — Core CPI required)"
+  if ! KARGAIN_SVM_STAND_LIVE=1 KARGAIN_SVM_STAND_LOAD="$load" KARGAIN_SVM_STAND_DEPLOY_DIR="$deploy_dir" \
+    SOLANA_KEYPAIR="${SOLANA_KEYPAIR}" pnpm test:svm-stand:suite; then
+    echo "svm-stand suite failed (load=$load) — validator log tail ($VAL_LOG):" >&2
+    tail -n 120 "$VAL_LOG" >&2 || true
+    exit 1
+  fi
 
-  cleanup
-  trap - EXIT
+  cleanup_live
+  trap cleanup_stand_payer EXIT INT TERM
 }
-
-echo "==> cargo test (svm workspace)"
-(cd svm && cargo test)
 
 if [[ "$MODE" == "host" ]]; then
   # Host path still needs some .so for imports that check file presence? host-sim does not.
   # Keep a cheap v0 build so artifacts exist for optional local probes.
   build_arch v0
-  echo "==> pnpm test:svm-stand (host only; live skipped)"
-  pnpm test:svm-stand
+  echo "==> svm-stand suite (host only; live skipped)"
+  pnpm test:svm-stand:suite
   echo "    Tip: ./svm/stand/run-stand.sh --live | --live-upgradeable | --live-both"
 elif [[ "$MODE" == "both" ]]; then
   run_live preload

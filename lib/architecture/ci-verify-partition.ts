@@ -1,16 +1,16 @@
 /**
- * Sole owner: trunk CI reachability vs deploy-machine vs toolchain exclusions.
+ * Sole owner: CI job membership, area path filters, reachability, aggregator.
  *
  * - `test:ci` = test:verify ∖ DEPLOY_MACHINE_VERIFY_SUITES (never a second file list).
- * - CI_GATE_SCRIPTS = package.json scripts trunk CI runs (YAML names these scripts).
- * - TOOLCHAIN_GATES = gates needing cargo/BPF, solana-test-validator, or Docker/Postgres.
- * - POSITIONED_GATES = compile / typecheck / lint / build with CI position relative
- *   to CI_GATE_SCRIPTS. Full gate set = POSITIONED ∪ CI_GATE_SCRIPTS ∪ TOOLCHAIN.
- * - AREA_GATE_MAP = per-area contributor shortcuts (`gates:<area>`); #24 may add
- *   path filters as a new field on each entry without restructuring.
+ * - CI_JOBS = every GitHub Actions job (always-on + one per toolchain area), each
+ *   with ordered gate scripts. YAML must match job by job.
+ * - POSITIONED_GATES / CI_GATE_SCRIPTS = always-on job steps (compile/typecheck/
+ *   lint / layer suites / build).
+ * - AREA_GATE_MAP = contributor `gates:<area>` lists + PR path globs.
+ * - Outside CI: DEPLOY_MACHINE_VERIFY_SUITES and opt-in live gates (test:vincent:live).
  *
- * Every suite under test/ (*.test.ts) must be reachable from a CI gate script
- * (incl. Hardhat via bare `test`), a TOOLCHAIN gate, or the deploy-machine enumerator.
+ * Every suite under test/ (*.test.ts) must be reachable from a CI job gate
+ * (incl. Hardhat via bare `test`) or the deploy-machine enumerator.
  * `test:verify` is not a full-gate-set member (CI already runs its runnable part as test:ci).
  */
 
@@ -30,7 +30,7 @@ export type DeployMachineVerifySuite =
   (typeof DEPLOY_MACHINE_VERIFY_SUITES)[number];
 
 /**
- * Trunk CI steps named only in ci.yml today; position is relative to CI_GATE_SCRIPTS.
+ * Always-on CI steps named in ci.yml; position is relative to CI_GATE_SCRIPTS.
  */
 export const POSITIONED_GATES = {
   compile: "before",
@@ -44,7 +44,7 @@ export type PositionedGateScript = keyof typeof POSITIONED_GATES;
 export type CiGatePosition = (typeof POSITIONED_GATES)[PositionedGateScript];
 
 /**
- * Ordered trunk-CI test steps after lint (before build). YAML must invoke each
+ * Ordered always-on test steps after lint (before build). YAML must invoke each
  * via `pnpm <script>` — never a parallel hand-maintained file list.
  */
 export const CI_GATE_SCRIPTS = [
@@ -73,24 +73,95 @@ export const CI_GATE_SCRIPTS = [
 
 export type CiGateScript = (typeof CI_GATE_SCRIPTS)[number];
 
-/**
- * Gates that need external tooling — mandatory on the deploy machine, not trunk CI.
- * One reason per gate.
- */
-export const TOOLCHAIN_GATES = {
-  "test:svm": "cargo + BPF toolchain",
-  "test:svm-stand": "solana-test-validator",
-  "test:svm-ingest":
-    "Docker Postgres for PG sentinels (gate not split this unit)",
-  "test:e2e": "Hardhat node + Docker Postgres + Ponder (strict e2e)",
-} as const;
+/** Gates that run in path-filtered toolchain jobs (not the always-on job). */
+export const TOOLCHAIN_JOB_GATES = [
+  "test:e2e",
+  "test:svm",
+  "test:svm-stand",
+  "test:svm-ingest",
+] as const;
 
-export type ToolchainGateScript = keyof typeof TOOLCHAIN_GATES;
+export type ToolchainJobGateScript = (typeof TOOLCHAIN_JOB_GATES)[number];
 
 export type FullGateScript =
   | PositionedGateScript
   | CiGateScript
-  | ToolchainGateScript;
+  | ToolchainJobGateScript;
+
+export const CI_JOB_IDS = [
+  "always-on",
+  "e2e",
+  "svm",
+  "svm-ingest",
+] as const;
+
+export type CiJobId = (typeof CI_JOB_IDS)[number];
+
+export type CiJobEntry = {
+  /** GitHub Actions job id (must match ci.yml). */
+  readonly id: CiJobId;
+  /**
+   * Area whose `paths` gate this job on pull_request.
+   * null = always-on (never path-filtered).
+   */
+  readonly area: AreaKey | null;
+  /** Ordered gate scripts this job runs via `pnpm <gate>`. */
+  readonly gates: readonly FullGateScript[];
+  /**
+   * Affected-areas / job `if:` output flag for path-filtered jobs.
+   * null = always-on (never path-filtered).
+   */
+  readonly runFlag: string | null;
+};
+
+/**
+ * Every CI job. Reachability is derived from gate → suite scripts.
+ * Policy checks ci.yml matches this list job by job; no gate in two jobs.
+ */
+export const CI_JOBS: readonly CiJobEntry[] = [
+  {
+    id: "always-on",
+    area: null,
+    runFlag: null,
+    gates: [
+      "compile",
+      "typecheck",
+      "lint",
+      ...CI_GATE_SCRIPTS,
+      "build",
+    ],
+  },
+  {
+    id: "e2e",
+    area: "contracts",
+    runFlag: "run_e2e",
+    gates: ["test:e2e"],
+  },
+  {
+    id: "svm",
+    area: "svm",
+    runFlag: "run_svm",
+    gates: ["test:svm", "test:svm-stand"],
+  },
+  {
+    id: "svm-ingest",
+    area: "indexer",
+    runFlag: "run_svm_ingest",
+    gates: ["test:svm-ingest"],
+  },
+];
+
+/** Gates assigned to path-filtered toolchain jobs (derived). */
+export function toolchainJobGateSet(
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+): ReadonlySet<FullGateScript> {
+  const out = new Set<FullGateScript>();
+  for (const job of jobs) {
+    if (job.area == null) continue;
+    for (const g of job.gates) out.add(g);
+  }
+  return out;
+}
 
 /**
  * Gates that must run before a dependent (Hardhat `artifacts/` readers need
@@ -105,30 +176,35 @@ export const GATE_PREREQUISITES: Partial<
   "test:e2e": ["compile"],
 };
 
-/** Canonical CI order: positioned-before → CI_GATE_SCRIPTS → positioned-after → TOOLCHAIN. */
-export function fullGateSetInCiOrder(): readonly FullGateScript[] {
-  const before = (
-    Object.keys(POSITIONED_GATES) as PositionedGateScript[]
-  ).filter((g) => POSITIONED_GATES[g] === "before");
-  const after = (
-    Object.keys(POSITIONED_GATES) as PositionedGateScript[]
-  ).filter((g) => POSITIONED_GATES[g] === "after");
-  return [
-    ...before,
-    ...CI_GATE_SCRIPTS,
-    ...after,
-    ...(Object.keys(TOOLCHAIN_GATES) as ToolchainGateScript[]),
-  ];
+/** Canonical CI order: always-on order then toolchain job gates in CI_JOBS order. */
+export function fullGateSetInCiOrder(
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+): readonly FullGateScript[] {
+  const out: FullGateScript[] = [];
+  const seen = new Set<FullGateScript>();
+  for (const job of jobs) {
+    for (const g of job.gates) {
+      if (seen.has(g)) continue;
+      seen.add(g);
+      out.push(g);
+    }
+  }
+  return out;
 }
 
-export function fullGateSet(): ReadonlySet<FullGateScript> {
-  return new Set(fullGateSetInCiOrder());
+export function fullGateSet(
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+): ReadonlySet<FullGateScript> {
+  return new Set(fullGateSetInCiOrder(jobs));
 }
 
-/** Trunk CI gates only (no TOOLCHAIN) in canonical order. */
-export function ciGatesInCiOrder(): readonly FullGateScript[] {
-  const toolchain = new Set<string>(Object.keys(TOOLCHAIN_GATES));
-  return fullGateSetInCiOrder().filter((g) => !toolchain.has(g));
+/** Always-on job gates in order (no toolchain jobs). */
+export function ciGatesInCiOrder(
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+): readonly FullGateScript[] {
+  const always = jobs.find((j) => j.id === "always-on");
+  if (!always) throw new Error("CI_JOBS missing always-on");
+  return always.gates;
 }
 
 export function closeUnderPrerequisites(
@@ -159,16 +235,98 @@ export type AreaKey = (typeof AREA_KEYS)[number];
 
 export type AreaGateEntry = {
   gates: readonly FullGateScript[];
+  /** Path globs (minimatch-style prefixes / ** patterns) for PR affected-areas. */
+  paths: readonly string[];
 };
 
 /**
- * Per-area gate lists for `pnpm gates:<area>`. Grouping follows
- * docs/engineering/gates.md. `app` must contain no TOOLCHAIN_GATES member.
+ * CI-config paths: any change forces every toolchain job on pull_request.
+ */
+export const CI_CONFIG_PATHS = [
+  ".github/workflows/**",
+  "lib/architecture/ci-verify-partition.ts",
+  "lib/architecture/agave-pin.ts",
+  "lib/architecture/postgres-pin.ts",
+  "scripts/ci-affected-areas.ts",
+  "scripts/ci-gates-aggregate.ts",
+  "package.json",
+  "pnpm-lock.yaml",
+  ".node-version",
+] as const;
+
+/**
+ * Harness gate → package.json inner suite script name (sole owner).
+ * `filesForCiGateScript` reads this; a missing scripts[inner] entry throws.
+ */
+export const HARNESS_INNER_SUITE_SCRIPT: Readonly<
+  Partial<Record<ToolchainJobGateScript, string>>
+> = {
+  "test:e2e": "test:e2e:suite",
+  "test:svm-ingest": "test:svm-ingest:suite",
+  "test:svm-stand": "test:svm-stand:suite",
+};
+
+/**
+ * Declared process entry TS files + directory roots for toolchain completeness.
+ * Live policy walks static import closure of entries and every file under roots.
+ * Completeness: closure files must match the area's paths or no area.
+ */
+export type ToolchainProcessEntries = {
+  /** Repo-relative TS process entries the harness / gate executes. */
+  readonly tsEntries: readonly string[];
+  /** Repo-relative directory roots (every file under them is an input). */
+  readonly dirRoots: readonly string[];
+};
+
+export const TOOLCHAIN_PROCESS_ENTRY_ROOTS: Readonly<
+  Record<"contracts" | "svm" | "indexer", ToolchainProcessEntries>
+> = {
+  contracts: {
+    tsEntries: [
+      "ponder.config.ts",
+      "ponder.schema.ts",
+      "scripts/deploy-local.ts",
+      "scripts/lib/print-local-env.ts",
+    ],
+    dirRoots: ["src/"],
+  },
+  svm: {
+    tsEntries: [
+      "scripts/svm-build-deploy-artifacts.ts",
+      "scripts/lib/svm-deploy-artifact.ts",
+    ],
+    dirRoots: ["svm/stand/"],
+  },
+  indexer: {
+    tsEntries: ["svm-ingest/main.ts"],
+    dirRoots: [],
+  },
+};
+
+/**
+ * Per-area gate lists for `pnpm gates:<area>` + PR path filters.
+ * `app` must contain no toolchain-job gate.
  * Prerequisites (e.g. `compile` for `test:ci`) are added by
  * `areaGatesInCiOrder` — do not hand-copy them into every area.
  */
 export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
   app: {
+    paths: [
+      "app/**",
+      "components/**",
+      "hooks/**",
+      "adapters/**",
+      "lib/geo/**",
+      "lib/messaging/**",
+      "lib/nostr/**",
+      "lib/notifications/**",
+      "lib/passport/**",
+      "lib/storage/**",
+      "lib/trust/**",
+      "lib/vin/**",
+      "lib/vincent/**",
+      "public/**",
+    ],
     gates: [
       "typecheck",
       "lint",
@@ -195,6 +353,39 @@ export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
     ],
   },
   contracts: {
+    paths: [
+      "contracts/**",
+      "hardhat.config.*",
+      "scripts/deploy*.ts",
+      "scripts/e2e-local.sh",
+      "scripts/lib/print-local-env.ts",
+      "scripts/lib/load-deployment.ts",
+      "svm/crates/**/*.manifest.json",
+      "test/e2e-local.test.ts",
+      "test/bonded-challenge/**",
+      "test/mandate-recall/**",
+      "test/consignment-base/**",
+      "test/fixed-price/**",
+      "test/ascending/**",
+      "ponder.config.ts",
+      "ponder.schema.ts",
+      "src/**",
+      "svm-ingest/db/projection-schema.sql",
+      "lib/web3/**",
+      "lib/custody/**",
+      "lib/svm/**",
+      "lib/passport/**",
+      "lib/storage/**",
+      "lib/geo/**",
+      "lib/notifications/**",
+      "lib/types/**",
+      "lib/commerce/**",
+      "lib/marketplace/**",
+      "lib/challenge/**",
+      "lib/contracts/**",
+      "lib/architecture/**",
+      "abis/**",
+    ],
     gates: [
       "compile",
       "typecheck",
@@ -207,6 +398,25 @@ export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
     ],
   },
   svm: {
+    paths: [
+      "svm/**",
+      "test/svm-stand.test.ts",
+      "lib/architecture/agave-pin.ts",
+      "lib/architecture/**",
+      "lib/svm/**",
+      "lib/custody/**",
+      "lib/web3/**",
+      "lib/passport/**",
+      "lib/storage/**",
+      "lib/types/**",
+      "lib/commerce/**",
+      "lib/challenge/**",
+      "lib/marketplace/**",
+      "lib/contracts/**",
+      "scripts/svm-build-deploy-artifacts.ts",
+      "scripts/lib/svm-deploy-artifact.ts",
+      "scripts/lib/load-deployment.ts",
+    ],
     gates: [
       "typecheck",
       "lint",
@@ -218,6 +428,34 @@ export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
     ],
   },
   indexer: {
+    paths: [
+      "src/**",
+      "ponder.config.ts",
+      "ponder.schema.ts",
+      "svm-ingest/**",
+      "svm/crates/**/*.manifest.json",
+      "lib/svm/**",
+      "lib/custody/**",
+      "lib/web3/**",
+      "lib/passport/**",
+      "lib/storage/**",
+      "lib/types/**",
+      "lib/architecture/**",
+      "lib/commerce/**",
+      "lib/challenge/**",
+      "lib/marketplace/**",
+      "lib/contracts/**",
+      "Dockerfile.svm-ingest",
+      "Dockerfile.ponder",
+      "scripts/svm-ingest*.ts",
+      "scripts/lib/svm-ingest*.ts",
+      "scripts/lib/load-deployment.ts",
+      "scripts/lib/svm-deploy-artifact.ts",
+      "test/svm-*.test.ts",
+      "test/solana-rpc-timeout-bounds.test.ts",
+      "lib/architecture/postgres-pin.ts",
+      "scripts/svm-ingest-local.sh",
+    ],
     gates: [
       "typecheck",
       "lint",
@@ -237,9 +475,10 @@ export function areaGatesInCiOrder(
   prereqs: Partial<
     Record<FullGateScript, readonly FullGateScript[]>
   > = GATE_PREREQUISITES,
+  jobs: readonly CiJobEntry[] = CI_JOBS,
 ): FullGateScript[] {
   const wanted = closeUnderPrerequisites(map[area].gates, prereqs);
-  return fullGateSetInCiOrder().filter((g) => wanted.has(g));
+  return fullGateSetInCiOrder(jobs).filter((g) => wanted.has(g));
 }
 
 export type AreaMembershipHole =
@@ -259,7 +498,7 @@ export type AreaMembershipHole =
     };
 
 /**
- * Every full-set gate ∈ ≥1 area; union = full set; app ∩ TOOLCHAIN = ∅;
+ * Every full-set gate ∈ ≥1 area; union = full set; app ∩ toolchain-job gates = ∅;
  * prerequisites precede dependents in canonical order; every area's resolved
  * list (via `closurePrereqs`) is closed under `requiredPrereqs`.
  *
@@ -274,12 +513,13 @@ export function findAreaMembershipHoles(
   closurePrereqs: Partial<
     Record<FullGateScript, readonly FullGateScript[]>
   > = requiredPrereqs,
+  jobs: readonly CiJobEntry[] = CI_JOBS,
 ): AreaMembershipHole[] {
-  const full = fullGateSet();
+  const full = fullGateSet(jobs);
   const holes: AreaMembershipHole[] = [];
   const covered = new Set<FullGateScript>();
-  const toolchain = new Set<string>(Object.keys(TOOLCHAIN_GATES));
-  const order = fullGateSetInCiOrder();
+  const toolchain = toolchainJobGateSet(jobs);
+  const order = fullGateSetInCiOrder(jobs);
   const index = new Map(order.map((g, i) => [g, i]));
 
   for (const [gate, deps] of Object.entries(requiredPrereqs) as Array<
@@ -302,12 +542,12 @@ export function findAreaMembershipHoles(
         continue;
       }
       covered.add(gate as FullGateScript);
-      if (area === "app" && toolchain.has(gate)) {
+      if (area === "app" && toolchain.has(gate as FullGateScript)) {
         holes.push({ kind: "app_toolchain", gate: gate as FullGateScript });
       }
     }
     const resolved = new Set(
-      areaGatesInCiOrder(area, map, closurePrereqs),
+      areaGatesInCiOrder(area, map, closurePrereqs, jobs),
     );
     for (const gate of map[area].gates) {
       for (const pre of requiredPrereqs[gate as FullGateScript] ?? []) {
@@ -395,17 +635,37 @@ export function findVerifyPartitionHoles(
 
 /**
  * Vacuous green when `deployments/` is absent: early-return / skip without
- * asserting once the directory is missing. Such a suite must not be CI-runnable —
- * green-by-absence is worse than missing from CI.
+ * asserting once the directory (or a deployments path) is missing. Such a suite
+ * must not be CI-runnable — green-by-absence is worse than missing from CI.
  */
 export function isVacuousGreenOnAbsentDeploymentsSource(
   source: string,
 ): boolean {
   if (!/deployments\b/.test(source)) return false;
   // Nested join(ROOT, "deployments") — scan to `;`, not bare `[^)]*`.
-  return /if\s*\(\s*!\s*(?:fs\.)?existsSync\s*\([^;]{0,200}?deployments[^;]{0,80}?\)\s*(?:\{\s*)?return\b/.test(
-    source,
-  );
+  if (
+    /if\s*\(\s*!\s*(?:fs\.)?existsSync\s*\([^;]{0,200}?deployments[^;]{0,80}?\)\s*(?:\{\s*)?return\b/.test(
+      source,
+    )
+  ) {
+    return true;
+  }
+  // t.skip / test.skip after failed access/existsSync on deployments path.
+  if (
+    /(?:await\s+)?access\s*\([^;]{0,200}?deployments[^;]{0,80}?\)[\s\S]{0,200}?\bt\.skip\s*\(/.test(
+      source,
+    )
+  ) {
+    return true;
+  }
+  if (
+    /if\s*\(\s*!\s*(?:fs\.)?existsSync\s*\([^;]{0,200}?deployments[^;]{0,80}?\)\s*\{[^}]{0,200}?\b(?:t|test)\.skip\s*\(/.test(
+      source,
+    )
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function ciRunnableVacuousDeploymentsViolation(args: {
@@ -428,6 +688,20 @@ export function filesForCiGateScript(
   if (scriptName === "test:ci") {
     return ciVerifyMembers(scripts);
   }
+  if (scriptName === "test:svm") {
+    return [];
+  }
+  const innerName =
+    HARNESS_INNER_SUITE_SCRIPT[scriptName as ToolchainJobGateScript];
+  if (innerName != null) {
+    const inner = scripts[innerName];
+    if (inner == null) {
+      throw new Error(
+        `package.json scripts missing inner suite ${innerName} for ${scriptName}`,
+      );
+    }
+    return parseTestFilesFromScriptBody(inner);
+  }
   const body = scripts[scriptName];
   if (body == null) {
     throw new Error(`package.json scripts missing ${scriptName}`);
@@ -435,32 +709,23 @@ export function filesForCiGateScript(
   return parseTestFilesFromScriptBody(body);
 }
 
-/** Files covered by a TOOLCHAIN gate (cargo `test:svm` contributes none). */
-export function filesForToolchainGate(
-  scriptName: ToolchainGateScript,
-  scripts: Record<string, string>,
-): string[] {
-  const body = scripts[scriptName];
-  if (body == null) return [];
-  return parseTestFilesFromScriptBody(body);
-}
-
 export function ciReachableTestFiles(
   scripts: Record<string, string>,
+  jobs: readonly CiJobEntry[] = CI_JOBS,
 ): Set<string> {
   const out = new Set<string>();
-  for (const gate of CI_GATE_SCRIPTS) {
-    for (const f of filesForCiGateScript(gate, scripts)) out.add(f);
-  }
-  return out;
-}
-
-export function toolchainReachableTestFiles(
-  scripts: Record<string, string>,
-): Set<string> {
-  const out = new Set<string>();
-  for (const gate of Object.keys(TOOLCHAIN_GATES) as ToolchainGateScript[]) {
-    for (const f of filesForToolchainGate(gate, scripts)) out.add(f);
+  for (const job of jobs) {
+    for (const gate of job.gates) {
+      if (
+        gate === "compile" ||
+        gate === "typecheck" ||
+        gate === "lint" ||
+        gate === "build"
+      ) {
+        continue;
+      }
+      for (const f of filesForCiGateScript(gate, scripts)) out.add(f);
+    }
   }
   return out;
 }
@@ -471,19 +736,19 @@ export type CiReachabilityHole = {
 };
 
 /**
- * Every suite file must be in CI ∪ TOOLCHAIN ∪ deploy-machine.
+ * Every suite file must be in some CI job ∪ deploy-machine.
  * Intentional Hardhat∩verify dual-home is fine (both are CI-reachable).
  */
 export function findCiReachabilityHoles(args: {
   allTestFiles: readonly string[];
   scripts: Record<string, string>;
+  jobs?: readonly CiJobEntry[];
 }): CiReachabilityHole[] {
-  const ci = ciReachableTestFiles(args.scripts);
-  const toolchain = toolchainReachableTestFiles(args.scripts);
+  const ci = ciReachableTestFiles(args.scripts, args.jobs ?? CI_JOBS);
   const machine = new Set<string>(DEPLOY_MACHINE_VERIFY_SUITES);
   const holes: CiReachabilityHole[] = [];
   for (const file of args.allTestFiles) {
-    if (ci.has(file) || toolchain.has(file) || machine.has(file)) continue;
+    if (ci.has(file) || machine.has(file)) continue;
     holes.push({ file, reason: "unreachable" });
   }
   return holes.sort((a, b) => a.file.localeCompare(b.file));
@@ -502,30 +767,227 @@ function yamlHasPnpmGateStep(yaml: string, gate: string): boolean {
 }
 
 /**
- * ci.yml must invoke each CI_GATE_SCRIPTS member and each POSITIONED_GATES
- * member via a dedicated `run: pnpm <name>`.
+ * ci.yml must invoke each always-on gate via a dedicated `run: pnpm <name>`.
  */
 export function missingCiYamlGateSteps(yaml: string): string[] {
   const missing: string[] = [];
-  for (const gate of Object.keys(POSITIONED_GATES) as PositionedGateScript[]) {
-    if (!yamlHasPnpmGateStep(yaml, gate)) missing.push(gate);
-  }
-  for (const gate of CI_GATE_SCRIPTS) {
+  for (const gate of ciGatesInCiOrder()) {
     if (!yamlHasPnpmGateStep(yaml, gate)) missing.push(gate);
   }
   return missing;
 }
 
+export type CiJobOverlapHole = {
+  gate: FullGateScript;
+  jobs: CiJobId[];
+};
+
+/** A gate assigned to two CI jobs is red. */
+export function findCiJobOverlapHoles(
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+): CiJobOverlapHole[] {
+  const byGate = new Map<FullGateScript, CiJobId[]>();
+  for (const job of jobs) {
+    for (const gate of job.gates) {
+      const list = byGate.get(gate) ?? [];
+      list.push(job.id);
+      byGate.set(gate, list);
+    }
+  }
+  const holes: CiJobOverlapHole[] = [];
+  for (const [gate, ids] of byGate) {
+    if (ids.length > 1) holes.push({ gate, jobs: ids });
+  }
+  return holes.sort((a, b) => a.gate.localeCompare(b.gate));
+}
+
 const YAML_PNPM_GATE_RE = /^\s*run:\s*pnpm\s+(\S+)\s*$/gm;
 
 /**
- * Ordered `run: pnpm <gate>` steps in YAML that belong to the trunk CI gate set
- * (positioned ∪ CI_GATE_SCRIPTS). TOOLCHAIN gates are ignored if present.
+ * Slice a top-level job body from ci.yml (until the next top-level job).
+ * Returns null when the job is absent — never falls back to the whole document.
+ */
+export function extractCiJobYaml(
+  yaml: string,
+  jobId: string,
+): string | null {
+  const re = new RegExp(`^ {2}${jobId.replace(/-/g, "\\-")}:\\s*$`, "m");
+  const start = yaml.search(re);
+  if (start < 0) return null;
+  const rest = yaml.slice(start);
+  const next = rest.search(/\n {2}[A-Za-z0-9_-]+:\s*$/m);
+  if (next < 0) return rest;
+  return rest.slice(0, next);
+}
+
+/** Ordered `run: pnpm <gate>` steps inside a job body. */
+export function ciYamlJobGateStepOrder(jobBody: string): string[] {
+  const out: string[] = [];
+  for (const match of jobBody.matchAll(YAML_PNPM_GATE_RE)) {
+    out.push(match[1]!);
+  }
+  return out;
+}
+
+/**
+ * Expected ordered pnpm gate steps for a CI job: CI_JOBS gates plus declared
+ * prerequisites that appear as explicit `run: pnpm` steps (e.g. e2e compile).
+ */
+export function expectedCiJobGateSteps(
+  job: CiJobEntry,
+  prereqs: Partial<
+    Record<FullGateScript, readonly FullGateScript[]>
+  > = GATE_PREREQUISITES,
+): FullGateScript[] {
+  if (job.area == null) return [...job.gates];
+  // Prerequisites that are not themselves job.gates but must appear before them.
+  const extras: FullGateScript[] = [];
+  for (const g of job.gates) {
+    for (const pre of prereqs[g] ?? []) {
+      if (!job.gates.includes(pre) && !extras.includes(pre)) extras.push(pre);
+    }
+  }
+  return [...extras, ...job.gates];
+}
+
+/** Full-gate-set members ∪ every declared prerequisite (for YAML step filtering). */
+export function ciYamlComparableGateNames(
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+  prereqs: Partial<
+    Record<FullGateScript, readonly FullGateScript[]>
+  > = GATE_PREREQUISITES,
+): ReadonlySet<string> {
+  const names = new Set<string>(fullGateSet(jobs));
+  for (const preList of Object.values(prereqs)) {
+    if (preList == null) continue;
+    for (const pre of preList) names.add(pre);
+  }
+  return names;
+}
+
+export type CiYamlJobMismatch =
+  | { kind: "missing_job"; jobId: string }
+  | {
+      kind: "gate_order";
+      jobId: string;
+      actual: string[];
+      expected: FullGateScript[];
+    }
+  | { kind: "wrong_if"; jobId: string; expected: string }
+  | { kind: "gates_missing_always" }
+  | { kind: "gates_needs"; actual: string[]; expected: string[] };
+
+/** Output flag name for a path-filtered toolchain job (from CI_JOBS.runFlag). */
+export function toolchainJobRunFlag(
+  jobId: CiJobId,
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+): string | null {
+  return jobs.find((j) => j.id === jobId)?.runFlag ?? null;
+}
+
+/**
+ * Job-by-job ci.yml checks against CI_JOBS + aggregator `gates`.
+ * An absent job is red (never a whole-document fallback).
+ * Any full-set / prerequisite `run: pnpm` step outside the job's expected
+ * list is a mismatch (a gate planted in a second job is red).
+ */
+export function findCiYamlJobMismatches(
+  yaml: string,
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+  prereqs: Partial<
+    Record<FullGateScript, readonly FullGateScript[]>
+  > = GATE_PREREQUISITES,
+): CiYamlJobMismatch[] {
+  const holes: CiYamlJobMismatch[] = [];
+  const comparable = ciYamlComparableGateNames(jobs, prereqs);
+  for (const job of jobs) {
+    const body = extractCiJobYaml(yaml, job.id);
+    if (body == null) {
+      holes.push({ kind: "missing_job", jobId: job.id });
+      continue;
+    }
+    const expected = expectedCiJobGateSteps(job, prereqs);
+    const actual = ciYamlJobGateStepOrder(body).filter((name) =>
+      comparable.has(name),
+    );
+    if (
+      actual.length !== expected.length ||
+      actual.some((g, i) => g !== expected[i])
+    ) {
+      holes.push({
+        kind: "gate_order",
+        jobId: job.id,
+        actual,
+        expected: [...expected],
+      });
+    }
+    if (job.area != null) {
+      const flag = job.runFlag;
+      const expectedIf = `needs.affected-areas.outputs.${flag} == 'true'`;
+      if (flag == null || !body.includes(`if: ${expectedIf}`)) {
+        holes.push({
+          kind: "wrong_if",
+          jobId: job.id,
+          expected: expectedIf,
+        });
+      }
+    }
+  }
+
+  const gatesBody = extractCiJobYaml(yaml, "gates");
+  if (gatesBody == null) {
+    holes.push({ kind: "missing_job", jobId: "gates" });
+  } else {
+    if (!/^\s*if:\s*always\(\)\s*$/m.test(gatesBody)) {
+      holes.push({ kind: "gates_missing_always" });
+    }
+    const needsMatch = gatesBody.match(/^\s*needs:\s*\[([^\]]*)\]\s*$/m);
+    const expectedNeeds = [
+      "affected-areas",
+      ...jobs.map((j) => j.id),
+    ];
+    const actualNeeds = needsMatch
+      ? needsMatch[1]!
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    if (
+      actualNeeds.length !== expectedNeeds.length ||
+      actualNeeds.some((n, i) => n !== expectedNeeds[i])
+    ) {
+      holes.push({
+        kind: "gates_needs",
+        actual: actualNeeds,
+        expected: expectedNeeds,
+      });
+    }
+  }
+  return holes;
+}
+
+/** ci.yml must declare each CI_JOBS id (+ gates aggregator). */
+export function missingCiYamlJobs(
+  yaml: string,
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+): string[] {
+  const missing: string[] = [];
+  for (const job of jobs) {
+    if (extractCiJobYaml(yaml, job.id) == null) missing.push(job.id);
+  }
+  if (extractCiJobYaml(yaml, "gates") == null) missing.push("gates");
+  return missing;
+}
+
+/**
+ * Ordered `run: pnpm <gate>` steps in the always-on job that belong to the
+ * always-on gate set.
  */
 export function ciYamlGateStepOrder(yaml: string): FullGateScript[] {
   const allowed = new Set(ciGatesInCiOrder());
+  const body = extractCiJobYaml(yaml, "always-on") ?? "";
   const out: FullGateScript[] = [];
-  for (const match of yaml.matchAll(YAML_PNPM_GATE_RE)) {
+  for (const match of body.matchAll(YAML_PNPM_GATE_RE)) {
     const name = match[1]!;
     if (allowed.has(name as FullGateScript)) {
       out.push(name as FullGateScript);
@@ -534,7 +996,7 @@ export function ciYamlGateStepOrder(yaml: string): FullGateScript[] {
   return out;
 }
 
-/** Live ci.yml order must equal `ciGatesInCiOrder()`. */
+/** Live ci.yml always-on order must equal `ciGatesInCiOrder()`. */
 export function ciYamlGateOrderMismatch(
   yaml: string,
 ): { actual: FullGateScript[]; expected: FullGateScript[] } | null {
@@ -547,4 +1009,205 @@ export function ciYamlGateOrderMismatch(
     return null;
   }
   return { actual, expected };
+}
+
+// ─── Path matching / affected areas ─────────────────────────────────────────
+
+/** Minimatch-lite: `**` and `*` only; `/` is path separator. */
+export function pathMatchesGlob(filePath: string, glob: string): boolean {
+  const norm = filePath.replace(/\\/g, "/").replace(/^\.\//, "");
+  const g = glob.replace(/\\/g, "/");
+  if (g.endsWith("/**")) {
+    const prefix = g.slice(0, -3);
+    return norm === prefix || norm.startsWith(prefix + "/");
+  }
+  if (g.endsWith("/")) {
+    return norm === g.slice(0, -1) || norm.startsWith(g);
+  }
+  // Escape regex specials except * which we handle.
+  let reSrc = "";
+  for (let i = 0; i < g.length; i++) {
+    const ch = g[i]!;
+    if (ch === "*" && g[i + 1] === "*") {
+      reSrc += ".*";
+      i++;
+    } else if (ch === "*") {
+      reSrc += "[^/]*";
+    } else if (/[.+?^${}()|[\]\\]/.test(ch)) {
+      reSrc += "\\" + ch;
+    } else {
+      reSrc += ch;
+    }
+  }
+  return new RegExp(`^${reSrc}$`).test(norm);
+}
+
+export function pathMatchesAnyGlob(
+  filePath: string,
+  globs: readonly string[],
+): boolean {
+  return globs.some((g) => pathMatchesGlob(filePath, g));
+}
+
+export function areasMatchingPath(
+  filePath: string,
+  map: Record<AreaKey, AreaGateEntry> = AREA_GATE_MAP,
+): AreaKey[] {
+  return AREA_KEYS.filter((a) => pathMatchesAnyGlob(filePath, map[a].paths));
+}
+
+export function isCiConfigPath(filePath: string): boolean {
+  return pathMatchesAnyGlob(filePath, CI_CONFIG_PATHS);
+}
+
+export type AffectedAreasResult = {
+  /** Areas whose paths matched at least one changed file. */
+  affected: AreaKey[];
+  /** True when a changed file matched no area (fail-safe: run all toolchain jobs). */
+  unmatched: boolean;
+  /** True when a CI-config path changed (force all toolchain jobs). */
+  ciConfig: boolean;
+  /** Effective: run every toolchain job. */
+  runAllToolchain: boolean;
+  /** Toolchain job ids that should run. */
+  toolchainJobs: CiJobId[];
+};
+
+/**
+ * Compute which toolchain jobs a pull_request should run.
+ * Non-PR callers pass `forceAll: true`.
+ */
+export function computeAffectedAreas(args: {
+  changedFiles: readonly string[];
+  forceAll?: boolean;
+  map?: Record<AreaKey, AreaGateEntry>;
+  jobs?: readonly CiJobEntry[];
+}): AffectedAreasResult {
+  const map = args.map ?? AREA_GATE_MAP;
+  const jobs = args.jobs ?? CI_JOBS;
+  if (args.forceAll) {
+    return {
+      affected: [...AREA_KEYS],
+      unmatched: false,
+      ciConfig: true,
+      runAllToolchain: true,
+      toolchainJobs: jobs.filter((j) => j.area != null).map((j) => j.id),
+    };
+  }
+  const affectedSet = new Set<AreaKey>();
+  let unmatched = false;
+  let ciConfig = false;
+  for (const file of args.changedFiles) {
+    if (isCiConfigPath(file)) ciConfig = true;
+    const areas = areasMatchingPath(file, map);
+    if (areas.length === 0) unmatched = true;
+    for (const a of areas) affectedSet.add(a);
+  }
+  const runAllToolchain = unmatched || ciConfig;
+  const affected = AREA_KEYS.filter((a) => affectedSet.has(a));
+  const toolchainJobs: CiJobId[] = [];
+  for (const job of jobs) {
+    if (job.area == null) continue;
+    if (runAllToolchain || affectedSet.has(job.area)) {
+      toolchainJobs.push(job.id);
+    }
+  }
+  return {
+    affected,
+    unmatched,
+    ciConfig,
+    runAllToolchain,
+    toolchainJobs,
+  };
+}
+
+// ─── Aggregator ─────────────────────────────────────────────────────────────
+
+export type JobConclusion =
+  | "success"
+  | "failure"
+  | "cancelled"
+  | "skipped"
+  | "unknown";
+
+export type AggregatorInput = {
+  affectedAreas: JobConclusion;
+  alwaysOn: JobConclusion;
+  /** Per toolchain job id → conclusion. */
+  toolchain: Readonly<Partial<Record<CiJobId, JobConclusion>>>;
+  /** Job ids that were computed as affected (must succeed, not skip). */
+  affectedToolchainJobs: readonly CiJobId[];
+};
+
+export type AggregatorDecision = {
+  ok: boolean;
+  reason: string;
+};
+
+/**
+ * Pure aggregator: always-on must succeed; each toolchain job must succeed or
+ * be skipped because its area was unaffected; affected-areas must succeed
+ * (skipped / failure / cancelled / unknown are all red).
+ */
+export function decideGatesAggregator(
+  input: AggregatorInput,
+): AggregatorDecision {
+  if (input.affectedAreas !== "success") {
+    return {
+      ok: false,
+      reason: `affected-areas ${input.affectedAreas}`,
+    };
+  }
+  if (input.alwaysOn !== "success") {
+    return { ok: false, reason: `always-on ${input.alwaysOn}` };
+  }
+  const affected = new Set(input.affectedToolchainJobs);
+  for (const jobId of CI_JOB_IDS) {
+    if (jobId === "always-on") continue;
+    const conclusion = input.toolchain[jobId] ?? "unknown";
+    if (conclusion === "success") continue;
+    if (conclusion === "skipped") {
+      if (affected.has(jobId)) {
+        return {
+          ok: false,
+          reason: `${jobId} skipped while affected`,
+        };
+      }
+      continue;
+    }
+    return { ok: false, reason: `${jobId} ${conclusion}` };
+  }
+  return { ok: true, reason: "all required jobs green" };
+}
+
+// ─── Completeness (path closure) ────────────────────────────────────────────
+
+export type AreaPathClosureHole = {
+  area: AreaKey;
+  file: string;
+  reason: "matches_other_area_only";
+};
+
+/**
+ * Every file in `closureFiles` for an area must match that area's paths or
+ * match no area at all. Matching only another area is a hole.
+ */
+export function findAreaPathClosureHoles(args: {
+  area: AreaKey;
+  closureFiles: readonly string[];
+  map?: Record<AreaKey, AreaGateEntry>;
+}): AreaPathClosureHole[] {
+  const map = args.map ?? AREA_GATE_MAP;
+  const holes: AreaPathClosureHole[] = [];
+  for (const file of args.closureFiles) {
+    const matched = areasMatchingPath(file, map);
+    if (matched.includes(args.area)) continue;
+    if (matched.length === 0) continue;
+    holes.push({
+      area: args.area,
+      file,
+      reason: "matches_other_area_only",
+    });
+  }
+  return holes;
 }

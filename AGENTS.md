@@ -93,12 +93,13 @@ A result counts only on the commit being accepted. Never quote a fixed test coun
 | `pnpm test:ci` | CI | Trunk policy subset on every PR |
 | `pnpm test:unit` | CI | Helper / non-layer Node suites |
 | `pnpm test:verify` | local — attach output on PR head | Architecture / deploy / policy changes (CI runs a subset via `test:ci`) |
-| `pnpm test:svm-ingest` | local — attach output on PR head | Hard blocker for ingest changes |
+| `pnpm test:svm-ingest` | CI (path-filtered) | Hard blocker for ingest changes |
 | `pnpm test:ponder` | CI | Indexer / schema / HTTP readers; state explicit reindex need when schema or start blocks change |
 | `pnpm test` | CI | Hardhat-native contract suites; all passing for contract changes |
-| `pnpm test:svm` | local — attach output on PR head | SVM programs / crates; all passing for program changes |
+| `pnpm test:svm` | CI (path-filtered) | SVM programs / crates; all passing for program changes |
+| `pnpm test:svm-stand` | CI (path-filtered) | Local cross-VM stand (`--live-both`) |
 | Layer suites | CI | All run in CI; [`.github/workflows/ci.yml`](.github/workflows/ci.yml) is the list |
-| `pnpm test:e2e` | local — attach output on PR head | Local E2E against a running Hardhat node |
+| `pnpm test:e2e` | CI (path-filtered) | Strict local E2E (Hardhat + Postgres + Ponder) |
 
 ## Local Docker
 

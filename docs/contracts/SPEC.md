@@ -1456,7 +1456,7 @@ Local Hardhat keys and examples live only in [`.env.example`](../../.env.example
 
 ### E2E scenario (`pnpm test:e2e`)
 
-Requires running Hardhat node + `pnpm deploy:local` (or use `./scripts/e2e-local.sh`).
+`pnpm test:e2e` is the strict harness ([`scripts/e2e-local.sh`](../../scripts/e2e-local.sh)): Hardhat node → deploy → Postgres → Ponder → suite. The bare Node suite is `pnpm test:e2e:suite` (not a CI gate).
 
 | Step | Action | Assert |
 |------|--------|--------|
@@ -1471,7 +1471,7 @@ Requires running Hardhat node + `pnpm deploy:local` (or use `./scripts/e2e-local
 | 9 | re-verify, `list` + `buyWithNative` | buyer owns NFT, listing inactive |
 | 10 | `appendRecord` on VERIFIED | status unchanged (T10) |
 
-Run: `pnpm test:e2e` (sets `KARGAIN_E2E_LOCAL=1`) · `pnpm typecheck` · `pnpm hardhat test`
+Run: `pnpm test:e2e` · `pnpm typecheck` · `pnpm hardhat test`
 
 **Dual-chain hub↔spoke:** not part of `e2e-local` (single 31337). Covered by Hardhat `gatewayHub`/`gatewaySpoke` (`KarPassportBridgeGateway` suite) + live `pnpm smoke:bridge`. Maintainer browser/ops checklist: [ops/deploys/multichain-browser-e2e-checklist.md](../ops/deploys/multichain-browser-e2e-checklist.md).
 

@@ -30,6 +30,8 @@ import {
   DEPLOY_ARTIFACT_PURPOSES,
   formatDeployArtifactRefusal,
   readSbfEFlags,
+  STAND_DEPLOY_DIR_REL,
+  STAND_UPGRADEABLE_DEPLOY_DIR_REL,
   type DeployArtifactPurpose,
 } from "../../scripts/lib/svm-deploy-artifact.ts";
 
@@ -46,7 +48,29 @@ export const STAND_ARTIFACT_WRONG_ARCH = "stand_artifact_wrong_arch";
 
 /** Absolute stand `.so` / keypair dir — override via `KARGAIN_SVM_STAND_DEPLOY_DIR`. */
 export function standDeployDir(): string {
-  return process.env.KARGAIN_SVM_STAND_DEPLOY_DIR ?? path.join(SVM_ROOT, "target/deploy");
+  const fromEnv = process.env.KARGAIN_SVM_STAND_DEPLOY_DIR;
+  if (fromEnv !== undefined && fromEnv !== "") {
+    return fromEnv;
+  }
+  if (process.env.KARGAIN_SVM_STAND_LOAD === "upgradeable") {
+    return path.join(REPO_ROOT, STAND_UPGRADEABLE_DEPLOY_DIR_REL);
+  }
+  return path.join(REPO_ROOT, STAND_DEPLOY_DIR_REL);
+}
+
+/**
+ * Path to the stand fee-payer keypair JSON.
+ * Sole source: `SOLANA_KEYPAIR`. Unset/empty is red — `run-stand.sh` always
+ * creates an ephemeral payer and exports it. No developer default wallet path.
+ */
+export function standPayerKeypairPath(): string {
+  const fromEnv = process.env.SOLANA_KEYPAIR;
+  if (fromEnv === undefined || fromEnv === "") {
+    throw new Error(
+      "SOLANA_KEYPAIR is required (run-stand.sh creates an ephemeral payer)",
+    );
+  }
+  return fromEnv;
 }
 
 function deployDir(): string {
@@ -145,7 +169,7 @@ function standLoadMode(): "preload" | "upgradeable" {
 }
 
 function purposeForLoadMode(loadMode: "preload" | "upgradeable"): DeployArtifactPurpose {
-  return loadMode === "preload" ? "stand_preload" : "upgradeable_ship";
+  return loadMode === "preload" ? "stand_preload" : "stand_upgradeable";
 }
 
 function isStandPreloadProgram(name: string): name is StandPreloadProgram {
