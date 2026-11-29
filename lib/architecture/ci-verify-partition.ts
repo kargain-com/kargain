@@ -126,7 +126,10 @@ export type AreaGateEntry = {
  */
 export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
   app: {
+    // compile first: test:ci verify members need Hardhat artifacts; npm-only
+    // (no Docker / Rust). Grouping still follows docs/engineering/gates.md.
     gates: [
+      "compile",
       "typecheck",
       "lint",
       "build",
