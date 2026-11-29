@@ -58,6 +58,29 @@ export function standDeployDir(): string {
   return path.join(REPO_ROOT, STAND_DEPLOY_DIR_REL);
 }
 
+/**
+ * Path to the live stand fee-payer keypair JSON.
+ * Live gate (`KARGAIN_SVM_STAND_LIVE=1`): `SOLANA_KEYPAIR` is required —
+ * `run-stand.sh` creates an ephemeral payer. Manual host debugging may use
+ * `~/.config/solana/id.json` when LIVE is unset.
+ */
+export function standPayerKeypairPath(): string {
+  const fromEnv = process.env.SOLANA_KEYPAIR;
+  if (fromEnv !== undefined && fromEnv !== "") {
+    return fromEnv;
+  }
+  if (process.env.KARGAIN_SVM_STAND_LIVE === "1") {
+    throw new Error(
+      "KARGAIN_SVM_STAND_LIVE=1 requires SOLANA_KEYPAIR (run-stand.sh creates an ephemeral payer)",
+    );
+  }
+  const home = process.env.HOME;
+  if (home === undefined || home === "") {
+    throw new Error("HOME unset and SOLANA_KEYPAIR not set");
+  }
+  return path.join(home, ".config/solana/id.json");
+}
+
 function deployDir(): string {
   return standDeployDir();
 }

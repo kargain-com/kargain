@@ -27,6 +27,30 @@ cd "$ROOT"
 export PATH="${HOME}/.local/share/solana/install/active_release/bin:${PATH}"
 export NODE_PATH="${ROOT}/svm/lab/node_modules${NODE_PATH:+:$NODE_PATH}"
 
+# Ephemeral fee-payer owned by this harness (removed on exit). Live suites
+# require SOLANA_KEYPAIR — never a developer default wallet path.
+STAND_PAYER=""
+cleanup_stand_payer() {
+  if [[ -n "${STAND_PAYER}" && -f "${STAND_PAYER}" ]]; then
+    rm -f "${STAND_PAYER}"
+  fi
+}
+trap cleanup_stand_payer EXIT INT TERM
+
+ensure_live_payer() {
+  if [[ -n "${SOLANA_KEYPAIR:-}" && -f "${SOLANA_KEYPAIR}" ]]; then
+    return 0
+  fi
+  if ! command -v solana-keygen >/dev/null 2>&1; then
+    echo "ERROR: solana-keygen required for live stand (Agave CLI on PATH)" >&2
+    exit 1
+  fi
+  STAND_PAYER="$(mktemp "${TMPDIR:-/tmp}/kargain-svm-stand-payer.XXXXXX.json")"
+  solana-keygen new --no-bip39-passphrase -o "$STAND_PAYER" --force >/dev/null
+  export SOLANA_KEYPAIR="$STAND_PAYER"
+  echo "==> stand payer ${SOLANA_KEYPAIR}"
+}
+
 MODE=host
 case "${1:-}" in
   --live) MODE=preload ;;
@@ -130,6 +154,7 @@ run_live() {
     arch=v0
   fi
 
+  ensure_live_payer
   assert_isolation
   build_arch "$arch"
 
@@ -143,11 +168,12 @@ run_live() {
   VAL_LOG="$(mktemp -t kargain-svm-stand.XXXXXX.log)"
   KARGAIN_SVM_STAND_LOAD="$load" KARGAIN_SVM_STAND_DEPLOY_DIR="$deploy_dir" ./svm/stand/start-validator.sh >"$VAL_LOG" 2>&1 &
   VAL_PID=$!
-  cleanup() {
+  cleanup_live() {
     kill "$VAL_PID" 2>/dev/null || true
     wait "$VAL_PID" 2>/dev/null || true
+    cleanup_stand_payer
   }
-  trap cleanup EXIT
+  trap cleanup_live EXIT INT TERM
 
   wait_validator "$VAL_PID" "$VAL_LOG"
 
@@ -157,14 +183,15 @@ run_live() {
   fi
 
   echo "==> svm-stand suite (LIVE=1 load=$load — Core CPI required)"
-  if ! KARGAIN_SVM_STAND_LIVE=1 KARGAIN_SVM_STAND_LOAD="$load" KARGAIN_SVM_STAND_DEPLOY_DIR="$deploy_dir" pnpm test:svm-stand:suite; then
+  if ! KARGAIN_SVM_STAND_LIVE=1 KARGAIN_SVM_STAND_LOAD="$load" KARGAIN_SVM_STAND_DEPLOY_DIR="$deploy_dir" \
+    SOLANA_KEYPAIR="${SOLANA_KEYPAIR}" pnpm test:svm-stand:suite; then
     echo "svm-stand suite failed (load=$load) — validator log tail ($VAL_LOG):" >&2
     tail -n 120 "$VAL_LOG" >&2 || true
     exit 1
   fi
 
-  cleanup
-  trap - EXIT
+  cleanup_live
+  trap cleanup_stand_payer EXIT INT TERM
 }
 
 if [[ "$MODE" == "host" ]]; then

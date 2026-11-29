@@ -34,8 +34,10 @@ import {
 } from "./stand-tx-confirm.ts";
 import { isStandValidatorReadyNow } from "./stand-validator-ready.ts";
 import { assertPayloadUnchanged, relayCopyPayload } from "./dumb-relay.ts";
-import { withStandArtifactBindings,
-  standDeployDir
+import {
+  withStandArtifactBindings,
+  standDeployDir,
+  standPayerKeypairPath,
 } from "./stand-artifact-bindings.ts";
 import type { StandArtifactBindings } from "./stand-artifact-bindings.ts";
 import { gatewaySendData, gatewaySendKeys } from "./stand-passport-commerce.ts";
@@ -282,9 +284,7 @@ export async function runLiveSvmRoundTrip(): Promise<LiveRoundTripResult> {
   }
 
   const connection = new Connection(RPC, "confirmed");
-  const payer = loadKeypair(
-    process.env.SOLANA_KEYPAIR ?? `${process.env.HOME}/.config/solana/id.json`,
-  );
+  const payer = loadKeypair(standPayerKeypairPath());
 
   const endpointProgram = programIdFromDeploy("mock_endpoint");
   const passportProgram = programIdFromDeploy("kar_passport");

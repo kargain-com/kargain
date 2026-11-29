@@ -135,6 +135,7 @@ describe("architectural enforcement meta", () => {
       "notification-state-coverage.test.ts",
       "profile-publish-coverage.test.ts",
       "server-action-home-concurrency-policy.test.ts",
+      "stand-payer-policy.test.ts",
       "stand-price-clone-policy.test.ts",
       "svm-metadata-digest-sentinel-policy.test.ts",
     ].sort();

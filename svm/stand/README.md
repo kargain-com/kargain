@@ -15,7 +15,7 @@
 
 Host simulation (`host-sim.ts`) always runs under the stand suite and proves relay identity, compose fail-closed, clear-before-state, VerificationReset-from-VERIFIED, URI travel, records-on-writing-chain.
 
-Live path (`live-roundtrip.ts`, `KARGAIN_SVM_STAND_LIVE=1`) **requires** a healthy validator and **fails** (does not soft-skip) if Core CPI mint/unlock fails. Price accounts are fixture-backed by default; `KARGAIN_SVM_STAND_PRICE_CLONE=1` opts into a Devnet clone (failed clone is red).
+Live path (`live-roundtrip.ts`, `KARGAIN_SVM_STAND_LIVE=1`) **requires** a healthy validator and **fails** (does not soft-skip) if Core CPI mint/unlock fails. `run-stand.sh` creates an ephemeral `SOLANA_KEYPAIR` for the fee payer (required under LIVE). Price accounts are fixture-backed by default; `KARGAIN_SVM_STAND_PRICE_CLONE=1` opts into a Devnet clone (failed clone is red).
 
 ## Toolchain: Agave + dual load paths
 
