@@ -11,10 +11,16 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
+  AREA_GATE_MAP,
+  AREA_KEYS,
   CI_GATE_SCRIPTS,
   DEPLOY_MACHINE_VERIFY_SUITES,
   TOOLCHAIN_GATES,
+  findAreaMembershipHoles,
   findCiReachabilityHoles,
+  fullGateSet,
+  type AreaGateEntry,
+  type AreaKey,
 } from "../lib/architecture/ci-verify-partition.ts";
 import { listTestSuiteFiles } from "../lib/architecture/hardhat-test-suites.ts";
 
@@ -196,6 +202,68 @@ describe("gate membership policy", () => {
       false,
       "deploy-machine member must not be a hole",
     );
+  });
+
+  it("every full-set gate belongs to at least one area; union equals full set; app has no TOOLCHAIN", () => {
+    assert.deepEqual(
+      findAreaMembershipHoles(),
+      [],
+      `area membership holes: ${JSON.stringify(findAreaMembershipHoles())}`,
+    );
+    const full = fullGateSet();
+    const covered = new Set<string>();
+    for (const area of AREA_KEYS) {
+      for (const gate of AREA_GATE_MAP[area].gates) covered.add(gate);
+    }
+    assert.deepEqual([...covered].sort(), [...full].sort());
+    for (const gate of AREA_GATE_MAP.app.gates) {
+      assert.equal(
+        gate in TOOLCHAIN_GATES,
+        false,
+        `app must not include TOOLCHAIN gate ${gate}`,
+      );
+    }
+    assert.equal("test:verify" in PKG.scripts, true);
+    assert.equal(full.has("test:verify" as never), false);
+  });
+
+  it("constructed: orphan gate outside all areas is red", () => {
+    const planted: Record<AreaKey, AreaGateEntry> = {
+      app: { gates: AREA_GATE_MAP.app.gates },
+      contracts: { gates: AREA_GATE_MAP.contracts.gates },
+      svm: { gates: AREA_GATE_MAP.svm.gates },
+      indexer: {
+        gates: AREA_GATE_MAP.indexer.gates.filter((g) => g !== "test:ponder"),
+      },
+    };
+    const holes = findAreaMembershipHoles(planted);
+    assert.ok(
+      holes.some((h) => h.kind === "orphan_gate" && h.gate === "test:ponder"),
+      `expected orphan test:ponder; got ${JSON.stringify(holes)}`,
+    );
+  });
+
+  it("constructed: app carrying a TOOLCHAIN gate is red", () => {
+    const planted: Record<AreaKey, AreaGateEntry> = {
+      app: { gates: [...AREA_GATE_MAP.app.gates, "test:e2e"] },
+      contracts: { gates: AREA_GATE_MAP.contracts.gates },
+      svm: { gates: AREA_GATE_MAP.svm.gates },
+      indexer: { gates: AREA_GATE_MAP.indexer.gates },
+    };
+    const holes = findAreaMembershipHoles(planted);
+    assert.ok(
+      holes.some((h) => h.kind === "app_toolchain" && h.gate === "test:e2e"),
+      `expected app_toolchain test:e2e; got ${JSON.stringify(holes)}`,
+    );
+  });
+
+  it("package.json gates:* scripts invoke the derived runner", () => {
+    for (const area of AREA_KEYS) {
+      assert.equal(
+        PKG.scripts[`gates:${area}`],
+        `node --import tsx scripts/run-gates-area.ts ${area}`,
+      );
+    }
   });
 });
 

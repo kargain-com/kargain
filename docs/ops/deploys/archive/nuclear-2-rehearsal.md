@@ -2,7 +2,7 @@
 
 > **HISTORICAL — July 2026.** Nuclear #2 was superseded by Nuclear #3 then **Nuclear #4**. Do **not** use this runbook for production ops. Live stack: [nuclear-4.md](../nuclear-4.md) · SPEC I.9. Kept as construction/admission rehearsal history; local proof: `pnpm hardhat test test/nuclear-rehearsal.test.ts`.
 
-Operator steps for the July 2026 commercial Nuclear wave (archived). **Cursor never runs live txs.**
+Operator steps for the July 2026 commercial Nuclear wave (archived). Historical runbook only — do not use for live transactions.
 
 > **FixedPrice `2.3.0-rc.1` (July 2026):** per-feed oracle staleness replaces global `maxFeedStaleness`. Shipped on Nuclear #2 then carried into Nuclear #3.
 
@@ -10,10 +10,10 @@ Operator steps for the July 2026 commercial Nuclear wave (archived). **Cursor ne
 |--|--|
 | Scope | Timelock → KarPro → Passport → FixedPrice + **AscendingHoldLib → AscendingOpenLib → Ascending** (**owner=deployer**) → encumbrance register → **USDC admission (with per-feed tolerance)** → gateway → **mode ownership handoff** → passport/staking handoff → post-handoff Timelock ops |
 | Chains | Base Sepolia **84532** and Ethereum Sepolia **11155111** (identical protocol params) |
-| Script | `pnpm deploy:sepolia` / `pnpm deploy:sepolia:eth` → [`scripts/deploy.ts`](../../../scripts/deploy.ts) |
+| Script | `pnpm deploy:sepolia` / `pnpm deploy:sepolia:eth` → [`scripts/deploy.ts`](../../../../scripts/deploy.ts) |
 | Dry-run | `pnpm deploy:nuclear:dry-run` (parity + structural encumbrance/admission order; no txs) |
 | Local rehearsal | `pnpm hardhat test test/nuclear-rehearsal.test.ts` |
-| Spec | [SPEC §I.10](../../contracts/SPEC.md#i10-deploy-sequence) |
+| Spec | [SPEC §I.10](../../../contracts/SPEC.md#i10-deploy-sequence) |
 
 **Ascending Nuclear initialize defaults** (must match SPEC §I.5 Ascending Nuclear defaults; asserted by `test/ascending-nuclear-defaults-parity.test.ts`):
 
@@ -135,7 +135,7 @@ Schedule → wait `getMinDelay()` (48h) → execute.
 
 1. Update `COMMERCIAL_ACTIVE` / committed addresses from both manifests (same PR as deploy).
 2. `pnpm ponder:config` — confirm mode addresses + start blocks from manifests.
-3. VPS: pull, rebuild ponder, **full reindex** from Nuclear `indexFromBlock` ([OPERATIONS.md](../../indexer/OPERATIONS.md)).
+3. VPS: pull, rebuild ponder, **full reindex** from Nuclear `indexFromBlock` ([OPERATIONS.md](../../../indexer/OPERATIONS.md)).
 4. Smoke: `/ready`, `/status`, mode listings empty until first open.
 
 ### 8. Local working system (dev)

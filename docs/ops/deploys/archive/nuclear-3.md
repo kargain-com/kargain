@@ -8,7 +8,7 @@
 
 **Register:** Redeploy-register entries **1–6 closed** by this deploy (register emptied).  
 **Tooling:** existing `deploy:nuclear:dry-run`, `deploy:sepolia`, `deploy:sepolia:eth`, `verify:*`, `smoke:*`, `bridge:wire*`, `lz:snapshot`, `ponder:config`.  
-**Cursor never signs txs or reads `.env` keys.**
+Do not sign transactions or read `.env` keys from this runbook.
 
 ---
 
@@ -133,7 +133,7 @@ pnpm smoke:bridge --token-id <id>
 **Done in repo (August 1):** `COMMERCIAL_ACTIVE` + SPEC I.9 + PENDING closed + S32 mirror. **Still required on VPS / production app:**
 
 1. `pnpm ponder:config` (sanity).  
-2. VPS: pull → set start blocks **44919727** / **11398068** → rebuild ponder → **full reindex** ([OPERATIONS.md](../../indexer/OPERATIONS.md)).  
+2. VPS: pull → set start blocks **44919727** / **11398068** → rebuild ponder → **full reindex** ([OPERATIONS.md](../../../indexer/OPERATIONS.md)).  
 3. Smoke: `/ready`, `/status`, `/consignments`, obligations, notifications.  
 4. Deploy app.
 

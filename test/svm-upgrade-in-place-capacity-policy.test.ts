@@ -57,7 +57,7 @@ describe("svm-upgrade-in-place-capacity-policy", () => {
     assert.equal(red.deficitBytes, 70888);
     assert.match(red.message, /program-data capacity insufficient/);
     assert.match(red.message, /deficitBytes=70888/);
-    assert.match(red.message, /extend is a separate founder-approved operation/);
+    assert.match(red.message, /extend is a separate maintainer-approved operation/);
 
     assert.throws(
       () =>

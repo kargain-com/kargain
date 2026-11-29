@@ -15,7 +15,7 @@ Normative hot-role split: SPEC §I.13.8 (`upgrade authority` ≠ gateway config 
 | `SOLANA_FORFEIT_RECIPIENT` | Public forfeit sink (≈ `FORFEIT_RECIPIENT`) |
 | `SOLANA_GATEWAY_AUTHORITY` | Empty → deployer pubkey (gateway config) |
 
-Deploy / dry-run / prove scripts **refuse** when `SOLANA_UPGRADE_AUTHORITY` ≠ deployer pubkey. Do not invent a session-only UA keypair outside `.env`. Do not hand off to an unreachable pubkey. Do **not** invent Squads at S9 without founder signers — Squads/48h = §7.6 Phase 2.
+Deploy / dry-run / prove scripts **refuse** when `SOLANA_UPGRADE_AUTHORITY` ≠ deployer pubkey. Do not invent a session-only UA keypair outside `.env`. Do not hand off to an unreachable pubkey. Do **not** invent Squads at S9 without maintainer signers — Squads/48h = §7.6 Phase 2.
 
 **Forbidden:** `--skip-new-upgrade-authority-signer-check` (locks programs when the new authority cannot co-sign — X3 and Y5-frozen abandon).
 
@@ -39,6 +39,6 @@ solana program show <PROGRAM_ID> -u "$SOLANA_RPC_URL"
 
 ## Related
 
-- First deploy (retain deployer UA): [`svm/scripts/deploy-devnet.sh`](../../svm/scripts/deploy-devnet.sh)
-- Local A→B transfer lab only: [`svm/scripts/prove-upgradeable-deploy.sh`](../../svm/scripts/prove-upgradeable-deploy.sh)
+- First deploy (retain deployer UA): [`svm/scripts/deploy-devnet.sh`](../../../svm/scripts/deploy-devnet.sh)
+- Local A→B transfer lab only: [`svm/scripts/prove-upgradeable-deploy.sh`](../../../svm/scripts/prove-upgradeable-deploy.sh)
 - Evidence: `deployments/svm-40168.json` (gitignored)

@@ -16,7 +16,7 @@
  *     --uri <ar://...> \
  *     [--dry-run]
  *
- * Founder runs live. Do not mint here.
+ * Maintainer runs live. Do not mint here.
  */
 import fs from "node:fs";
 import path from "node:path";

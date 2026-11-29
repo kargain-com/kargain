@@ -1,3 +1,7 @@
+Closes #N
+
+Head SHA:
+
 ## Linked issue / ADR
 
 - Issue:
@@ -27,6 +31,14 @@
 
 - [ ] Tracked docs updated (or not needed)
 
-## Local-only gates
+## Evidence
 
-<!-- Until #24: paste command + tail of output for gates that are not yet in CI. Do not paste CI job results. -->
+<!-- What CI does not produce: measurements and red/green output named in the issue's Acceptance, the local Docker run when required, and gates that are not yet in CI. Each command run on the PR head with the tail of its output. Do not paste CI job results. -->
+
+## Deviations
+
+<!-- Brief vs code or merged ADR conflicts reported here; or "none". -->
+
+## Found outside scope
+
+<!-- Defects noticed outside the brief; do not fix them in this PR. Or "none". -->

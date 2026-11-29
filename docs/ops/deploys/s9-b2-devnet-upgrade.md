@@ -22,7 +22,7 @@ Consequence, established before any change was made: the deployed bytecode could
 
 Evidence (`deployments/svm-40168.json`) stays gitignored and remains a deploy-machine assert. It is not a runtime source; a reachability gate keeps its loader out of the runtime graph.
 
-## Capacity extend (founder-approved, irreversible)
+## Capacity extend (maintainer-approved, irreversible)
 
 A Solana upgradeable program's program-data account is sized at its initial deploy. Every new artifact was larger than the deployed one, so the upgrade could not land without extending first. The upgrade path passes `--no-auto-extend` and refuses by name on a deficit, so extending is always a separate, explicitly approved step.
 

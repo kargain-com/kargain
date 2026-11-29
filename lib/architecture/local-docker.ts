@@ -6,6 +6,11 @@
  * Guard: test/local-docker-policy.test.ts
  */
 
+import { LOCAL_OUTPUT_DIRECTORIES as LOCAL_OUTPUT_DIRECTORIES_DERIVED } from "./generated-output-roots";
+
+/** Re-export of the script-write subset from GENERATED_OUTPUT_ROOTS. */
+export const LOCAL_OUTPUT_DIRECTORIES = LOCAL_OUTPUT_DIRECTORIES_DERIVED;
+
 export const DOCKER_CLEAN_SCRIPT = "scripts/docker-clean.ts" as const;
 export const DEVELOPER_STACK_PROJECT = "kargain" as const;
 
@@ -112,21 +117,6 @@ export const PERMITTED_UNSCOPED_REMOVALS: readonly PermittedUnscopedRemoval[] = 
     ownerScript: "scripts/ponder-deploy.sh",
     argv: ["builder", "prune", "-f", "--filter", "until=72h"],
   },
-];
-
-/**
- * Directories scripts write under the repository root.
- * Each must appear in .gitignore; scratch/chain/db data stay outside the repo.
- *
- * Provenance:
- * - `.ponder/` — Ponder local PGlite (`scripts/lib/ponder-env.ts`)
- * - `.ponder-deploy/` — deploy host state (`scripts/ponder-deploy.sh` / step)
- * - `.vincent-commons/` — `scripts/vincent-derive.ts` / `vincent-assemble.ts`
- */
-export const LOCAL_OUTPUT_DIRECTORIES: readonly string[] = [
-  ".ponder/",
-  ".ponder-deploy/",
-  ".vincent-commons/",
 ];
 
 /** Non-empty, non-comment shell lines (order preserved). */

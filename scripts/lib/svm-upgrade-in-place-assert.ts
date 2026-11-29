@@ -120,7 +120,7 @@ export function evaluateArtifactCapacityFit(args: {
     message:
       `${caller}: ${evidenceKey} (${programId}) program-data capacity insufficient — ` +
       `deployedCapacityBytes=${deployedCapacityBytes} artifactBytes=${artifactBytes} ` +
-      `deficitBytes=${deficitBytes} (extend is a separate founder-approved operation; ` +
+      `deficitBytes=${deficitBytes} (extend is a separate maintainer-approved operation; ` +
       `refusing upgrade)`,
   };
 }

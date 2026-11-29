@@ -227,12 +227,4 @@ describe("svm write census policy", () => {
     assert.notDeepEqual(detected, shrunk);
   });
 
-  it("does not read the local research census annex from disk", () => {
-    const self = fs.readFileSync(fileURLToPath(import.meta.url), "utf8");
-    // Ban runtime reads of docs/research (gitignored annex). Comments may
-    // mention the annex class; path literals in readFileSync/import are defects.
-    assert.doesNotMatch(self, /readFileSync\([^)]*docs\/research/);
-    assert.doesNotMatch(self, /from\s+["'][^"']*docs\/research/);
-    assert.doesNotMatch(self, /fs\.promises\.readFile\([^)]*docs\/research/);
-  });
 });

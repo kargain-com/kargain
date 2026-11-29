@@ -163,7 +163,7 @@ export function formatSvmCommercialCensusSummary(
   return `census: checked ${k} of 6; incomplete: ${parts.join("; ")}`;
 }
 
-/** Format success lines after authority check (founder-visible). */
+/** Format success lines after authority check (maintainer-visible). */
 export function formatSvmAuthoritySuccessLines(
   result: SvmAuthorityOk,
   evidence: SvmDevnetEvidence,

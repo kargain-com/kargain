@@ -140,7 +140,7 @@ Modes / Ascending libs / proxies: verified earlier via Hardhat path (still green
 
 ## Ops sequencing (S9-A — COMPLETE; historical record)
 
-**S9-A founder cutover order was wire before Merge** (do not invert on a future nuclear):
+**S9-A maintainer cutover order was wire before Merge** (do not invert on a future nuclear):
 
 | Step | What changes | Reversible? | Verify |
 |------|----------------|-------------|--------|

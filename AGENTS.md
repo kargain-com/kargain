@@ -6,7 +6,7 @@ Decentralized peer-to-peer marketplace for used vehicles. Multi-VM (EVM + SVM): 
 
 ## How work flows
 
-One issue → one branch → one PR. For the [pause classes](#pause-classes-adr-first) below, design first: open an ADR PR and get maintainer approval before product code. Gate results come from CI; a local run is reported only for gates not yet in CI. Nobody pushes to `master`; only the maintainer merges, deploys, and runs on-chain operations. Never read, print, or commit `.env*` files (except `.env.example`) or keypairs.
+One issue → one branch → one PR. The brief is the issue body plus its comments. If the brief conflicts with the code or a merged ADR, stop and report before writing code. Branch `<N>-<short-slug>` from a fresh `master`. Never delete, move, or overwrite untracked or gitignored files. For the [pause classes](#pause-classes-adr-first) below, design first: open an ADR PR and get maintainer approval before product code. A change to a Dockerfile, runtime dependencies, service start-up, or environment ships with a local Docker run of the service and its output in the PR. Gate results come from CI; a local run is reported only for gates not yet in CI (PR **Evidence**). Nobody pushes to `master`; only the maintainer merges, deploys, and runs on-chain operations. Never read, print, or commit `.env*` files (except `.env.example`) or keypairs. The report is the PR URL and head SHA; CI is read at review.
 
 ## Before any decision — three questions
 

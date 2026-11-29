@@ -42,7 +42,7 @@ Evidence: `deployments/svm-40168.json` (gitignored).
 ## Abandoned X3 generation (do not use)
 
 **Date abandoned:** 2026-08-29.  
-**Reason:** upgrade authority was handed to hot pubkey `BSuJ2aG3nxPyMnP2hxzkBTYc71k2R9Sf87PcnrzAXDaG` **before** destination proof, via `--skip-new-upgrade-authority-signer-check`. Founder does not hold that secret → programs **locked**; rebuild with new program ids was required. These ids are **not** a second live stack.
+**Reason:** upgrade authority was handed to hot pubkey `BSuJ2aG3nxPyMnP2hxzkBTYc71k2R9Sf87PcnrzAXDaG` **before** destination proof, via `--skip-new-upgrade-authority-signer-check`. Maintainer does not hold that secret → programs **locked**; rebuild with new program ids was required. These ids are **not** a second live stack.
 
 | Program | Program id (abandoned) |
 |---------|------------------------|

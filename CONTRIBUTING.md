@@ -1,21 +1,41 @@
 # Contributing to Kargain
 
-Thank you for your interest. Kargain is MIT licensed. This repo is the app,
-contracts, and indexer consumer; protocol proposals live in
+Thank you for your interest. Kargain is MIT licensed. This repository is the
+app, contracts, and indexer; protocol proposals live in
 [kargain-com/kips](https://github.com/kargain-com/kips).
 
-## Before you start
+Contributor rules live in [`AGENTS.md`](AGENTS.md). Engineering method lives
+in [`docs/engineering/`](docs/engineering/). Architecture decisions live in
+[`docs/adr/`](docs/adr/). The contributor contract (brief, branch shape,
+untracked files, Docker evidence, report) is in
+[`AGENTS.md` § How work flows](AGENTS.md#how-work-flows) — this file links it
+and does not restate it.
+
+## How work flows
+
+1. Open or pick a GitHub issue.
+2. Branch from a fresh `master` as `<N>-<short-slug>`.
+3. Open one pull request for that issue.
+4. CI runs the full gate set; review reads CI on the PR head.
+5. Only the maintainer merges.
+
+Useful labels: `good first issue`, `area:*` (`app`, `contracts`, `svm`,
+`indexer`, `ci`, `docs`), `needs-adr` (pause-class work that needs an ADR PR
+first — see [`AGENTS.md` § Pause classes](AGENTS.md#pause-classes-adr-first)).
+
+## Picking an issue
 
 | You want to change… | Start here |
 |---------------------|------------|
-| A **protocol standard** (metadata schema, identity rules, staking semantics) | [KIP-1](https://github.com/kargain-com/kips/blob/master/kip-0001.md) → PR in `kips` |
-| **App UI** | [design-spec.md](docs/design-spec.md) + this file |
-| **Smart contracts** | [contracts/SPEC.md](docs/contracts/SPEC.md) + `contracts/` |
-| **Ponder v2 reference** | [indexer/MIGRATION-V2.md](docs/indexer/MIGRATION-V2.md) |
-| **Ponder reindex** | [indexer/OPERATIONS.md](docs/indexer/OPERATIONS.md) |
+| A **protocol standard** | [KIP-1](https://github.com/kargain-com/kips/blob/master/kip-0001.md) → PR in `kips` |
+| **App UI** | [design-spec.md](docs/design-spec.md) + [`AGENTS.md`](AGENTS.md) |
+| **Smart contracts** | [contracts/SPEC.md](docs/contracts/SPEC.md) |
+| **Indexer / reindex** | [indexer/README.md](docs/indexer/README.md), [OPERATIONS.md](docs/indexer/OPERATIONS.md) |
 | **All public docs** | [docs/README.md](docs/README.md) |
 
-Open a GitHub issue before large or ambiguous work. Small fixes (typos, clear bugs) can go straight to a PR.
+Prefer issues labelled `good first issue` or a single `area:*` that matches
+your tools. Small fixes (typos, clear bugs) can go straight to a PR when the
+change is obvious.
 
 ## Development setup
 
@@ -25,54 +45,62 @@ See [README.md](README.md) § Development setup. Minimum:
 git clone https://github.com/kargain-com/kargain.git
 cd kargain
 pnpm install
+pnpm install:svm-lab
 cp .env.example .env.local
 pnpm dev
 ```
 
-For full on-chain + indexer local stack: `./scripts/dev-local.sh` (see README).
+`pnpm typecheck` needs the `svm/lab` Node modules (`pnpm install:svm-lab`);
+that package needs Node, not Rust. For the full on-chain + indexer local
+stack: `./scripts/dev-local.sh` (see README).
 
-## Verify before opening a PR
+## Per-area checks
+
+CI always runs the full gate set. Locally, run the area that matches your
+change (and the `area:*` label). A UI contributor needs neither Docker nor
+Rust:
 
 ```bash
-pnpm build
-pnpm tsc --noEmit
+pnpm gates:app
+pnpm gates:contracts
+pnpm gates:svm
+pnpm gates:indexer
 ```
 
-Add or update tests when behavior changes (`pnpm hardhat test`, `node --import tsx --test test/*.test.ts`).
+Area membership and the change-type map live in
+[`docs/engineering/gates.md`](docs/engineering/gates.md) and
+[`lib/architecture/ci-verify-partition.ts`](lib/architecture/ci-verify-partition.ts).
+Gate results for the PR follow the Evidence rules in
+[`AGENTS.md` § How work flows](AGENTS.md#how-work-flows).
+
+## Licence
+
+Contributions are under the MIT licence (inbound = outbound) under GitHub's
+terms of service. There is no CLA and no DCO. Pseudonyms and noreply emails
+are fine.
+
+## Security
+
+Report vulnerabilities through GitHub
+[private vulnerability reporting](https://github.com/kargain-com/kargain/security/advisories/new)
+only. Do not open a public issue for a security report.
 
 ## UI contributions
 
-Follow [design-spec.md](docs/design-spec.md):
-
-- Tailwind tokens from `app/globals.css` — no arbitrary hex
-- No `box-shadow` except `var(--focus-ring)` on `:focus-visible`
-- No `font-semibold` / `font-bold` for emphasis (max weight 500)
-- Sentence case in UI copy
-- Reuse `components/ui/*` (`Button`, `Input`, `Select`, `Card`, …)
+Follow [design-spec.md](docs/design-spec.md) and
+[`AGENTS.md` § UI essentials](AGENTS.md#ui-essentials).
 
 ## Contract contributions
 
-- Behavior must match [contracts/SPEC.md](docs/contracts/SPEC.md); update the same file in the PR
-- Base Sepolia addresses: [SPEC Part I.9.1](docs/contracts/SPEC.md#i91-active-deployment-base-sepolia-84532) only — do not duplicate elsewhere
-- Do not hardcode single-network assumptions; read addresses from the commercial registry (`lib/web3/commercial-active.ts`) through its typed doors
-
-## Pull request expectations
-
-- One logical change per PR when possible
-- Describe **why**, not only what
-- Link related issue or KIP number if applicable
-- No secrets (`.env`, keys) in commits
-- No `console.log` left in production paths
-
-## Philosophy (summary)
-
-Kargain follows **rough consensus and running code** ([KIP-1](https://github.com/kargain-com/kips/blob/master/kip-0001.md)):
-
-- Standards-track KIPs need working implementation before `Final`
-- Disagreement is resolved by fork + code, not token voting
-- Maintainer roles grow from sustained, merged contribution
+- Behaviour must match [contracts/SPEC.md](docs/contracts/SPEC.md); update the
+  same file in the PR.
+- Read commercial addresses from
+  [`lib/web3/commercial-active.ts`](lib/web3/commercial-active.ts) through its
+  typed doors — never hardcode a single-network assumption.
 
 ## Questions
 
-Use [GitHub Issues](https://github.com/kargain-com/kargain/issues) in this repo for bugs and app features.
-Use [kips issues](https://github.com/kargain-com/kips/issues) for protocol proposals.
+Use [GitHub Issues](https://github.com/kargain-com/kargain/issues) in this
+repo for bugs and app features. Use
+[kips issues](https://github.com/kargain-com/kips/issues) for protocol
+proposals.

@@ -1,6 +1,6 @@
 # S8-E — Devnet in-place upgrade of the six commercial programs
 
-Operation run by the founder on 2026-09-23 from source `4fd0b92` (clean tree, on `master`).
+Operation run by the maintainer on 2026-09-23 from source `4fd0b92` (clean tree, on `master`).
 Same program ids, same upgrade authority, same registry rows, same ingest floors.
 
 ## Why this operation existed
@@ -14,7 +14,7 @@ refusal and where they derive a config address.
 
 None of that was on chain. This operation lands the bytecode.
 
-## Capacity extend (founder-approved, irreversible)
+## Capacity extend (maintainer-approved, irreversible)
 
 A program-data account is sized at its initial deploy, and the upgrade path passes
 `--no-auto-extend`, so a deficit refuses rather than spending. Both modes had outgrown their

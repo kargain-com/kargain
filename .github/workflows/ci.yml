@@ -90,7 +90,7 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           # svm/tsconfig resolves @solana/* via svm/lab/node_modules (gitignored).
-          pnpm --dir svm/lab install --frozen-lockfile
+          pnpm install:svm-lab
 
       - name: Compile Hardhat artifacts
         run: pnpm compile

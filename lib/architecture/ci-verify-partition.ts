@@ -4,9 +4,14 @@
  * - `test:ci` = test:verify ∖ DEPLOY_MACHINE_VERIFY_SUITES (never a second file list).
  * - CI_GATE_SCRIPTS = package.json scripts trunk CI runs (YAML names these scripts).
  * - TOOLCHAIN_GATES = gates needing cargo/BPF, solana-test-validator, or Docker/Postgres.
+ * - POSITIONED_GATES = compile / typecheck / lint / build with CI position relative
+ *   to CI_GATE_SCRIPTS. Full gate set = POSITIONED ∪ CI_GATE_SCRIPTS ∪ TOOLCHAIN.
+ * - AREA_GATE_MAP = per-area contributor shortcuts (`gates:<area>`); #24 may add
+ *   path filters as a new field on each entry without restructuring.
  *
  * Every suite under test/ (*.test.ts) must be reachable from a CI gate script
  * (incl. Hardhat via bare `test`), a TOOLCHAIN gate, or the deploy-machine enumerator.
+ * `test:verify` is not a full-gate-set member (CI already runs its runnable part as test:ci).
  */
 
 import { HARDHAT_NATIVE_SUITES } from "./hardhat-test-suites";
@@ -23,6 +28,20 @@ export const DEPLOY_MACHINE_VERIFY_SUITES = [
 
 export type DeployMachineVerifySuite =
   (typeof DEPLOY_MACHINE_VERIFY_SUITES)[number];
+
+/**
+ * Trunk CI steps named only in ci.yml today; position is relative to CI_GATE_SCRIPTS.
+ */
+export const POSITIONED_GATES = {
+  compile: "before",
+  typecheck: "before",
+  lint: "before",
+  build: "after",
+} as const;
+
+export type PositionedGateScript = keyof typeof POSITIONED_GATES;
+
+export type CiGatePosition = (typeof POSITIONED_GATES)[PositionedGateScript];
 
 /**
  * Ordered trunk-CI test steps after lint (before build). YAML must invoke each
@@ -67,6 +86,146 @@ export const TOOLCHAIN_GATES = {
 } as const;
 
 export type ToolchainGateScript = keyof typeof TOOLCHAIN_GATES;
+
+export type FullGateScript =
+  | PositionedGateScript
+  | CiGateScript
+  | ToolchainGateScript;
+
+/** Canonical CI order: positioned-before → CI_GATE_SCRIPTS → positioned-after → TOOLCHAIN. */
+export function fullGateSetInCiOrder(): readonly FullGateScript[] {
+  const before = (
+    Object.keys(POSITIONED_GATES) as PositionedGateScript[]
+  ).filter((g) => POSITIONED_GATES[g] === "before");
+  const after = (
+    Object.keys(POSITIONED_GATES) as PositionedGateScript[]
+  ).filter((g) => POSITIONED_GATES[g] === "after");
+  return [
+    ...before,
+    ...CI_GATE_SCRIPTS,
+    ...after,
+    ...(Object.keys(TOOLCHAIN_GATES) as ToolchainGateScript[]),
+  ];
+}
+
+export function fullGateSet(): ReadonlySet<FullGateScript> {
+  return new Set(fullGateSetInCiOrder());
+}
+
+export const AREA_KEYS = ["app", "contracts", "svm", "indexer"] as const;
+
+export type AreaKey = (typeof AREA_KEYS)[number];
+
+export type AreaGateEntry = {
+  gates: readonly FullGateScript[];
+};
+
+/**
+ * Per-area gate lists for `pnpm gates:<area>`. Grouping follows
+ * docs/engineering/gates.md. `app` must contain no TOOLCHAIN_GATES member.
+ */
+export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
+  app: {
+    gates: [
+      "typecheck",
+      "lint",
+      "build",
+      "test:ci",
+      "test:unit",
+      "test:commerce-ui",
+      "test:passport-ui",
+      "test:bridge",
+      "test:listing",
+      "test:metadata",
+      "test:messaging",
+      "test:nostr",
+      "test:notifications",
+      "test:trust",
+      "test:records",
+      "test:geo",
+      "test:vincent-commons",
+      "test:verifier",
+      "test:confirm-status",
+      "test:vin-insight",
+      "test:vin-assist",
+      "test:vincent",
+    ],
+  },
+  contracts: {
+    gates: [
+      "compile",
+      "typecheck",
+      "lint",
+      "build",
+      "test:ci",
+      "test:unit",
+      "test",
+      "test:e2e",
+    ],
+  },
+  svm: {
+    gates: [
+      "typecheck",
+      "lint",
+      "build",
+      "test:ci",
+      "test:unit",
+      "test:svm",
+      "test:svm-stand",
+    ],
+  },
+  indexer: {
+    gates: [
+      "typecheck",
+      "lint",
+      "build",
+      "test:ci",
+      "test:unit",
+      "test:ponder",
+      "test:svm-ingest",
+    ],
+  },
+};
+
+/** Area gates in canonical CI order (deduped, fail-fast runner order). */
+export function areaGatesInCiOrder(area: AreaKey): FullGateScript[] {
+  const wanted = new Set(AREA_GATE_MAP[area].gates);
+  return fullGateSetInCiOrder().filter((g) => wanted.has(g));
+}
+
+export type AreaMembershipHole =
+  | { kind: "orphan_gate"; gate: FullGateScript }
+  | { kind: "unknown_gate"; area: AreaKey; gate: string }
+  | { kind: "app_toolchain"; gate: FullGateScript };
+
+/** Every full-set gate ∈ ≥1 area; union = full set; app ∩ TOOLCHAIN = ∅. */
+export function findAreaMembershipHoles(
+  map: Record<AreaKey, AreaGateEntry> = AREA_GATE_MAP,
+): AreaMembershipHole[] {
+  const full = fullGateSet();
+  const holes: AreaMembershipHole[] = [];
+  const covered = new Set<FullGateScript>();
+  const toolchain = new Set<string>(Object.keys(TOOLCHAIN_GATES));
+
+  for (const area of AREA_KEYS) {
+    for (const gate of map[area].gates) {
+      if (!full.has(gate as FullGateScript)) {
+        holes.push({ kind: "unknown_gate", area, gate: String(gate) });
+        continue;
+      }
+      covered.add(gate as FullGateScript);
+      if (area === "app" && toolchain.has(gate)) {
+        holes.push({ kind: "app_toolchain", gate: gate as FullGateScript });
+      }
+    }
+  }
+  for (const gate of full) {
+    if (!covered.has(gate)) {
+      holes.push({ kind: "orphan_gate", gate });
+    }
+  }
+  return holes;
+}
 
 const TEST_FILE_RE = /test\/[^\s]+\.test\.ts/g;
 
@@ -227,16 +386,29 @@ export function findCiReachabilityHoles(args: {
   return holes.sort((a, b) => a.file.localeCompare(b.file));
 }
 
-/** ci.yml must invoke each CI_GATE_SCRIPTS member via a dedicated `run: pnpm <name>`. */
+function yamlHasPnpmGateStep(yaml: string, gate: string): boolean {
+  // Bare `test` must not match `test:ci` / `test:unit` — require end of line.
+  const re =
+    gate === "test"
+      ? /^\s*run:\s*pnpm\s+test\s*$/m
+      : new RegExp(
+          `^\\s*run:\\s*pnpm\\s+${gate.replace(":", "\\:")}\\s*$`,
+          "m",
+        );
+  return re.test(yaml);
+}
+
+/**
+ * ci.yml must invoke each CI_GATE_SCRIPTS member and each POSITIONED_GATES
+ * member via a dedicated `run: pnpm <name>`.
+ */
 export function missingCiYamlGateSteps(yaml: string): string[] {
   const missing: string[] = [];
+  for (const gate of Object.keys(POSITIONED_GATES) as PositionedGateScript[]) {
+    if (!yamlHasPnpmGateStep(yaml, gate)) missing.push(gate);
+  }
   for (const gate of CI_GATE_SCRIPTS) {
-    // Bare `test` must not match `test:ci` / `test:unit` — require end of line.
-    const re =
-      gate === "test"
-        ? /^\s*run:\s*pnpm\s+test\s*$/m
-        : new RegExp(`^\\s*run:\\s*pnpm\\s+${gate.replace(":", "\\:")}\\s*$`, "m");
-    if (!re.test(yaml)) missing.push(gate);
+    if (!yamlHasPnpmGateStep(yaml, gate)) missing.push(gate);
   }
   return missing;
 }

@@ -770,7 +770,7 @@ describeE2e("localhost commerce modes E2E", () => {
 /**
  * Phase 1 — PENDING-REDEPLOY behavioural delta walk on Hardhat 31337 (current source).
  * Not a re-run of unit coverage: §1 + §5 share FixedPrice.buy / `_agentedFloorScaleBase`.
- * Record: docs/PENDING-REDEPLOY.md (Nuclear #3 prep); scenarios prove source ahead of old commercial bytecode.
+ * Record: Nuclear #3 prep (PENDING-REDEPLOY behavioural delta); scenarios prove source ahead of old commercial bytecode.
  */
 describeE2e("localhost Phase 1 PENDING-REDEPLOY walk", () => {
   it("scenarios 1–6: combined §1+§5 buy, monotonicity, high commission, ShortDelivery, S30 getters, BelowMinStakeFloor", async () => {
