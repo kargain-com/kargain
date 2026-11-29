@@ -163,6 +163,17 @@ describe("path-document-refs policy", () => {
     }
   });
 
+  it("constructed: absolute path to gitIgnorePredicate throws", () => {
+    const pred = gitIgnorePredicate(ROOT);
+    assert.throws(
+      () => pred("/absolute/path"),
+      (err: unknown) =>
+        err instanceof Error &&
+        err.message.includes("not repository-relative") &&
+        err.message.includes("/absolute/path"),
+    );
+  });
+
   it("constructed: ignored literal under undeclared root is red then green (git-backed, nested)", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-pathdoc-"));
     try {
@@ -206,15 +217,13 @@ describe("path-document-refs policy", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-pathdoc-depth-"));
     try {
       execFileSync("git", ["init", "-q"], { cwd: tmp });
-      // Same unanchored directory name as the live compile root; join so this
-      // tracked test file never holds a contiguous ignored path literal.
-      const nested = ["lib", "artifacts", "x"].join("/");
-      fs.writeFileSync(path.join(tmp, ".gitignore"), "artifacts/\n", "utf8");
+      // Neutral name the repository .gitignore does not ignore — plain literal.
+      fs.writeFileSync(path.join(tmp, ".gitignore"), "gen-out/\n", "utf8");
       const isIgnored = (p: string) => gitCheckIgnoredPaths(tmp, [p]).has(p);
-      assert.equal(isIgnored(nested), true);
+      assert.equal(isIgnored("lib/gen-out/x"), true);
       assert.equal(
-        pathUnderGeneratedRoot(nested, [
-          { root: "artifacts/", producingCommand: "pnpm compile" },
+        pathUnderGeneratedRoot("lib/gen-out/x", [
+          { root: "gen-out/", producingCommand: "make" },
         ]),
         false,
       );
@@ -222,18 +231,16 @@ describe("path-document-refs policy", () => {
       const ctx: PathDocumentScanContext = {
         trackedFiles: new Set(["lib/example.ts"]),
         isIgnored,
-        generatedRoots: [
-          { root: "artifacts/", producingCommand: "pnpm compile" },
-        ],
+        generatedRoots: [{ root: "gen-out/", producingCommand: "make" }],
         documentsRoot: "notes/",
       };
       const planted = new Map([
-        ["lib/example.ts", `const p = ${JSON.stringify(nested)};\n`],
+        ["lib/example.ts", 'const p = "lib/gen-out/x";\n'],
       ]);
       const red = scanTree(planted, ctx);
       assert.ok(
         red.some((d) => d.rule === 3 && d.detail.includes("undeclared root")),
-        `expected rule 3 for nested artifacts path; got ${JSON.stringify(red)}`,
+        `expected rule 3 for lib/gen-out/x; got ${JSON.stringify(red)}`,
       );
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });

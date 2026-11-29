@@ -89,40 +89,53 @@ export function probePathForGeneratedRoot(root: string): string {
   return root;
 }
 
-function isRepoRelativeSafe(p: string): boolean {
-  const n = p.replace(/\\/g, "/").replace(/^\.\//, "");
-  if (n.length === 0 || n === ".") return false;
-  if (/["'`\n\0]/.test(n) || /\s/.test(n)) return false;
-  if (n.startsWith("@") || n.includes("://")) return false;
-  if (n.startsWith("/") || n.startsWith("~/")) return false;
-  if (n === ".." || n.startsWith("../") || n.includes("/../") || n.endsWith("/..")) {
-    return false;
+/**
+ * Git-owner precondition: non-empty, repository-relative, does not leave the
+ * repository. Candidate filters (`@`, `://`, quotes, …) live only in
+ * `looksLikeRepoRelativePath` — callers must pass paths that rule admits.
+ * Throws naming the path; never answers "not ignored" for refused input.
+ */
+function requireRepoRelativePath(p: string): string {
+  const n = p.replace(/\\/g, "/").replace(/^\.\//, "").trim();
+  if (n.length === 0 || n === ".") {
+    throw new Error(`git ignore path refused (empty): ${JSON.stringify(p)}`);
   }
-  return true;
+  if (n.startsWith("/") || n.startsWith("~/")) {
+    throw new Error(
+      `git ignore path refused (not repository-relative): ${JSON.stringify(p)}`,
+    );
+  }
+  if (
+    n === ".." ||
+    n.startsWith("../") ||
+    n.includes("/../") ||
+    n.endsWith("/..")
+  ) {
+    throw new Error(
+      `git ignore path refused (leaves repository): ${JSON.stringify(p)}`,
+    );
+  }
+  return n;
 }
 
 /**
  * Batched `git check-ignore --no-index --stdin`. Returns the set of paths
- * git reports as ignored. Paths that leave the repository are skipped.
- * Empty stdin → empty set. Exit status must be 0 (some ignored) or 1 (none);
- * any other status or spawn failure throws naming the cwd and paths.
+ * git reports as ignored. Empty input → empty set. Every path must satisfy
+ * the repository-relative precondition (else throw). Exit status must be 0
+ * (some ignored) or 1 (none); any other status or spawn failure throws.
  */
 export function gitCheckIgnoredPaths(
   cwd: string,
   paths: readonly string[],
 ): Set<string> {
-  const safe = [
-    ...new Set(
-      paths
-        .map((p) => p.replace(/^\.\//, "").replace(/\\/g, "/").trim())
-        .filter(isRepoRelativeSafe),
-    ),
+  if (paths.length === 0) return new Set();
+  const normalized = [
+    ...new Set(paths.map((p) => requireRepoRelativePath(p))),
   ];
-  if (safe.length === 0) return new Set();
   const out = new Set<string>();
   const CHUNK = 200;
-  for (let i = 0; i < safe.length; i += CHUNK) {
-    const chunk = safe.slice(i, i + CHUNK);
+  for (let i = 0; i < normalized.length; i += CHUNK) {
+    const chunk = normalized.slice(i, i + CHUNK);
     const result = spawnSync(
       "git",
       ["check-ignore", "--no-index", "--stdin"],
@@ -161,17 +174,12 @@ export function gitIgnorePredicate(
   if (warmPaths.length > 0) {
     const ignored = gitCheckIgnoredPaths(cwd, warmPaths);
     for (const p of warmPaths) {
-      const n = p.replace(/^\.\//, "").replace(/\\/g, "/");
-      if (!isRepoRelativeSafe(n)) {
-        cache.set(n, false);
-        continue;
-      }
+      const n = requireRepoRelativePath(p);
       cache.set(n, ignored.has(n));
     }
   }
   return (repoRelPath: string): boolean => {
-    const n = repoRelPath.replace(/^\.\//, "").replace(/\\/g, "/");
-    if (!isRepoRelativeSafe(n)) return false;
+    const n = requireRepoRelativePath(repoRelPath);
     const hit = cache.get(n);
     if (hit != null) return hit;
     const ignored = gitCheckIgnoredPaths(cwd, [n]).has(n);
