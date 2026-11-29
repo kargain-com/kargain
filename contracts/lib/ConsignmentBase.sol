@@ -16,7 +16,7 @@ import {Recall} from "./Recall.sol";
  * @dev Spec: docs/contracts/SPEC.md §I.5 commerce invariant index (C3/C6, RC1, G1, G3).
  *      Inherits Mandate + Recall + ClaimablePayouts + OwnableUpgradeable. Does not inherit BondedChallenge
  *      (settlement challenge is ascending/HELD-only). Settlement notes / external confirmation
- *      belong to fixed mode, not here (§4.4).
+ *      belong to fixed mode, not here (SPEC §I.5 fixed-price; no HELD).
  *
  *      G3: operations that only reduce exposure are immediate (guardian); operations that expand
  *      or restore exposure wait (owner / timelock). Guardian pauses and may revoke payment tokens;
@@ -286,7 +286,7 @@ abstract contract ConsignmentBase is Mandate, Recall, ClaimablePayouts, Reentran
 
     // ---- OFFERED exits (O1) ----
 
-    /// @notice Direct seller withdraws immediately. Agented owners use recall (§6).
+    /// @notice Direct seller withdraws immediately. Agented owners use recall (SPEC §I.5 RC1 / Recall).
     function ownerWithdraw(uint256 tokenId) external nonReentrant {
         _requireOfferedActionable(tokenId);
         Consignment storage c = _consignments[tokenId];

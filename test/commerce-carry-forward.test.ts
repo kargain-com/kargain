@@ -1,5 +1,5 @@
 /**
- * §15.2 step 7 — Carried scenarios still have named green homes after cutover.
+ * SPEC Part I commerce cutover (§15.2 step 7) — carried scenarios still have named green homes.
  * Code wins over records: this suite fails if a Carried `it` title disappears.
  */
 import assert from "node:assert/strict";
@@ -21,7 +21,7 @@ function assertIncludes(rel: string, needle: string) {
   );
 }
 
-describe("commerce carry-forward scenarios (§15.2 step 7)", () => {
+describe("commerce carry-forward scenarios (SPEC §15.2 step 7)", () => {
   it("Ascending PA1 + reentrancy named scenarios remain", () => {
     const rel = "test/ascending/AscendingConsignment.test.ts";
     assertIncludes(rel, "PA1:");

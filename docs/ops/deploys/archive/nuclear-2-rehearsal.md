@@ -15,7 +15,7 @@ Operator steps for the July 2026 commercial Nuclear wave (archived). **Cursor ne
 | Local rehearsal | `pnpm hardhat test test/nuclear-rehearsal.test.ts` |
 | Spec | [SPEC §I.10](../../contracts/SPEC.md#i10-deploy-sequence) |
 
-**Ascending Nuclear initialize defaults** (must match model §11; asserted by `test/ascending-nuclear-defaults-parity.test.ts`):
+**Ascending Nuclear initialize defaults** (must match SPEC §I.5 Ascending Nuclear defaults; asserted by `test/ascending-nuclear-defaults-parity.test.ts`):
 
 | Parameter | Value |
 |-----------|-------|
@@ -47,7 +47,7 @@ Operator steps for the July 2026 commercial Nuclear wave (archived). **Cursor ne
 | Register before gateway | Live/local deploy **aborts** if `isEncumbranceSource` is false |
 | Admit before mode ownership handoff | Live/local deploy **aborts** if USDC not **enabled** on both modes, or FixedPrice feed read-back ≠ configured `usdcUsdFeed` (including zero), or tolerance read-back ≠ configured value |
 | FixedPrice USDC/USD feed | `resolveUsdcUsdFeedForAdmit` — non-zero feed → admit with measured oracle **and `stalenessTolerance`**; **zero feed → admit asset-only and announce fiat unavailable** (never invent a feed / silent peg). Base Sepolia (84532) has **no** Chainlink USDC/USD (RPC-probed 2026-07-30). Eth Sepolia has `0xA2F78…270E` with tolerance **172 992s** (P4: obs 86496 ×2, hb 86400). Mainnet rows (`1`, `8453`) carry verified feeds for future config but are **not** Nuclear targets (`isCommercialChainId` → 84532\|11155111 only) |
-| FixedPrice native ETH/USD tolerance | From `CHAINLINK_FEEDS.nativeUsdStalenessTolerance` — **84532: 2444s** (obs 1222, hb 1200); **11155111: 7392s** (obs 3696, hb 3600). Rule: `2 × max(obs, publishedHeartbeat)` — see commerce-model P4 |
+| FixedPrice native ETH/USD tolerance | From `CHAINLINK_FEEDS.nativeUsdStalenessTolerance` — **84532: 2444s** (obs 1222, hb 1200); **11155111: 7392s** (obs 3696, hb 3600). Rule: `2 × max(obs, publishedHeartbeat)` — see SPEC §I.5 P4 |
 | Open requires live encumbrance source | On-chain `ModeNotEncumbranceSource` in `ConsignmentBase._requireCanOpen` |
 
 ---

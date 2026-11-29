@@ -156,7 +156,7 @@ export type AssemblyReport = {
   };
   accepted: AssemblyAcceptedEntry[];
   excluded: AssemblyExclusion[];
-  /** Derive-level conflicts — both sides excluded before review (§4.3.5). */
+  /** Derive-level conflicts — both sides excluded before review (docs/architecture/vincent-commons.md#f-2 conflicts). */
   conflicts: DeriveConflict[];
   baseline: { published: number; subtracted: number };
 };
@@ -184,7 +184,7 @@ export type AttestationArchiveEntry = {
 export type AttestationArchive = Record<string, AttestationArchiveEntry>;
 
 export type AssemblyResult = {
-  /** Accepted fact cores in canonical §7.2 order, baseline subtracted. */
+  /** Accepted fact cores in canonical PROTOCOL.md#72-rules order, baseline subtracted. */
   acceptedClaims: Claim[];
   archive: AttestationArchive;
   report: AssemblyReport;
@@ -249,7 +249,7 @@ function standingRejecters(
 
 /**
  * Prefix-walk decision shared by pattern and wmi claims. `thresholdMet`
- * evaluates the §4.3 / §10.2 rule on the accepts seen so far; tMet is the
+ * evaluates the docs/architecture/vincent-commons.md#f-2 / #f-2-1 rule on the accepts seen so far; tMet is the
  * created_at of the accept that first satisfies it.
  */
 function decideClaim(options: {
@@ -535,7 +535,7 @@ export async function assembleCommunityBatch(
 
   // e. Accepted set: patterns + their group's schema/binding declarations
   //    (only for groups with ≥1 accepted pattern — mirrors the F-1 rule) +
-  //    accepted wmi claims, then baseline subtraction and §7.2 sort.
+  //    accepted wmi claims, then baseline subtraction and PROTOCOL.md#72-rules sort.
   const acceptedSchemaRefs = new Set<string>();
   for (const hash of acceptedPatternHashes) {
     const claim = claimByHash.get(hash);

@@ -36,7 +36,7 @@ interface IERC721MetadataURI {
 /// @notice Symmetric lock-and-mint / burn-and-unlock OApp for KarPassport (SPEC §I.12).
 /// @dev Leave permission is a single passport question (`may(LeaveChain)`). The gateway holds no
 ///      commerce references and does not read trust status (E2/E5). LayerZero imports are confined
-///      here (§7.6 provider isolation).
+///      here (SPEC §7.6 provider isolation).
 /// @custom:version 1.4.0-rc.1
 contract KarPassportBridgeGateway is ONFT721Adapter {
     string public constant VERSION = "1.4.0-rc.1";

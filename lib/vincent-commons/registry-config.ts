@@ -14,7 +14,8 @@ export const VINCENT_REGISTRY = {
    * 1 on Base Sepolia validation (N=2 active verifiers makes ≥2 independent
    * confirmations mathematically unreachable — publisher + one confirmer is
    * the maximum); ≥2 on mainnet. Canon selection is client policy by
-   * Vincent PROTOCOL.md section 9 (canon selection).
+   * Vincent PROTOCOL.md#9-anchoring-and-canon-selection
+   * (https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md#9-anchoring-and-canon-selection).
    */
   acceptancePolicy: {
     minIndependentConfirmations: 1,

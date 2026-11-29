@@ -21,7 +21,7 @@ export type CommonsCandidate = {
   tokenIds: string[];
 };
 
-/** Pattern-claim rows in canonical §7.2 order, joined to (WMI, year) groups. */
+/** Pattern-claim rows in canonical PROTOCOL.md#72-rules order, joined to (WMI, year) groups. */
 export function buildCommonsCandidates(
   claims: readonly Claim[],
   sources: DeriveSources,

@@ -8,7 +8,7 @@ export const JUDGE_OUTCOME = {
 
 export type JudgeOutcome = (typeof JUDGE_OUTCOME)[keyof typeof JUDGE_OUTCOME];
 
-/** Canonical terminal names — model §7 / BondedChallenge handlers. */
+/** Canonical terminal names — SPEC BondedChallenge handlers. */
 export type ChallengeTerminal =
   | "upheld"
   | "rejected"

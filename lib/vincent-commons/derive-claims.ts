@@ -40,7 +40,7 @@ export type DeriveDeps = {
   lookupWmi?: (vinOrWmi: string) => Promise<WmiInfo | null>;
 };
 
-/** Claim attribute names emitted by F-1 (subset of the §4.2 genesis registry). */
+/** Claim attribute names emitted by F-1 (subset of the PROTOCOL.md#42-claim-types registry). */
 export type DerivedAttribute =
   | "model"
   | "series"
@@ -239,8 +239,8 @@ function validateClaimOrThrow(claim: Claim): Claim {
 /**
  * Derive Vincent claim fact cores from VERIFIED passport observations.
  * Deterministic: same input ⇒ identical claims (sorted per
- * PROTOCOL.md#72-rules, deduped by claimHash) and identical report (sorted
- * arrays).
+ * https://github.com/kargain-com/vincent/blob/30b8b3fe1f7c74c72ed31d380f83322abcf2cb08/docs/PROTOCOL.md#72-rules,
+ * deduped by claimHash) and identical report (sorted arrays).
  */
 export async function deriveClaims(
   observations: readonly VincentObservation[],
@@ -417,7 +417,7 @@ export async function deriveClaims(
     }
   }
 
-  // Batch-level dedupe by claimHash, then canonical §7.2 sort.
+  // Batch-level dedupe by claimHash, then canonical PROTOCOL.md#72-rules sort.
   const byHash = new Map<string, Claim>();
   for (const claim of claims) {
     byHash.set(claimHash(claim), claim);
@@ -431,7 +431,7 @@ export async function deriveClaims(
     else if (claim.type === "vds-pattern") dedupCounts.vdsPattern += 1;
   }
 
-  // Sources map keys follow the canonical §7.2 claim order; tokenIds sorted.
+  // Sources map keys follow the canonical PROTOCOL.md#72-rules claim order; tokenIds sorted.
   const sources: DeriveSources = {};
   for (const claim of deduped) {
     const hash = claimHash(claim);

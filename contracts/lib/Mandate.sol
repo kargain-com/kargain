@@ -112,7 +112,7 @@ abstract contract Mandate {
         return mandates[tokenId].asset;
     }
 
-    // ---- Entry points (§13a.2) ----
+    // ---- Entry points (SPEC §I.5 Mandate) ----
 
     function grant(
         uint256 tokenId,

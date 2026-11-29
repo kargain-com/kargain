@@ -63,7 +63,7 @@ contract AscendingConsignment is
 
     IERC721 public karPassport;
     IKarProActive public karProStaking;
-    /// @dev Settlement challenge bond (exact match at open). Captured into Challenge at open (§11).
+    /// @dev Settlement challenge bond (exact match at open). Captured into Challenge at open (SPEC §I.5 commerce G1).
     uint256 private _challengeBond;
 
     /// @notice Complete live auction-rule set (constants + governance bond).

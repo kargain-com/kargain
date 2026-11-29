@@ -33,7 +33,7 @@ export type AcceptancePublisherInput = {
   address: `0x${string}`;
   /**
    * Current `isActiveVerifier` snapshot — the in-app approximation of the
-   * §4.4 "active at the anchor block" rule (same approximation as review
+   * docs/architecture/vincent-commons.md#f-4 "active at the anchor block" rule (same approximation as review
    * gating).
    */
   active: boolean;
@@ -108,7 +108,7 @@ function compareVerdicts(a: EpochVerdict, b: EpochVerdict): number {
   return a.epoch - b.epoch;
 }
 
-/** Evaluate the §4.4 acceptance bar for every epoch of every publisher. */
+/** Evaluate the docs/architecture/vincent-commons.md#f-4 acceptance bar for every epoch of every publisher. */
 export function evaluateAcceptance(input: AcceptanceInput): AcceptanceResult {
   const need = input.policy.minIndependentConfirmations;
   const verdicts: EpochVerdict[] = [];

@@ -18,7 +18,7 @@
  *     [--rpc-url https://sepolia.base.org]
  *
  * Outputs to --out:
- *   accepted-community-claims.jsonl   fact cores, §7.2 order, baseline subtracted
+ *   accepted-community-claims.jsonl   fact cores, PROTOCOL.md#72-rules order, baseline subtracted
  *   attestation-archive.json          claimHash → signed reviews + proposal events
  *   assembly-report.json              counts + excluded-with-reasons
  */

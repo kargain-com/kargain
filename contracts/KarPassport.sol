@@ -376,7 +376,7 @@ contract KarPassport is ERC721URIStorage, Ownable, BondedChallenge, IKarPassport
         emit PassportVerified(tokenId, msg.sender);
     }
 
-    /// @notice Open a verification challenge (BondedChallenge). Exact bond; anyone eligible (§7.2).
+    /// @notice Open a verification challenge (BondedChallenge). Exact bond; anyone eligible (SPEC verification challenge).
     function open(uint256 tokenId) public payable override nonReentrant {
         _requireExists(tokenId);
         Status current = passportStatus[tokenId];

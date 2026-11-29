@@ -25,7 +25,7 @@ export const COMMONS_REVIEW_KIND = 31860;
 
 export type CommonsReviewKind = "endorse" | "reject";
 
-/** Review wire format — for `endorse` identical to the §4.9 attestation. */
+/** Review wire format — for `endorse` identical to the PROTOCOL.md#49-attestations attestation. */
 export type CommonsReview = {
   schemaVersion: "1.0";
   claim: string;
@@ -130,7 +130,7 @@ export function parseCommonsReview(json: unknown): CommonsReviewParseResult {
 }
 
 /**
- * Verify a review signature. Endorse delegates to the npm §4.9 verifier;
+ * Verify a review signature. Endorse delegates to the npm PROTOCOL.md#49-attestations verifier;
  * reject mirrors it: valid EIP-55 attester, EIP-191 recover over the JCS
  * payload must equal `attester` exactly.
  */

@@ -116,7 +116,7 @@ function PublishersPanel() {
     useCommonsConfirmations(manifestHashes);
 
   // Panel publishers come from the active-verifier directory, so
-  // `active: true` — the current-active approximation of §4.4's "active at
+  // `active: true` — the current-active approximation of docs/architecture/vincent-commons.md#f-4's "active at
   // the anchor block" (same approximation as review gating).
   const acceptance = useMemo(
     () =>
@@ -268,7 +268,7 @@ function PinnedDatasetCard() {
           </div>
         </div>
         <p className="font-sans text-xs text-text-secondary">
-          The decoder reads this pinned dataset. The acceptance bar (§4.4) is
+          The decoder reads this pinned dataset. The acceptance bar (docs/architecture/vincent-commons.md#f-4) is
           computed above; switching the pin to an eligible root remains a
           recorded maintainer edit.
         </p>

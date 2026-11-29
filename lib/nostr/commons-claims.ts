@@ -107,7 +107,7 @@ export type CommonsWmiProposalEntry = {
   proposal: CommonsWmiProposal;
   createdAt: number;
   eventId: string;
-  /** First proposer — the §10.2 threshold's proposer identity. */
+  /** First proposer — the docs/architecture/vincent-commons.md#f-2-1 threshold's proposer identity. */
   authorPubkey: string;
 };
 

@@ -87,7 +87,7 @@ export type WmiProposalEndorser = {
 };
 
 export type WmiProposalThreshold = {
-  /** §10.2 F-2.1: proposer endorse + at least one independent accept. */
+  /** docs/architecture/vincent-commons.md#f-2-1: proposer endorse + at least one independent accept. */
   met: boolean;
   proposerEndorsed: boolean;
   independentAccepts: number;

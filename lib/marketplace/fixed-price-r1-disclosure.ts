@@ -1,5 +1,5 @@
 /**
- * Accepted risk R1 (commerce-model §4.4): fixed-price has no protocol remedy.
+ * Accepted risk R1 (SPEC §I.5 fixed-price; no HELD): fixed-price has no protocol remedy.
  * Disclosure is a delivery requirement — buyers must see this before commit.
  */
 
