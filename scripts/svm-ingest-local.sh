@@ -26,8 +26,9 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 1
 fi
 
-harness_postgres_start "${INGEST_PG_NAME}" test "${INGEST_PG_PASSWORD}" kargain_test "${INGEST_PG_PORT}"
+# Ownership before create — readiness timeout must still tear down.
 STARTED_PG=1
+harness_postgres_start "${INGEST_PG_NAME}" test "${INGEST_PG_PASSWORD}" kargain_test "${INGEST_PG_PORT}"
 
 export RAW_SENTINEL_DATABASE_URL="postgresql://test:${INGEST_PG_PASSWORD}@127.0.0.1:${INGEST_PG_PORT}/kargain_test"
 

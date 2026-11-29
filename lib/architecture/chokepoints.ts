@@ -795,9 +795,14 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "svm-stand-confirm-readiness",
     owner:
-      "svm/stand/stand-tx-confirm.ts · svm/stand/stand-validator-ready.ts · svm/stand/run-stand.sh",
-    rule: "StandConfirmOutcome from signature status vs lastValidBlockHeight (landed_ok | landed_with_error raw err | stand_blockhash_expired | timeout | tx_failed); expiry retries bounded only; refusal facade skipPreflight; typed StandConnection/Transaction (no any / eslint-disable in svm/stand); RPC+websocket readiness named refuse; isolation refuses ports in use / Hardhat :8545 unless STAND_EVM",
-    guardTests: ["svm-stand-confirm-readiness-policy.test.ts"],
+      "svm/stand/stand-tx-confirm.ts · svm/stand/stand-validator-ready.ts · svm/stand/run-stand.sh · svm/stand/deploy-stand-programs.sh · svm/stand/prepare-price-accounts.sh · svm/stand/stand-artifact-bindings.ts",
+    rule: "StandConfirmOutcome from signature status vs lastValidBlockHeight (landed_ok | landed_with_error raw err | stand_blockhash_expired | timeout | tx_failed); expiry retries bounded only; refusal facade skipPreflight; typed StandConnection/Transaction (no any / eslint-disable in svm/stand); RPC+websocket readiness named refuse; isolation refuses ports in use / Hardhat :8545 unless STAND_EVM; harness always creates SOLANA_KEYPAIR (standPayerKeypairPath reads that env only); price accounts fixture-default (opt-in clone fails red); deploy-stand-programs never solana config set — every call passes -u/--keypair; airdrop failure red",
+    guardTests: [
+      "svm-stand-confirm-readiness-policy.test.ts",
+      "stand-payer-policy.test.ts",
+      "stand-price-clone-policy.test.ts",
+      "stand-deploy-config-policy.test.ts",
+    ],
   },
   {
     id: "svm-stand-tx-refusal",
@@ -1050,6 +1055,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
       "deploy-vps-secret-policy.test.ts",
       "ensure-svm-lab-modules.test.ts",
       "svm-ingest-readiness-probe.test.ts",
+      "ci-affected-areas-policy.test.ts",
     ],
   },
   {
@@ -1118,8 +1124,11 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "local-docker",
     owner: "lib/architecture/local-docker.ts",
-    rule: "Scripts that run Docker are classified; harnesses trap and remove with volumes; unscoped prune only where assigned; .dockerignore ⊇ .gitignore build-context form",
-    guardTests: ["local-docker-policy.test.ts"],
+    rule: "Scripts that run Docker are classified; harnesses trap and remove with volumes; unscoped prune only where assigned; .dockerignore ⊇ .gitignore build-context form; harness-postgres sourced_helper owns start/TCP ready; STARTED before create so readiness timeout still rm -v",
+    guardTests: [
+      "local-docker-policy.test.ts",
+      "harness-postgres-teardown-policy.test.ts",
+    ],
   },
   {
     id: "path-document-refs",

@@ -13,13 +13,17 @@ export const DEVELOPER_STACK_PROJECT = "kargain" as const;
 
 /**
  * Shared shell lib: ephemeral Postgres start + TCP readiness for named-container
- * harnesses. Sourced — not a top-level Docker owner (trap teardown stays in the
- * harness so cleanup policy sees `docker rm -f -v`).
+ * harnesses. Listed as `sourced_helper` in DOCKER_OWNED_SCRIPTS (live classifier).
+ * Trap teardown stays in the calling harness so cleanup policy sees `docker rm -f -v`.
  */
 export const HARNESS_POSTGRES_SCRIPT =
   "scripts/lib/harness-postgres.sh" as const;
 
-export type DockerScriptClass = "harness" | "developer_stack" | "server";
+export type DockerScriptClass =
+  | "harness"
+  | "developer_stack"
+  | "server"
+  | "sourced_helper";
 
 export type DockerHarness = {
   readonly script: string;
@@ -36,8 +40,8 @@ export type DockerHarness = {
    */
   readonly imageLabels?: readonly string[];
   /**
-   * Repo-relative shell libs this harness sources for start/ready (not second
-   * docker owners). Empty/omitted when the harness owns docker run inline.
+   * Repo-relative shell libs this harness sources for start/ready.
+   * Each path must also appear as a `sourced_helper` in DOCKER_OWNED_SCRIPTS.
    */
   readonly sourcedScripts?: readonly string[];
 };
@@ -53,10 +57,19 @@ export type DockerServerScript = {
   readonly class: "server";
 };
 
+/** Sourced by harnesses; owns `docker run` for start/ready (no trap — callers tear down). */
+export type DockerSourcedHelper = {
+  readonly script: string;
+  readonly class: "sourced_helper";
+  /** Harness scripts that source this helper. */
+  readonly sourcedBy: readonly string[];
+};
+
 export type DockerOwnedScript =
   | DockerHarness
   | DockerDeveloperStack
-  | DockerServerScript;
+  | DockerServerScript
+  | DockerSourcedHelper;
 
 /** Every tracked scripts/* that runs the Docker trigger verbs. */
 export const DOCKER_OWNED_SCRIPTS: readonly DockerOwnedScript[] = [
@@ -75,6 +88,11 @@ export const DOCKER_OWNED_SCRIPTS: readonly DockerOwnedScript[] = [
     containerNames: ["kargain-svm-ingest-pg"],
     imageRepositories: [],
     sourcedScripts: [HARNESS_POSTGRES_SCRIPT],
+  },
+  {
+    script: HARNESS_POSTGRES_SCRIPT,
+    class: "sourced_helper",
+    sourcedBy: ["scripts/e2e-local.sh", "scripts/svm-ingest-local.sh"],
   },
   {
     script: "scripts/ponder-deploy-rehearsal.sh",

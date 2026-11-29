@@ -249,6 +249,17 @@ describe("local-docker policy", () => {
     assert.deepEqual(harnessSourcedScriptsDefects(trackedShellScripts()), []);
     const pg = readFileSync(path.join(ROOT, HARNESS_POSTGRES_SCRIPT), "utf8");
     assert.equal(harnessPostgresTcpReadinessDefect(pg), null);
+    const helper = DOCKER_OWNED_SCRIPTS.find(
+      (s) => s.script === HARNESS_POSTGRES_SCRIPT,
+    );
+    assert.ok(helper);
+    assert.equal(helper!.class, "sourced_helper");
+    if (helper!.class === "sourced_helper") {
+      assert.deepEqual(helper.sourcedBy, [
+        "scripts/e2e-local.sh",
+        "scripts/svm-ingest-local.sh",
+      ]);
+    }
     assert.ok(
       DOCKER_OWNED_SCRIPTS.some(
         (s) =>

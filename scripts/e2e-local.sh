@@ -95,11 +95,12 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 1
 fi
 
+# Ownership before create — readiness timeout must still tear down.
+STARTED_E2E_PG=1
 if ! harness_postgres_start "${E2E_PG_NAME}" ponder "${E2E_PG_PASSWORD}" kargain_ponder "${E2E_PG_PORT}"; then
   print_harness_logs
   exit 1
 fi
-STARTED_E2E_PG=1
 
 export DATABASE_URL="postgresql://ponder:${E2E_PG_PASSWORD}@127.0.0.1:${E2E_PG_PORT}/kargain_ponder"
 # Local writer schema; product SQL qualifies through src/lib/ponder-writer-schema.ts.

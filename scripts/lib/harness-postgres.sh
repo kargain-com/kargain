@@ -59,7 +59,9 @@ harness_postgres_start() {
     "${image}" >/dev/null
 
   # TCP inside the container — not the Unix socket (init-server race).
-  for _ in $(seq 1 90); do
+  # KARGAIN_HARNESS_PG_READY_ATTEMPTS overrides the bound (leak / fake-docker tests).
+  local attempts="${KARGAIN_HARNESS_PG_READY_ATTEMPTS:-90}"
+  for _ in $(seq 1 "${attempts}"); do
     if docker exec "${name}" \
       psql -h 127.0.0.1 -U "${user}" -d "${db}" -v ON_ERROR_STOP=1 -c 'SELECT 1' \
       >/dev/null 2>&1; then
