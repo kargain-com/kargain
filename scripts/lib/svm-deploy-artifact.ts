@@ -3,7 +3,7 @@
  * (--arch + --sbf-out-dir), and shipping build provenance (manifest).
  *
  * Stand preload = arch v0 → svm/target/deploy (e_flags 0x0); no manifest.
- * Stand upgradeable = arch v3 → svm/target/deploy-v3 (e_flags 0x3); no shipping
+ * Stand upgradeable = arch v3 → svm/target/stand-v3 (e_flags 0x3); no shipping
  *   manifest (harness programs allowed — mocks / money / consignment).
  * Shipping = arch v3 → svm/target/deploy-v3 (e_flags 0x3) + deploy-artifact.manifest.json.
  */
@@ -25,6 +25,7 @@ const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(MODULE_DIR, "../..");
 
 export const STAND_DEPLOY_DIR_REL = "svm/target/deploy";
+export const STAND_UPGRADEABLE_DEPLOY_DIR_REL = "svm/target/stand-v3";
 export const SHIPPING_DEPLOY_DIR_REL = "svm/target/deploy-v3";
 export const DEPLOY_ARTIFACT_MANIFEST_FILE = "deploy-artifact.manifest.json";
 
@@ -61,7 +62,7 @@ export const DEPLOY_ARTIFACT_PURPOSES: Record<
   stand_upgradeable: {
     purpose: "stand_upgradeable",
     arch: "v3",
-    outDirRel: SHIPPING_DEPLOY_DIR_REL,
+    outDirRel: STAND_UPGRADEABLE_DEPLOY_DIR_REL,
     requiredEFlags: SHIPPING_E_FLAGS,
   },
   upgradeable_ship: {

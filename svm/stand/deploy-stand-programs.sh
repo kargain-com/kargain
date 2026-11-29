@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Deploy stand programs through the upgradeable loader onto a running
 # local validator. Program ids come from *-keypair.json beside the .so
-# (KARGAIN_SVM_STAND_DEPLOY_DIR, default svm/target/deploy-v3 for shipping arch).
+# (KARGAIN_SVM_STAND_DEPLOY_DIR, default svm/target/stand-v3 for stand upgradeable arch).
 # No Devnet writes.
 #
 # Prerequisites: validator up at RPC; artifacts built via svm:build-artifacts
 # --purpose stand_upgradeable (or upgradeable_ship for commercial-only).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEPLOY="${KARGAIN_SVM_STAND_DEPLOY_DIR:-$ROOT/target/deploy-v3}"
+DEPLOY="${KARGAIN_SVM_STAND_DEPLOY_DIR:-$ROOT/target/stand-v3}"
 export PATH="${HOME}/.local/share/solana/install/active_release/bin:${PATH}"
 
 RPC="${SVM_STAND_RPC:-http://127.0.0.1:8899}"

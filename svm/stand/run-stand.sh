@@ -27,8 +27,6 @@ cd "$ROOT"
 export PATH="${HOME}/.local/share/solana/install/active_release/bin:${PATH}"
 export NODE_PATH="${ROOT}/svm/lab/node_modules${NODE_PATH:+:$NODE_PATH}"
 
-STAND_SUITE=(env NODE_PATH=svm/lab/node_modules node --import tsx --test --test-concurrency=1 test/svm-stand.test.ts)
-
 MODE=host
 case "${1:-}" in
   --live) MODE=preload ;;
@@ -77,7 +75,7 @@ build_arch() {
   local arch="$1"
   local purpose
   if [[ "$arch" == "v3" ]]; then
-    # Stand upgradeable load: v3 → deploy-v3, harness programs allowed (not shipping census).
+    # Stand upgradeable load: v3 → stand-v3, harness programs allowed (not shipping census).
     purpose=stand_upgradeable
   else
     purpose=stand_preload
@@ -137,7 +135,7 @@ run_live() {
 
   local deploy_dir="$ROOT/svm/target/deploy"
   if [[ "$load" == "upgradeable" ]]; then
-    deploy_dir="$ROOT/svm/target/deploy-v3"
+    deploy_dir="$ROOT/svm/target/stand-v3"
   fi
   export KARGAIN_SVM_STAND_DEPLOY_DIR="$deploy_dir"
 
@@ -159,7 +157,7 @@ run_live() {
   fi
 
   echo "==> svm-stand suite (LIVE=1 load=$load — Core CPI required)"
-  if ! KARGAIN_SVM_STAND_LIVE=1 KARGAIN_SVM_STAND_LOAD="$load" KARGAIN_SVM_STAND_DEPLOY_DIR="$deploy_dir" "${STAND_SUITE[@]}"; then
+  if ! KARGAIN_SVM_STAND_LIVE=1 KARGAIN_SVM_STAND_LOAD="$load" KARGAIN_SVM_STAND_DEPLOY_DIR="$deploy_dir" pnpm test:svm-stand:suite; then
     echo "svm-stand suite failed (load=$load) — validator log tail ($VAL_LOG):" >&2
     tail -n 120 "$VAL_LOG" >&2 || true
     exit 1
@@ -174,7 +172,7 @@ if [[ "$MODE" == "host" ]]; then
   # Keep a cheap v0 build so artifacts exist for optional local probes.
   build_arch v0
   echo "==> svm-stand suite (host only; live skipped)"
-  "${STAND_SUITE[@]}"
+  pnpm test:svm-stand:suite
   echo "    Tip: ./svm/stand/run-stand.sh --live | --live-upgradeable | --live-both"
 elif [[ "$MODE" == "both" ]]; then
   run_live preload

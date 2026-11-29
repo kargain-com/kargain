@@ -246,28 +246,52 @@ export const CI_CONFIG_PATHS = [
 ] as const;
 
 /**
- * Declared process entry roots / non-TS inputs for toolchain completeness.
- * Completeness proof: closure files must match the area's paths or no area.
+ * Harness gate → package.json inner suite script name (sole owner).
+ * `filesForCiGateScript` reads this; a missing scripts[inner] entry throws.
  */
-export const TOOLCHAIN_AREA_EXTRA_INPUTS: Partial<
-  Record<AreaKey, readonly string[]>
+export const HARNESS_INNER_SUITE_SCRIPT: Readonly<
+  Partial<Record<ToolchainJobGateScript, string>>
 > = {
-  contracts: [
-    "ponder.config.ts",
-    "ponder.schema.ts",
-    "src/",
-    "scripts/e2e-local.sh",
-    "svm-ingest/db/projection-schema.sql",
-  ],
-  svm: [
-    "svm/",
-    "svm/stand/",
-    "test/svm-stand.test.ts",
-  ],
-  indexer: [
-    "svm-ingest/",
-    "lib/svm/",
-  ],
+  "test:e2e": "test:e2e:suite",
+  "test:svm-ingest": "test:svm-ingest:suite",
+  "test:svm-stand": "test:svm-stand:suite",
+};
+
+/**
+ * Declared process entry TS files + directory roots for toolchain completeness.
+ * Live policy walks static import closure of entries and every file under roots.
+ * Completeness: closure files must match the area's paths or no area.
+ */
+export type ToolchainProcessEntries = {
+  /** Repo-relative TS process entries the harness / gate executes. */
+  readonly tsEntries: readonly string[];
+  /** Repo-relative directory roots (every file under them is an input). */
+  readonly dirRoots: readonly string[];
+};
+
+export const TOOLCHAIN_PROCESS_ENTRY_ROOTS: Readonly<
+  Record<"contracts" | "svm" | "indexer", ToolchainProcessEntries>
+> = {
+  contracts: {
+    tsEntries: [
+      "ponder.config.ts",
+      "ponder.schema.ts",
+      "scripts/deploy-local.ts",
+      "scripts/lib/print-local-env.ts",
+    ],
+    dirRoots: ["src/"],
+  },
+  svm: {
+    tsEntries: [
+      "scripts/svm-build-deploy-artifacts.ts",
+      "scripts/lib/svm-deploy-artifact.ts",
+    ],
+    dirRoots: ["svm/stand/"],
+  },
+  indexer: {
+    tsEntries: ["svm-ingest/main.ts"],
+    dirRoots: [],
+  },
 };
 
 /**
@@ -325,6 +349,9 @@ export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
       "hardhat.config.*",
       "scripts/deploy*.ts",
       "scripts/e2e-local.sh",
+      "scripts/lib/print-local-env.ts",
+      "scripts/lib/load-deployment.ts",
+      "svm/crates/**/*.manifest.json",
       "test/e2e-local.test.ts",
       "test/bonded-challenge/**",
       "test/mandate-recall/**",
@@ -336,6 +363,18 @@ export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
       "src/**",
       "svm-ingest/db/projection-schema.sql",
       "lib/web3/**",
+      "lib/custody/**",
+      "lib/svm/**",
+      "lib/passport/**",
+      "lib/storage/**",
+      "lib/geo/**",
+      "lib/notifications/**",
+      "lib/types/**",
+      "lib/commerce/**",
+      "lib/marketplace/**",
+      "lib/challenge/**",
+      "lib/contracts/**",
+      "lib/architecture/**",
       "abis/**",
     ],
     gates: [
@@ -354,6 +393,20 @@ export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
       "svm/**",
       "test/svm-stand.test.ts",
       "lib/architecture/agave-pin.ts",
+      "lib/architecture/**",
+      "lib/svm/**",
+      "lib/custody/**",
+      "lib/web3/**",
+      "lib/passport/**",
+      "lib/storage/**",
+      "lib/types/**",
+      "lib/commerce/**",
+      "lib/challenge/**",
+      "lib/marketplace/**",
+      "lib/contracts/**",
+      "scripts/svm-build-deploy-artifacts.ts",
+      "scripts/lib/svm-deploy-artifact.ts",
+      "scripts/lib/load-deployment.ts",
     ],
     gates: [
       "typecheck",
@@ -371,12 +424,24 @@ export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
       "ponder.config.ts",
       "ponder.schema.ts",
       "svm-ingest/**",
+      "svm/crates/**/*.manifest.json",
       "lib/svm/**",
       "lib/custody/**",
+      "lib/web3/**",
+      "lib/passport/**",
+      "lib/storage/**",
+      "lib/types/**",
+      "lib/architecture/**",
+      "lib/commerce/**",
+      "lib/challenge/**",
+      "lib/marketplace/**",
+      "lib/contracts/**",
       "Dockerfile.svm-ingest",
       "Dockerfile.ponder",
       "scripts/svm-ingest*.ts",
       "scripts/lib/svm-ingest*.ts",
+      "scripts/lib/load-deployment.ts",
+      "scripts/lib/svm-deploy-artifact.ts",
       "test/svm-*.test.ts",
       "test/solana-rpc-timeout-bounds.test.ts",
       "lib/architecture/postgres-pin.ts",
@@ -614,38 +679,25 @@ export function filesForCiGateScript(
   if (scriptName === "test:ci") {
     return ciVerifyMembers(scripts);
   }
-  // Harness gates: suite files live on the inner suite script.
-  if (scriptName === "test:e2e") {
-    const inner = scripts["test:e2e:suite"] ?? scripts["test:e2e"];
-    if (inner == null) return [];
-    return parseTestFilesFromScriptBody(inner);
-  }
-  if (scriptName === "test:svm-ingest") {
-    const inner = scripts["test:svm-ingest:suite"] ?? scripts["test:svm-ingest"];
-    if (inner == null) return [];
-    return parseTestFilesFromScriptBody(inner);
-  }
-  if (scriptName === "test:svm-stand") {
-    const inner = scripts["test:svm-stand:suite"] ?? scripts["test:svm-stand"];
-    if (inner == null) return [];
-    return parseTestFilesFromScriptBody(inner);
-  }
   if (scriptName === "test:svm") {
     return [];
+  }
+  const innerName =
+    HARNESS_INNER_SUITE_SCRIPT[scriptName as ToolchainJobGateScript];
+  if (innerName != null) {
+    const inner = scripts[innerName];
+    if (inner == null) {
+      throw new Error(
+        `package.json scripts missing inner suite ${innerName} for ${scriptName}`,
+      );
+    }
+    return parseTestFilesFromScriptBody(inner);
   }
   const body = scripts[scriptName];
   if (body == null) {
     throw new Error(`package.json scripts missing ${scriptName}`);
   }
   return parseTestFilesFromScriptBody(body);
-}
-
-/** @deprecated Use filesForCiGateScript — all gates are CI-scheduled. */
-export function filesForToolchainGate(
-  scriptName: ToolchainJobGateScript,
-  scripts: Record<string, string>,
-): string[] {
-  return filesForCiGateScript(scriptName, scripts);
 }
 
 export function ciReachableTestFiles(
@@ -665,17 +717,6 @@ export function ciReachableTestFiles(
       }
       for (const f of filesForCiGateScript(gate, scripts)) out.add(f);
     }
-  }
-  return out;
-}
-
-/** @deprecated Prefer ciReachableTestFiles (union of all CI jobs). */
-export function toolchainReachableTestFiles(
-  scripts: Record<string, string>,
-): Set<string> {
-  const out = new Set<string>();
-  for (const gate of TOOLCHAIN_JOB_GATES) {
-    for (const f of filesForCiGateScript(gate, scripts)) out.add(f);
   }
   return out;
 }
@@ -727,24 +768,6 @@ export function missingCiYamlGateSteps(yaml: string): string[] {
   return missing;
 }
 
-/**
- * Every CI_JOBS toolchain gate must appear as `run: pnpm <gate>` somewhere in yaml;
- * always-on gates checked by missingCiYamlGateSteps.
- */
-export function missingCiYamlToolchainGateSteps(
-  yaml: string,
-  jobs: readonly CiJobEntry[] = CI_JOBS,
-): string[] {
-  const missing: string[] = [];
-  for (const job of jobs) {
-    if (job.area == null) continue;
-    for (const gate of job.gates) {
-      if (!yamlHasPnpmGateStep(yaml, gate)) missing.push(gate);
-    }
-  }
-  return missing;
-}
-
 export type CiJobOverlapHole = {
   gate: FullGateScript;
   jobs: CiJobId[];
@@ -769,46 +792,201 @@ export function findCiJobOverlapHoles(
   return holes.sort((a, b) => a.gate.localeCompare(b.gate));
 }
 
-/** ci.yml must declare each CI_JOBS id as a top-level job key. */
+const YAML_PNPM_GATE_RE = /^\s*run:\s*pnpm\s+(\S+)\s*$/gm;
+
+/**
+ * Slice a top-level job body from ci.yml (until the next top-level job).
+ * Returns null when the job is absent — never falls back to the whole document.
+ */
+export function extractCiJobYaml(
+  yaml: string,
+  jobId: string,
+): string | null {
+  const re = new RegExp(`^ {2}${jobId.replace(/-/g, "\\-")}:\\s*$`, "m");
+  const start = yaml.search(re);
+  if (start < 0) return null;
+  const rest = yaml.slice(start);
+  const next = rest.search(/\n {2}[A-Za-z0-9_-]+:\s*$/m);
+  if (next < 0) return rest;
+  return rest.slice(0, next);
+}
+
+/** @deprecated Use extractCiJobYaml("always-on"). Absent job → empty string. */
+export function extractAlwaysOnJobYaml(yaml: string): string {
+  return extractCiJobYaml(yaml, "always-on") ?? "";
+}
+
+/** Ordered `run: pnpm <gate>` steps inside a job body. */
+export function ciYamlJobGateStepOrder(jobBody: string): string[] {
+  const out: string[] = [];
+  for (const match of jobBody.matchAll(YAML_PNPM_GATE_RE)) {
+    out.push(match[1]!);
+  }
+  return out;
+}
+
+/**
+ * Expected ordered pnpm gate steps for a CI job: CI_JOBS gates plus declared
+ * prerequisites that appear as explicit `run: pnpm` steps (e.g. e2e compile).
+ */
+export function expectedCiJobGateSteps(
+  job: CiJobEntry,
+  prereqs: Partial<
+    Record<FullGateScript, readonly FullGateScript[]>
+  > = GATE_PREREQUISITES,
+): FullGateScript[] {
+  if (job.area == null) return [...job.gates];
+  // Prerequisites that are not themselves job.gates but must appear before them.
+  const extras: FullGateScript[] = [];
+  for (const g of job.gates) {
+    for (const pre of prereqs[g] ?? []) {
+      if (!job.gates.includes(pre) && !extras.includes(pre)) extras.push(pre);
+    }
+  }
+  return [...extras, ...job.gates];
+}
+
+export type CiYamlJobMismatch =
+  | { kind: "missing_job"; jobId: string }
+  | {
+      kind: "gate_order";
+      jobId: string;
+      actual: string[];
+      expected: FullGateScript[];
+    }
+  | { kind: "wrong_if"; jobId: string; expected: string }
+  | { kind: "gates_missing_always" }
+  | { kind: "gates_needs"; actual: string[]; expected: string[] };
+
+/** Output flag name for a path-filtered toolchain job. */
+export function toolchainJobRunFlag(jobId: CiJobId): string | null {
+  if (jobId === "e2e") return "run_e2e";
+  if (jobId === "svm") return "run_svm";
+  if (jobId === "svm-ingest") return "run_svm_ingest";
+  return null;
+}
+
+/**
+ * Job-by-job ci.yml checks against CI_JOBS + aggregator `gates`.
+ * An absent job is red (never a whole-document fallback).
+ */
+export function findCiYamlJobMismatches(
+  yaml: string,
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+  prereqs: Partial<
+    Record<FullGateScript, readonly FullGateScript[]>
+  > = GATE_PREREQUISITES,
+): CiYamlJobMismatch[] {
+  const holes: CiYamlJobMismatch[] = [];
+  for (const job of jobs) {
+    const body = extractCiJobYaml(yaml, job.id);
+    if (body == null) {
+      holes.push({ kind: "missing_job", jobId: job.id });
+      continue;
+    }
+    const expected = expectedCiJobGateSteps(job, prereqs);
+    const actual = ciYamlJobGateStepOrder(body).filter((name) =>
+      expected.includes(name as FullGateScript),
+    );
+    if (
+      actual.length !== expected.length ||
+      actual.some((g, i) => g !== expected[i])
+    ) {
+      holes.push({
+        kind: "gate_order",
+        jobId: job.id,
+        actual,
+        expected: [...expected],
+      });
+    }
+    if (job.area != null) {
+      const flag = toolchainJobRunFlag(job.id);
+      const expectedIf = `needs.affected-areas.outputs.${flag} == 'true'`;
+      if (flag == null || !body.includes(`if: ${expectedIf}`)) {
+        holes.push({
+          kind: "wrong_if",
+          jobId: job.id,
+          expected: expectedIf,
+        });
+      }
+    }
+  }
+
+  const gatesBody = extractCiJobYaml(yaml, "gates");
+  if (gatesBody == null) {
+    holes.push({ kind: "missing_job", jobId: "gates" });
+  } else {
+    if (!/^\s*if:\s*always\(\)\s*$/m.test(gatesBody)) {
+      holes.push({ kind: "gates_missing_always" });
+    }
+    const needsMatch = gatesBody.match(/^\s*needs:\s*\[([^\]]*)\]\s*$/m);
+    const expectedNeeds = [
+      "affected-areas",
+      ...jobs.map((j) => j.id),
+    ];
+    const actualNeeds = needsMatch
+      ? needsMatch[1]!
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+      : [];
+    if (
+      actualNeeds.length !== expectedNeeds.length ||
+      actualNeeds.some((n, i) => n !== expectedNeeds[i])
+    ) {
+      holes.push({
+        kind: "gates_needs",
+        actual: actualNeeds,
+        expected: expectedNeeds,
+      });
+    }
+  }
+  return holes;
+}
+
+/** ci.yml must declare each CI_JOBS id (+ gates aggregator). */
 export function missingCiYamlJobs(
   yaml: string,
   jobs: readonly CiJobEntry[] = CI_JOBS,
-): CiJobId[] {
-  const missing: CiJobId[] = [];
+): string[] {
+  const missing: string[] = [];
   for (const job of jobs) {
-    const re = new RegExp(`^\\s{2}${job.id.replace(/-/g, "\\-")}:\\s*$`, "m");
-    if (!re.test(yaml)) missing.push(job.id);
+    if (extractCiJobYaml(yaml, job.id) == null) missing.push(job.id);
   }
-  // Aggregator job must remain named `gates`.
-  if (!/^\s{2}gates:\s*$/m.test(yaml)) {
-    // surfaced separately by callers that check aggregator
+  if (extractCiJobYaml(yaml, "gates") == null) missing.push("gates");
+  return missing;
+}
+
+/**
+ * @deprecated Prefer findCiYamlJobMismatches — gate must appear in its own job.
+ * Kept for planted callers that strip a gate from the whole file.
+ */
+export function missingCiYamlToolchainGateSteps(
+  yaml: string,
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+): string[] {
+  const missing: string[] = [];
+  for (const job of jobs) {
+    if (job.area == null) continue;
+    const body = extractCiJobYaml(yaml, job.id);
+    if (body == null) {
+      for (const gate of job.gates) missing.push(gate);
+      continue;
+    }
+    for (const gate of job.gates) {
+      if (!yamlHasPnpmGateStep(body, gate)) missing.push(gate);
+    }
   }
   return missing;
 }
 
-const YAML_PNPM_GATE_RE = /^\s*run:\s*pnpm\s+(\S+)\s*$/gm;
-
-/**
- * Slice the `always-on:` job body from ci.yml (until the next top-level job).
- * Falls back to the full document when the job is absent (planted negatives).
- */
-export function extractAlwaysOnJobYaml(yaml: string): string {
-  const start = yaml.search(/^ {2}always-on:\s*$/m);
-  if (start < 0) return yaml;
-  const rest = yaml.slice(start);
-  const next = rest.search(/\n {2}[A-Za-z0-9_-]+:\s*$/m);
-  if (next < 0) return rest;
-  // next points at the newline before the next job; include content before it.
-  return rest.slice(0, next);
-}
-
 /**
  * Ordered `run: pnpm <gate>` steps in the always-on job that belong to the
- * always-on gate set. Toolchain jobs may also run `compile` — ignored here.
+ * always-on gate set.
  */
 export function ciYamlGateStepOrder(yaml: string): FullGateScript[] {
   const allowed = new Set(ciGatesInCiOrder());
-  const body = extractAlwaysOnJobYaml(yaml);
+  const body = extractCiJobYaml(yaml, "always-on") ?? "";
   const out: FullGateScript[] = [];
   for (const match of body.matchAll(YAML_PNPM_GATE_RE)) {
     const name = match[1]!;
@@ -969,16 +1147,13 @@ export type AggregatorDecision = {
 
 /**
  * Pure aggregator: always-on must succeed; each toolchain job must succeed or
- * be skipped because its area was unaffected; affected-areas failure is red.
+ * be skipped because its area was unaffected; affected-areas must succeed
+ * (skipped / failure / cancelled / unknown are all red).
  */
 export function decideGatesAggregator(
   input: AggregatorInput,
 ): AggregatorDecision {
-  if (
-    input.affectedAreas === "failure" ||
-    input.affectedAreas === "cancelled" ||
-    input.affectedAreas === "unknown"
-  ) {
+  if (input.affectedAreas !== "success") {
     return {
       ok: false,
       reason: `affected-areas ${input.affectedAreas}`,

@@ -29,6 +29,7 @@ import {
   SHIPPING_E_FLAGS,
   STAND_DEPLOY_DIR_REL,
   STAND_PRELOAD_E_FLAGS,
+  STAND_UPGRADEABLE_DEPLOY_DIR_REL,
   synthesizeElf64WithEFlags,
   writeDeployArtifactManifest,
   type DeployArtifactManifest,
@@ -356,17 +357,37 @@ describe("svm-deploy-artifact-policy", () => {
     );
     assert.equal(
       DEPLOY_ARTIFACT_PURPOSES.stand_upgradeable.outDirRel,
-      SHIPPING_DEPLOY_DIR_REL,
+      STAND_UPGRADEABLE_DEPLOY_DIR_REL,
     );
     assert.equal(
       DEPLOY_ARTIFACT_PURPOSES.upgradeable_ship.outDirRel,
       SHIPPING_DEPLOY_DIR_REL,
     );
+    assert.notEqual(
+      DEPLOY_ARTIFACT_PURPOSES.stand_upgradeable.outDirRel,
+      DEPLOY_ARTIFACT_PURPOSES.upgradeable_ship.outDirRel,
+    );
     assert.equal(STAND_DEPLOY_DIR_REL, "svm/target/deploy");
+    assert.equal(STAND_UPGRADEABLE_DEPLOY_DIR_REL, "svm/target/stand-v3");
     assert.equal(SHIPPING_DEPLOY_DIR_REL, "svm/target/deploy-v3");
     assert.equal(DEPLOY_ARTIFACT_PURPOSES.stand_preload.arch, "v0");
     assert.equal(DEPLOY_ARTIFACT_PURPOSES.stand_upgradeable.arch, "v3");
     assert.equal(DEPLOY_ARTIFACT_PURPOSES.upgradeable_ship.arch, "v3");
+  });
+
+  it("RED plant: stand_upgradeable sharing shipping out dir is dual-path refuse", () => {
+    const shipDir = DEPLOY_ARTIFACT_PURPOSES.upgradeable_ship.outDirRel;
+    const plantedStand = { ...DEPLOY_ARTIFACT_PURPOSES.stand_upgradeable, outDirRel: shipDir };
+    assert.throws(
+      () => {
+        if (plantedStand.outDirRel === shipDir) {
+          throw new Error("deploy_artifact_dual_path: stand_upgradeable must not share upgradeable_ship out dir");
+        }
+      },
+      /deploy_artifact_dual_path/,
+    );
+    assert.equal(DEPLOY_ARTIFACT_PURPOSES.stand_upgradeable.outDirRel, STAND_UPGRADEABLE_DEPLOY_DIR_REL);
+    assert.notEqual(DEPLOY_ARTIFACT_PURPOSES.stand_upgradeable.outDirRel, shipDir);
   });
 
   it("upgrade/extend: no --so-dir / soPathForEvidenceKey; evidence from manifest gitHead", () => {

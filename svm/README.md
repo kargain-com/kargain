@@ -8,7 +8,7 @@ Local Solana programs and shared crates for the KarPassport / bridge gateway por
 | Layer | Pin | Notes |
 |-------|-----|-------|
 | Host Rust (`cargo test`) | **1.85.0** via [`rust-toolchain.toml`](rust-toolchain.toml) and repo `.tool-versions` | Workspace host builds only |
-| Solana Devnet `getVersion` | read against Devnet when measuring S4b | Must match the Agave pin below for upgradeable proof |
+| Solana Devnet `getVersion` | **4.3.0-beta.2** (read **2026-08-29** against https://api.devnet.solana.com) | Must match the Agave pin below for upgradeable proof |
 | Local Agave / `solana-cli` | sole owner [`lib/architecture/agave-pin.ts`](../lib/architecture/agave-pin.ts) | CI downloads the linux x64 archive and verifies sha256 |
 | `cargo-build-sbf` | ships with that Agave release | |
 | platform-tools | see `AGAVE_PLATFORM_TOOLS_VERSION` in the Agave pin | SBF rustc under `~/.cache/solana/<version>/` |

@@ -17,7 +17,9 @@ import {
   ciReachableTestFiles,
   ciRunnableVacuousDeploymentsViolation,
   ciVerifyMembers,
+  extractCiJobYaml,
   findCiJobOverlapHoles,
+  findCiYamlJobMismatches,
   findVerifyPartitionHoles,
   isVacuousGreenOnAbsentDeploymentsSource,
   missingCiYamlGateSteps,
@@ -1581,32 +1583,123 @@ concurrency:
     assert.match(yaml, /actions\/setup-node@[0-9a-f]{40}/);
   });
 
-  it("ci.yml checkout is deep so append-only can load published-trunk baseline", () => {
-    const yaml = readFileSync(CI_WF, "utf8");
+  it("ci.yml always-on and affected-areas checkouts are deep; toolchain jobs are shallow", () => {
+    const yamlText = readFileSync(CI_WF, "utf8");
+    for (const jobId of ["affected-areas", "always-on"] as const) {
+      const body = extractCiJobYaml(yamlText, jobId);
+      assert.ok(body, `${jobId} job missing`);
+      assert.match(
+        body!,
+        /fetch-depth:\s*0/,
+        `${jobId} checkout must use fetch-depth: 0`,
+      );
+    }
+    for (const jobId of ["e2e", "svm", "svm-ingest"] as const) {
+      const body = extractCiJobYaml(yamlText, jobId);
+      assert.ok(body, `${jobId} job missing`);
+      assert.doesNotMatch(
+        body!,
+        /fetch-depth:\s*0/,
+        `${jobId} must not require full history`,
+      );
+    }
     assert.match(
-      yaml,
-      /actions\/checkout@[0-9a-f]{40}[\s\S]*?fetch-depth:\s*0/,
-      "CI checkout must use fetch-depth: 0 for git show <before|base>:manifest",
-    );
-    assert.match(
-      yaml,
+      yamlText,
       /git fetch --no-tags origin master:refs\/remotes\/origin\/master/,
       "CI must fetch origin/master (local-shaped tooling / inspect; Actions append-only uses push/PR)",
     );
   });
 
-  it("constructed: shallow CI checkout is red vs live deep checkout", () => {
-    const planted = `
-      - name: Checkout
-        uses: actions/checkout@0000000000000000000000000000000000000000
-`;
-    assert.doesNotMatch(planted, /fetch-depth:\s*0/);
+  it("constructed: shallow always-on checkout is red vs live deep checkout", () => {
     const live = readFileSync(CI_WF, "utf8");
-    assert.match(live, /fetch-depth:\s*0/);
-    assert.notEqual(
-      /fetch-depth:\s*0/.test(planted),
-      /fetch-depth:\s*0/.test(live),
+    const alwaysOn = extractCiJobYaml(live, "always-on");
+    assert.ok(alwaysOn);
+    assert.match(alwaysOn!, /fetch-depth:\s*0/);
+    const planted = alwaysOn!.replace(/fetch-depth:\s*0\n?/, "");
+    assert.doesNotMatch(planted, /fetch-depth:\s*0/);
+  });
+
+  it("ci.yml matches CI_JOBS job-by-job; gates aggregator needs + if: always()", () => {
+    const yamlText = readFileSync(CI_WF, "utf8");
+    assert.deepEqual(
+      findCiYamlJobMismatches(yamlText),
+      [],
+      `ci.yml job mismatches: ${JSON.stringify(findCiYamlJobMismatches(yamlText))}`,
     );
+  });
+
+  it("constructed: gate moved to wrong job / wrong if / bad aggregator is red", () => {
+    const live = readFileSync(CI_WF, "utf8");
+    assert.deepEqual(findCiYamlJobMismatches(live), []);
+
+    const moved = live.replace(
+      /^(\s*- name: test:e2e\n\s*run: pnpm test:e2e\n)/m,
+      "",
+    );
+    // Plant test:e2e under svm-ingest job body by appending before its last blank.
+    const plantedWrongJob = moved.replace(
+      /( {2}svm-ingest:[\s\S]*?run: pnpm test:svm-ingest\n)/,
+      "$1\n      - name: test:e2e\n        run: pnpm test:e2e\n",
+    );
+    assert.ok(
+      findCiYamlJobMismatches(plantedWrongJob).some(
+        (h) => h.kind === "gate_order" && h.jobId === "e2e",
+      ),
+      "gate moved out of e2e must be gate_order red",
+    );
+
+    const wrongIf = live.replace(
+      "if: needs.affected-areas.outputs.run_e2e == 'true'",
+      "if: needs.affected-areas.outputs.run_svm == 'true'",
+    );
+    assert.ok(
+      findCiYamlJobMismatches(wrongIf).some(
+        (h) => h.kind === "wrong_if" && h.jobId === "e2e",
+      ),
+      "wrong if: must be red",
+    );
+
+    const missingNeeds = live.replace(
+      /needs: \[affected-areas, always-on, e2e, svm, svm-ingest\]/,
+      "needs: [affected-areas, always-on, e2e, svm]",
+    );
+    assert.ok(
+      findCiYamlJobMismatches(missingNeeds).some((h) => h.kind === "gates_needs"),
+      "aggregator missing needs entry must be red",
+    );
+
+    const noAlways = live.replace(
+      / {2}gates:\n\s*needs:.*\n\s*if: always\(\)/,
+      "  gates:\n    needs: [affected-areas, always-on, e2e, svm, svm-ingest]\n    if: success()",
+    );
+    assert.ok(
+      findCiYamlJobMismatches(noAlways).some(
+        (h) => h.kind === "gates_missing_always",
+      ),
+      "aggregator without if: always() must be red",
+    );
+
+    const absentJob = live.replace(/^ {2}e2e:[\s\S]*?(?=^ {2}svm:)/m, "");
+    assert.ok(
+      findCiYamlJobMismatches(absentJob).some(
+        (h) => h.kind === "missing_job" && h.jobId === "e2e",
+      ),
+      "absent job must be red (no fallback)",
+    );
+  });
+
+  it("ci.yml has no workflow_dispatch (dispatch reaches CI via workflow_call)", () => {
+    const yamlText = readFileSync(CI_WF, "utf8");
+    // Only top-level `on:` may be checked — deploy workflows are separate files.
+    const onBlock = yamlText.match(/^on:\n([\s\S]*?)\n\n/)?.[1] ?? "";
+    assert.doesNotMatch(onBlock, /workflow_dispatch:/);
+  });
+
+  it("ci.yml Agave cache has no restore-keys fallback", () => {
+    const yamlText = readFileSync(CI_WF, "utf8");
+    const svmBody = extractCiJobYaml(yamlText, "svm");
+    assert.ok(svmBody);
+    assert.doesNotMatch(svmBody!, /restore-keys:/);
   });
 
   it("constructed: CI Install without svm/lab is red", () => {

@@ -30,6 +30,8 @@ import {
   DEPLOY_ARTIFACT_PURPOSES,
   formatDeployArtifactRefusal,
   readSbfEFlags,
+  STAND_DEPLOY_DIR_REL,
+  STAND_UPGRADEABLE_DEPLOY_DIR_REL,
   type DeployArtifactPurpose,
 } from "../../scripts/lib/svm-deploy-artifact.ts";
 
@@ -46,7 +48,14 @@ export const STAND_ARTIFACT_WRONG_ARCH = "stand_artifact_wrong_arch";
 
 /** Absolute stand `.so` / keypair dir — override via `KARGAIN_SVM_STAND_DEPLOY_DIR`. */
 export function standDeployDir(): string {
-  return process.env.KARGAIN_SVM_STAND_DEPLOY_DIR ?? path.join(SVM_ROOT, "target/deploy");
+  const fromEnv = process.env.KARGAIN_SVM_STAND_DEPLOY_DIR;
+  if (fromEnv !== undefined && fromEnv !== "") {
+    return fromEnv;
+  }
+  if (process.env.KARGAIN_SVM_STAND_LOAD === "upgradeable") {
+    return path.join(REPO_ROOT, STAND_UPGRADEABLE_DEPLOY_DIR_REL);
+  }
+  return path.join(REPO_ROOT, STAND_DEPLOY_DIR_REL);
 }
 
 function deployDir(): string {

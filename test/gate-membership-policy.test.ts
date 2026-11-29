@@ -17,11 +17,14 @@ import {
   CI_JOBS,
   DEPLOY_MACHINE_VERIFY_SUITES,
   GATE_PREREQUISITES,
+  HARNESS_INNER_SUITE_SCRIPT,
   TOOLCHAIN_JOB_GATES,
+  TOOLCHAIN_PROCESS_ENTRY_ROOTS,
   areaGatesInCiOrder,
   ciGatesInCiOrder,
   ciYamlGateOrderMismatch,
   decideGatesAggregator,
+  filesForCiGateScript,
   findAreaMembershipHoles,
   findCiJobOverlapHoles,
   findCiReachabilityHoles,
@@ -30,8 +33,10 @@ import {
   findAreaPathClosureHoles,
   type AreaGateEntry,
   type AreaKey,
+  type CiJobId,
 } from "../lib/architecture/ci-verify-partition.ts";
 import { listTestSuiteFiles } from "../lib/architecture/hardhat-test-suites.ts";
+import { buildStaticImportGraph } from "./policy-scan-helpers.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TEST_DIR = path.join(ROOT, "test");
@@ -378,6 +383,22 @@ describe("gate membership policy", () => {
       }).ok,
       true,
     );
+
+    assert.equal(
+      decideGatesAggregator({
+        ...base,
+        affectedAreas: "skipped",
+      }).ok,
+      false,
+      "skipped affected-areas must be red",
+    );
+    assert.match(
+      decideGatesAggregator({
+        ...base,
+        affectedAreas: "skipped",
+      }).reason,
+      /affected-areas skipped/,
+    );
   });
 
   it("areaGatesInCiOrder closes under GATE_PREREQUISITES (compile before test:ci)", () => {
@@ -496,6 +517,172 @@ describe("gate membership policy", () => {
           h.reason === "matches_other_area_only",
       ),
       `expected closure hole; got ${JSON.stringify(holes)}`,
+    );
+  });
+
+  it("lib/web3/commercial-active.ts alone runs every toolchain job", () => {
+    const r = computeAffectedAreas({
+      changedFiles: ["lib/web3/commercial-active.ts"],
+    });
+    assert.ok(r.toolchainJobs.includes("e2e"));
+    assert.ok(r.toolchainJobs.includes("svm"));
+    assert.ok(r.toolchainJobs.includes("svm-ingest"));
+  });
+
+  it("live toolchain path closures have zero other-area-only holes", () => {
+    const graphRoots = [
+      "src",
+      "lib",
+      "scripts",
+      "svm-ingest",
+      "test",
+      "svm",
+    ] as const;
+    // Build once — collectStaticImportClosure rebuilds the graph per entry.
+    const graph = buildStaticImportGraph(graphRoots, ROOT);
+
+    function listFilesUnder(relDir: string): string[] {
+      const abs = path.join(ROOT, relDir);
+      if (!fs.existsSync(abs)) return [];
+      const out: string[] = [];
+      const walk = (dir: string) => {
+        for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, ent.name);
+          if (ent.isDirectory()) {
+            if (ent.name === "node_modules" || ent.name === "target") continue;
+            walk(full);
+          } else {
+            out.push(path.relative(ROOT, full).replace(/\\/g, "/"));
+          }
+        }
+      };
+      walk(abs);
+      return out;
+    }
+
+    function resolveLocalSpec(fromRel: string, spec: string): string | null {
+      let base = spec.startsWith("@/")
+        ? spec.slice(2)
+        : path
+            .normalize(path.join(path.dirname(fromRel), spec))
+            .replace(/\\/g, "/");
+      base = base.replace(/\.(js|mjs|cjs)$/, "");
+      for (const cand of [
+        base,
+        `${base}.ts`,
+        `${base}.tsx`,
+        `${base}/index.ts`,
+      ]) {
+        if (fs.existsSync(path.join(ROOT, cand))) return cand;
+      }
+      return null;
+    }
+
+    function bfsFrom(seeds: Iterable<string>): string[] {
+      const visited = new Set<string>();
+      const queue = [...seeds];
+      while (queue.length > 0) {
+        const current = queue.shift()!;
+        if (visited.has(current)) continue;
+        if (!fs.existsSync(path.join(ROOT, current))) continue;
+        visited.add(current);
+        const node = graph.get(current);
+        if (node) {
+          for (const dep of node.localDeps) {
+            if (!visited.has(dep)) queue.push(dep);
+          }
+          continue;
+        }
+        // Repo-root TS (ponder.config.ts) — one-hop into the graph.
+        if (!/\.(?:ts|tsx)$/.test(current)) continue;
+        const source = fs.readFileSync(path.join(ROOT, current), "utf8");
+        const importRe =
+          /(?:import|export)\s+(?:type\s+)?(?:[^"'();]+?\s+from\s+)?["']([^"']+)["']/g;
+        let m: RegExpExecArray | null;
+        while ((m = importRe.exec(source)) !== null) {
+          const spec = m[1]!;
+          if (!spec.startsWith(".") && !spec.startsWith("@/")) continue;
+          const resolved = resolveLocalSpec(current, spec);
+          if (resolved && !visited.has(resolved)) queue.push(resolved);
+        }
+      }
+      return [...visited].sort();
+    }
+
+    function closureForArea(
+      area: "contracts" | "svm" | "indexer",
+      jobId: CiJobId,
+    ): string[] {
+      const job = CI_JOBS.find((j) => j.id === jobId)!;
+      const seeds = new Set<string>();
+      for (const gate of job.gates) {
+        if (gate === "test:svm") continue;
+        for (const f of filesForCiGateScript(gate, PKG.scripts)) seeds.add(f);
+      }
+      const process = TOOLCHAIN_PROCESS_ENTRY_ROOTS[area];
+      for (const e of process.tsEntries) seeds.add(e);
+      for (const root of process.dirRoots) {
+        for (const f of listFilesUnder(root.replace(/\/$/, ""))) seeds.add(f);
+      }
+      return bfsFrom(seeds);
+    }
+
+    for (const [area, jobId] of [
+      ["contracts", "e2e"],
+      ["svm", "svm"],
+      ["indexer", "svm-ingest"],
+    ] as const) {
+      const closure = closureForArea(area, jobId);
+      const holes = findAreaPathClosureHoles({
+        area,
+        closureFiles: closure,
+      });
+      assert.deepEqual(
+        holes,
+        [],
+        `${area}/${jobId} path closure holes (${holes.length}): ${JSON.stringify(holes.slice(0, 25))}`,
+      );
+    }
+  });
+
+  it("constructed: removing a live needed glob from the map is red", () => {
+    const planted: Record<AreaKey, AreaGateEntry> = {
+      app: AREA_GATE_MAP.app,
+      contracts: AREA_GATE_MAP.contracts,
+      svm: AREA_GATE_MAP.svm,
+      indexer: {
+        ...AREA_GATE_MAP.indexer,
+        paths: AREA_GATE_MAP.indexer.paths.filter((p) => p !== "lib/web3/**"),
+      },
+    };
+    const holes = findAreaPathClosureHoles({
+      area: "indexer",
+      closureFiles: ["lib/web3/commercial-active.ts"],
+      map: planted,
+    });
+    assert.ok(
+      holes.some(
+        (h) =>
+          h.file === "lib/web3/commercial-active.ts" &&
+          h.reason === "matches_other_area_only",
+      ),
+      `expected live-glob plant red; got ${JSON.stringify(holes)}`,
+    );
+  });
+
+  it("harness inner suite scripts are declared once; missing inner throws", () => {
+    for (const [gate, inner] of Object.entries(HARNESS_INNER_SUITE_SCRIPT)) {
+      assert.ok(PKG.scripts[inner!], `${gate} → ${inner} must exist`);
+      assert.ok(
+        filesForCiGateScript(gate, PKG.scripts).length > 0 ||
+          gate === "test:svm",
+      );
+    }
+    const withoutInner = { ...PKG.scripts };
+    delete withoutInner["test:e2e:suite"];
+    assert.throws(
+      () => filesForCiGateScript("test:e2e", withoutInner),
+      /missing inner suite/,
     );
   });
 });

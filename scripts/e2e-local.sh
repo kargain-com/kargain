@@ -3,7 +3,6 @@
 #
 # Usage (from repo root):
 #   ./scripts/e2e-local.sh                    # full strict: chain + indexer assertions
-#   KARGAIN_E2E_CHAIN_ONLY=1 ./scripts/e2e-local.sh   # chain lifecycle only (loud skip)
 #
 # Strict mode needs Docker Postgres: passport entity / provenance / custody UNION
 # reads use `pg` + DATABASE_URL (PGlite alone cannot serve those HTTP paths).
@@ -17,7 +16,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-CHAIN_ONLY="${KARGAIN_E2E_CHAIN_ONLY:-0}"
 E2E_PG_NAME="${KARGAIN_E2E_PG_NAME:-kargain-e2e-pg}"
 E2E_PG_PORT="${KARGAIN_E2E_PG_PORT:-55432}"
 E2E_PG_PASSWORD="${KARGAIN_E2E_PG_PASSWORD:-e2e_local}"
@@ -98,21 +96,8 @@ export PONDER_START_BLOCK_31337=0
 export PONDER_SQL_API_URL="${PONDER_SQL_API_URL:-http://localhost:42069}"
 unset PONDER_PGLITE_DIR
 
-if [[ "${CHAIN_ONLY}" == "1" ]]; then
-  export KARGAIN_E2E_CHAIN_ONLY=1
-  echo "==> KARGAIN_E2E_CHAIN_ONLY=1 — skipping Ponder; chain lifecycle only"
-  echo "==> Running E2E lifecycle test (chain-only)…"
-  if ! pnpm test:e2e:suite; then
-    print_harness_logs
-    exit 1
-  fi
-  echo "==> E2E (chain-only) passed."
-  exit 0
-fi
-
 if ! command -v docker >/dev/null 2>&1; then
   echo "ERROR: docker is required for strict e2e (DATABASE_URL for UNION reads)" >&2
-  echo "       (Run chain-only: KARGAIN_E2E_CHAIN_ONLY=1 ./scripts/e2e-local.sh)" >&2
   exit 1
 fi
 
@@ -163,7 +148,6 @@ done
 if [[ "${PONDER_READY}" != "1" ]]; then
   echo "ERROR: ${PONDER_SQL_API_URL}/ready did not return 200 within 120s" >&2
   echo "       See ${E2E_PONDER_LOG}" >&2
-  echo "       (Run chain-only: KARGAIN_E2E_CHAIN_ONLY=1 ./scripts/e2e-local.sh)" >&2
   print_harness_logs
   exit 1
 fi
