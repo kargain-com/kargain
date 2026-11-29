@@ -92,6 +92,19 @@ export type FullGateScript =
   | CiGateScript
   | ToolchainGateScript;
 
+/**
+ * Gates that must run before a dependent (Hardhat `artifacts/` readers need
+ * `compile`). Closure is applied by `areaGatesInCiOrder` — never hand-copy
+ * prerequisites into each area list.
+ */
+export const GATE_PREREQUISITES: Partial<
+  Record<FullGateScript, readonly FullGateScript[]>
+> = {
+  "test:ci": ["compile"],
+  test: ["compile"],
+  "test:e2e": ["compile"],
+};
+
 /** Canonical CI order: positioned-before → CI_GATE_SCRIPTS → positioned-after → TOOLCHAIN. */
 export function fullGateSetInCiOrder(): readonly FullGateScript[] {
   const before = (
@@ -112,6 +125,34 @@ export function fullGateSet(): ReadonlySet<FullGateScript> {
   return new Set(fullGateSetInCiOrder());
 }
 
+/** Trunk CI gates only (no TOOLCHAIN) in canonical order. */
+export function ciGatesInCiOrder(): readonly FullGateScript[] {
+  const toolchain = new Set<string>(Object.keys(TOOLCHAIN_GATES));
+  return fullGateSetInCiOrder().filter((g) => !toolchain.has(g));
+}
+
+export function closeUnderPrerequisites(
+  gates: readonly FullGateScript[],
+  prereqs: Partial<
+    Record<FullGateScript, readonly FullGateScript[]>
+  > = GATE_PREREQUISITES,
+): Set<FullGateScript> {
+  const out = new Set<FullGateScript>(gates);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const gate of [...out]) {
+      for (const pre of prereqs[gate] ?? []) {
+        if (!out.has(pre)) {
+          out.add(pre);
+          changed = true;
+        }
+      }
+    }
+  }
+  return out;
+}
+
 export const AREA_KEYS = ["app", "contracts", "svm", "indexer"] as const;
 
 export type AreaKey = (typeof AREA_KEYS)[number];
@@ -123,13 +164,12 @@ export type AreaGateEntry = {
 /**
  * Per-area gate lists for `pnpm gates:<area>`. Grouping follows
  * docs/engineering/gates.md. `app` must contain no TOOLCHAIN_GATES member.
+ * Prerequisites (e.g. `compile` for `test:ci`) are added by
+ * `areaGatesInCiOrder` — do not hand-copy them into every area.
  */
 export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
   app: {
-    // compile first: test:ci verify members need Hardhat artifacts; npm-only
-    // (no Docker / Rust). Grouping still follows docs/engineering/gates.md.
     gates: [
-      "compile",
       "typecheck",
       "lint",
       "build",
@@ -190,25 +230,70 @@ export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
   },
 };
 
-/** Area gates in canonical CI order (deduped, fail-fast runner order). */
-export function areaGatesInCiOrder(area: AreaKey): FullGateScript[] {
-  const wanted = new Set(AREA_GATE_MAP[area].gates);
+/** Area gates closed under prerequisites, in canonical CI order. */
+export function areaGatesInCiOrder(
+  area: AreaKey,
+  map: Record<AreaKey, AreaGateEntry> = AREA_GATE_MAP,
+  prereqs: Partial<
+    Record<FullGateScript, readonly FullGateScript[]>
+  > = GATE_PREREQUISITES,
+): FullGateScript[] {
+  const wanted = closeUnderPrerequisites(map[area].gates, prereqs);
   return fullGateSetInCiOrder().filter((g) => wanted.has(g));
 }
 
 export type AreaMembershipHole =
   | { kind: "orphan_gate"; gate: FullGateScript }
   | { kind: "unknown_gate"; area: AreaKey; gate: string }
-  | { kind: "app_toolchain"; gate: FullGateScript };
+  | { kind: "app_toolchain"; gate: FullGateScript }
+  | {
+      kind: "prerequisite_order";
+      gate: FullGateScript;
+      prerequisite: FullGateScript;
+    }
+  | {
+      kind: "area_missing_prerequisite";
+      area: AreaKey;
+      gate: FullGateScript;
+      prerequisite: FullGateScript;
+    };
 
-/** Every full-set gate ∈ ≥1 area; union = full set; app ∩ TOOLCHAIN = ∅. */
+/**
+ * Every full-set gate ∈ ≥1 area; union = full set; app ∩ TOOLCHAIN = ∅;
+ * prerequisites precede dependents in canonical order; every area's resolved
+ * list (via `closurePrereqs`) is closed under `requiredPrereqs`.
+ *
+ * Plant: pass `closurePrereqs: {}` while `requiredPrereqs` stays live — areas
+ * that declare `test:ci` then miss `compile`.
+ */
 export function findAreaMembershipHoles(
   map: Record<AreaKey, AreaGateEntry> = AREA_GATE_MAP,
+  requiredPrereqs: Partial<
+    Record<FullGateScript, readonly FullGateScript[]>
+  > = GATE_PREREQUISITES,
+  closurePrereqs: Partial<
+    Record<FullGateScript, readonly FullGateScript[]>
+  > = requiredPrereqs,
 ): AreaMembershipHole[] {
   const full = fullGateSet();
   const holes: AreaMembershipHole[] = [];
   const covered = new Set<FullGateScript>();
   const toolchain = new Set<string>(Object.keys(TOOLCHAIN_GATES));
+  const order = fullGateSetInCiOrder();
+  const index = new Map(order.map((g, i) => [g, i]));
+
+  for (const [gate, deps] of Object.entries(requiredPrereqs) as Array<
+    [FullGateScript, readonly FullGateScript[]]
+  >) {
+    const gi = index.get(gate);
+    if (gi == null) continue;
+    for (const pre of deps) {
+      const pi = index.get(pre);
+      if (pi == null || pi >= gi) {
+        holes.push({ kind: "prerequisite_order", gate, prerequisite: pre });
+      }
+    }
+  }
 
   for (const area of AREA_KEYS) {
     for (const gate of map[area].gates) {
@@ -219,6 +304,21 @@ export function findAreaMembershipHoles(
       covered.add(gate as FullGateScript);
       if (area === "app" && toolchain.has(gate)) {
         holes.push({ kind: "app_toolchain", gate: gate as FullGateScript });
+      }
+    }
+    const resolved = new Set(
+      areaGatesInCiOrder(area, map, closurePrereqs),
+    );
+    for (const gate of map[area].gates) {
+      for (const pre of requiredPrereqs[gate as FullGateScript] ?? []) {
+        if (!resolved.has(pre)) {
+          holes.push({
+            kind: "area_missing_prerequisite",
+            area,
+            gate: gate as FullGateScript,
+            prerequisite: pre,
+          });
+        }
       }
     }
   }
@@ -414,4 +514,37 @@ export function missingCiYamlGateSteps(yaml: string): string[] {
     if (!yamlHasPnpmGateStep(yaml, gate)) missing.push(gate);
   }
   return missing;
+}
+
+const YAML_PNPM_GATE_RE = /^\s*run:\s*pnpm\s+(\S+)\s*$/gm;
+
+/**
+ * Ordered `run: pnpm <gate>` steps in YAML that belong to the trunk CI gate set
+ * (positioned ∪ CI_GATE_SCRIPTS). TOOLCHAIN gates are ignored if present.
+ */
+export function ciYamlGateStepOrder(yaml: string): FullGateScript[] {
+  const allowed = new Set(ciGatesInCiOrder());
+  const out: FullGateScript[] = [];
+  for (const match of yaml.matchAll(YAML_PNPM_GATE_RE)) {
+    const name = match[1]!;
+    if (allowed.has(name as FullGateScript)) {
+      out.push(name as FullGateScript);
+    }
+  }
+  return out;
+}
+
+/** Live ci.yml order must equal `ciGatesInCiOrder()`. */
+export function ciYamlGateOrderMismatch(
+  yaml: string,
+): { actual: FullGateScript[]; expected: FullGateScript[] } | null {
+  const actual = ciYamlGateStepOrder(yaml);
+  const expected = [...ciGatesInCiOrder()];
+  if (
+    actual.length === expected.length &&
+    actual.every((g, i) => g === expected[i])
+  ) {
+    return null;
+  }
+  return { actual, expected };
 }

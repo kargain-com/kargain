@@ -15,7 +15,11 @@ import {
   AREA_KEYS,
   CI_GATE_SCRIPTS,
   DEPLOY_MACHINE_VERIFY_SUITES,
+  GATE_PREREQUISITES,
   TOOLCHAIN_GATES,
+  areaGatesInCiOrder,
+  ciGatesInCiOrder,
+  ciYamlGateOrderMismatch,
   findAreaMembershipHoles,
   findCiReachabilityHoles,
   fullGateSet,
@@ -255,6 +259,103 @@ describe("gate membership policy", () => {
       holes.some((h) => h.kind === "app_toolchain" && h.gate === "test:e2e"),
       `expected app_toolchain test:e2e; got ${JSON.stringify(holes)}`,
     );
+  });
+
+  it("areaGatesInCiOrder closes under GATE_PREREQUISITES (compile before test:ci)", () => {
+    for (const area of ["app", "svm", "indexer"] as const) {
+      const gates = areaGatesInCiOrder(area);
+      assert.ok(
+        gates.includes("compile"),
+        `${area} resolved list must include compile`,
+      );
+      assert.ok(
+        gates.includes("test:ci"),
+        `${area} resolved list must include test:ci`,
+      );
+      assert.ok(
+        gates.indexOf("compile") < gates.indexOf("test:ci"),
+        `${area}: compile must precede test:ci`,
+      );
+    }
+    assert.deepEqual(GATE_PREREQUISITES["test:ci"], ["compile"]);
+    assert.deepEqual(GATE_PREREQUISITES.test, ["compile"]);
+    assert.deepEqual(GATE_PREREQUISITES["test:e2e"], ["compile"]);
+  });
+
+  it("constructed: empty closure prereqs leave areas missing compile", () => {
+    const holes = findAreaMembershipHoles(
+      AREA_GATE_MAP,
+      GATE_PREREQUISITES,
+      {},
+    );
+    assert.ok(
+      holes.some(
+        (h) =>
+          h.kind === "area_missing_prerequisite" &&
+          h.prerequisite === "compile" &&
+          h.gate === "test:ci",
+      ),
+      `expected area_missing_prerequisite compile; got ${JSON.stringify(holes)}`,
+    );
+  });
+
+  it("constructed: prerequisite after dependent in canonical order is red", () => {
+    const planted = {
+      ...GATE_PREREQUISITES,
+      compile: ["test:ci"] as const,
+    };
+    const holes = findAreaMembershipHoles(AREA_GATE_MAP, planted);
+    assert.ok(
+      holes.some(
+        (h) =>
+          h.kind === "prerequisite_order" &&
+          h.gate === "compile" &&
+          h.prerequisite === "test:ci",
+      ),
+      `expected prerequisite_order; got ${JSON.stringify(holes)}`,
+    );
+  });
+
+  it("ci.yml gate step order matches ciGatesInCiOrder", () => {
+    const yaml = fs.readFileSync(
+      path.join(ROOT, ".github/workflows/ci.yml"),
+      "utf8",
+    );
+    assert.equal(
+      ciYamlGateOrderMismatch(yaml),
+      null,
+      `ci.yml order mismatch: ${JSON.stringify(ciYamlGateOrderMismatch(yaml))}`,
+    );
+    assert.ok(ciGatesInCiOrder().includes("compile"));
+  });
+
+  it("constructed: swapped ci.yml gate steps are red", () => {
+    const live = fs.readFileSync(
+      path.join(ROOT, ".github/workflows/ci.yml"),
+      "utf8",
+    );
+    assert.equal(ciYamlGateOrderMismatch(live), null);
+    const swapped = live
+      .replace(
+        /^\s*- name: Typecheck\n\s*run: pnpm typecheck\n/m,
+        "      - name: Lint\n        run: pnpm lint\n",
+      )
+      .replace(
+        /^\s*- name: Lint\n\s*run: pnpm lint\n/m,
+        "      - name: Typecheck\n        run: pnpm typecheck\n",
+      );
+    // If the naive double-replace collapsed, force an explicit swap in the run lines.
+    const forced = live.replace(
+      /(run:\s*pnpm\s+)typecheck(\s*\n[\s\S]*?run:\s*pnpm\s+)lint/,
+      "$1lint$2typecheck",
+    );
+    const mismatch = ciYamlGateOrderMismatch(forced);
+    assert.ok(
+      mismatch != null,
+      "planted swap of typecheck/lint must fail ciYamlGateOrderMismatch",
+    );
+    assert.notDeepEqual(mismatch!.actual, mismatch!.expected);
+    void swapped;
   });
 
   it("package.json gates:* scripts invoke the derived runner", () => {

@@ -4,18 +4,17 @@
  * Three rules, each with a scope a scanner can decide:
  * 1. Markdown relative links resolve to tracked files or directories.
  * 2. Paths under the documents root resolve (or globs match ≥1 tracked file).
- * 3. TS/JS string literals matched by .gitignore lie under a declared
+ * 3. TS/JS string literals matched by `.gitignore` lie under a declared
  *    generated-output root.
  *
- * Pure functions of contents + tracked set + ignore matcher + roots +
- * documents root. Negative controls use a synthetic tree so the policy file
- * holds no live-scan defect literals.
+ * Ignore semantics are owned by git (`git check-ignore --no-index`).
  */
 
 import path from "node:path";
 import ts from "typescript";
 
 import {
+  DOCUMENTS_ROOT,
   GENERATED_OUTPUT_ROOTS,
   pathUnderGeneratedRoot,
   type GeneratedOutputRoot,
@@ -24,11 +23,11 @@ import {
 export type PathDocumentScanContext = {
   /** Repository-relative tracked file paths (posix). */
   trackedFiles: ReadonlySet<string>;
-  /** Whether a repository-relative path is ignored (gitignore). */
+  /** Whether a repository-relative path is ignored (gitignore / git). */
   isIgnored: (repoRelPath: string) => boolean;
   /** Generated-output roots under test (live: GENERATED_OUTPUT_ROOTS). */
   generatedRoots: readonly GeneratedOutputRoot[];
-  /** Documents root prefix, normally `docs/`. */
+  /** Documents root prefix (live: DOCUMENTS_ROOT). */
   documentsRoot: string;
 };
 
@@ -68,7 +67,6 @@ export function extractMarkdownLinkTargets(
   while (i < source.length) {
     const open = source.indexOf("](", i);
     if (open < 0) break;
-    // Ensure a `[` precedes this `](` (simple link, not image-only edge cases).
     const lb = source.lastIndexOf("[", open);
     if (lb < 0 || source.slice(lb, open).includes("]")) {
       i = open + 2;
@@ -88,7 +86,6 @@ export function extractMarkdownLinkTargets(
       continue;
     }
     let raw = source.slice(open + 2, j).trim();
-    // Optional angle brackets / title.
     const angled = /^<([^>]+)>/.exec(raw);
     if (angled) raw = angled[1]!;
     else {
@@ -145,8 +142,6 @@ export function scanMarkdownLinks(
   return defects;
 }
 
-const DOCS_PATH_RE = /(?<![\w./-])(docs\/[^\s`'")\]|>]+)/g;
-
 function stripTrailingPunctuation(token: string): string {
   return token.replace(/[.,;:!?]+$/u, "");
 }
@@ -154,7 +149,6 @@ function stripTrailingPunctuation(token: string): string {
 /** Drop Markdown anchors and prose line citations (`file.md:12`, `file.md:12:DROP`). */
 function stripPathAnnotations(token: string): string {
   const noAnchor = token.split("#", 1)[0]!;
-  // `path:12`, `path:12–19`, `path:250:DROP`, `path:53:**Physical…`
   const lineCite = /^(.+?):(\d+)(?:[–-]\d+)?(?::.*)?$/u.exec(noAnchor);
   if (lineCite) return lineCite[1]!;
   return noAnchor;
@@ -290,26 +284,27 @@ export function scanGeneratedOutputLiterals(
   for (const lit of collectStringLiterals(file, source)) {
     const n = toPosix(lit).replace(/^\.\//, "");
     if (!looksLikeRepoRelativePath(n)) continue;
-    // Tracked paths are not "matched by .gitignore" for this rule.
     if (isTrackedOrDir(ctx.trackedFiles, n)) continue;
+    // Declared generated roots are allowed even when ignored.
+    if (pathUnderGeneratedRoot(n, ctx.generatedRoots)) continue;
     if (!ctx.isIgnored(n)) continue;
-    if (!pathUnderGeneratedRoot(n, ctx.generatedRoots)) {
-      defects.push({
-        rule: 3,
-        file,
-        detail: `ignored literal under undeclared root: ${JSON.stringify(lit)}`,
-      });
-    }
+    defects.push({
+      rule: 3,
+      file,
+      detail: `ignored literal under undeclared root: ${JSON.stringify(lit)}`,
+    });
   }
   return defects;
 }
 
 function looksLikeRepoRelativePath(s: string): boolean {
   if (s.length < 2) return false;
+  if (/\s/.test(s)) return false;
   if (s.includes("\n") || s.includes("\0")) return false;
-  // Absolute FS paths and home paths are out of scope.
   if (s.startsWith("/") || s.startsWith("~/")) return false;
-  // Ignore-pattern syntax (globs) is not a path name.
+  if (s === ".." || s.startsWith("../") || s.includes("/../") || s.endsWith("/..")) {
+    return false;
+  }
   if (isGlobPath(s)) return false;
   if (s.includes("/") || s.endsWith("/")) return true;
   return false;
@@ -344,44 +339,4 @@ export function scanTree(
   return defects;
 }
 
-/**
- * Build an ignore matcher from .gitignore-style entries (supports `!` negation).
- * Last matching pattern wins.
- */
-export function ignoreMatcherFromEntries(
-  entries: readonly string[],
-): (repoRelPath: string) => boolean {
-  const patterns = entries
-    .map((e) => e.trim())
-    .filter((e) => e.length > 0 && !e.startsWith("#"));
-  return (repoRelPath: string): boolean => {
-    const n = toPosix(repoRelPath).replace(/^\.\//, "");
-    let ignored = false;
-    for (const raw of patterns) {
-      const negated = raw.startsWith("!");
-      const pat = (negated ? raw.slice(1) : raw).replace(/^\//, "");
-      if (!patternMatchesPath(pat, n)) continue;
-      ignored = !negated;
-    }
-    return ignored;
-  };
-}
-
-function patternMatchesPath(pat: string, n: string): boolean {
-  if (pat.endsWith("/")) {
-    const dir = pat.slice(0, -1);
-    return n === dir || n.startsWith(`${dir}/`);
-  }
-  if (pat.includes("*")) {
-    const re = docsGlobToRegExp(pat.includes("/") ? pat : `**/${pat}`);
-    return re.test(n);
-  }
-  return n === pat || n.startsWith(`${pat}/`);
-}
-
-export function liveGeneratedRoots(): readonly GeneratedOutputRoot[] {
-  return GENERATED_OUTPUT_ROOTS;
-}
-
-/** Re-export for policy tests that plant defects without importing docs/. */
-export { DOCS_PATH_RE };
+export { DOCUMENTS_ROOT, GENERATED_OUTPUT_ROOTS };

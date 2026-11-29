@@ -6,10 +6,7 @@
  * Guard: test/local-docker-policy.test.ts
  */
 
-import { LOCAL_OUTPUT_DIRECTORIES as LOCAL_OUTPUT_DIRECTORIES_DERIVED } from "./generated-output-roots";
-
-/** Re-export of the script-write subset from GENERATED_OUTPUT_ROOTS. */
-export const LOCAL_OUTPUT_DIRECTORIES = LOCAL_OUTPUT_DIRECTORIES_DERIVED;
+import { LOCAL_OUTPUT_DIRECTORIES } from "./generated-output-roots";
 
 export const DOCKER_CLEAN_SCRIPT = "scripts/docker-clean.ts" as const;
 export const DEVELOPER_STACK_PROJECT = "kargain" as const;

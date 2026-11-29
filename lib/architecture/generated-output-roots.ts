@@ -1,12 +1,17 @@
 /**
  * Sole owner of generated-output roots under the repository.
- * Each root is matched by `.gitignore` and never lies under `docs/`.
- * `LOCAL_OUTPUT_DIRECTORIES` (script-write subset) is derived from this list —
- * never a second independent declaration.
+ * Each root is matched by `.gitignore` (via git) and never lies under
+ * `DOCUMENTS_ROOT`. `LOCAL_OUTPUT_DIRECTORIES` (script-write subset) is derived
+ * from this list — never a second independent declaration.
  */
 
+import { spawnSync } from "node:child_process";
+
+/** Sole documents-root owner for path/document reference policy. */
+export const DOCUMENTS_ROOT = "docs/" as const;
+
 export type GeneratedOutputRoot = {
-  /** Repository-relative root ending in `/` (or a glob that names generated files). */
+  /** Repository-relative root or gitignore-shaped glob for generated output. */
   root: string;
   /** Command or script that produces the output. */
   producingCommand: string;
@@ -19,7 +24,8 @@ export type GeneratedOutputRoot = {
 
 /**
  * Floor measured on the tree for issue #23; extend by reading when a new
- * generated root appears in TypeScript string literals.
+ * generated root appears in TypeScript string literals. `deployments/` itself
+ * is tracked (`.gitkeep`); only the gitignored manifest forms are declared.
  */
 export const GENERATED_OUTPUT_ROOTS: readonly GeneratedOutputRoot[] = [
   { root: "node_modules/", producingCommand: "pnpm install" },
@@ -31,7 +37,15 @@ export const GENERATED_OUTPUT_ROOTS: readonly GeneratedOutputRoot[] = [
   { root: "cache/", producingCommand: "pnpm compile" },
   { root: ".next/", producingCommand: "pnpm build" },
   {
-    root: "deployments/",
+    root: "deployments/*.json",
+    producingCommand: "pnpm deploy:local / nuclear deploy scripts",
+  },
+  {
+    root: "deployments/*.build-info.json",
+    producingCommand: "pnpm deploy:local / nuclear deploy scripts",
+  },
+  {
+    root: "deployments/*.artifacts/",
     producingCommand: "pnpm deploy:local / nuclear deploy scripts",
   },
   {
@@ -61,72 +75,132 @@ export const LOCAL_OUTPUT_DIRECTORIES: readonly string[] =
     (r) => r.root,
   );
 
+/** Probe path that should be ignored if `root` is covered by `.gitignore`. */
+export function probePathForGeneratedRoot(root: string): string {
+  if (root.includes("*")) {
+    // deployments/*.json → deployments/probe.json
+    // deployments/*.artifacts/ → deployments/probe.artifacts/x
+    if (root.endsWith("/")) {
+      return root.replace(/\*/g, "probe") + "x";
+    }
+    return root.replace(/\*/g, "probe");
+  }
+  if (root.endsWith("/")) return `${root}x`;
+  return root;
+}
+
+function isRepoRelativeSafe(p: string): boolean {
+  const n = p.replace(/\\/g, "/").replace(/^\.\//, "");
+  if (n.length === 0 || n === ".") return false;
+  if (n.startsWith("/") || n.startsWith("~/")) return false;
+  if (n === ".." || n.startsWith("../") || n.includes("/../") || n.endsWith("/..")) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Batched `git check-ignore --no-index --stdin`. Returns the set of paths
+ * git reports as ignored. Paths that leave the repository are skipped.
+ * Empty stdin → empty set.
+ */
+export function gitCheckIgnoredPaths(
+  cwd: string,
+  paths: readonly string[],
+): Set<string> {
+  const safe = [
+    ...new Set(
+      paths
+        .map((p) => p.replace(/^\.\//, "").replace(/\\/g, "/").trim())
+        .filter(isRepoRelativeSafe),
+    ),
+  ];
+  if (safe.length === 0) return new Set();
+  const out = new Set<string>();
+  const CHUNK = 200;
+  for (let i = 0; i < safe.length; i += CHUNK) {
+    const chunk = safe.slice(i, i + CHUNK);
+    const result = spawnSync(
+      "git",
+      ["check-ignore", "--no-index", "--stdin"],
+      {
+        cwd,
+        input: `${chunk.join("\n")}\n`,
+        encoding: "utf8",
+      },
+    );
+    // Exit 0 = some ignored; 1 = none ignored.
+    if (result.status === 0 || result.status === 1) {
+      for (const line of (result.stdout ?? "").split("\n")) {
+        const t = line.trim();
+        if (t.length > 0) out.add(t);
+      }
+      continue;
+    }
+    // Chunk failed (symlink / pathspec) — fall back to per-path; skip fatals.
+    for (const p of chunk) {
+      const one = spawnSync(
+        "git",
+        ["check-ignore", "--no-index", "--stdin"],
+        { cwd, input: `${p}\n`, encoding: "utf8" },
+      );
+      if (one.status === 0) out.add(p);
+    }
+  }
+  return out;
+}
+
+/** Live ignore predicate backed by git (caches; prefers batched warm-up). */
+export function gitIgnorePredicate(
+  cwd: string,
+  warmPaths: readonly string[] = [],
+): (repoRelPath: string) => boolean {
+  const cache = new Map<string, boolean>();
+  if (warmPaths.length > 0) {
+    const ignored = gitCheckIgnoredPaths(cwd, warmPaths);
+    for (const p of warmPaths) {
+      const n = p.replace(/^\.\//, "").replace(/\\/g, "/");
+      if (!isRepoRelativeSafe(n)) {
+        cache.set(n, false);
+        continue;
+      }
+      cache.set(n, ignored.has(n));
+    }
+  }
+  return (repoRelPath: string): boolean => {
+    const n = repoRelPath.replace(/^\.\//, "").replace(/\\/g, "/");
+    if (!isRepoRelativeSafe(n)) return false;
+    const hit = cache.get(n);
+    if (hit != null) return hit;
+    const ignored = gitCheckIgnoredPaths(cwd, [n]).has(n);
+    cache.set(n, ignored);
+    return ignored;
+  };
+}
+
 export function generatedOutputRootDefects(args: {
   roots?: readonly GeneratedOutputRoot[];
-  gitignoreEntries: readonly string[];
+  cwd: string;
   documentsRoot?: string;
+  isIgnored?: (repoRelPath: string) => boolean;
 }): string[] {
   const roots = args.roots ?? GENERATED_OUTPUT_ROOTS;
-  const docsRoot = args.documentsRoot ?? "docs/";
+  const docsRoot = args.documentsRoot ?? DOCUMENTS_ROOT;
+  const isIgnored = args.isIgnored ?? gitIgnorePredicate(args.cwd);
   const defects: string[] = [];
   for (const { root } of roots) {
     if (root === docsRoot || root.startsWith(docsRoot)) {
       defects.push(`generated-output root ${root} lies under ${docsRoot}`);
       continue;
     }
-    if (!gitignoreMatchesRoot(args.gitignoreEntries, root)) {
-      defects.push(`generated-output root ${root} not matched by .gitignore`);
+    const probe = probePathForGeneratedRoot(root);
+    if (!isIgnored(probe)) {
+      defects.push(
+        `generated-output root ${root} not matched by .gitignore (probe ${probe})`,
+      );
     }
   }
   return defects.sort();
-}
-
-/** Whether a declared root is covered by at least one .gitignore entry. */
-export function gitignoreMatchesRoot(
-  entries: readonly string[],
-  root: string,
-): boolean {
-  const normalized = root.replace(/^\.\//, "");
-  for (const raw of entries) {
-    const entry = raw.replace(/^\//, "");
-    if (entry === normalized) return true;
-    if (entry === normalized.replace(/\/$/, "")) return true;
-    // svm/**/target/ covers svm/target/
-    if (entry.includes("**")) {
-      const re = globToRegExp(entry);
-      if (re.test(normalized) || re.test(normalized.replace(/\/$/, ""))) {
-        return true;
-      }
-    }
-    // deployments/*.json covers deployments/
-    if (entry.startsWith(normalized) || normalized.startsWith(entry.replace(/\*.*$/, ""))) {
-      if (entry.startsWith("deployments/") && normalized === "deployments/") {
-        return true;
-      }
-    }
-  }
-  return false;
-}
-
-function globToRegExp(glob: string): RegExp {
-  let out = "^";
-  for (let i = 0; i < glob.length; i++) {
-    const c = glob[i]!;
-    if (c === "*" && glob[i + 1] === "*") {
-      out += ".*";
-      i++;
-      if (glob[i + 1] === "/") i++;
-      continue;
-    }
-    if (c === "*") {
-      out += "[^/]*";
-      continue;
-    }
-    if ("+.?^${}()|[]\\".includes(c)) out += `\\${c}`;
-    else out += c;
-  }
-  out += "$";
-  return new RegExp(out);
 }
 
 /** Whether a path string falls under a declared generated-output root. */
@@ -136,10 +210,40 @@ export function pathUnderGeneratedRoot(
 ): boolean {
   const n = pathLiteral.replace(/^\.\//, "").replace(/\\/g, "/");
   for (const { root } of roots) {
-    const r = root.replace(/\/$/, "");
-    if (n === r || n === root || n.startsWith(`${r}/`) || n.startsWith(root)) {
-      return true;
-    }
+    if (rootIncludesPath(root, n)) return true;
   }
   return false;
+}
+
+function rootIncludesPath(root: string, n: string): boolean {
+  if (!root.includes("*")) {
+    const r = root.replace(/\/$/, "");
+    // Unanchored directory roots (gitignore form without leading `/`): match
+    // as a path segment at any depth — `artifacts/` covers
+    // `pkg/.../artifacts/foo.json`.
+    if (root.endsWith("/") && !root.startsWith("/")) {
+      return (
+        n === r ||
+        n === root ||
+        n.startsWith(`${r}/`) ||
+        n.includes(`/${r}/`) ||
+        n.endsWith(`/${r}`)
+      );
+    }
+    return n === r || n === root || n.startsWith(`${r}/`) || n.startsWith(root);
+  }
+  // Glob root: convert to regex anchored at start.
+  let out = "^";
+  for (let i = 0; i < root.length; i++) {
+    const c = root[i]!;
+    if (c === "*") {
+      out += "[^/]*";
+      continue;
+    }
+    if ("+.?^${}()|[]\\".includes(c)) out += `\\${c}`;
+    else out += c;
+  }
+  if (root.endsWith("/")) out += ".*";
+  else out += "$";
+  return new RegExp(out).test(n);
 }

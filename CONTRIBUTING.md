@@ -14,10 +14,14 @@ and does not restate it.
 ## How work flows
 
 1. Open or pick a GitHub issue.
-2. Branch from a fresh `master` as `<N>-<short-slug>`.
-3. Open one pull request for that issue.
-4. CI runs the full gate set; review reads CI on the PR head.
-5. Only the maintainer merges.
+2. Follow the branch and PR rules in
+   [`AGENTS.md` § How work flows](AGENTS.md#how-work-flows).
+3. CI runs positioned gates ∪ `CI_GATE_SCRIPTS` (see
+   [`lib/architecture/ci-verify-partition.ts`](lib/architecture/ci-verify-partition.ts)).
+   `TOOLCHAIN_GATES` (`test:svm`, `test:svm-stand`, `test:svm-ingest`,
+   `test:e2e`) are not yet in trunk CI; report them in PR **Evidence** until
+   #24. Review reads CI on the PR head.
+4. Only the maintainer merges.
 
 Useful labels: `good first issue`, `area:*` (`app`, `contracts`, `svm`,
 `indexer`, `ci`, `docs`), `needs-adr` (pause-class work that needs an ADR PR
@@ -34,8 +38,7 @@ first — see [`AGENTS.md` § Pause classes](AGENTS.md#pause-classes-adr-first))
 | **All public docs** | [docs/README.md](docs/README.md) |
 
 Prefer issues labelled `good first issue` or a single `area:*` that matches
-your tools. Small fixes (typos, clear bugs) can go straight to a PR when the
-change is obvious.
+your tools.
 
 ## Development setup
 
@@ -56,9 +59,9 @@ stack: `./scripts/dev-local.sh` (see README).
 
 ## Per-area checks
 
-CI always runs the full gate set. Locally, run the area that matches your
-change (and the `area:*` label). A UI contributor needs neither Docker nor
-Rust:
+Locally, run the area that matches your change (and the `area:*` label). A UI
+contributor needs neither Docker nor Rust (`gates:app` closes under `compile`
+via gate prerequisites):
 
 ```bash
 pnpm gates:app
@@ -67,10 +70,11 @@ pnpm gates:svm
 pnpm gates:indexer
 ```
 
-Area membership and the change-type map live in
-[`docs/engineering/gates.md`](docs/engineering/gates.md) and
+Area membership lives only in
 [`lib/architecture/ci-verify-partition.ts`](lib/architecture/ci-verify-partition.ts).
-Gate results for the PR follow the Evidence rules in
+The change-type → targeted `test:*` map lives in
+[`docs/engineering/gates.md`](docs/engineering/gates.md). Gate results for the
+PR follow the Evidence rules in
 [`AGENTS.md` § How work flows](AGENTS.md#how-work-flows).
 
 ## Licence
