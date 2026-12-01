@@ -57,4 +57,4 @@ A local registry row for `31337` built from `deployments/31337.json`. Rejected:
 
 ## Status
 
-Proposed
+Accepted. The maintainer’s merge of this ADR PR is the acceptance.
