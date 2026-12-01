@@ -12,6 +12,7 @@ import {
   REMOVED_INDEXING_ENV_KEYS,
   scanProcessEnvReads,
   scanProcessEnvReadsInSources,
+  type ProcessEnvRead,
 } from "../scripts/lib/ponder-indexing-env-census.ts";
 import {
   POLICY_SCAN_ROOT,
@@ -20,6 +21,12 @@ import {
 } from "./policy-scan-helpers.ts";
 
 const FORBIDDEN = new Set<string>(REMOVED_INDEXING_ENV_KEYS);
+
+type ProcessEnvKeyRead = Extract<ProcessEnvRead, { kind: "key" }>;
+
+function isForbiddenKeyRead(r: ProcessEnvRead): r is ProcessEnvKeyRead {
+  return r.kind === "key" && FORBIDDEN.has(r.key);
+}
 
 describe("enable-local-chain-removed-policy", () => {
   it("live product tree has no reads of REMOVED_INDEXING_ENV_KEYS", () => {
@@ -38,7 +45,7 @@ describe("enable-local-chain-removed-policy", () => {
       `scan read ${entries.length} files; expected ${expected}`,
     );
     const hits = scanProcessEnvReadsInSources(entries)
-      .filter((r) => r.kind === "key" && FORBIDDEN.has(r.key))
+      .filter(isForbiddenKeyRead)
       .map((r) => `${r.file}:${r.line}:${r.key}`);
     assert.deepEqual(hits, []);
   });
@@ -49,7 +56,7 @@ describe("enable-local-chain-removed-policy", () => {
     const planted = scanProcessEnvReads(
       "lib/planted-local-chain.ts",
       `export const on = process.env.${key} === "1";\n`,
-    ).filter((r) => r.kind === "key" && FORBIDDEN.has(r.key));
+    ).filter(isForbiddenKeyRead);
     assert.deepEqual(
       planted.map((r) => `${r.file}:${r.line}:${r.key}`),
       [`lib/planted-local-chain.ts:1:${key}`],
