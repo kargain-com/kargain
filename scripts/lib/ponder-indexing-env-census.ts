@@ -1226,11 +1226,6 @@ function isSet(value: string | undefined): boolean {
   return value !== undefined && value.trim() !== "";
 }
 
-export type PonderDeployEnvRefusalOptions = {
-  /** Injectable for constructed negative controls (default: {@link REMOVED_INDEXING_ENV_KEYS}). */
-  removedKeys?: readonly string[];
-};
-
 /**
  * ADR 0016 §a/§c and ADR 0018 refusals on the env Compose resolves for `ponder`:
  * a removed key or any `PONDER_*_ADDRESS` (only local mode reads them), a
@@ -1238,11 +1233,8 @@ export type PonderDeployEnvRefusalOptions = {
  */
 export function ponderDeployEnvRefusal(
   env: NodeJS.ProcessEnv,
-  options?: PonderDeployEnvRefusalOptions,
 ): PonderDeployEnvRefusal | null {
-  const removedKeys = new Set(
-    options?.removedKeys ?? REMOVED_INDEXING_ENV_KEYS,
-  );
+  const removedKeys = new Set<string>(REMOVED_INDEXING_ENV_KEYS);
   const localKeys = new Set(
     PONDER_INDEXING_ENV_CENSUS.filter((e) => e.class === "local").map(
       (e) => e.key,

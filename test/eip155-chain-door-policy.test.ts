@@ -21,7 +21,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { Chain } from "viem/chains";
-import { hardhat } from "viem/chains";
+import { baseSepolia, hardhat } from "viem/chains";
 
 import {
   COMMERCIAL_ACTIVE,
@@ -209,19 +209,21 @@ describe("eip155-chain-door-policy", () => {
     void kargainChains;
   });
 
-  it("write-union ids equal EVM COMMERCIAL_ACTIVE rows both ways; planted hardhat red", () => {
+  it("write-union ids equal EVM COMMERCIAL_ACTIVE rows both ways; planted discrepancies red", () => {
     assert.deepEqual(
       writeUnionRegistryDiscrepancies(kargainChains, COMMERCIAL_ACTIVE),
       [],
     );
-    const withHardhat = [hardhat, ...kargainChains] as const;
-    const planted = writeUnionRegistryDiscrepancies(
-      withHardhat,
-      COMMERCIAL_ACTIVE,
+    assert.deepEqual(
+      writeUnionRegistryDiscrepancies(
+        [hardhat, ...kargainChains],
+        COMMERCIAL_ACTIVE,
+      ),
+      ["write-union id 31337 not in registry EVM set"],
     );
-    assert.ok(
-      planted.some((d) => d.includes("31337")),
-      `expected planted hardhat discrepancy, got: ${planted.join("; ")}`,
+    assert.deepEqual(
+      writeUnionRegistryDiscrepancies([baseSepolia], COMMERCIAL_ACTIVE),
+      ["registry EVM id 11155111 not in write-union"],
     );
   });
 

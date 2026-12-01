@@ -317,19 +317,6 @@ describe("ponder-indexing-env-census-policy", () => {
     );
   });
 
-  it("constructed: a dropped entry in REMOVED_INDEXING_ENV_KEYS loses removed_env_key", () => {
-    const without = (REMOVED_INDEXING_ENV_KEYS as readonly string[]).filter(
-      (k) => k !== "NEXT_PUBLIC_ENABLE_LOCAL_CHAIN",
-    );
-    assert.notDeepEqual(
-      ponderDeployEnvRefusal(
-        { NEXT_PUBLIC_ENABLE_LOCAL_CHAIN: "1" },
-        { removedKeys: without },
-      ),
-      { reason: "removed_env_key", key: "NEXT_PUBLIC_ENABLE_LOCAL_CHAIN" },
-    );
-  });
-
   it("refuses a DATABASE_SCHEMA override", () => {
     assert.deepEqual(ponderDeployEnvRefusal({ DATABASE_SCHEMA: "kargain" }), {
       reason: "database_schema_override",

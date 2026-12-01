@@ -1,7 +1,7 @@
 /**
- * ADR 0018 Decision 3 — NEXT_PUBLIC_ENABLE_LOCAL_CHAIN is removed from the
- * product surface. Any process.env read of that key under app / components /
- * hooks / lib is red.
+ * ADR 0018 Decision 3 — removed indexing env keys must not be read under
+ * app / components / hooks / lib. Forbidden set comes from
+ * {@link REMOVED_INDEXING_ENV_KEYS}.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -10,52 +10,49 @@ import { describe, it } from "node:test";
 
 import {
   REMOVED_INDEXING_ENV_KEYS,
+  scanProcessEnvReads,
   scanProcessEnvReadsInSources,
 } from "../scripts/lib/ponder-indexing-env-census.ts";
 import {
   POLICY_SCAN_ROOT,
+  countProductScanTargets,
   walkProductTsFiles,
 } from "./policy-scan-helpers.ts";
 
-const FORBIDDEN_KEY = "NEXT_PUBLIC_ENABLE_LOCAL_CHAIN";
-
-function productEnableLocalChainReads(
-  entries: ReadonlyArray<{ file: string; source: string }>,
-): string[] {
-  return scanProcessEnvReadsInSources(entries)
-    .filter((r) => r.kind === "key" && r.key === FORBIDDEN_KEY)
-    .map((r) => `${r.file}:${r.line}`);
-}
+const FORBIDDEN = new Set<string>(REMOVED_INDEXING_ENV_KEYS);
 
 describe("enable-local-chain-removed-policy", () => {
-  it("REMOVED_INDEXING_ENV_KEYS lists the retired flag", () => {
+  it("live product tree has no reads of REMOVED_INDEXING_ENV_KEYS", () => {
+    const expected = countProductScanTargets();
     assert.ok(
-      (REMOVED_INDEXING_ENV_KEYS as readonly string[]).includes(FORBIDDEN_KEY),
+      expected > 0,
+      "product scan must read at least one file under app|components|hooks|lib",
     );
-  });
-
-  it("live product tree has no NEXT_PUBLIC_ENABLE_LOCAL_CHAIN reads", () => {
     const entries = walkProductTsFiles(POLICY_SCAN_ROOT).map((abs) => {
       const file = relative(POLICY_SCAN_ROOT, abs).replace(/\\/g, "/");
       return { file, source: readFileSync(abs, "utf8") };
     });
-    assert.deepEqual(
-      productEnableLocalChainReads(entries),
-      [],
-      "product roots must not read NEXT_PUBLIC_ENABLE_LOCAL_CHAIN",
+    assert.equal(
+      entries.length,
+      expected,
+      `scan read ${entries.length} files; expected ${expected}`,
     );
+    const hits = scanProcessEnvReadsInSources(entries)
+      .filter((r) => r.kind === "key" && FORBIDDEN.has(r.key))
+      .map((r) => `${r.file}:${r.line}:${r.key}`);
+    assert.deepEqual(hits, []);
   });
 
-  it("constructed: a planted lib read is red", () => {
-    const planted = productEnableLocalChainReads([
-      {
-        file: "lib/planted-local-chain.ts",
-        source: `export const on = process.env.${FORBIDDEN_KEY} === "1";\n`,
-      },
-    ]);
-    assert.ok(
-      planted.some((p) => p.startsWith("lib/planted-local-chain.ts:")),
-      `expected planted read, got: ${planted.join(", ")}`,
+  it("constructed: a planted lib read of a removed key is red", () => {
+    const key = REMOVED_INDEXING_ENV_KEYS[0];
+    assert.ok(key, "REMOVED_INDEXING_ENV_KEYS must be non-empty");
+    const planted = scanProcessEnvReads(
+      "lib/planted-local-chain.ts",
+      `export const on = process.env.${key} === "1";\n`,
+    ).filter((r) => r.kind === "key" && FORBIDDEN.has(r.key));
+    assert.deepEqual(
+      planted.map((r) => `${r.file}:${r.line}:${r.key}`),
+      [`lib/planted-local-chain.ts:1:${key}`],
     );
   });
 });

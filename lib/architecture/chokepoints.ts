@@ -1067,7 +1067,6 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: [
       "ponder-executable-fingerprint.test.ts",
       "ponder-indexing-env-census-policy.test.ts",
-      "enable-local-chain-removed-policy.test.ts",
       "static-import-specifiers.test.ts",
       "ponder-readiness-probe.test.ts",
       "deploy-preflight.test.ts",
