@@ -483,7 +483,7 @@ describe("deploy-preflight ponder script", () => {
     ["PONDER_KAR_PASSPORT_ADDRESS", "removed_env_key"],
     ["DATABASE_SCHEMA", "database_schema_override"],
     ["PONDER_ENABLE_LOCAL", "local_mode_set"],
-    ["NEXT_PUBLIC_ENABLE_LOCAL_CHAIN", "local_mode_set"],
+    ["NEXT_PUBLIC_ENABLE_LOCAL_CHAIN", "removed_env_key"],
   ] as const) {
     it(`constructed: ${key} set refuses with ${reason} before config or probe`, async () => {
       const { lines, write } = captureWrite();

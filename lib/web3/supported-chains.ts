@@ -1,5 +1,5 @@
 import type { Chain } from "viem/chains";
-import { baseSepolia, hardhat, sepolia } from "viem/chains";
+import { baseSepolia, sepolia } from "viem/chains";
 
 import {
   evmChainOf,
@@ -10,11 +10,8 @@ import {
   type ResolveEvmChainCause,
 } from "@/lib/web3/commercial-active";
 
-const enableLocalChain = process.env.NEXT_PUBLIC_ENABLE_LOCAL_CHAIN === "1";
-
-export const kargainChains: readonly [Chain, ...Chain[]] = enableLocalChain
-  ? [hardhat, baseSepolia, sepolia]
-  : [baseSepolia, sepolia];
+/** Wagmi write-union — EVM rows of `COMMERCIAL_ACTIVE` only (ADR 0018). */
+export const kargainChains: readonly [Chain, ...Chain[]] = [baseSepolia, sepolia];
 
 const byId = new Map<number, Chain>();
 for (const c of kargainChains) byId.set(c.id, c);
@@ -74,7 +71,7 @@ export function wagmiChainOfStack(
 
 /**
  * Write-union RPC / transport for a {@link Chain} already taken from
- * {@link kargainChains} (includes Hardhat 31337 when local is enabled).
+ * {@link kargainChains}.
  * Not a namespace door — never called with a raw commercial namespace.
  */
 export function rpcUrlForWriteUnionChain(chain: Chain): string {
@@ -95,7 +92,6 @@ export function getViemChain(chainId: Eip155ChainId): Chain {
 
 /** Public RPC fallbacks — override with NEXT_PUBLIC_RPC_<chainId> or NEXT_PUBLIC_RPC_BY_CHAIN JSON. */
 const FALLBACK_RPC: Record<number, string> = {
-  31337: "http://127.0.0.1:8545",
   84532: "https://sepolia.base.org",
   /** Ethereum Sepolia — in `kargainChains` / wagmi write union (C4.1). */
   11155111: "https://ethereum-sepolia-rpc.publicnode.com",
@@ -128,7 +124,7 @@ export function rpcUrlForChain(chainId: Eip155ChainId): string {
   return rpcUrlForNumericId(chainId);
 }
 
-/** True when `chainId` is in the wagmi write-union table (incl. local Hardhat). */
+/** True when `chainId` is in the wagmi write-union table. */
 export function isWriteUnionChainId(chainId: number): boolean {
   return byId.has(chainId);
 }

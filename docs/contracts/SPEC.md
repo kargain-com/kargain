@@ -1439,7 +1439,7 @@ Verbatim from contract headers:
 
 ## Appendix A — Local E2E Local E2E (Phase 4)
 
-Local dev stack on **Hardhat chain 31337** — full passport lifecycle before Phase 5 Sepolia redeploy.
+Local **contracts and indexer** stack on **Hardhat chain 31337** — full passport lifecycle before Phase 5 Sepolia redeploy. The Next.js app runs against registry networks only (ADR 0018); it is not part of this stack.
 
 ### Dev stack
 
@@ -1452,7 +1452,7 @@ Local dev stack on **Hardhat chain 31337** — full passport lifecycle before Ph
 
 ### Env vars (local)
 
-Local Hardhat keys and examples live only in [`.env.example`](../../.env.example) (section “Local Hardhat stack”). Export indexer addresses after deploy: `eval "$(node --import tsx scripts/lib/print-local-env.ts)"`.
+Local Hardhat indexer keys and examples live only in [`.env.example`](../../.env.example) (section “Local Hardhat stack”). Export indexer (`PONDER_*`) addresses after deploy: `eval "$(node --import tsx scripts/lib/print-local-env.ts)"`.
 
 ### E2E scenario (`pnpm test:e2e`)
 

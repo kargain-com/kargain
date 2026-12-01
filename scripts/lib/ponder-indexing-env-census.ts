@@ -34,7 +34,6 @@ export const PONDER_INDEXING_ENV_CENSUS: readonly IndexingEnvCensusEntry[] = [
   { key: "PONDER_LOCAL_ONLY", class: "local" },
   { key: "PONDER_RPC_URL_31337", class: "local" },
   { key: "PONDER_START_BLOCK_31337", class: "local" },
-  { key: "NEXT_PUBLIC_ENABLE_LOCAL_CHAIN", class: "local" },
   { key: "KARGAIN_DEPLOYMENTS_DIR", class: "local" },
   { key: "PONDER_KAR_PASSPORT_ADDRESS", class: "local" },
   { key: "PONDER_KAR_PRO_PASS_ADDRESS", class: "local" },
@@ -1210,6 +1209,14 @@ export function indexingEnvCensusDefects(
 const REMOVED_START_BLOCK_KEY_RE = /^PONDER_START_BLOCK_?\d*$/;
 const ADDRESS_KEY_RE = /^PONDER_[A-Z0-9_]+_ADDRESS$/;
 
+/**
+ * Named removed deploy-env keys (beside the start-block rule).
+ * ADR 0018: `NEXT_PUBLIC_ENABLE_LOCAL_CHAIN` left the census.
+ */
+export const REMOVED_INDEXING_ENV_KEYS = [
+  "NEXT_PUBLIC_ENABLE_LOCAL_CHAIN",
+] as const;
+
 export type PonderDeployEnvRefusal = {
   reason: "removed_env_key" | "database_schema_override" | "local_mode_set";
   key: string;
@@ -1219,14 +1226,23 @@ function isSet(value: string | undefined): boolean {
   return value !== undefined && value.trim() !== "";
 }
 
+export type PonderDeployEnvRefusalOptions = {
+  /** Injectable for constructed negative controls (default: {@link REMOVED_INDEXING_ENV_KEYS}). */
+  removedKeys?: readonly string[];
+};
+
 /**
- * ADR 0016 §a/§c refusals on the env Compose resolves for `ponder`:
+ * ADR 0016 §a/§c and ADR 0018 refusals on the env Compose resolves for `ponder`:
  * a removed key or any `PONDER_*_ADDRESS` (only local mode reads them), a
  * `DATABASE_SCHEMA` override, then any other `local` census key that is set.
  */
 export function ponderDeployEnvRefusal(
   env: NodeJS.ProcessEnv,
+  options?: PonderDeployEnvRefusalOptions,
 ): PonderDeployEnvRefusal | null {
+  const removedKeys = new Set(
+    options?.removedKeys ?? REMOVED_INDEXING_ENV_KEYS,
+  );
   const localKeys = new Set(
     PONDER_INDEXING_ENV_CENSUS.filter((e) => e.class === "local").map(
       (e) => e.key,
@@ -1237,6 +1253,7 @@ export function ponderDeployEnvRefusal(
     .sort();
   for (const key of setKeys) {
     if (
+      removedKeys.has(key) ||
       (REMOVED_START_BLOCK_KEY_RE.test(key) && !localKeys.has(key)) ||
       ADDRESS_KEY_RE.test(key)
     ) {

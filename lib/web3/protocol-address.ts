@@ -4,7 +4,7 @@
  * EVM: checksum via viem `getAddress`; equality is case-insensitive hex.
  * SVM: canonical base58 of a 32-byte pubkey; equality is case-sensitive.
  * Unregistered reserved-band namespaces dispatch SVM; other unknown namespaces
- * still attempt EVM checksum (local/hardhat denylist paths).
+ * still attempt EVM checksum.
  */
 
 import { getAddress, type Hex } from "viem";
@@ -165,8 +165,8 @@ export function normalizeProtocolAddressForVm(
 
 /**
  * Normalize a protocol address for `namespace`.
- * Unknown namespace still attempts EVM checksum (local/hardhat denylist paths)
- * unless the value sits in the SPEC §13.1 reserved non-EVM band.
+ * Unknown namespace still attempts EVM checksum unless the value sits in the
+ * SPEC §13.1 reserved non-EVM band.
  */
 export function normalizeProtocolAddress(
   namespace: number,

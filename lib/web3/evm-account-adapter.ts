@@ -34,8 +34,8 @@ export type EvmAccountAdapterSnapshot = {
   connect: (connector: Connector) => Promise<void>;
   disconnect: () => Promise<void>;
   /**
-   * Switch wallet to a write-union id (incl. Hardhat when local). Product
-   * ActiveAccount.switchChain takes branded {@link Eip155ChainId} and narrows here.
+   * Switch wallet to a write-union id. Product ActiveAccount.switchChain takes
+   * branded {@link Eip155ChainId} and narrows here.
    */
   switchChain: (chainId: KargainWriteUnionChainId) => Promise<void>;
 };

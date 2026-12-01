@@ -10,6 +10,8 @@
  *   inside `stack.vm === "evm"`.
  * - Live EVM stacks succeed getViemChain(evmChainOf) + wagmiChainOfStack;
  *   planted EVM row outside kargainChains is red.
+ * - Two-way: write-union ids ≡ EVM rows of COMMERCIAL_ACTIVE (ADR 0018);
+ *   planted hardhat member is red.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -18,11 +20,14 @@ import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import type { Chain } from "viem/chains";
+import { hardhat } from "viem/chains";
 
 import {
   COMMERCIAL_ACTIVE,
   evmChainOf,
   resolveEvmChain,
+  type CommercialRegistry,
   type EvmCommercialActiveStack,
 } from "@/lib/web3/commercial-active";
 import { getBridgeReadClient } from "@/lib/web3/bridge/bridge-read-client";
@@ -36,6 +41,34 @@ import {
 } from "@/lib/web3/supported-chains";
 import { scanProductSources } from "./policy-scan-helpers";
 import { findDoorResultThrowViolations } from "./door-result-throw-ast";
+
+/**
+ * ADR 0018 Decision 2 — both directions: every write-union id is an EVM
+ * registry row, and every EVM registry row is a write-union member.
+ */
+function writeUnionRegistryDiscrepancies(
+  chains: readonly Chain[],
+  registry: CommercialRegistry,
+): string[] {
+  const writeIds = new Set(chains.map((c) => c.id));
+  const registryEvmIds = new Set(
+    Object.values(registry)
+      .filter((s) => s.vm === "evm")
+      .map((s) => s.chainId),
+  );
+  const out: string[] = [];
+  for (const id of [...writeIds].sort((a, b) => a - b)) {
+    if (!registryEvmIds.has(id)) {
+      out.push(`write-union id ${id} not in registry EVM set`);
+    }
+  }
+  for (const id of [...registryEvmIds].sort((a, b) => a - b)) {
+    if (!writeIds.has(id)) {
+      out.push(`registry EVM id ${id} not in write-union`);
+    }
+  }
+  return out;
+}
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SVM_NS = 2000040168;
@@ -174,6 +207,22 @@ describe("eip155-chain-door-policy", () => {
       /not in the Kargain write-union/,
     );
     void kargainChains;
+  });
+
+  it("write-union ids equal EVM COMMERCIAL_ACTIVE rows both ways; planted hardhat red", () => {
+    assert.deepEqual(
+      writeUnionRegistryDiscrepancies(kargainChains, COMMERCIAL_ACTIVE),
+      [],
+    );
+    const withHardhat = [hardhat, ...kargainChains] as const;
+    const planted = writeUnionRegistryDiscrepancies(
+      withHardhat,
+      COMMERCIAL_ACTIVE,
+    );
+    assert.ok(
+      planted.some((d) => d.includes("31337")),
+      `expected planted hardhat discrepancy, got: ${planted.join("; ")}`,
+    );
   });
 
   it("as Eip155ChainId cast — temp plant red, product green", () => {

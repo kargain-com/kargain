@@ -99,13 +99,13 @@ pnpm ponder:dev             # Ponder → http://localhost:42069 (needs Postgres)
 
 Configure `.env.local` from [`.env.example`](.env.example). Contract addresses come only from the registry in [`lib/web3/commercial-active.ts`](lib/web3/commercial-active.ts) (must match [SPEC I.9.1](docs/contracts/SPEC.md#i91-active-deployment-base-sepolia-84532) and [I.9.2](docs/contracts/SPEC.md#i92-active-deployment-ethereum-sepolia-11155111)). For mobile wallets, set `NEXT_PUBLIC_WALLETCONNECT_PROJECT_ID` from [WalletConnect Cloud](https://cloud.walletconnect.com). Dual-chain RPC: `NEXT_PUBLIC_RPC_BY_CHAIN` (or `ETH_SEPOLIA_RPC_URL`) must include **11155111**.
 
-### Local chain (31337)
+### Local contracts and indexer (31337)
+
+Hardhat `31337` serves contracts and the indexer, not the Next.js app. The app runs with `pnpm dev` against the registry networks (ADR 0018).
 
 ```bash
 ./scripts/dev-local.sh       # Postgres + Hardhat + deploy + Ponder
-export NEXT_PUBLIC_ENABLE_LOCAL_CHAIN=1
-eval "$(node --import tsx scripts/lib/print-local-env.ts)"
-pnpm dev
+pnpm test:e2e                # same stack, one-shot harness
 ```
 
 Details: [SPEC Appendix A — local E2E](docs/contracts/SPEC.md#appendix-a--local-e2e-hardhat-31337).

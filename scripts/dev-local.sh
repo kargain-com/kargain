@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Local dev stack: Postgres + Hardhat node + deploy + Ponder + Next.js hints.
+# Local contracts + indexer stack: Postgres + Hardhat node + deploy + Ponder.
 #
 # Usage (from repo root):
 #   ./scripts/dev-local.sh
 #
 # Requires: pnpm, docker (for Postgres), Node 20+.
+# The Next.js app runs against registry networks (ADR 0018), not this stack.
 
 set -euo pipefail
 
@@ -84,13 +85,6 @@ echo "  Ponder logs:  /tmp/kargain-ponder.log"
 if [[ -n "${NODE_PID}" ]]; then
   echo "  Node logs:    /tmp/kargain-hardhat-node.log"
 fi
-echo ""
-echo "Start the frontend (new terminal):"
-echo ""
-echo "  export NEXT_PUBLIC_ENABLE_LOCAL_CHAIN=1"
-echo "  export NEXT_PUBLIC_RPC_BY_CHAIN='{\"31337\":\"http://127.0.0.1:8545\"}'"
-echo "  # optional: source env from deployments — run: eval \"\$(node --import tsx scripts/lib/print-local-env.ts)\""
-echo "  pnpm dev"
 echo ""
 echo "Press Ctrl+C to stop background Ponder (and Hardhat node if started here)."
 
