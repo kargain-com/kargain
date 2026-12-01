@@ -30,3 +30,4 @@ Short, numbered, immutable records of decisions that shape the codebase.
 | [0014](./0014-per-deployment-ponder-schema.md) | One Ponder schema per deployment, stable read surface | Superseded by [0015](./0015-per-deployment-ponder-schema-own-reads.md) |
 | [0015](./0015-per-deployment-ponder-schema-own-reads.md) | Per-deployment Ponder schema, own-schema reads, no views | Superseded by [0016](./0016-one-writer-schema-per-indexing-identity.md) |
 | [0016](./0016-one-writer-schema-per-indexing-identity.md) | One Ponder writer, one schema per indexing identity, automatic switch | Accepted |
+| [0018](./0018-app-runs-on-registry-networks-only.md) | The app runs on registry networks only; the local Hardhat chain is tooling | Proposed |
