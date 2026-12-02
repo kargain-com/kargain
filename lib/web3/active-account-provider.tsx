@@ -163,7 +163,7 @@ export function ActiveAccountProvider({ children }: { children: ReactNode }) {
       if (!evmConnected) {
         throw new Error("switchChain: no EVM session");
       }
-      // Commercial Eip155 ⊆ write-union; adapter keeps WriteUnion for Hardhat local.
+      // Commercial Eip155 ⊆ write-union (ADR 0018 two-way equality).
       await evmSwitchChain(chainId);
     },
     [evmConnected, evmSwitchChain],

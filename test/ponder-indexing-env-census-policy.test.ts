@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { collectPonderGraph } from "../scripts/lib/ponder-executable-fingerprint.ts";
 import {
   PONDER_INDEXING_ENV_CENSUS,
+  REMOVED_INDEXING_ENV_KEYS,
   indexingEnvCensusDefects,
   ponderDeployEnvRefusal,
   scanProcessEnvReads,
@@ -299,12 +300,21 @@ describe("ponder-indexing-env-census-policy", () => {
       `${REMOVED_START_BLOCK_KEY}_11155111`,
       "PONDER_KAR_PASSPORT_ADDRESS",
       "PONDER_SOMETHING_NEW_ADDRESS",
+      "NEXT_PUBLIC_ENABLE_LOCAL_CHAIN",
     ]) {
       assert.deepEqual(ponderDeployEnvRefusal({ [key]: "1" }), {
         reason: "removed_env_key",
         key,
       });
     }
+  });
+
+  it("REMOVED_INDEXING_ENV_KEYS names NEXT_PUBLIC_ENABLE_LOCAL_CHAIN", () => {
+    assert.ok(
+      (REMOVED_INDEXING_ENV_KEYS as readonly string[]).includes(
+        "NEXT_PUBLIC_ENABLE_LOCAL_CHAIN",
+      ),
+    );
   });
 
   it("refuses a DATABASE_SCHEMA override", () => {
@@ -314,11 +324,14 @@ describe("ponder-indexing-env-census-policy", () => {
     });
   });
 
-  it("refuses every set local census key, NEXT_PUBLIC_ENABLE_LOCAL_CHAIN included", () => {
+  it("refuses every set local census key", () => {
     const local = PONDER_INDEXING_ENV_CENSUS.filter(
       (e) => e.class === "local" && !/_ADDRESS$/.test(e.key),
     );
-    assert.ok(local.some((e) => e.key === "NEXT_PUBLIC_ENABLE_LOCAL_CHAIN"));
+    assert.ok(
+      !local.some((e) => e.key === "NEXT_PUBLIC_ENABLE_LOCAL_CHAIN"),
+      "NEXT_PUBLIC_ENABLE_LOCAL_CHAIN must not remain a local census key",
+    );
     for (const { key } of local) {
       assert.deepEqual(
         ponderDeployEnvRefusal({ [key]: "1" }),

@@ -472,11 +472,12 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     id: "eip155-chain-doors",
     owner:
       "lib/web3/supported-chains.ts · lib/web3/public-client.ts · lib/web3/bridge/bridge-read-client.ts",
-    rule: "Branded Eip155ChainId doors only: getViemChain / rpcUrlForChain / getPublicClient / getBridgeReadClient; private writeUnionChainId + rpcUrlForWriteUnionChain keep Hardhat 31337; Result wagmi door evmWagmiChain (namespace → soft + eip155 for ActiveAccount.switchChain) and wagmiChainOfStack (EVM stack); AST ban: ThrowStatement under resolveEvmChain/evmWagmiChain !ok (not TxWriteGuardRefusal after switchAvail); ActiveAccount.switchChain takes Eip155ChainId only (WriteUnion collapses to number under viem — cannot invent-ban alone; adapter keeps WriteUnion for Hardhat); call sites resolve via evmWagmiChain and must not call on !ok (never silent success); Vincent registry via requireEvmCommercialActive→evmChainOf; eleven soft-door sites bind named chrome seams (n1-site-seam-binding-policy); callers: chrome soft-disable on !ok, write owners refuse by name, EVM-by-construction uses evmChainOf / wagmiChainOfStack only; brand cast to Eip155ChainId banned outside commercial-active.ts; address doors take the brand (registry-address)",
+    rule: "Branded Eip155ChainId doors only: getViemChain / rpcUrlForChain / getPublicClient / getBridgeReadClient; private writeUnionChainId + rpcUrlForWriteUnionChain; two-way write-union ≡ EVM COMMERCIAL_ACTIVE rows (eip155-chain-door-policy; planted hardhat red); Result wagmi door evmWagmiChain (namespace → soft + eip155 for ActiveAccount.switchChain) and wagmiChainOfStack (EVM stack); AST ban: ThrowStatement under resolveEvmChain/evmWagmiChain !ok (not TxWriteGuardRefusal after switchAvail); ActiveAccount.switchChain takes Eip155ChainId only (WriteUnion collapses to number under viem — cannot invent-ban alone); call sites resolve via evmWagmiChain and must not call on !ok (never silent success); Vincent registry via requireEvmCommercialActive→evmChainOf; eleven soft-door sites bind named chrome seams (n1-site-seam-binding-policy); callers: chrome soft-disable on !ok, write owners refuse by name, EVM-by-construction uses evmChainOf / wagmiChainOfStack only; brand cast to Eip155ChainId banned outside commercial-active.ts; address doors take the brand (registry-address)",
     guardTests: [
       "eip155-chain-door-policy.test.ts",
       "n1-corrective-behaviour.test.ts",
       "n1-site-seam-binding-policy.test.ts",
+      "enable-local-chain-removed-policy.test.ts",
     ],
   },
   {
@@ -1062,7 +1063,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     id: "ponder-deploy-identity",
     owner:
       "scripts/lib/ponder-executable-fingerprint.ts · scripts/lib/ponder-indexing-env-census.ts · scripts/lib/static-import-specifiers.ts · scripts/lib/ponder-readiness-probe.ts",
-    rule: "ADR 0016 §b: two identities from one import-graph walk — indexing (ponder.config.ts, ponder.schema.ts, the indexing glob, Dockerfile.ponder, pnpm-lock.yaml, package runtime slice) names the schema k_<40 hex>; executable adds src/api/index.ts and docker-compose.yml and decides recreate; indexing ⊆ executable or refuse; neither is Ponder build_id; static imports via static-import-specifiers (ts.preProcessFile); every process.env read in the indexing closure is classified by the census (database | transport | local) in both directions; a deploy env carrying a removed start-block or address key, DATABASE_SCHEMA, or local mode refuses by key; readiness modes answered (any HTTP answer) and ready200",
+    rule: "ADR 0016 §b: two identities from one import-graph walk — indexing (ponder.config.ts, ponder.schema.ts, the indexing glob, Dockerfile.ponder, pnpm-lock.yaml, package runtime slice) names the schema k_<40 hex>; executable adds src/api/index.ts and docker-compose.yml and decides recreate; indexing ⊆ executable or refuse; neither is Ponder build_id; static imports via static-import-specifiers (ts.preProcessFile); every process.env read in the indexing closure is classified by the census (database | transport | local) in both directions; a deploy env carrying a removed key (REMOVED_INDEXING_ENV_KEYS, start-block family, or address key), DATABASE_SCHEMA, or local mode refuses by key; readiness modes answered (any HTTP answer) and ready200",
     guardTests: [
       "ponder-executable-fingerprint.test.ts",
       "ponder-indexing-env-census-policy.test.ts",
