@@ -3,14 +3,15 @@
  * owner path.
  *
  *   pnpm e2e:storage-sandbox            # --sim (default): simulated Turbo
- *   pnpm e2e:storage-sandbox -- --live  # maintainer: real Turbo sandbox + wallets
+ *   pnpm e2e:storage-sandbox -- --live --app-origin http://127.0.0.1:3000
+ *                                       # maintainer: real Turbo + real Next
  *
  * Both worlds drive the same `runNamespace`:
  *
  *   plan → signers → upload job → deposit through `ensureStorageCredit` for an
  *   item above the sandbox free tier → `creditedTransaction` → bundle and
- *   metadata posted → ids served by the row gateway → the `next/image` URL for
- *   an inner photo id answers `200` with an `image/*` type.
+ *   metadata posted → ids served by the row gateway → next/image check
+ *   (sim: remotePatterns config fact; live: real `/_next/image` on --app-origin).
  *
  * The worlds differ only in the transport they hand to the owners: fetch, the
  * chain ports of the deposit owner, and the wallet. No credit is ever seeded —
@@ -23,18 +24,17 @@
  * plan for Solana. It is never invented here — when it is empty the Solana
  * namespace is refused by name.
  *
- * `next/image`: the URL is built by Next's own default loader against the
- * product `next.config.ts` image config (an unconfigured host throws there).
- * No Next server runs in this script; a local HTTP endpoint answers
- * `/_next/image` with the optimizer's request contract (allow-listed remote
- * pattern, allowed width / quality, upstream must be `image/*`) over the
- * world's gateway, and passes the bytes through without transcoding.
+ * `next/image`:
+ *   --sim  asserts the plan gateway host is in `contentImageRemotePatterns()`
+ *          and an unconfigured host is not (config fact; no optimizer server).
+ *   --live requires `--app-origin` of a running `pnpm build && pnpm start`;
+ *          requests the real `/_next/image` for an inner photo (`200`/`image/*`)
+ *          and the same path with an unconfigured host (`400`).
  */
 
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
 import { crc32 } from "node:zlib";
 
 import {
@@ -867,84 +867,57 @@ function evmSigner(
 
 /** Public Next optimizer path — no private `next/dist` imports. */
 const IMAGE_PATH = "/_next/image";
-/** Next default deviceSizes / imageSizes / qualities (image-config defaults). */
-const IMAGE_DEVICE_SIZES = [640, 750, 828, 1080, 1200, 1920, 2048, 3840] as const;
-const IMAGE_IMAGE_SIZES = [16, 32, 48, 64, 96, 128, 256, 384] as const;
-const IMAGE_QUALITIES = [75] as const;
 
-/** The URL `next/image` requests for `src` — public optimizer contract. */
-function nextImageUrlFor(src: string): string {
+/** The URL path `next/image` requests for `src`. */
+function nextImagePathFor(src: string): string {
   return `${IMAGE_PATH}?url=${encodeURIComponent(src)}&w=${IMAGE_WIDTH}&q=${IMAGE_QUALITY}`;
 }
 
-function remoteHostAllowed(remote: URL): boolean {
-  return contentImageRemotePatterns().some(
-    (p) =>
-      remote.protocol === `${p.protocol}:` && remote.hostname === p.hostname,
+function hostnameInRemotePatterns(hostname: string): boolean {
+  return contentImageRemotePatterns().some((p) => p.hostname === hostname);
+}
+
+/** --sim: plan gateway is allowed; an unconfigured host is not. No server. */
+function assertSimNextImageConfig(gatewayBase: string, namespace: number): void {
+  const gatewayHost = new URL(gatewayBase).hostname;
+  assert.ok(
+    hostnameInRemotePatterns(gatewayHost),
+    `sim: plan gateway host ${gatewayHost} must be in contentImageRemotePatterns()`,
+  );
+  assert.equal(
+    hostnameInRemotePatterns("unconfigured.example"),
+    false,
+    "sim: unconfigured.example must not be in contentImageRemotePatterns()",
+  );
+  log(
+    namespace,
+    `next/image config gateway=${gatewayHost} allowed unconfigured=denied`,
   );
 }
 
 /**
- * Local `/_next/image` endpoint: the optimizer's request contract over the
- * world's gateway. Next itself runs no server here.
+ * --live: hit a running Next app's real `/_next/image` (pnpm build && pnpm start).
  */
-function startNextImageEndpoint(
-  readGateway: GatewayReader,
-): Promise<{ origin: string; close: () => Promise<void> }> {
-  const sizes: number[] = [...IMAGE_DEVICE_SIZES, ...IMAGE_IMAGE_SIZES];
-  const qualities: number[] = [...IMAGE_QUALITIES];
-  const server: Server = createServer((req, res) => {
-    void (async () => {
-      const reply = (status: number, type: string, body: string | Uint8Array) => {
-        res.writeHead(status, { "content-type": type });
-        res.end(body);
-      };
-      const url = new URL(req.url ?? "/", "http://localhost");
-      if (url.pathname !== IMAGE_PATH) {
-        return reply(404, "text/plain", "not found");
-      }
-      const src = url.searchParams.get("url");
-      const w = Number(url.searchParams.get("w"));
-      const q = Number(url.searchParams.get("q"));
-      if (src == null) return reply(400, "text/plain", '"url" parameter is required');
-      let remote: URL;
-      try {
-        remote = new URL(src);
-      } catch {
-        return reply(400, "text/plain", '"url" parameter is invalid');
-      }
-      if (!remoteHostAllowed(remote)) {
-        return reply(400, "text/plain", '"url" parameter is not allowed');
-      }
-      if (!sizes.includes(w)) return reply(400, "text/plain", '"w" is not allowed');
-      if (!qualities.includes(q)) return reply(400, "text/plain", '"q" is not allowed');
-      const upstream = await readGateway(remote.href);
-      if (upstream.status !== 200) {
-        return reply(upstream.status, "text/plain", "upstream is not 200");
-      }
-      if (upstream.contentType == null || !upstream.contentType.startsWith("image/")) {
-        return reply(400, "text/plain", "upstream is not an image");
-      }
-      return reply(200, upstream.contentType, upstream.bytes);
-    })().catch(() => {
-      res.writeHead(500);
-      res.end();
-    });
-  });
-  return new Promise((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const addr = server.address();
-      assert.ok(addr != null && typeof addr === "object");
-      resolve({
-        origin: `http://127.0.0.1:${addr.port}`,
-        close: () =>
-          new Promise<void>((done) => {
-            server.close(() => done());
-          }),
-      });
-    });
-  });
+async function assertLiveNextImage(
+  appOrigin: string,
+  photoUrl: string,
+  namespace: number,
+): Promise<void> {
+  const origin = appOrigin.replace(/\/$/, "");
+  const imagePath = nextImagePathFor(photoUrl);
+  const res = await fetch(`${origin}${imagePath}`);
+  const type = res.headers.get("content-type") ?? "";
+  assert.equal(res.status, 200, `live next/image ${imagePath}`);
+  assert.match(type, /^image\//, "live next/image content type");
+  log(namespace, `next/image ${imagePath} status=${res.status} type=${type}`);
+
+  const deniedPath = nextImagePathFor("https://unconfigured.example/photo.png");
+  const denied = await fetch(`${origin}${deniedPath}`);
+  assert.equal(
+    denied.status,
+    400,
+    "live negative control: Next refuses an unconfigured host",
+  );
 }
 
 // ---------------------------------------------------------------- run
@@ -970,6 +943,7 @@ const PNG_TYPE = /^image\/png\b/;
 async function runNamespace(
   mode: "sim" | "live",
   namespace: number,
+  appOrigin: string | null,
 ): Promise<"passed" | "refused"> {
   // Sandbox row: refuse anything the sandbox does not serve.
   const row = storageNamespaceRow(namespace);
@@ -1108,35 +1082,16 @@ async function runNamespace(
   const unknown = await harness.readGateway(`${gatewayBase}/${"A".repeat(43)}`);
   assert.notEqual(unknown.status, 200, "an unknown id must not be served");
 
-  // 6. next/image for an inner photo id.
+  // 6. next/image — sim: config fact; live: real optimizer on --app-origin.
   const photoUrl = urls.get(firstPhoto)!;
-  assert.ok(
-    process.env.NODE_ENV !== "production" && process.env.NODE_ENV !== "test",
-    "NODE_ENV must not be production/test — Next's loader skips host validation there",
-  );
-  assert.throws(
-    () => nextImageUrlFor("https://unconfigured.example/photo.png"),
-    /not configured under images/,
-    "negative control: next/image refuses an unconfigured host",
-  );
-  const imagePath = nextImageUrlFor(photoUrl);
-  const endpoint = await startNextImageEndpoint(harness.readGateway);
-  try {
-    const res = await fetch(`${endpoint.origin}${imagePath}`);
-    const type = res.headers.get("content-type") ?? "";
-    assert.equal(res.status, 200, `next/image ${imagePath}`);
-    assert.match(type, /^image\//, "next/image content type");
-    assertSameBytes(new Uint8Array(await res.arrayBuffer()), TINY_PNG, "next/image bytes");
-    log(namespace, `next/image ${imagePath} status=${res.status} type=${type}`);
-    const denied = await fetch(
-      `${endpoint.origin}${imagePath.replace(
-        encodeURIComponent(photoUrl),
-        encodeURIComponent("https://unconfigured.example/photo.png"),
-      )}`,
+  if (mode === "sim") {
+    assertSimNextImageConfig(gatewayBase, namespace);
+  } else {
+    assert.ok(
+      appOrigin != null && appOrigin.length > 0,
+      "--live requires --app-origin <origin> of a running Next build",
     );
-    assert.equal(denied.status, 400, "negative control: endpoint refuses an unconfigured host");
-  } finally {
-    await endpoint.close();
+    await assertLiveNextImage(appOrigin, photoUrl, namespace);
   }
   return "passed";
 }
@@ -1146,21 +1101,47 @@ async function runNamespace(
 function parseArgs(argv: readonly string[]): {
   mode: "sim" | "live";
   namespaces: number[];
+  appOrigin: string | null;
 } {
   let sim = false;
   let live = false;
+  let appOrigin: string | null = null;
   const namespaces: number[] = [];
-  for (const arg of argv) {
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]!;
     if (arg === "--sim") sim = true;
     else if (arg === "--live") live = true;
-    else if (arg === "--") continue;
+    else if (arg === "--app-origin") {
+      const value = argv[i + 1];
+      if (value == null || value.startsWith("--")) {
+        throw new Error("--app-origin requires a URL (e.g. http://127.0.0.1:3000)");
+      }
+      appOrigin = value;
+      i += 1;
+    } else if (arg.startsWith("--app-origin=")) {
+      appOrigin = arg.slice("--app-origin=".length);
+      if (appOrigin.length === 0) {
+        throw new Error("--app-origin requires a URL (e.g. http://127.0.0.1:3000)");
+      }
+    } else if (arg === "--") continue;
     else if (/^\d+$/.test(arg)) namespaces.push(Number(arg));
-    else throw new Error(`unknown argument ${arg} (use --sim | --live | <namespace>…)`);
+    else {
+      throw new Error(
+        `unknown argument ${arg} (use --sim | --live | --app-origin <url> | <namespace>…)`,
+      );
+    }
   }
   if (sim && live) throw new Error("--sim and --live are exclusive");
+  if (live && (appOrigin == null || appOrigin.length === 0)) {
+    throw new Error("--live requires --app-origin <origin> of a running Next build");
+  }
+  if (!live && appOrigin != null) {
+    throw new Error("--app-origin is only valid with --live");
+  }
   return {
     mode: live ? "live" : "sim",
     namespaces: namespaces.length > 0 ? namespaces : [...DEFAULT_NAMESPACES],
+    appOrigin,
   };
 }
 
@@ -1178,14 +1159,22 @@ function describeFailure(err: unknown): string {
 }
 
 async function main(): Promise<void> {
-  const { mode, namespaces } = parseArgs(process.argv.slice(2));
-  log(null, `e2e:storage-sandbox mode=${mode} namespaces=${namespaces.join(",")}`);
+  const { mode, namespaces, appOrigin } = parseArgs(process.argv.slice(2));
+  log(
+    null,
+    `e2e:storage-sandbox mode=${mode} namespaces=${namespaces.join(",")}${
+      appOrigin != null ? ` appOrigin=${appOrigin}` : ""
+    }`,
+  );
 
   const outcomes: Array<{ namespace: number; outcome: string }> = [];
   let failed = false;
   for (const namespace of namespaces) {
     try {
-      outcomes.push({ namespace, outcome: await runNamespace(mode, namespace) });
+      outcomes.push({
+        namespace,
+        outcome: await runNamespace(mode, namespace, appOrigin),
+      });
     } catch (err) {
       failed = true;
       log(namespace, describeFailure(err));

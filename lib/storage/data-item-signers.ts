@@ -25,7 +25,10 @@ import {
 import { isAddressEqual, isHex, stringToBytes } from "viem";
 import { publicKeyToAddress } from "viem/accounts";
 
-import type { SvmSignMessagePort } from "@/lib/web3/svm-sign-and-send-port";
+import {
+  SvmSignMessageAbsence,
+  type SvmSignMessagePort,
+} from "@/lib/web3/svm-sign-and-send-port";
 import {
   readAccountKind,
   type ReadAccountKindResult,
@@ -237,7 +240,18 @@ export function createSvmDataItemSigner(
   const signer = new HexInjectedSolanaSigner({
     publicKey: { toBuffer: () => Buffer.from(port.publicKey) },
     signMessage: async (message: Uint8Array): Promise<Uint8Array> => {
-      const signature = await port.signMessage(message);
+      let signature: Uint8Array;
+      try {
+        signature = await port.signMessage(message);
+      } catch (err) {
+        if (err instanceof SvmSignMessageAbsence) {
+          throw new DataItemSignerRefusal(
+            "wallet_returned_bad_signature",
+            err.message,
+          );
+        }
+        throw err;
+      }
       if (signature.byteLength !== ED25519_SIGNATURE_BYTES) {
         throw new DataItemSignerRefusal("wallet_returned_bad_signature");
       }

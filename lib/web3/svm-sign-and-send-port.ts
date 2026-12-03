@@ -61,6 +61,19 @@ export type CreateSvmSignMessagePortResult =
     };
 
 /**
+ * The wallet answered `solana:signMessage` with no output. Named here so the
+ * signer does not invent an empty signature and mis-label it as a bad length.
+ */
+export class SvmSignMessageAbsence extends Error {
+  readonly absenceCause = "wallet_returned_no_signature" as const;
+
+  constructor(detail: string) {
+    super(detail);
+    this.name = "SvmSignMessageAbsence";
+  }
+}
+
+/**
  * Bind Wallet Standard `solana:signAndSendTransaction` into the write port.
  * Refuses by name when the feature is absent or no account is connected.
  * Does not invent a cluster — `chain` is supplied by the write adapter from
@@ -140,7 +153,11 @@ export function createSvmSignMessagePort(
     publicKey: Uint8Array.from(account.publicKey),
     async signMessage(message) {
       const [out] = await feature.signMessage({ account, message });
-      if (out == null) return new Uint8Array(0);
+      if (out == null || out.signature == null) {
+        throw new SvmSignMessageAbsence(
+          `Wallet ${wallet.name} returned no signature for ${SOLANA_SIGN_MESSAGE}`,
+        );
+      }
       return out.signature;
     },
   };

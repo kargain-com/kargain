@@ -25,6 +25,7 @@ import {
 } from "@/lib/storage/data-item-signers";
 import {
   createSvmSignMessagePort,
+  SvmSignMessageAbsence,
   type SvmSignMessagePort,
 } from "@/lib/web3/svm-sign-and-send-port";
 
@@ -224,6 +225,29 @@ describe("data-item-signers", () => {
       },
       (err: unknown) =>
         err instanceof Error && err.name === "DataItemSignerRefusal",
+    );
+  });
+
+  it("Solana: port absence (no signature) is named, not an empty invented signature", async () => {
+    const port: SvmSignMessagePort = {
+      publicKey: new Uint8Array(32),
+      signMessage: async () => {
+        throw new SvmSignMessageAbsence(
+          "Wallet test returned no signature for solana:signMessage",
+        );
+      },
+    };
+    const built = createSvmDataItemSigner(port);
+    assert.equal(built.ok, true);
+    if (!built.ok) return;
+    await assert.rejects(
+      async () => {
+        await built.signer.sign(new Uint8Array([1, 2, 3]));
+      },
+      (err: unknown) =>
+        err instanceof Error &&
+        err.name === "DataItemSignerRefusal" &&
+        /returned no signature/.test(err.message),
     );
   });
 

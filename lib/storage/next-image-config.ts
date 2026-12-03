@@ -1,4 +1,4 @@
-import { allStorageReadGatewayBases } from "@/lib/storage/storage-service-rows";
+import { allStorageReadGatewayBases } from "./storage-service-rows";
 
 /** Content-addressed Arweave bytes — same immutability class as metadata. */
 export const CONTENT_IMAGE_MINIMUM_CACHE_TTL_SECONDS = 31_536_000;
