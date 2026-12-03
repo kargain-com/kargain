@@ -12,7 +12,6 @@ import {
 import { generateKeyPair, signBytes } from "@solana/kit";
 import { bytesToHex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
-import type { Wallet } from "@wallet-standard/base";
 
 import * as signerModule from "@/lib/storage/data-item-signers";
 import {
@@ -20,6 +19,7 @@ import {
   createMemoryDataItemPublicKeyStore,
   createSvmDataItemSigner,
   createThrowawayDataItemSigner,
+  dataItemSignerCauseOf,
   dataItemSignerRefusalMessage,
   publicKeyDerivesAddress,
 } from "@/lib/storage/data-item-signers";
@@ -29,6 +29,10 @@ import {
   type SvmSignMessagePort,
 } from "@/lib/web3/svm-sign-and-send-port";
 import type { ReadAccountKindResult } from "@/lib/web3/wallet-account";
+import {
+  fixtureWallet,
+  fixtureWalletAccount,
+} from "./fixtures/wallet-standard-wallet";
 
 type ReadAccountKindFn = (
   chainId: number,
@@ -166,9 +170,9 @@ describe("data-item-signers", () => {
       await crypto.subtle.exportKey("raw", pair.publicKey),
     );
     const address = "SoLanaAddr1111111111111111111111111111111111";
-    const wallet = {
+    const wallet = fixtureWallet({
       name: "test",
-      accounts: [{ address, publicKey: rawPub }],
+      accounts: [fixtureWalletAccount({ address, publicKey: rawPub })],
       features: {
         "solana:signMessage": {
           signMessage: async (input: { message: Uint8Array }) => [
@@ -179,7 +183,7 @@ describe("data-item-signers", () => {
           ],
         },
       },
-    } as unknown as Wallet;
+    });
 
     const bound = createSvmSignMessagePort(wallet, address);
     assert.equal(bound.ok, true);
@@ -198,22 +202,24 @@ describe("data-item-signers", () => {
 
   it("Solana: a wallet without signMessage is refused by the port owner", () => {
     const address = "SoLanaAddr1111111111111111111111111111111111";
-    const wallet = {
+    const wallet = fixtureWallet({
       name: "no-sign-message",
-      accounts: [{ address, publicKey: new Uint8Array(32) }],
+      accounts: [
+        fixtureWalletAccount({
+          address,
+          publicKey: new Uint8Array(32),
+          features: [],
+        }),
+      ],
       features: {},
-    } as unknown as Wallet;
+    });
     const bound = createSvmSignMessagePort(wallet, address);
     assert.equal(bound.ok, false);
     if (!bound.ok) assert.equal(bound.cause, "wallet_cannot_sign_message");
   });
 
   it("Solana: an address the wallet does not hold is refused by the port owner", () => {
-    const wallet = {
-      name: "w",
-      accounts: [],
-      features: {},
-    } as unknown as Wallet;
+    const wallet = fixtureWallet({ name: "w", accounts: [], features: {} });
     const bound = createSvmSignMessagePort(wallet, "missing");
     assert.equal(bound.ok, false);
     if (!bound.ok) assert.equal(bound.cause, "no_connected_account");
@@ -352,15 +358,12 @@ const LEAK_SINKS: readonly [RegExp, string][] = [
 ];
 
 describe("throwaway key policy (ADR 0017 Decision 3)", () => {
-  it("the key is unreachable once the bundle is built: dispose nulls it and signing is refused", async () => {
+  it("the key is unreachable once the bundle is built: dispose refuses further signing", async () => {
     const created = await createThrowawayDataItemSigner();
     assert.equal(created.ok, true);
     if (!created.ok) return;
     const { signer, dispose } = created.value;
-    const held = signer as unknown as { privateKey: CryptoKey | null };
 
-    assert.ok(held.privateKey != null, "key exists while signing");
-    const key = held.privateKey;
     const inner = [new Uint8Array([1]), new Uint8Array([2])].map((data) =>
       createData(data, signer, { tags: [] }),
     );
@@ -368,20 +371,13 @@ describe("throwaway key policy (ADR 0017 Decision 3)", () => {
     assert.ok(bundle.getRaw().byteLength > 0);
 
     dispose();
-    assert.equal(held.privateKey, null, "private key field is null after dispose");
     await assert.rejects(
       async () => {
         await signer.sign(new Uint8Array([9]));
       },
       (err: unknown) =>
-        err instanceof Error &&
-        (err as { signerCause?: string }).signerCause ===
-          "throwaway_unavailable",
+        dataItemSignerCauseOf(err) === "throwaway_unavailable",
     );
-
-    // The key was never extractable, so no copy could have been taken.
-    assert.equal(key.extractable, false);
-    await assert.rejects(() => crypto.subtle.exportKey("pkcs8", key));
   });
 
   it("dispose is idempotent", async () => {

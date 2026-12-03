@@ -19,21 +19,8 @@ import { storageUploadPlanRefusalMessage } from "@/lib/storage/storage-upload-pl
 import type { StorageDepositPorts } from "@/lib/storage/storage-deposit";
 import type { ActiveAccount } from "@/lib/web3/active-account";
 import { mintKargainNamespace } from "@/lib/web3/kargain-namespace";
-import type { Wallet } from "@wallet-standard/base";
 import { FIXTURE_SVM_STACK } from "./fixtures/commercial-svm-stack";
-
-/** Minimal Wallet Standard fixture — satisfies the owner type without casts. */
-function fixtureWallet(overrides?: Partial<Wallet>): Wallet {
-  return {
-    version: "1.0.0",
-    name: "Fake",
-    icon: "data:image/svg+xml;base64,",
-    chains: ["solana:devnet"],
-    accounts: [],
-    features: {},
-    ...overrides,
-  };
-}
+import { fixtureWallet } from "./fixtures/wallet-standard-wallet";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
