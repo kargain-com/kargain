@@ -28,8 +28,22 @@ import {
   SvmSignMessageAbsence,
   type SvmSignMessagePort,
 } from "@/lib/web3/svm-sign-and-send-port";
+import type { ReadAccountKindResult } from "@/lib/web3/wallet-account";
 
-const EOA = async () => ({ ok: true as const, kind: "eoa" as const });
+type ReadAccountKindFn = (
+  chainId: number,
+  address: `0x${string}`,
+) => Promise<ReadAccountKindResult>;
+
+const EOA: ReadAccountKindFn = async () => ({ ok: true, kind: "eoa" });
+const CONTRACT: ReadAccountKindFn = async () => ({
+  ok: true,
+  kind: "contract",
+});
+const UNREADABLE: ReadAccountKindFn = async () => ({
+  ok: false,
+  cause: "read_failed",
+});
 
 function evmArgs(account = privateKeyToAccount(generatePrivateKey())) {
   let prompts = 0;
@@ -39,7 +53,7 @@ function evmArgs(account = privateKeyToAccount(generatePrivateKey())) {
     args: {
       address: account.address,
       namespace: 84532,
-      readAccountKind: EOA as never,
+      readAccountKind: EOA,
       publicKeyStore: createMemoryDataItemPublicKeyStore(),
       signMessage: async ({ message }: { message: { raw: Uint8Array } }) => {
         prompts += 1;
@@ -109,7 +123,7 @@ describe("data-item-signers", () => {
     const built = await createEvmDataItemSigner({
       address: claimed.address,
       namespace: 84532,
-      readAccountKind: EOA as never,
+      readAccountKind: EOA,
       publicKeyStore: createMemoryDataItemPublicKeyStore(),
       signMessage: ({ message }) => actual.signMessage({ message }),
     });
@@ -122,10 +136,7 @@ describe("data-item-signers", () => {
     const built = await createEvmDataItemSigner({
       address: account.address,
       namespace: 84532,
-      readAccountKind: (async () => ({
-        ok: true,
-        kind: "contract",
-      })) as never,
+      readAccountKind: CONTRACT,
       publicKeyStore: createMemoryDataItemPublicKeyStore(),
       signMessage: async () => {
         prompts += 1;
@@ -141,10 +152,7 @@ describe("data-item-signers", () => {
     const built = await createEvmDataItemSigner({
       address: account.address,
       namespace: 84532,
-      readAccountKind: (async () => ({
-        ok: false,
-        cause: "read_failed",
-      })) as never,
+      readAccountKind: UNREADABLE,
       publicKeyStore: createMemoryDataItemPublicKeyStore(),
       signMessage: async () => "0x",
     });

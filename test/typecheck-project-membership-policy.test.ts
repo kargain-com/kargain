@@ -56,9 +56,8 @@ describe("typecheck project membership policy", () => {
   });
 
   it("live node-only file belongs to exactly one typecheck project", () => {
-    // turbo-http.ts is product HTTP under lib/ (app project). The old pin was
-    // the node-only Irys adapter, which no longer exists — retarget to a real
-    // node-project file so the single-membership assertion still means something.
+    // hardhat.config.ts is node-project only; product HTTP under lib/ (e.g.
+    // turbo-http.ts) correctly belongs to app — this pin proves single membership.
     const membership = buildTypecheckMembership(ROOT);
     assert.deepEqual(membership.get("hardhat.config.ts"), ["node"]);
   });

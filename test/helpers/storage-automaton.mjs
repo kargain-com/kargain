@@ -659,7 +659,7 @@ for (const [label, got, want] of [
 }
 
 const MUTANTS = {
-  clearOnBalance: "clears the pending record when balance covers the price (current Irys owner)",
+  clearOnBalance: "clears the pending record when balance covers the price",
   clearOnSubmitPending: "treats a 'pending' deposit response as accepted (status-class only POST)",
   clearOnNotSeen: "clears the record when the service has not seen the tx yet",
   noIntent: "writes the record only after the wallet returns a tx id",

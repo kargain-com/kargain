@@ -16,6 +16,7 @@ import {
 import { StorageDepositRefusal } from "@/lib/storage/storage-deposit";
 import { planStorageUpload } from "@/lib/storage/storage-upload-plan";
 import type { TurboFetch } from "@/lib/storage/turbo-http";
+import type { ActiveAccount } from "@/lib/web3/active-account";
 import { commercialActive } from "@/lib/web3/commercial-active";
 
 const PAYER = "0x0000000000000000000000000000000000000001" as const;
@@ -76,19 +77,20 @@ function fakeTurbo(opts: {
 function session(fetchImpl: TurboFetch): StorageUploadSession {
   const stack = commercialActive(84532);
   assert.ok(stack);
-  const planned = planStorageUpload(stack!);
+  const planned = planStorageUpload(stack);
   assert.equal(planned.ok, true);
   if (!planned.ok) throw new Error("plan");
+  const account: ActiveAccount = {
+    status: "connected",
+    vm: "evm",
+    address: PAYER,
+    namespace: stack.namespace,
+    chainId: 84532,
+  };
   return {
-    stack: stack!,
+    stack,
     plan: planned.plan,
-    account: {
-      status: "connected",
-      vm: "evm",
-      address: PAYER,
-      namespace: stack!.namespace as never,
-      chainId: 84532,
-    } as never,
+    account,
     depositPorts: { fetchImpl },
   };
 }

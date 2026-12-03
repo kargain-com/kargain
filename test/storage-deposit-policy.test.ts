@@ -88,6 +88,7 @@ import { systemProgramId } from "@/lib/svm/foreign-programs";
 import type { ActiveAccount } from "@/lib/web3/active-account";
 import {
   requireCommercialActive,
+  requireSvmCommercialActive,
   type CommercialActiveStack,
 } from "@/lib/web3/commercial-active";
 import {
@@ -135,7 +136,7 @@ after(() => {
 });
 
 const EVM_STACK = requireCommercialActive(84532);
-const SVM_STACK = requireCommercialActive(STORAGE_SOLANA_DEVNET_NAMESPACE);
+const SVM_STACK = requireSvmCommercialActive(STORAGE_SOLANA_DEVNET_NAMESPACE);
 
 const EVM_PAYER = `0x${"ab".repeat(20)}` as const;
 const EVM_PAYER_CHECKSUM = getAddress(EVM_PAYER);
@@ -1861,7 +1862,7 @@ describe("storage-deposit — wire and gates", () => {
 
   it("the Kargain instruction gate still refuses the System program id", async () => {
     const r = await sendSvmInstruction({
-      stack: SVM_STACK.vm === "svm" ? SVM_STACK : (undefined as never),
+      stack: SVM_STACK,
       programId: systemProgramId(),
       data: new Uint8Array([2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]),
       accounts: [],
