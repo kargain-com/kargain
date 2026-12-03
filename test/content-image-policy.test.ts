@@ -10,14 +10,10 @@ import {
   LISTING_CARD_GRID_WIDE,
 } from "@/lib/marketplace/listing-card-grid";
 import {
-  CONTENT_IMAGE_DEFAULT_GATEWAY_BASES,
   CONTENT_IMAGE_MINIMUM_CACHE_TTL_SECONDS,
   contentImageRemoteHosts,
 } from "@/lib/storage/next-image-config";
-import {
-  ARWEAVE_MAINNET_GATEWAY,
-  IRYS_DEVNET_GATEWAY,
-} from "@/lib/storage/ar-gateway";
+import { allStorageReadGatewayBases } from "@/lib/storage/storage-service-rows";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const COMPONENTS = path.join(ROOT, "components");
@@ -62,20 +58,15 @@ describe("content image policy", () => {
     assert.equal(LISTING_CARD_FIRST_VIEWPORT_COUNT, 3);
   });
 
-  it("pins immutable content image cache TTL and default gateway hosts", () => {
+  it("pins immutable content image cache TTL and storage-row gateway hosts", () => {
     assert.equal(CONTENT_IMAGE_MINIMUM_CACHE_TTL_SECONDS, 31_536_000);
-    assert.deepEqual(
-      [...CONTENT_IMAGE_DEFAULT_GATEWAY_BASES].sort(),
-      [ARWEAVE_MAINNET_GATEWAY, IRYS_DEVNET_GATEWAY].sort(),
-    );
+    assert.deepEqual(allStorageReadGatewayBases(), [
+      "https://ar-io.dev",
+      "https://arweave.net",
+      "https://turbo-gateway.com",
+    ]);
     const hosts = contentImageRemoteHosts({});
-    assert.deepEqual(
-      hosts,
-      [
-        new URL(ARWEAVE_MAINNET_GATEWAY).hostname,
-        new URL(IRYS_DEVNET_GATEWAY).hostname,
-      ].sort(),
-    );
+    assert.deepEqual(hosts, ["ar-io.dev", "arweave.net", "turbo-gateway.com"]);
   });
 
   it("appends build-time gateway override host to remote allowlist", () => {
@@ -83,7 +74,8 @@ describe("content image policy", () => {
       NEXT_PUBLIC_ARWEAVE_GATEWAY: "https://custom.example/gateway/",
     });
     assert.ok(hosts.includes("custom.example"));
-    assert.ok(hosts.includes("gateway.irys.xyz"));
+    assert.ok(hosts.includes("ar-io.dev"));
+    assert.ok(hosts.includes("turbo-gateway.com"));
     assert.ok(hosts.includes("arweave.net"));
   });
 

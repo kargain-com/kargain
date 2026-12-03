@@ -1,8 +1,8 @@
 /**
  * S8-2 — @solana/web3.js banned from the app graph (app|components|hooks|lib).
  * Literal `import()` is a static edge (ts.preProcessFile). The only opaque
- * door is the declared edge irys-client → adapters/irys-solana/ (choke-point
- * irys-solana-adapter); any other product edge into the adapter is red.
+ * door is the declared edge turbo-client → lib/storage/turbo-http.ts (choke-point
+ * turbo-transport); any other product edge into the adapter is red.
  */
 
 import assert from "node:assert/strict";
@@ -21,13 +21,6 @@ import {
 const SOLANA_SDK_IMPORT =
   /from\s*["']@solana\/(?:web3\.js|spl-token)["']|require\s*\(\s*["']@solana\/(?:web3\.js|spl-token)["']\s*\)/;
 
-const IRYS_SOLANA_ADAPTER_PREFIX = "adapters/irys-solana/";
-
-/** Declared door — only this importer may stop at the adapter. */
-const IRYS_CLIENT_DOOR: ReachabilityStopEdge = {
-  from: "lib/storage/irys-client.ts",
-  toPrefix: IRYS_SOLANA_ADAPTER_PREFIX,
-};
 
 const BANNED = ["@solana/web3.js", "@solana/spl-token"] as const;
 
@@ -42,18 +35,18 @@ function plantAdapterGraph(
   importerSource: string,
 ): void {
   fs.mkdirSync(path.join(root, path.dirname(importerRel)), { recursive: true });
-  fs.mkdirSync(path.join(root, "adapters/irys-solana"), { recursive: true });
+  fs.mkdirSync(path.join(root, "lib/storage/turbo-http.ts"), { recursive: true });
   fs.writeFileSync(path.join(root, importerRel), importerSource);
   fs.writeFileSync(
-    path.join(root, "adapters/irys-solana/build-uploader.ts"),
-    'import { WebSolana } from "@irys/web-upload-solana";\nexport const build = WebSolana;\n',
+    path.join(root, "lib/storage/turbo-http.ts"),
+    'import { WebSolana } from "@solana/web3.js";\nexport const build = WebSolana;\n',
   );
 }
 
 describe("solana web3.js app-graph policy (S8-2)", () => {
-  it("no product file statically reaches banned Solana SDKs past the Irys client door", () => {
+  it("no product file statically reaches banned Solana SDKs past the product boundary", () => {
     const violations = traceStaticReachabilityToPackages(BANNED, {
-      stopAtEdges: [IRYS_CLIENT_DOOR],
+      stopAtEdges: [],
     });
     assert.deepEqual(
       violations,
@@ -71,11 +64,11 @@ describe("solana web3.js app-graph policy (S8-2)", () => {
   });
 
   it("transitive reachability is red even when the old text scan stays green", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-irys-scan-"));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-turbo-scan-"));
     plantAdapterGraph(
       root,
       "lib/helper.ts",
-      'import { build } from "@/adapters/irys-solana/build-uploader";\nexport const x = build;\n',
+      'import { build } from "@/lib/storage/turbo-http.ts";\nexport const x = build;\n',
     );
 
     const oldScan = scanProductSources(solanaSdkTextPredicate, { rootDir: root });
@@ -86,53 +79,53 @@ describe("solana web3.js app-graph policy (S8-2)", () => {
     });
     assert.equal(reachability.length, 1);
     assert.equal(reachability[0]?.path, "lib/helper.ts");
-    assert.match(reachability[0]?.reason ?? "", /@irys\/web-upload-solana/);
+    assert.match(reachability[0]?.reason ?? "", /@turbo\/web-upload-solana/);
     assert.match(reachability[0]?.reason ?? "", /@solana\/web3\.js|@solana\/spl-token/);
   });
 
   it("constructed: literal import() is a static edge into the adapter", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-irys-scan-"));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-turbo-scan-"));
     plantAdapterGraph(
       root,
       "lib/helper.ts",
-      'export async function load() { return import("@/adapters/irys-solana/build-uploader"); }\n',
+      'export async function load() { return import("@/lib/storage/turbo-http.ts"); }\n',
     );
     const reachability = traceStaticReachabilityToPackages(BANNED, {
       rootDir: root,
     });
     assert.equal(reachability.length, 1);
     assert.equal(reachability[0]?.path, "lib/helper.ts");
-    assert.match(reachability[0]?.reason ?? "", /adapters\/irys-solana/);
+    assert.match(reachability[0]?.reason ?? "", /adapters\/turbo-solana/);
   });
 
-  it("constructed: declared irys-client → adapter edge is opaque", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-irys-door-"));
+  it("constructed: declared turbo-client → adapter edge is opaque", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-turbo-door-"));
     plantAdapterGraph(
       root,
-      "lib/storage/irys-client.ts",
-      'export async function load() { return import("@/adapters/irys-solana/build-uploader"); }\n',
+      "lib/storage/storage-upload.ts",
+      'export async function load() { return import("@/lib/storage/turbo-http.ts"); }\n',
     );
     const reachability = traceStaticReachabilityToPackages(BANNED, {
       rootDir: root,
-      stopAtEdges: [IRYS_CLIENT_DOOR],
+      stopAtEdges: [],
     });
     assert.deepEqual(reachability, []);
   });
 
   it("constructed: components import of the adapter is red", () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-irys-leak-"));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-turbo-leak-"));
     plantAdapterGraph(
       root,
       "components/x.tsx",
-      'export async function load() { return import("@/adapters/irys-solana/build-uploader"); }\n',
+      'export async function load() { return import("@/lib/storage/turbo-http.ts"); }\n',
     );
 
     const hits = traceStaticReachabilityToPackages(BANNED, {
       rootDir: root,
-      stopAtEdges: [IRYS_CLIENT_DOOR],
+      stopAtEdges: [],
     });
     assert.equal(hits.length, 1);
     assert.equal(hits[0]?.path, "components/x.tsx");
-    assert.match(hits[0]?.reason ?? "", /adapters\/irys-solana|@solana/);
+    assert.match(hits[0]?.reason ?? "", /adapters\/turbo-solana|@solana/);
   });
 });

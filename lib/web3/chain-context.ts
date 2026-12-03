@@ -137,14 +137,14 @@ export function fxRateChainId(): number {
 }
 
 /**
- * Explicit Irys/gateway env class pin (testnet class until mainnet).
+ * Explicit storage/gateway env class pin (testnet class until mainnet).
  * Not a commerce-chain default. Env pin — not registry-derived.
  */
 export const STORAGE_ENV_CHAIN_ID = 84532;
 
 /**
  * Storage env pin for a commercial stack. EVM → testnet class pin; non-EVM
- * refuses by name (SVM does not inherit Irys/gateway env by namespace).
+ * refuses by name (SVM does not inherit storage/gateway env by namespace).
  */
 export function storageEnvChainIdFor(stack: CommercialActiveStack): number {
   if (stack.vm !== "evm") {

@@ -1,6 +1,6 @@
 /**
  * S8-4 — parseEther/formatEther/literal 18 confined to native-amount owner;
- * settlement disclosure names the formatted unit; Irys plan refuses by name.
+ * settlement disclosure names the formatted unit; Turbo plan refuses by name.
  */
 
 import assert from "node:assert/strict";
@@ -15,7 +15,7 @@ import {
 import {
   formatNativeAmountLabeled,
 } from "../lib/web3/native-amount.ts";
-import { planIrysUpload } from "../lib/storage/irys-upload-plan.ts";
+import { planStorageUpload } from "../lib/storage/storage-upload-plan.ts";
 import { mintKargainNamespace } from "../lib/web3/kargain-namespace.ts";
 import { FIXTURE_SVM_STACK } from "./fixtures/commercial-svm-stack.ts";
 import {
@@ -94,13 +94,13 @@ describe("native amount ownership policy", () => {
     assert.equal(mismatched, "Checkout settles in SOL.");
   });
 
-  it("planIrysUpload refuses unregistered SVM with wrong_vm without throwing", () => {
+  it("planStorageUpload refuses unregistered SVM with wrong_vm without throwing", () => {
     assert.doesNotThrow(() => {
       const unregistered = {
         ...FIXTURE_SVM_STACK,
         namespace: mintKargainNamespace(2_000_049_999),
       };
-      const result = planIrysUpload(unregistered);
+      const result = planStorageUpload(unregistered);
       assert.deepEqual(result, { ok: false, cause: "wrong_vm" });
     });
   });

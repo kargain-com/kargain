@@ -10,6 +10,7 @@ import { fetchVerifiedObservations } from "../lib/vincent-commons/observations-s
 
 type Row = {
   id: string;
+  chainId: number;
   status: string;
   tokenUri: string;
   vin: string;
@@ -22,6 +23,7 @@ type Row = {
 function row(id: string, overrides: Partial<Row> = {}): Row {
   return {
     id,
+    chainId: 84532,
     status: "VERIFIED",
     tokenUri: `ar://tx-${id}`,
     vin: `VIN-${id}`,
@@ -158,6 +160,24 @@ describe("fetchVerifiedObservations — observations and failures", () => {
     assert.equal(obs.make, "RowMake");
     assert.equal(obs.model, "RowModel");
     assert.equal(obs.year, 2020);
+  });
+
+  it("reports unsupported-token-uri for a namespace without a storage row", async () => {
+    const { fetchPonderJson, fetchMetadataJson, requestedUrls } = fixtureFetches({
+      pages: [[row("1", { chainId: 8453 })]],
+      total: 1,
+    });
+    const result = await fetchVerifiedObservations({
+      ponderOrigin: "https://ponder.example",
+      fetchPonderJson,
+      fetchMetadataJson,
+    });
+
+    assert.equal(result.observations.length, 0);
+    assert.deepEqual(result.metadataFailures, [
+      { tokenId: "1", reason: "unsupported-token-uri" },
+    ]);
+    assert.ok(requestedUrls.every((u) => u.startsWith("https://ponder.example")));
   });
 
   it("reports unsupported-token-uri for non-ar URIs", async () => {

@@ -1,6 +1,6 @@
 /**
  * Wallet Standard signature bytes → base58: sole owner behavioural proof.
- * Pins the HEAD Irys failure class (`"undefined"` from fractional base58 size).
+ * Pins the HEAD Turbo failure class (`"undefined"` from fractional base58 size).
  * Inputs are committed 64-byte vectors — no randomness in this suite.
  */
 
@@ -17,11 +17,6 @@ import {
 } from "@solana/web3.js";
 import type { Wallet, WalletAccount } from "@wallet-standard/base";
 
-import {
-  IrysSolanaSignatureRefusalError,
-  toIrysSolanaProvider,
-} from "../adapters/irys-solana/to-irys-provider.ts";
-import { IRYS_DEVNET_BUNDLER_URL } from "../lib/storage/irys-upload-plan.ts";
 import {
   WALLET_STANDARD_SIGNATURE_BYTE_LENGTH,
   walletStandardSignatureBase58,
@@ -47,7 +42,7 @@ const BASE58_ALPHABET =
  * HEAD_BUG_LEADING_ZERO: "head-bug-quote-leading-zero/9" (first byte === 0x00;
  *   hex starts with 00…)
  * REF_SIGNATURE_A/B/C: "kargain-sig-a" | "kargain-sig-b" | "kargain-sig-c"
- * IRYS_ADAPTER_SIGNATURE: "irys-adapter-known"
+ * ADAPTER_SIGNATURE: "turbo-adapter-known"
  */
 const HEAD_BUG_NO_LEADING_ZERO = new Uint8Array([
   0x82, 0x08, 0x80, 0x9e, 0x71, 0x15, 0xb0, 0xe7, 0xb2, 0x71, 0xad, 0xff, 0xeb,
@@ -84,7 +79,7 @@ const REF_SIGNATURE_C = new Uint8Array([
   0x24, 0x7e, 0x00, 0xf6, 0xb5, 0x94, 0x12, 0xb6, 0x63, 0xd3, 0xb6, 0x06, 0x5b,
   0x71, 0xc4, 0x99, 0xa7, 0xfe, 0xe6, 0x92, 0xa0, 0x1c, 0x71, 0x35, 0x0c,
 ]);
-const IRYS_ADAPTER_SIGNATURE = new Uint8Array([
+const ADAPTER_SIGNATURE = new Uint8Array([
   0x83, 0x88, 0x9f, 0xce, 0xf5, 0x29, 0x2a, 0xe2, 0xbf, 0x6c, 0x2f, 0x45, 0x58,
   0x04, 0xd9, 0x47, 0xd6, 0x15, 0x74, 0x64, 0xd6, 0x74, 0xeb, 0x10, 0x7b, 0x4b,
   0x5c, 0xba, 0x81, 0x0b, 0xdb, 0x7d, 0x93, 0x05, 0x2f, 0x80, 0x72, 0xcd, 0xa1,
@@ -116,10 +111,10 @@ function referenceBase58Encode(bytes: Uint8Array): string {
 }
 
 /**
- * The deleted Irys hand-roll: fractional size → `"undefined"` for real 64-byte sigs.
+ * The deleted Turbo hand-roll: fractional size → `"undefined"` for real 64-byte sigs.
  * Kept as a negative control so the HEAD failure cannot be forgotten.
  */
-function encodeIrysSolanaSignatureBase58HeadBug(bytes: Uint8Array): string {
+function encodeTurboSolanaSignatureBase58HeadBug(bytes: Uint8Array): string {
   if (bytes.length === 0) return "";
   let zeros = 0;
   while (zeros < bytes.length && bytes[zeros] === 0) zeros += 1;
@@ -245,12 +240,6 @@ function suiteRandomnessViolations(source: string): string[] {
     .map((form) => form.hit);
 }
 
-const DEVNET_PLAN = {
-  paymentToken: "solana" as const,
-  bundlerUrl: IRYS_DEVNET_BUNDLER_URL,
-  rpcUrl: "https://api.devnet.solana.com",
-  devnet: true,
-};
 
 describe("walletStandardSignatureBase58 owner", () => {
   it("HEAD bug quoted: no leading zero yields the string undefined", () => {
@@ -260,7 +249,7 @@ describe("walletStandardSignatureBase58 owner", () => {
     );
     assert.notEqual(HEAD_BUG_NO_LEADING_ZERO[0], 0);
     assert.equal(
-      encodeIrysSolanaSignatureBase58HeadBug(HEAD_BUG_NO_LEADING_ZERO),
+      encodeTurboSolanaSignatureBase58HeadBug(HEAD_BUG_NO_LEADING_ZERO),
       "undefined",
     );
   });
@@ -272,7 +261,7 @@ describe("walletStandardSignatureBase58 owner", () => {
     );
     assert.equal(HEAD_BUG_LEADING_ZERO[0], 0x00);
     assert.equal(
-      encodeIrysSolanaSignatureBase58HeadBug(HEAD_BUG_LEADING_ZERO),
+      encodeTurboSolanaSignatureBase58HeadBug(HEAD_BUG_LEADING_ZERO),
       "1undefined",
     );
   });
@@ -322,106 +311,6 @@ describe("walletStandardSignatureBase58 owner", () => {
       ok: false,
       cause: "wallet_returned_no_signature",
     });
-  });
-});
-
-describe("Irys adapter consumes signature owner", () => {
-  it("sendTransaction returns reference base58 for a known 64-byte Wallet Standard signature", async () => {
-    const knownSignature = IRYS_ADAPTER_SIGNATURE;
-    const expected = referenceBase58Encode(knownSignature);
-    assert.notEqual(encodeIrysSolanaSignatureBase58HeadBug(knownSignature), expected);
-
-    const feePayer = new PublicKey("11111111111111111111111111111111");
-    const account: WalletAccount = {
-      address: feePayer.toBase58(),
-      publicKey: feePayer.toBytes(),
-      chains: ["solana:devnet"],
-      features: ["solana:signAndSendTransaction", "solana:signMessage"],
-    };
-    const wallet: Wallet = {
-      name: "FakeIrysWallet",
-      version: "1.0.0",
-      icon: "data:image/svg+xml;base64,PHN2Zy8+",
-      chains: ["solana:devnet"],
-      accounts: [account],
-      features: {
-        "solana:signAndSendTransaction": {
-          version: "1.0.0",
-          signAndSendTransaction: async () => [{ signature: knownSignature }],
-        },
-        "solana:signMessage": {
-          version: "1.0.0",
-          signMessage: async () => [{ signature: new Uint8Array(64).fill(2) }],
-        },
-      },
-    };
-
-    const provider = toIrysSolanaProvider(wallet, DEVNET_PLAN);
-    const tx = new Transaction().add(
-      SystemProgram.transfer({
-        fromPubkey: feePayer,
-        toPubkey: feePayer,
-        lamports: 1,
-      }),
-    );
-    tx.feePayer = feePayer;
-    tx.recentBlockhash = "EkSnNWid2cvwEVnVx9aBqawnHuC32JMCwVWJEVx1HHS4";
-
-    const returned = await provider.sendTransaction(
-      tx,
-      {} as Connection,
-    );
-    assert.equal(returned, expected);
-  });
-
-  it("sendTransaction throws typed refusal for wrong-length signature", async () => {
-    const feePayer = new PublicKey("11111111111111111111111111111111");
-    const account: WalletAccount = {
-      address: feePayer.toBase58(),
-      publicKey: feePayer.toBytes(),
-      chains: ["solana:devnet"],
-      features: ["solana:signAndSendTransaction", "solana:signMessage"],
-    };
-    const wallet: Wallet = {
-      name: "FakeIrysWalletBadLen",
-      version: "1.0.0",
-      icon: "data:image/svg+xml;base64,PHN2Zy8+",
-      chains: ["solana:devnet"],
-      accounts: [account],
-      features: {
-        "solana:signAndSendTransaction": {
-          version: "1.0.0",
-          signAndSendTransaction: async () => [
-            { signature: new Uint8Array(63).fill(3) },
-          ],
-        },
-        "solana:signMessage": {
-          version: "1.0.0",
-          signMessage: async () => [{ signature: new Uint8Array(64).fill(2) }],
-        },
-      },
-    };
-
-    const provider = toIrysSolanaProvider(wallet, DEVNET_PLAN);
-    const tx = new Transaction().add(
-      SystemProgram.transfer({
-        fromPubkey: feePayer,
-        toPubkey: feePayer,
-        lamports: 1,
-      }),
-    );
-    tx.feePayer = feePayer;
-    tx.recentBlockhash = "EkSnNWid2cvwEVnVx9aBqawnHuC32JMCwVWJEVx1HHS4";
-
-    await assert.rejects(
-      () => provider.sendTransaction(tx, {} as Connection),
-      (err: unknown) => {
-        assert.ok(err instanceof IrysSolanaSignatureRefusalError);
-        assert.equal(err.signatureCause, "signature_not_64_bytes");
-        assert.equal(err.message, "signature_not_64_bytes");
-        return true;
-      },
-    );
   });
 });
 

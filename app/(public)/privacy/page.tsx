@@ -95,7 +95,7 @@ export default function PrivacyPage() {
               — Base, Ethereum, and other EVM chains — blockchain infrastructure
             </li>
             <li className="font-sans text-base font-normal leading-[1.6] text-text-primary">
-              — Arweave / Irys — permanent decentralized storage
+              — Arweave, uploaded through Turbo (ArDrive) — permanent decentralized storage
             </li>
             <li className="font-sans text-base font-normal leading-[1.6] text-text-primary">
               — Nostr — decentralized social protocol

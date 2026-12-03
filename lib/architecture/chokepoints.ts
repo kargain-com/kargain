@@ -58,7 +58,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: [
       "evm-tx-confirm-policy.test.ts",
       "evm-write-adapter-policy.test.ts",
-      "irys-deposit-policy.test.ts",
+      "storage-deposit-policy.test.ts",
     ],
   },
   {
@@ -92,7 +92,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     id: "svm-write-adapter",
     owner:
       "lib/web3/svm-write-adapter.ts · lib/web3/svm-sign-and-send-port.ts · lib/web3/svm-rpc.ts · lib/web3/commercial-active.ts · lib/web3/svm-write-owner-refusal.ts · lib/web3/tx-refusal.ts",
-    rule: "SVM write: kit-assemble instruction + svmKargainProgramIds gate + svm-rpc blockhash + solana:signAndSendTransaction port only (no signTransaction, no product submitter); sibling sendSvmNativeTransfer for System Transfer (not through Kargain gate; System on sendSvmInstruction → unregistered_program); Wallet Standard signature bytes → base58 solely via walletStandardSignatureBase58 (kit decoder; empty → wallet_returned_no_signature; length≠64 → signature_not_64_bytes); Irys Solana adapter consumes the same owner — never a hand-rolled alphabet; port throw: isWalletRejection → wallet_rejected else wallet_send_failed+error (never messageText.includes); eleven product owners throw SvmWriteOwnerRefusal (never Error refused:); runTx maps via txRefusalFromWriteFnError",
+    rule: "SVM write: kit-assemble instruction + svmKargainProgramIds gate + svm-rpc blockhash + solana:signAndSendTransaction port only (no signTransaction, no product submitter); sibling sendSvmNativeTransfer for System Transfer (not through Kargain gate; System on sendSvmInstruction → unregistered_program); Wallet Standard signature bytes → base58 solely via walletStandardSignatureBase58 (kit decoder; empty → wallet_returned_no_signature; length≠64 → signature_not_64_bytes); Storage Solana deposit consumes the same owner — never a hand-rolled alphabet; port throw: isWalletRejection → wallet_rejected else wallet_send_failed+error (never messageText.includes); eleven product owners throw SvmWriteOwnerRefusal (never Error refused:); runTx maps via txRefusalFromWriteFnError",
     guardTests: [
       "svm-write-adapter-policy.test.ts",
       "svm-write-owner-refusal-policy.test.ts",
@@ -128,7 +128,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "svm-tx-confirm",
     owner: "lib/web3/svm-tx-confirm.ts · lib/web3/svm-write-lifecycle.ts · hooks/use-tx-sync.ts",
-    rule: "Product SVM confirm: per poll height(confirmed) then status; landed_ok/landed_with_error only at ≥ confirmed with observed slot; expired only when no status at all and that earlier height > lastValid; processed keeps polling (never expired); status_unknown on wall ceiling; failingProgram attribution; lifecycle throws SvmConfirmRefusal; runTx returns RunTxResult { ok:false; refusal } with guard_refused/write_refused (no message fields). Sibling createSvmFundingTxConfirmPort / createProductSvmFundingTxConfirmPort: same law with success only at finalized (Irys deposit)",
+    rule: "Product SVM confirm: per poll height(confirmed) then status; landed_ok/landed_with_error only at ≥ confirmed with observed slot; expired only when no status at all and that earlier height > lastValid; processed keeps polling (never expired); status_unknown on wall ceiling; failingProgram attribution; lifecycle throws SvmConfirmRefusal; runTx returns RunTxResult { ok:false; refusal } with guard_refused/write_refused (no message fields). Sibling createSvmFundingTxConfirmPort / createProductSvmFundingTxConfirmPort: same law with success only at finalized (storage deposit)",
     guardTests: ["s8-3-write-path.test.ts"],
   },
   {
@@ -428,7 +428,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "kar-pro-metadata-upload",
     owner: "lib/kar-pro/upload-kar-pro-metadata.ts",
-    rule: "Pure KarPro metadata must not import Irys; upload owns the SDK",
+    rule: "Pure KarPro metadata must not import Turbo HTTP or deposit owners; upload owns the job",
     guardTests: ["kar-pro-metadata-upload-policy.test.ts"],
   },
   {
@@ -584,32 +584,31 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: ["native-amount-policy.test.ts", "native-amount.test.ts"],
   },
   {
-    id: "irys-upload-plan",
-    owner: "lib/storage/irys-upload-plan.ts · lib/passport/upload-passport-metadata.ts",
-    rule: "Sole Irys payment/bundler plan keyed by commercial namespace; product upload resolves stack via commercialNamespaceOf then getIrysUploaderForStack; no EIP-1193 dual wrappers; no wizard VM fork",
+    id: "storage-upload-plan",
+    owner: "lib/storage/storage-upload-plan.ts · lib/storage/storage-service-rows.ts · lib/passport/upload-passport-metadata.ts",
+    rule: "Sole Turbo storage plan keyed by commercial namespace; service and namespace rows own URLs, tokens, gateways and pinned deposit addresses; product upload resolves stack via commercialNamespaceOf then planStorageUpload; no wizard VM fork",
     guardTests: [
-      "irys-upload-plan.test.ts",
-      "irys-upload-session.test.ts",
+      "storage-upload-plan.test.ts",
+      "storage-upload-session.test.ts",
       "native-amount-policy.test.ts",
     ],
   },
   {
-    id: "irys-deposit",
+    id: "storage-deposit",
     owner:
-      "lib/storage/irys-deposit.ts · lib/storage/irys-deposit-record.ts · lib/storage/irys-bundler-deposit-post.ts · lib/storage/irys-client.ts · hooks/use-irys-deposit-ports.ts · lib/web3/evm-tx-confirm.ts · lib/web3/svm-write-adapter.ts · lib/svm/encode-system-transfer.ts · lib/web3/svm-tx-confirm.ts",
-    rule: "Sole Irys storage deposit owner: balance-first; pending record (namespace|payer|bundler); three-state reader (absent|record|unreadable) — storage getItem throw and corrupt/invalid values are unreadable (never absent); VM-tagged records with validated EVM isHash / SVM 64-byte base58 + height; status-only bundler POST; never SDK fund(); SVM sendSvmNativeTransfer + funding confirm at finalized; EVM send/switch via useIrysDepositPorts + confirmEvmTransactionConfirmations outcome (confirmed final hash | cancelled | diverted | timeout) — follow only repriced or replaced-to-bundler expectedTo; diverted/cancelled clear as deposit_cancelled; viem confirmations + EVM_TX_CONFIRM_TIMEOUT_MS; only WaitForTransactionReceiptTimeoutError → timeout; rewrite+POST final hash on confirmed; confirmEvmTransaction returns EvmConfirmOutcome for runTx; runtime uploader.tokenConfig.minConfirm (missing → deposit_unknown_token); disconnect refuses before store; typed TxWriteGuardPayload; no EIP-1193 eth_sendTransaction/eth_accounts in deposit; no runTx; never double-pay while fate unknown",
+      "lib/storage/storage-deposit.ts · lib/storage/storage-deposit-record.ts · lib/storage/storage-upload.ts · hooks/use-storage-deposit-ports.ts · lib/web3/evm-tx-confirm.ts · lib/web3/svm-write-adapter.ts · lib/svm/encode-system-transfer.ts · lib/web3/svm-tx-confirm.ts",
+    rule: "Sole Turbo storage deposit owner: Web Lock; intent before send; v2 key service|vm:payer; three-state reader; finalized-only negatives; submit credited/failed clear, pending keeps; balance never clears; net-rate forward quote; pinned deposit target check; never SDK fund(); no x-paid-by",
     guardTests: [
-      "irys-deposit-policy.test.ts",
+      "storage-deposit-policy.test.ts",
       "passport-upload.test.ts",
       "svm-write-adapter-policy.test.ts",
     ],
   },
   {
-    id: "irys-solana-adapter",
-    owner:
-      "adapters/irys-solana/build-uploader.ts · adapters/irys-solana/to-irys-provider.ts · lib/storage/irys-client.ts",
-    rule: "Solana Irys SDK lives in adapters/irys-solana and is reached from product only via the declared edge lib/storage/irys-client.ts → adapters/irys-solana/ (literal import() is a static edge; S8-2 stopAtEdges is that edge only — any other product importer is red); Wallet Standard→Irys wrap stays in the adapter; EVM path does not fetch it; product never calls uploader.fund",
-    guardTests: ["irys-solana-adapter-policy.test.ts", "solana-web3-app-graph-policy.test.ts"],
+    id: "turbo-transport",
+    owner: "lib/storage/turbo-http.ts",
+    rule: "Sole HTTP client for the eight Turbo payment/upload endpoints; typed unions; never throws on HTTP status; no @ardrive/turbo-sdk",
+    guardTests: ["turbo-http.test.ts", "solana-web3-app-graph-policy.test.ts"],
   },
   {
     id: "product-policy-scan",
@@ -623,7 +622,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
       "s8-1-consumer-wiring-policy.test.ts",
       "active-account-owner-policy.test.ts",
       "solana-web3-app-graph-policy.test.ts",
-      "irys-solana-adapter-policy.test.ts",
+      "turbo-http.test.ts",
       "svm-wallet-adapter-policy.test.ts",
       "native-amount-policy.test.ts",
       "commercial-active-hub-literal-policy.test.ts",

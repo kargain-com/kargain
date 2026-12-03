@@ -18,10 +18,16 @@ export type MetadataFetchResult =
   | { status: "captured"; rawJson: unknown; denorm: IndexedPassportMetadata }
   | { status: "unavailable"; reason: string };
 
-export type MetadataFetcher = (uri: string) => Promise<MetadataFetchResult>;
+export type MetadataFetcher = (
+  uri: string,
+  namespace: number,
+) => Promise<MetadataFetchResult>;
 
-async function defaultMetadataFetcher(uri: string): Promise<MetadataFetchResult> {
-  const urlResult = await fetchMetadataFromUri(uri);
+async function defaultMetadataFetcher(
+  uri: string,
+  namespace: number,
+): Promise<MetadataFetchResult> {
+  const urlResult = await fetchMetadataFromUri(uri, namespace);
   if (!urlResult) {
     return { status: "unavailable", reason: "fetch_or_parse_failed" };
   }
@@ -35,9 +41,10 @@ async function defaultMetadataFetcher(uri: string): Promise<MetadataFetchResult>
 /** Test hook — rebuild path must not import this module. */
 export async function fetchMetadataForUri(
   uri: string,
+  namespace: number,
   fetcher: MetadataFetcher = defaultMetadataFetcher,
 ): Promise<MetadataFetchResult> {
-  return fetcher(uri);
+  return fetcher(uri, namespace);
 }
 
 export async function buildMetadataSnapshotDraft(args: {
@@ -48,7 +55,11 @@ export async function buildMetadataSnapshotDraft(args: {
   if (!uri) return null;
 
   const fetcher = args.fetcher ?? defaultMetadataFetcher;
-  const result = await fetchMetadataForUri(uri, fetcher);
+  const result = await fetchMetadataForUri(
+    uri,
+    args.payload.namespace,
+    fetcher,
+  );
 
   if (result.status === "unavailable") {
     return {

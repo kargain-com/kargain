@@ -47,9 +47,12 @@ function parsePositiveChainId(value: unknown): number | null {
   return n;
 }
 
-function coverImageUrl(coverPhotoUri: unknown): string | null {
+function coverImageUrl(
+  coverPhotoUri: unknown,
+  chainId: number,
+): string | null {
   if (typeof coverPhotoUri !== "string" || !coverPhotoUri.trim()) return null;
-  return resolveUri(coverPhotoUri);
+  return resolveUri(coverPhotoUri, chainId);
 }
 
 function mapVerifierPassportRow(
@@ -69,7 +72,7 @@ function mapVerifierPassportRow(
     verifiedAt: p.verifiedAt != null ? String(p.verifiedAt) : "0",
     chainId,
     custodyChain,
-    imageUrl: coverImageUrl(p.coverPhotoUri),
+    imageUrl: coverImageUrl(p.coverPhotoUri, chainId),
     vin: vinRaw || null,
   };
 }

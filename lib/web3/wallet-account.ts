@@ -166,7 +166,7 @@ export function passportStorageUploadHint(input: {
       totalBytes > SMART_WALLET_UPLOAD_BYTES_THRESHOLD)
   ) {
     return (
-      "Smart contract wallets may fail the separate Irys storage deposit needed for multiple photos. " +
+      "Smart contract wallets may fail the separate storage deposit needed for multiple photos. " +
       "Photos are optimized to about 100 KB each before upload. Try a standard MetaMask account for upload, " +
       "use fewer photos, or keep one photo. Minting the passport still works with any wallet."
     );
@@ -177,7 +177,7 @@ export function passportStorageUploadHint(input: {
     totalBytes > LARGE_UPLOAD_BYTES_THRESHOLD
   ) {
     return (
-      "This upload is large. Your wallet may ask for a separate testnet ETH deposit to Irys " +
+      "This upload is large. Your wallet may ask for a separate testnet ETH deposit to Turbo " +
       "before photos upload. That is storage cost, not mint gas."
     );
   }

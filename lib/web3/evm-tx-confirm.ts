@@ -1,6 +1,6 @@
 /**
  * EVM transaction confirmation — sole product waitForTransactionReceipt door
- * (and confirmations wait for Irys deposits). Product callers go through
+ * (and confirmations wait for storage deposits). Product callers go through
  * use-tx-sync / deposit ports; never call waitForTransactionReceipt directly.
  *
  * Waits via viem on `config.getClient({ chainId })` — not wagmi's action, which

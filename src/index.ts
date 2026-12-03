@@ -130,7 +130,7 @@ ponder.on("KarPassport:PassportMinted", async ({ event, context }) => {
     historyId: `${event.transaction.hash}-${event.log.logIndex}`,
   });
 
-  await indexPassportMetadataFromUri(context, tokenId, uri, ts);
+  await indexPassportMetadataFromUri(context, tokenId, uri, ts, chainId);
 });
 
 ponder.on("KarPassport:PassportBridgeMinted", async ({ event, context }) => {
@@ -186,7 +186,7 @@ ponder.on("KarPassport:PassportBridgeMinted", async ({ event, context }) => {
     historyId: `${event.transaction.hash}-${event.log.logIndex}`,
   });
 
-  await indexPassportMetadataFromUri(context, tokenId, uri, ts);
+  await indexPassportMetadataFromUri(context, tokenId, uri, ts, chainId);
 
   await notePassportCounterpartForTx(context, {
     txHash: event.transaction.hash,
@@ -360,6 +360,7 @@ ponder.on("KarPassport:PassportURIUpdated", async ({ event, context }) => {
     tokenId,
     event.args.newURI,
     event.block.timestamp,
+    chainId,
   );
 });
 
@@ -435,10 +436,14 @@ ponder.on("KarProStaking:VerificationFeeUpdated", async ({ event, context }) => 
 });
 
 ponder.on("KarProPass:ProPassMinted", async ({ event, context }) => {
-  const indexed = await indexKarProMetadataFromUri(event.args.metadataURI);
+  const namespace = indexingChainId(context);
+  const indexed = await indexKarProMetadataFromUri(
+    event.args.metadataURI,
+    namespace,
+  );
   await upsertVerifierFromProPassMint(
     context.db,
-    indexingChainId(context),
+    namespace,
     event.args.holder,
     Number(event.args.category),
     event.args.name,
@@ -448,7 +453,11 @@ ponder.on("KarProPass:ProPassMinted", async ({ event, context }) => {
 });
 
 ponder.on("KarProPass:ProfileUpdated", async ({ event, context }) => {
-  const indexed = await indexKarProMetadataFromUri(event.args.metadataURI);
+  const namespace = indexingChainId(context);
+  const indexed = await indexKarProMetadataFromUri(
+    event.args.metadataURI,
+    namespace,
+  );
   await patchVerifierIfExists(
     context.db,
     normalizeVerifierId(indexingChainId(context), event.args.holder),

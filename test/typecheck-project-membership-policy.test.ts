@@ -58,7 +58,7 @@ describe("typecheck project membership policy", () => {
   it("live adapter file belongs to exactly one typecheck project", () => {
     const membership = buildTypecheckMembership(ROOT);
     assert.deepEqual(
-      membership.get("adapters/irys-solana/build-uploader.ts"),
+      membership.get("lib/storage/turbo-http.ts"),
       ["node"],
     );
   });
@@ -121,10 +121,10 @@ describe("typecheck project membership policy", () => {
 
   it("constructed violation: adapter file in no project is detected", () => {
     const membership: TypecheckMembership = new Map([
-      ["adapters/irys-solana/build-uploader.ts", []],
+      ["lib/storage/turbo-http.ts", []],
     ]);
     const { none, dual } = findMembershipViolations(membership);
-    assert.deepEqual(none, ["adapters/irys-solana/build-uploader.ts"]);
+    assert.deepEqual(none, ["lib/storage/turbo-http.ts"]);
     assert.deepEqual(dual, []);
   });
 

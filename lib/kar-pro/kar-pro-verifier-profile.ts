@@ -58,10 +58,10 @@ export function buildKarProProfileFromChain(
   };
 }
 
-function metadataUriToHttp(uri: string): string | null {
+function metadataUriToHttp(uri: string, namespace: number): string | null {
   const trimmed = uri.trim();
   if (trimmed.startsWith("ar://")) {
-    return arUriToHttp(trimmed);
+    return arUriToHttp(trimmed, namespace);
   }
   if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
     return trimmed;
@@ -69,9 +69,12 @@ function metadataUriToHttp(uri: string): string | null {
   return null;
 }
 
-export async function resolveKarProSlugFromMetadataUri(uri: string): Promise<string> {
+export async function resolveKarProSlugFromMetadataUri(
+  uri: string,
+  namespace: number,
+): Promise<string> {
   try {
-    const url = metadataUriToHttp(uri);
+    const url = metadataUriToHttp(uri, namespace);
     if (!url) return "";
 
     const res = await fetch(url, { signal: AbortSignal.timeout(5000) });

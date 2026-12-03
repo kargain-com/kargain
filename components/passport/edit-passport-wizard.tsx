@@ -24,7 +24,7 @@ import { PhotoDropZone } from "@/components/passport/photo-drop-zone";
 import { PhotoThumbGrid } from "@/components/passport/photo-thumb-grid";
 import { Button } from "@/components/ui/button";
 import { TxWriteRefusal } from "@/components/shell/tx-write-refusal";
-import { useIrysDepositPorts } from "@/hooks/use-irys-deposit-ports";
+import { useStorageDepositPorts } from "@/hooks/use-storage-deposit-ports";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { useWalletAccountKind } from "@/hooks/use-wallet-account-kind";
 import { isHeicFile } from "@/lib/passport/compress-passport-image";
@@ -71,12 +71,11 @@ import {
 import type { PassportStatus } from "@/lib/types/ponder";
 import {
   formatPassportUploadError,
-  uploadPassportToIrys,
+  uploadPassportToStorage,
   type UploadProgress,
 } from "@/lib/passport/upload-passport-metadata";
 import { processPassportPhotoFiles } from "@/lib/passport/process-passport-photo-files";
 import { reorderArrayItem } from "@/lib/reorder-array";
-import { resetIrysUploaderCache } from "@/lib/storage/irys-client";
 import { resolveUri } from "@/lib/storage/resolve-uri";
 import { commercialNetworkLabel } from "@/lib/web3/chain-selector-state";
 import { txWriteAvailability } from "@/lib/web3/tx-write-availability";
@@ -106,7 +105,8 @@ export function EditPassportWizard({
   existingPhotoUris,
 }: Props) {
   const { account, switchChain, signingBinding, svmWallet } = useActiveAccount();
-  const depositPorts = useIrysDepositPorts(svmWallet);
+  const depositPorts = useStorageDepositPorts(svmWallet);
+  const { evmSignMessage } = depositPorts;
   const writeAvail = txWriteAvailability(account, chainId);
   const connector = signingBinding.ok ? signingBinding.connector : undefined;
   const evmAddress = signingBinding.ok ? signingBinding.address : undefined;
@@ -297,7 +297,7 @@ export function EditPassportWizard({
         current: null,
       };
 
-      const uri = await uploadPassportToIrys({
+      const uri = await uploadPassportToStorage({
         newPhotoFiles: newFiles,
         buildMetadata: (uploadedNewPhotoUris) => {
           let uploadIndex = 0;
@@ -310,7 +310,7 @@ export function EditPassportWizard({
           return wire;
         },
         account,
-        evmConnector: connector,
+        evmSignMessage,
         svmWallet,
         depositPorts,
         onProgress: setUploadProgress,
@@ -327,7 +327,6 @@ export function EditPassportWizard({
         setPassportUri({ chainId, tokenId, uri }),
       );
       if (!result.ok) {
-        resetIrysUploaderCache();
         setUploadProgress(null);
         setPhase("idle");
         resetWrite();
@@ -345,7 +344,6 @@ export function EditPassportWizard({
       setPhase("success");
       resetWrite();
     } catch (err) {
-      resetIrysUploaderCache();
       setFormError(formatPassportUploadError(err));
       setUploadProgress(null);
       setPhase("idle");

@@ -22,6 +22,8 @@ import {
 
 type Props = {
   records: PonderPassportRecord[];
+  /** Commercial namespace of the passport (record gateway). */
+  chainId: number;
   passportOwner: ProtocolOwner;
   lastDisputer: string;
   disputeReason: string;
@@ -58,6 +60,7 @@ type TimelineRow =
 
 export function PassportRecordsTimeline({
   records,
+  chainId,
   passportOwner,
   lastDisputer,
   disputeReason,
@@ -66,7 +69,12 @@ export function PassportRecordsTimeline({
   disputeWithdrawnAt = "0",
   sectionId,
 }: Props) {
-  const ctx = { passportOwner, lastDisputer, disputeReason };
+  const ctx = {
+    namespace: chainId,
+    passportOwner,
+    lastDisputer,
+    disputeReason,
+  };
   const terminal = parseChallengeTerminal(lastDisputeTerminal);
   const terminalTs =
     terminal === "withdrawn"

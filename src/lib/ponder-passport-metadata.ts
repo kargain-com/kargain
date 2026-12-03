@@ -83,8 +83,9 @@ export async function indexPassportMetadataFromUri(
   tokenId: string,
   tokenUri: string,
   timestamp: bigint,
+  namespace: number,
 ): Promise<void> {
-  const indexed = await fetchMetadataFromUri(tokenUri);
+  const indexed = await fetchMetadataFromUri(tokenUri, namespace);
 
   const existing = await context.db.find(vinIndex, { id: tokenId });
   const oldVin = existing?.vin ?? "";

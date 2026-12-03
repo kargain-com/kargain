@@ -1,10 +1,10 @@
 import { parseKarProMetadataJson } from "../../lib/kar-pro/kar-pro-metadata";
 import { arUriToHttp } from "../../lib/storage/ar-gateway";
 
-function metadataUriToHttp(uri: string): string | null {
+function metadataUriToHttp(uri: string, namespace: number): string | null {
   const trimmed = uri.trim();
   if (trimmed.startsWith("ar://")) {
-    return arUriToHttp(trimmed);
+    return arUriToHttp(trimmed, namespace);
   }
   if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
     return trimmed;
@@ -28,9 +28,10 @@ export const EMPTY_INDEXED_KAR_PRO_METADATA: IndexedKarProMetadata = {
 
 export async function indexKarProMetadataFromUri(
   metadataURI: string,
+  namespace: number,
 ): Promise<IndexedKarProMetadata> {
   try {
-    const url = metadataUriToHttp(metadataURI);
+    const url = metadataUriToHttp(metadataURI, namespace);
     if (!url) return { ...EMPTY_INDEXED_KAR_PRO_METADATA };
 
     const res = await fetch(url, { signal: AbortSignal.timeout(5000) });

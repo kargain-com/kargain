@@ -36,12 +36,12 @@ export const VM_BRANCH_ALLOWLIST = [
   "lib/web3/write-lifecycle.ts",
   // SVM write Outcome — WriteSubmission discriminant (vm:"svm" + height).
   "lib/web3/write-outcome.ts",
-  "lib/storage/irys-upload-plan.ts",
-  // Unit B Irys deposit — dual-VM owner (EVM wagmi inject / SVM System Transfer).
-  "lib/storage/irys-deposit.ts",
+  "lib/storage/storage-upload-plan.ts",
+  // Unit B Turbo deposit — dual-VM owner (EVM wagmi inject / SVM System Transfer).
+  "lib/storage/storage-deposit.ts",
   // Unit B2 — VM-tagged deposit record parse (evm|svm discriminant at reader).
-  "lib/storage/irys-deposit-record.ts",
-  // П-8 Irys session door — account.vm fork lives here, not in wizards.
+  "lib/storage/storage-deposit-record.ts",
+  // П-8 Turbo session door — account.vm fork lives here, not in wizards.
   "lib/passport/upload-passport-metadata.ts",
   // U6 set-URI write owner — VM fork for EVM/SVM arms; panels stay blind.
   "lib/passport/set-passport-uri.ts",

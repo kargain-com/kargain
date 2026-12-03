@@ -1,8 +1,8 @@
 import {
-  arUriToHttp,
   DISPUTE_WITHDRAWN_PREFIX,
   isDisputeWithdrawnRecord,
 } from "@/lib/passport/index-passport-metadata";
+import { arUriToHttp } from "@/lib/storage/ar-gateway";
 import type { ProtocolOwner } from "@/lib/web3/protocol-address";
 import type { PonderPassportRecord } from "@/lib/types/ponder";
 
@@ -50,6 +50,8 @@ export const DEFAULT_RECORD_LABELS: RecordDisplayLabels = {
 };
 
 export type RecordDisplayContext = {
+  /** Commercial namespace where the passport records were written. */
+  namespace: number;
   passportOwner: ProtocolOwner;
   lastDisputer: string;
   disputeReason: string;
@@ -144,7 +146,7 @@ export function getRecordDisplay(
   }
 
   const evidenceHref = record.evidenceCID.trim()
-    ? arUriToHttp(record.evidenceCID) ??
+    ? arUriToHttp(record.evidenceCID, ctx.namespace) ??
       (record.evidenceCID.startsWith("http") ? record.evidenceCID : null)
     : null;
 

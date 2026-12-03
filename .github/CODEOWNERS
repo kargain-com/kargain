@@ -48,12 +48,15 @@
 /lib/web3/bridge/ @digirayc
 /lib/bridge/ @digirayc
 /lib/svm/encode-system-transfer.ts @digirayc
-/lib/storage/irys-deposit.ts @digirayc
-/lib/storage/irys-deposit-record.ts @digirayc
-/lib/storage/irys-bundler-deposit-post.ts @digirayc
-/lib/storage/irys-client.ts @digirayc
-/lib/storage/irys-upload-plan.ts @digirayc
-/hooks/use-irys-deposit-ports.ts @digirayc
+/lib/storage/storage-deposit.ts @digirayc
+/lib/storage/storage-deposit-record.ts @digirayc
+/lib/storage/turbo-http.ts @digirayc
+/lib/storage/storage-upload.ts @digirayc
+/lib/storage/storage-upload-plan.ts @digirayc
+/lib/storage/storage-service-rows.ts @digirayc
+/lib/storage/storage-deposit-ports.ts @digirayc
+/lib/storage/data-item-signers.ts @digirayc
+/hooks/use-storage-deposit-ports.ts @digirayc
 
 # Rule owners for architecture gates and repository hardening meta.
 /lib/architecture/ @digirayc

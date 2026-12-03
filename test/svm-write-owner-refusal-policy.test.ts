@@ -29,8 +29,8 @@ import {
   sendMintPassport,
 } from "@/lib/passport/mint-passport";
 import { executeSetPassportUri } from "@/lib/passport/set-passport-uri";
-import { ensureIrysDeposit } from "@/lib/storage/irys-deposit";
-import { createMemoryIrysDepositRecordStore } from "@/lib/storage/irys-deposit-record";
+import { ensureStorageCredit } from "@/lib/storage/turbo-deposit";
+import { createMemoryTurboDepositRecordStore } from "@/lib/storage/turbo-deposit-record";
 import { executeSetVerificationFee } from "@/lib/verifier/set-verification-fee";
 import {
   commercialSvmNamespaceIds,
@@ -345,9 +345,9 @@ describe("mint SVM wallet rejection", () => {
   });
 });
 
-describe("Irys deposit SVM wallet rejection", () => {
+describe("Turbo deposit SVM wallet rejection", () => {
   it("sendSvmNativeTransfer wallet_rejected → deposit wallet_rejected", async () => {
-    const store = createMemoryIrysDepositRecordStore();
+    const store = createMemoryTurboDepositRecordStore();
     const payer = "So11111111111111111111111111111111111111112";
     const bundler = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
     const uploader = {
@@ -358,7 +358,7 @@ describe("Irys deposit SVM wallet rejection", () => {
       },
       tokenConfig: { minConfirm: 1 },
     };
-    const r = await ensureIrysDeposit({
+    const r = await ensureStorageCredit({
       stack: FIXTURE_SVM_STACK,
       account: {
         status: "connected",
@@ -368,7 +368,7 @@ describe("Irys deposit SVM wallet rejection", () => {
       uploader: uploader as never,
       totalBytes: 100,
       paymentToken: "solana",
-      bundlerUrl: "https://devnet.irys.xyz",
+      bundlerUrl: "https://devnet.turbo.xyz",
       ports: {
         store,
         svmSignAndSend: rejectingPort(),

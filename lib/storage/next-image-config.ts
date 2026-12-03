@@ -1,10 +1,6 @@
-/** Irys / Arweave gateway hostnames — keep in sync with `ar-gateway.ts` constants. */
-export const CONTENT_IMAGE_DEFAULT_GATEWAY_BASES = [
-  "https://gateway.irys.xyz",
-  "https://arweave.net",
-] as const;
+import { allStorageReadGatewayBases } from "@/lib/storage/storage-service-rows";
 
-/** Content-addressed Arweave/Irys bytes — same immutability class as metadata. */
+/** Content-addressed Arweave bytes — same immutability class as metadata. */
 export const CONTENT_IMAGE_MINIMUM_CACHE_TTL_SECONDS = 31_536_000;
 
 function hostnameFromGatewayBase(base: string): string | null {
@@ -20,22 +16,34 @@ function hostnameFromGatewayBase(base: string): string | null {
   }
 }
 
+function firstNonEmpty(...values: Array<string | undefined>): string | null {
+  for (const v of values) {
+    if (v == null) continue;
+    const t = v.trim();
+    if (t.length > 0) return t;
+  }
+  return null;
+}
+
 /**
  * Hosts allowed for `next/image` remote optimization.
- * Defaults always included; env override host appended when parseable at build.
+ * Defaults from the storage plan; env override host appended when parseable.
  *
- * Kept free of `@/` imports so `next.config.ts` can load this module at build.
+ * Kept free of runtime-only deps beyond the plan module so `next.config.ts`
+ * can load this at build.
  */
 export function contentImageRemoteHosts(
   env: NodeJS.ProcessEnv = process.env,
 ): string[] {
   const hosts = new Set<string>();
-  for (const base of CONTENT_IMAGE_DEFAULT_GATEWAY_BASES) {
+  for (const base of allStorageReadGatewayBases()) {
     const host = hostnameFromGatewayBase(base);
     if (host) hosts.add(host);
   }
-  const override =
-    env.NEXT_PUBLIC_ARWEAVE_GATEWAY?.trim() ?? env.ARWEAVE_GATEWAY?.trim();
+  const override = firstNonEmpty(
+    env.NEXT_PUBLIC_ARWEAVE_GATEWAY,
+    env.ARWEAVE_GATEWAY,
+  );
   if (override) {
     const host = hostnameFromGatewayBase(override);
     if (host) hosts.add(host);

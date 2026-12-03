@@ -197,6 +197,7 @@ Every `process.env` read in the indexing closure is classified `database`, `tran
 | Change | Deploy result |
 |--------|---------------|
 | `ponder.schema.ts`, handlers under `src/` (indexing glob), code they reach under `lib/` | New schema, backfill |
+| Storage read gateways: `lib/storage/ar-gateway.ts`, `lib/storage/storage-service-rows.ts` (reached by the metadata fetch in `src/index.ts`; [ADR 0017](../adr/0017-storage-arweave-turbo.md)) | New schema, backfill; metadata is fetched again through the row gateway |
 | `COMMERCIAL_ACTIVE` addresses or start blocks (Nuclear redeploy, new contract) | New schema, backfill (uncached when the start block moves earlier) |
 | `Dockerfile.ponder`, `pnpm-lock.yaml`, `package.json` runtime slice, `patches/` | New schema, backfill (cached) |
 | `src/api/**` reached only from `src/api/index.ts`, `docker-compose.yml` | Restart in place, same schema |
@@ -209,7 +210,7 @@ Examples that **do not** restart Ponder:
 
 - **`svm-ingest/**` / `Dockerfile.svm-ingest` only** — separate compose service; CI [`.github/workflows/deploy-svm-ingest.yml`](../../.github/workflows/deploy-svm-ingest.yml) runs `docker compose build svm-ingest && docker compose up -d --force-recreate svm-ingest` and **never** builds or restarts Ponder. [`.github/workflows/deploy-ponder.yml`](../../.github/workflows/deploy-ponder.yml) must **not** list `svm-ingest/**` or `Dockerfile.svm-ingest` (they are not Ponder inputs). Files under `lib/svm/` that the executable graph reaches **are** Ponder inputs and match that workflow's `paths`; the executable identity, not the path list, decides whether the run restarts the writer.
 - **VPS deploys wait on trunk CI.** Both deploy workflows `needs: gates` ([`ci.yml`](../../.github/workflows/ci.yml): required aggregator over always-on + path-filtered toolchain jobs). Full live-manifest match (`commercial-active-manifest-policy`) stays on the deploy machine via `pnpm test:verify`; CI runs the derived partition without that suite.
-- Frontend-only, Irys, Basescan verify, shell / nav / filter UI, notifications / watchlist frontend changes.
+- Frontend-only, Basescan verify, shell / nav / filter UI, notifications / watchlist frontend changes.
 
 ---
 

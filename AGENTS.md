@@ -59,7 +59,7 @@ Executable registry: [`lib/architecture/chokepoints.ts`](lib/architecture/chokep
 | Ponder reads | [`lib/web3/ponder-tagged-read.ts`](lib/web3/ponder-tagged-read.ts) |
 | SVM ingest | [`svm-ingest/svm-raw-writer.ts`](svm-ingest/svm-raw-writer.ts) |
 | Custody fold | [`lib/custody/fold.ts`](lib/custody/fold.ts) |
-| Storage | [`lib/storage/irys-deposit.ts`](lib/storage/irys-deposit.ts) |
+| Storage | [`lib/storage/storage-deposit.ts`](lib/storage/storage-deposit.ts) |
 | Messaging | [`lib/messaging/session-registry.ts`](lib/messaging/session-registry.ts) |
 | Bridge | [`lib/web3/bridge/bridge-config.ts`](lib/web3/bridge/bridge-config.ts) |
 | Geo | [`lib/geo/`](lib/geo/) |
