@@ -527,7 +527,9 @@ export async function runStorageUploadJob(
     address: payer,
     fetchImpl,
   });
-  const freeCoversJob = free.kind === "free" && free.bytes >= BigInt(totalBytes);
+  const freeCoversJob =
+    free.kind === "unlimited" ||
+    (free.kind === "free" && free.bytes >= BigInt(totalBytes));
   const ensureCredit = async (requiredWinc: bigint): Promise<void> => {
     if (requiredWinc <= 0n) return;
     const startedAt = now();
@@ -659,7 +661,7 @@ async function postSignedItem(args: {
         fetchImpl,
       });
       if (status.kind === "exists") return;
-      if (status.kind === "unavailable") {
+      if (status.kind === "unavailable" || status.kind === "protocol") {
         unavailable++;
         if (unavailable >= POST_UNAVAILABLE_ATTEMPTS) {
           throw new StorageUploadRefusal("upload_unavailable");

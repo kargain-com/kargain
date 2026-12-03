@@ -1,0 +1,1 @@
+{"winc":"491964871903","fees":[{"adjustmentAmount":"-264904161795","currencyType":"base-eth","description":"Inclusive usage fee on all payments to cover infrastructure costs and payment provider fees.","name":"Turbo Infrastructure Fee","operator":"multiply","operatorMagnitude":0.65}],"actualPaymentAmount":"756869033698"}

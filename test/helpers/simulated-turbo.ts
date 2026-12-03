@@ -7,6 +7,7 @@ import { DataItem, unbundleData } from "@dha-team/arbundles/web";
 
 import type { StoragePaymentToken } from "@/lib/storage/storage-service-rows";
 import type { TurboFetch } from "@/lib/storage/turbo-http";
+import { turboSubmitBody } from "../fixtures/turbo/index";
 
 export type SimulatedTurboConfig = {
   paymentBase: string;
@@ -190,15 +191,39 @@ export function createSimulatedTurboFetch(w: SimulatedTurboWorld): TurboFetch {
         if (tx == null || tx.status === "pending") {
           return jsonResponse(404, { error: "not_found" });
         }
-        if (tx.status === "failed" || tx.to !== (w.config.addresses[token] ?? "")) {
-          return jsonResponse(200, { status: "failedTransaction" });
+        const destinationAddress = w.config.addresses[token] ?? "";
+        if (tx.status === "failed" || tx.to !== destinationAddress) {
+          return jsonResponse(
+            200,
+            turboSubmitBody("failedTransaction", {
+              transactionId: txId,
+              destinationAddress:
+                tx.to.length > 0 ? tx.to : destinationAddress,
+              tokenType: token,
+            }),
+          );
         }
         if (tx.confirmations < w.config.serviceConfirmations) {
           w.pendingSeen.add(tx.hash);
-          return jsonResponse(200, { status: "pendingTransaction" });
+          return jsonResponse(
+            200,
+            turboSubmitBody("pendingTransaction", {
+              transactionId: txId,
+              destinationAddress,
+              tokenType: token,
+            }),
+          );
         }
         creditSimulatedDepositOnce(w, token, tx);
-        return jsonResponse(200, { status: "creditedTransaction" });
+        return jsonResponse(
+          200,
+          turboSubmitBody("creditedTransaction", {
+            transactionId: txId,
+            destinationAddress,
+            tokenType: token,
+            winstonCreditAmount: String(tx.value),
+          }),
+        );
       }
     }
 
@@ -210,7 +235,7 @@ export function createSimulatedTurboFetch(w: SimulatedTurboWorld): TurboFetch {
         const left =
           w.freeRemaining.get(address.toLowerCase()) ??
           w.config.initialFreeBytes;
-        return jsonResponse(200, { bytes: String(left) });
+        return jsonResponse(200, { bytesRemaining: Number(left) });
       }
     }
 

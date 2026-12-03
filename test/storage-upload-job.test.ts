@@ -55,13 +55,21 @@ function fakeTurbo(opts: {
       text: text(body),
       arrayBuffer: async () => new ArrayBuffer(0),
     });
-    if (url.includes("/price/bytes/")) return reply(200, "100");
+    if (url.includes("/price/bytes/")) {
+      return reply(200, JSON.stringify({ winc: "100" }));
+    }
     if (url.includes("/account/free")) {
-      return reply(200, JSON.stringify({ bytes: opts.freeBytes.toString() }));
+      return reply(
+        200,
+        JSON.stringify({ bytesRemaining: Number(opts.freeBytes) }),
+      );
     }
     if (url.endsWith("/status")) {
       statusAsked.push(url);
-      return reply(statuses.shift() ?? 404, "CONFIRMED");
+      return reply(
+        statuses.shift() ?? 404,
+        JSON.stringify({ status: "CONFIRMED" }),
+      );
     }
     if (url.includes("/tx/") && init?.method === "POST") {
       posted.push(init.body as Uint8Array);

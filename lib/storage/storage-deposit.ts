@@ -444,7 +444,7 @@ export async function quoteStorageDepositAmount(args: {
     amountBaseUnits: reference,
     fetchImpl: args.fetchImpl,
   });
-  if (refQuote.kind === "unavailable") {
+  if (refQuote.kind === "unavailable" || refQuote.kind === "protocol") {
     return { ok: false, cause: "deposit_service_unavailable" };
   }
   if (refQuote.winc <= 0n) {
@@ -462,7 +462,7 @@ export async function quoteStorageDepositAmount(args: {
       amountBaseUnits: amount,
       fetchImpl: args.fetchImpl,
     });
-    if (forward.kind === "unavailable") {
+    if (forward.kind === "unavailable" || forward.kind === "protocol") {
       return { ok: false, cause: "deposit_service_unavailable" };
     }
     if (forward.winc >= args.shortfallWinc) {
@@ -669,10 +669,15 @@ async function submitSent(
   record: StorageDepositEvmSent | StorageDepositSvmSent,
 ): Promise<Resolved> {
   const txId = record.vm === "evm" ? record.txHash : record.signature;
+  const destinationAddress = pinnedFor(ctx.plan, record.token);
+  if (destinationAddress == null) {
+    return { kind: "keep", record };
+  }
   const answer = await turboSubmitDeposit({
     paymentBase: ctx.plan.paymentBase,
     token: record.token,
     txId,
+    destinationAddress,
     fetchImpl: ctx.ports.fetchImpl,
   });
   if (answer.kind === "creditedTransaction") return { kind: "clear" };
@@ -680,6 +685,7 @@ async function submitSent(
     ctx.notices.push({ cause: "deposit_failed", txId });
     return { kind: "clear" };
   }
+  // pending / notFound / unavailable / protocol → keep and retry
   return { kind: "keep", record };
 }
 
@@ -852,9 +858,9 @@ async function verifyDepositTarget(
     paymentBase: ctx.plan.paymentBase,
     fetchImpl: ctx.ports.fetchImpl,
   });
-  if (info.kind === "unavailable") {
+  if (info.kind === "unavailable" || info.kind === "protocol") {
     throw new StorageDepositRefusal("deposit_service_unavailable", {
-      detail: "info_unavailable",
+      detail: info.kind === "protocol" ? "info_protocol" : "info_unavailable",
     });
   }
   const reported = info.addresses[token];
@@ -1118,9 +1124,10 @@ async function readBalanceWinc(ctx: Ctx): Promise<bigint> {
     address: ctx.payer,
     fetchImpl: ctx.ports.fetchImpl,
   });
-  if (balance.kind === "unavailable") {
+  if (balance.kind === "unavailable" || balance.kind === "protocol") {
     throw new StorageDepositRefusal("deposit_service_unavailable", {
-      detail: "balance_unavailable",
+      detail:
+        balance.kind === "protocol" ? "balance_protocol" : "balance_unavailable",
     });
   }
   return balance.kind === "zero" ? 0n : balance.winc;

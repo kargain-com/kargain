@@ -733,7 +733,7 @@ function makeLife(
     }
     // The free tier is advisory: the service may advertise bytes it no longer holds.
     if (method === "GET" && w.freeAdvertised != null && /\/account\/free\?/.test(input)) {
-      const text = JSON.stringify({ bytes: String(w.freeAdvertised) });
+      const text = JSON.stringify({ bytesRemaining: Number(w.freeAdvertised) });
       return {
         status: 200,
         text: async () => text,

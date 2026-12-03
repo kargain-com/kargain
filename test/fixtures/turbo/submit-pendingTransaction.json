@@ -1,0 +1,9 @@
+{
+  "pendingTransaction": {
+    "transactionId": "0xabc123",
+    "destinationAddress": "0x9B13eb5096264B12532b8C648Eba4A662b4078ce",
+    "winstonCreditAmount": "1000",
+    "tokenType": "base-eth",
+    "blockHeight": 1
+  }
+}

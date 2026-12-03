@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  decodeTurboSubmitBody,
   turboGetBalance,
+  turboGetFree,
   turboGetInfo,
   turboGetPriceBytes,
   turboGetPriceToken,
@@ -11,6 +13,15 @@ import {
   turboSubmitDeposit,
   type TurboFetch,
 } from "@/lib/storage/turbo-http";
+import {
+  turboFixtureBalance,
+  turboFixtureFree,
+  turboFixtureInfo,
+  turboFixturePriceBytes,
+  turboFixturePriceToken,
+  turboFixtureTxStatusFinalized,
+  turboSubmitBody,
+} from "./fixtures/turbo/index";
 
 function recordedFetch(
   handler: (url: string, method: string, body?: string | Uint8Array) => {
@@ -35,18 +46,26 @@ function recordedFetch(
   };
 }
 
+const DEST = "0x9B13eb5096264B12532b8C648Eba4A662b4078ce";
+
 describe("turbo-http recorded responses", () => {
   const paymentBase = "https://payment.test/v1";
   const uploadBase = "https://upload.test/v1";
 
-  it("submit credited / pending / failed / not-found", async () => {
+  it("submit credited / pending / failed / not-found / protocol", async () => {
     const credited = await turboSubmitDeposit({
       paymentBase,
       token: "base-eth",
       txId: "0x1",
+      destinationAddress: DEST,
       fetchImpl: recordedFetch(() => ({
         status: 200,
-        body: JSON.stringify({ status: "creditedTransaction" }),
+        body: JSON.stringify(
+          turboSubmitBody("creditedTransaction", {
+            transactionId: "0x1",
+            destinationAddress: DEST,
+          }),
+        ),
       })),
     });
     assert.equal(credited.kind, "creditedTransaction");
@@ -55,9 +74,15 @@ describe("turbo-http recorded responses", () => {
       paymentBase,
       token: "base-eth",
       txId: "0x2",
+      destinationAddress: DEST,
       fetchImpl: recordedFetch(() => ({
         status: 200,
-        body: JSON.stringify({ status: "pendingTransaction" }),
+        body: JSON.stringify(
+          turboSubmitBody("pendingTransaction", {
+            transactionId: "0x2",
+            destinationAddress: DEST,
+          }),
+        ),
       })),
     });
     assert.equal(pending.kind, "pendingTransaction");
@@ -66,9 +91,15 @@ describe("turbo-http recorded responses", () => {
       paymentBase,
       token: "base-eth",
       txId: "0x3",
+      destinationAddress: DEST,
       fetchImpl: recordedFetch(() => ({
         status: 200,
-        body: JSON.stringify({ status: "failedTransaction" }),
+        body: JSON.stringify(
+          turboSubmitBody("failedTransaction", {
+            transactionId: "0x3",
+            destinationAddress: DEST,
+          }),
+        ),
       })),
     });
     assert.equal(failed.kind, "failedTransaction");
@@ -77,9 +108,41 @@ describe("turbo-http recorded responses", () => {
       paymentBase,
       token: "base-eth",
       txId: "0x4",
+      destinationAddress: DEST,
       fetchImpl: recordedFetch(() => ({ status: 404, body: "" })),
     });
     assert.equal(missing.kind, "notFound");
+
+    // Guessed flat status is protocol, not a variant.
+    const guessed = decodeTurboSubmitBody(
+      JSON.stringify({ status: "creditedTransaction" }),
+      { txId: "0x1", destinationAddress: DEST },
+    );
+    assert.equal(guessed.kind, "protocol");
+
+    // Credited to another destination is protocol (not credited).
+    const wrongDest = decodeTurboSubmitBody(
+      JSON.stringify(
+        turboSubmitBody("creditedTransaction", {
+          transactionId: "0x1",
+          destinationAddress: "0x0000000000000000000000000000000000000001",
+        }),
+      ),
+      { txId: "0x1", destinationAddress: DEST },
+    );
+    assert.equal(wrongDest.kind, "protocol");
+
+    // failedTransaction may name a different destination (funds went elsewhere).
+    const failedElsewhere = decodeTurboSubmitBody(
+      JSON.stringify(
+        turboSubmitBody("failedTransaction", {
+          transactionId: "0x1",
+          destinationAddress: "0x0000000000000000000000000000000000000001",
+        }),
+      ),
+      { txId: "0x1", destinationAddress: DEST },
+    );
+    assert.equal(failedElsewhere.kind, "failedTransaction");
   });
 
   it("post 200 / 202 with and without body / 402 / 413", async () => {
@@ -130,13 +193,13 @@ describe("turbo-http recorded responses", () => {
     assert.equal(big.kind, "tooLarge");
   });
 
-  it("status exists and absent", async () => {
+  it("status exists and absent; empty body is protocol", async () => {
     const exists = await turboGetTxStatus({
       uploadBase,
       id: "abc",
       fetchImpl: recordedFetch(() => ({
         status: 200,
-        body: JSON.stringify({ status: "FINALIZED" }),
+        body: JSON.stringify(turboFixtureTxStatusFinalized),
       })),
     });
     assert.equal(exists.kind, "exists");
@@ -147,16 +210,23 @@ describe("turbo-http recorded responses", () => {
       fetchImpl: recordedFetch(() => ({ status: 404, body: "" })),
     });
     assert.equal(absent.kind, "absent");
+
+    const empty = await turboGetTxStatus({
+      uploadBase,
+      id: "empty",
+      fetchImpl: recordedFetch(() => ({ status: 200, body: "" })),
+    });
+    assert.equal(empty.kind, "protocol");
   });
 
-  it("balance / price / info", async () => {
+  it("balance / free / price / info from sandbox fixtures", async () => {
     const bal = await turboGetBalance({
       paymentBase,
       token: "base-eth",
       address: "0xabc",
       fetchImpl: recordedFetch(() => ({
         status: 200,
-        body: JSON.stringify({ winc: "10" }),
+        body: JSON.stringify(turboFixtureBalance),
       })),
     });
     assert.equal(bal.kind, "balance");
@@ -166,19 +236,54 @@ describe("turbo-http recorded responses", () => {
       paymentBase,
       token: "base-eth",
       address: "0xabc",
-      fetchImpl: recordedFetch(() => ({ status: 404, body: "" })),
+      fetchImpl: recordedFetch(() => ({ status: 404, body: "User Not Found" })),
     });
     assert.equal(zero.kind, "zero");
 
-    const bytes = await turboGetPriceBytes({
+    const free = await turboGetFree({
       paymentBase,
-      bytes: 100,
+      address: "0xabc",
       fetchImpl: recordedFetch(() => ({
         status: 200,
-        body: JSON.stringify({ winc: "42" }),
+        body: JSON.stringify(turboFixtureFree),
+      })),
+    });
+    assert.equal(free.kind, "free");
+    if (free.kind === "free") assert.equal(free.bytes, 104857600n);
+
+    const unlimited = await turboGetFree({
+      paymentBase,
+      address: "0xabc",
+      fetchImpl: recordedFetch(() => ({
+        status: 200,
+        body: JSON.stringify({ bytesRemaining: null }),
+      })),
+    });
+    assert.equal(unlimited.kind, "unlimited");
+
+    // Old alias field is protocol.
+    const oldFree = await turboGetFree({
+      paymentBase,
+      address: "0xabc",
+      fetchImpl: recordedFetch(() => ({
+        status: 200,
+        body: JSON.stringify({ bytes: "99" }),
+      })),
+    });
+    assert.equal(oldFree.kind, "protocol");
+
+    const bytes = await turboGetPriceBytes({
+      paymentBase,
+      bytes: 1024,
+      fetchImpl: recordedFetch(() => ({
+        status: 200,
+        body: JSON.stringify(turboFixturePriceBytes),
       })),
     });
     assert.equal(bytes.kind, "price");
+    if (bytes.kind === "price") {
+      assert.equal(bytes.winc, BigInt(turboFixturePriceBytes.winc));
+    }
 
     const token = await turboGetPriceToken({
       paymentBase,
@@ -186,7 +291,7 @@ describe("turbo-http recorded responses", () => {
       amountBaseUnits: 1n,
       fetchImpl: recordedFetch(() => ({
         status: 200,
-        body: JSON.stringify({ winc: "13" }),
+        body: JSON.stringify(turboFixturePriceToken),
       })),
     });
     assert.equal(token.kind, "price");
@@ -195,13 +300,15 @@ describe("turbo-http recorded responses", () => {
       paymentBase,
       fetchImpl: recordedFetch(() => ({
         status: 200,
-        body: JSON.stringify({
-          addresses: {
-            "base-eth": "0x9B13eb5096264B12532b8C648Eba4A662b4078ce",
-          },
-        }),
+        body: JSON.stringify(turboFixtureInfo),
       })),
     });
     assert.equal(info.kind, "info");
+    if (info.kind === "info") {
+      assert.equal(
+        info.addresses["base-eth"],
+        turboFixtureInfo.addresses["base-eth"],
+      );
+    }
   });
 });

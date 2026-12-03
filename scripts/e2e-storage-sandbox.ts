@@ -18,8 +18,9 @@
  * the deposit is sent by the owner through those ports.
  *
  * Env (live only, names in .env.example; values are never printed):
- *   E2E_STORAGE_EVM_PRIVATE_KEY       signs items and pays the deposit on 84532 / 11155111
- *   E2E_STORAGE_SOLANA_KEYPAIR_PATH   JSON secret-key file for Solana Devnet
+ *   E2E_STORAGE_EVM_PRIVATE_KEY_<namespace>  one key per EVM namespace (84532, 11155111);
+ *                                           live refuses a repeated payer address
+ *   E2E_STORAGE_SOLANA_KEYPAIR_PATH         JSON secret-key file for Solana Devnet
  * Env (both worlds, product names): NEXT_PUBLIC_SOLANA_RPC_URL is read by the
  * plan for Solana. It is never invented here — when it is empty the Solana
  * namespace is refused by name.
@@ -103,7 +104,13 @@ import {
   STORAGE_SOLANA_DEVNET_NAMESPACE,
   type StorageUploadPlan,
 } from "../lib/storage/storage-upload-plan.ts";
-import type { TurboFetch } from "../lib/storage/turbo-http.ts";
+import {
+  decodeTurboSubmitBody,
+  turboGetBalance,
+  turboGetPriceBytes,
+  type TurboFetch,
+  type TurboSubmitResult,
+} from "../lib/storage/turbo-http.ts";
 import {
   svmActiveAccountFromAddress,
   type ActiveAccount,
@@ -135,9 +142,10 @@ const DEFAULT_NAMESPACES: readonly number[] = [
   STORAGE_SOLANA_DEVNET_NAMESPACE,
 ];
 
-const ENV_EVM_KEY = "E2E_STORAGE_EVM_PRIVATE_KEY";
+const ENV_EVM_KEY_PREFIX = "E2E_STORAGE_EVM_PRIVATE_KEY_";
 const ENV_SOLANA_KEYPAIR = "E2E_STORAGE_SOLANA_KEYPAIR_PATH";
 const ENV_SOLANA_RPC = "NEXT_PUBLIC_SOLANA_RPC_URL";
+const EVM_LIVE_NAMESPACES = [84532, 11155111] as const;
 
 /** Sim free tier: a single item up to this size is free (Turbo's is ~105 KiB). */
 const SIM_FREE_MAX_ITEM_BYTES = 105 * 1024;
@@ -227,39 +235,54 @@ type GatewayRead = {
 };
 type GatewayReader = (url: string) => Promise<GatewayRead>;
 
-type SubmitAnswer = { txId: string; status: string };
+type SubmitAnswer = { txId: string; kind: TurboSubmitResult["kind"] };
 
 /**
- * Records the service's answer to every deposit submission the owner makes
- * (`POST /account/balance/{token}`) — the observation of `creditedTransaction`.
+ * Records deposit-submit answers via the turbo-http decoder (no second parser).
+ * Re-serves the buffered body so the owner still reads the same response.
  */
 function recordSubmitAnswers(
   inner: TurboFetch,
   answers: SubmitAnswer[],
+  destinationAddress: string,
 ): TurboFetch {
   return async (input, init) => {
     const res = await inner(input, init);
     const isSubmit =
       (init?.method ?? "GET").toUpperCase() === "POST" &&
       /\/account\/balance\/[^/?]+$/.test(new URL(input).pathname);
-    if (isSubmit) {
-      try {
-        const body =
-          typeof init?.body === "string"
-            ? init.body
-            : new TextDecoder().decode(init?.body);
-        const txId = String(
-          (JSON.parse(body) as { tx_id?: unknown }).tx_id ?? "",
-        );
-        const status = String(
-          (JSON.parse(await res.text()) as { status?: unknown }).status ?? "",
-        );
-        answers.push({ txId, status });
-      } catch {
-        /* the answer is advisory for the record only */
+    if (!isSubmit) return res;
+    const text = await res.text();
+    try {
+      const reqBody =
+        typeof init?.body === "string"
+          ? init.body
+          : init?.body != null
+            ? new TextDecoder().decode(init.body)
+            : "{}";
+      const txId = String(
+        (JSON.parse(reqBody) as { tx_id?: unknown }).tx_id ?? "",
+      );
+      if (res.status === 404) {
+        answers.push({ txId, kind: "notFound" });
+      } else if (res.status >= 500 || res.status < 200 || res.status >= 300) {
+        answers.push({ txId, kind: "unavailable" });
+      } else {
+        const decoded = decodeTurboSubmitBody(text, {
+          txId,
+          destinationAddress,
+        });
+        answers.push({ txId, kind: decoded.kind });
       }
+    } catch {
+      answers.push({ txId: "", kind: "protocol" });
     }
-    return res;
+    const bytes = new TextEncoder().encode(text);
+    return {
+      status: res.status,
+      text: async () => text,
+      arrayBuffer: async () => bytes.slice().buffer as ArrayBuffer,
+    };
   };
 }
 
@@ -379,22 +402,102 @@ function decodeSystemTransfer(tx: Transaction): {
   };
 }
 
-function readEvmKeyFromEnv(): PrivateKeyAccount {
-  const raw = process.env[ENV_EVM_KEY]?.trim() ?? "";
+function evmKeyEnvName(namespace: number): string {
+  return `${ENV_EVM_KEY_PREFIX}${namespace}`;
+}
+
+function readEvmKeyFromEnv(namespace: number): PrivateKeyAccount {
+  const name = evmKeyEnvName(namespace);
+  const raw = process.env[name]?.trim() ?? "";
   if (raw.length === 0) {
     throw new SandboxRefusal(
       "missing_env",
-      `${ENV_EVM_KEY} is empty — live EVM needs the operator key (name in .env.example)`,
+      `${name} is empty — live EVM needs one operator key per namespace (name in .env.example)`,
     );
   }
   const hex = raw.startsWith("0x") ? raw : `0x${raw}`;
   if (!isHex(hex, { strict: true }) || hex.length !== 66) {
     throw new SandboxRefusal(
       "bad_env",
-      `${ENV_EVM_KEY} is not a 32-byte hex private key`,
+      `${name} is not a 32-byte hex private key`,
     );
   }
   return privateKeyToAccount(hex as Hex);
+}
+
+/** Refuse a repeated EVM payer across live namespaces before any send. */
+function assertDistinctLiveEvmPayers(namespaces: readonly number[]): void {
+  const seen = new Map<string, number>();
+  for (const namespace of namespaces) {
+    if (!EVM_LIVE_NAMESPACES.includes(namespace as (typeof EVM_LIVE_NAMESPACES)[number])) {
+      continue;
+    }
+    const account = readEvmKeyFromEnv(namespace);
+    const address = getAddress(account.address);
+    const prior = seen.get(address);
+    if (prior != null) {
+      throw new SandboxRefusal(
+        "duplicate_payer",
+        `live EVM namespaces ${prior} and ${namespace} share payer ${address}; use one key per namespace`,
+      );
+    }
+    seen.set(address, namespace);
+  }
+}
+
+/**
+ * Live must prove a deposit: the payer's Turbo balance must be below the job
+ * quote before the owner runs (otherwise ensureStorageCredit sends nothing).
+ */
+async function assertPayerBalanceBelowJob(args: {
+  namespace: number;
+  plan: StorageUploadPlan;
+  payer: string;
+  fetchImpl: TurboFetch;
+  photoByteLengths: readonly number[];
+}): Promise<void> {
+  let requiredWinc = 0n;
+  for (const bytes of args.photoByteLengths) {
+    const quote = await turboGetPriceBytes({
+      paymentBase: args.plan.paymentBase,
+      bytes,
+      fetchImpl: args.fetchImpl,
+    });
+    if (quote.kind !== "price") {
+      throw new SandboxRefusal(
+        "quote_unavailable",
+        `namespace ${args.namespace}: cannot quote job bytes=${bytes} (${quote.kind})`,
+      );
+    }
+    requiredWinc += quote.winc;
+  }
+  // Metadata item — small fixed size lower bound for the passport JSON.
+  const meta = await turboGetPriceBytes({
+    paymentBase: args.plan.paymentBase,
+    bytes: 4096,
+    fetchImpl: args.fetchImpl,
+  });
+  if (meta.kind === "price") requiredWinc += meta.winc;
+
+  const balance = await turboGetBalance({
+    paymentBase: args.plan.paymentBase,
+    token: args.plan.paymentToken,
+    address: args.payer,
+    fetchImpl: args.fetchImpl,
+  });
+  if (balance.kind === "unavailable" || balance.kind === "protocol") {
+    throw new SandboxRefusal(
+      "balance_unavailable",
+      `namespace ${args.namespace}: Turbo balance ${balance.kind}`,
+    );
+  }
+  const winc = balance.kind === "zero" ? 0n : balance.winc;
+  if (winc >= requiredWinc) {
+    throw new SandboxRefusal(
+      "payer_already_credited",
+      `namespace ${args.namespace} payer ${args.payer} balance ${winc} >= job ${requiredWinc}; use a fresh wallet`,
+    );
+  }
 }
 
 async function readSvmKeyPairFromEnv(): Promise<SvmKeyPair> {
@@ -488,7 +591,11 @@ async function buildSimHarness(
   });
   const submitAnswers: SubmitAnswer[] = [];
   const sentTxIds: string[] = [];
-  const fetchImpl = recordSubmitAnswers(createSimulatedTurboFetch(w), submitAnswers);
+  const fetchImpl = recordSubmitAnswers(
+    createSimulatedTurboFetch(w),
+    submitAnswers,
+    plan.pinnedDepositAddress,
+  );
   const store = createMemoryStorageDepositRecordStore();
   const approveDeposit = disclosureLogger(namespace);
 
@@ -705,7 +812,11 @@ async function buildLiveHarness(
   const namespace = Number(stack.namespace);
   const submitAnswers: SubmitAnswer[] = [];
   const sentTxIds: string[] = [];
-  const fetchImpl = recordSubmitAnswers(liveTurboFetch, submitAnswers);
+  const fetchImpl = recordSubmitAnswers(
+    liveTurboFetch,
+    submitAnswers,
+    plan.pinnedDepositAddress,
+  );
   const shared = {
     mode: "live",
     fetchImpl,
@@ -727,7 +838,7 @@ async function buildLiveHarness(
   };
 
   if (stack.vm === "evm") {
-    const local = readEvmKeyFromEnv();
+    const local = readEvmKeyFromEnv(namespace);
     const chain = getViemChain(evmChainOf(stack));
     const publicClient = createPublicClient({
       chain,
@@ -1007,6 +1118,16 @@ async function runNamespace(
     { data: paddedPng(PADDED_PHOTO_BYTES), contentType: "image/png" },
   ];
 
+  if (mode === "live") {
+    await assertPayerBalanceBelowJob({
+      namespace,
+      plan,
+      payer: storagePayerAddress(session.account),
+      fetchImpl: harness.fetchImpl,
+      photoByteLengths: photos.map((p) => p.data.byteLength),
+    });
+  }
+
   // 3. upload job — signs, quotes, deposits through the owner, posts.
   const baseCreateSigner = harness.jobPorts.createSigner;
   const result = await runStorageUploadJob({
@@ -1044,13 +1165,14 @@ async function runNamespace(
     "the deposit owner sent no deposit — the wallet already held credit above the job; use a fresh wallet",
   );
   const credited = harness.submitAnswers.filter(
-    (a) => a.status === "creditedTransaction" && harness.sentTxIds.includes(a.txId),
+    (a) =>
+      a.kind === "creditedTransaction" && harness.sentTxIds.includes(a.txId),
   );
   assert.ok(
     credited.length >= 1,
-    `no creditedTransaction for an owner-sent deposit (answers: ${JSON.stringify(harness.submitAnswers.map((a) => a.status))})`,
+    `no creditedTransaction for an owner-sent deposit (answers: ${JSON.stringify(harness.submitAnswers.map((a) => a.kind))})`,
   );
-  log(namespace, `deposit=${credited[0]!.txId} status=creditedTransaction`);
+  log(namespace, `deposit=${credited[0]!.txId} kind=creditedTransaction`);
   harness.assertWorld();
 
   // 5. ids served by the row gateway.
@@ -1166,6 +1288,10 @@ async function main(): Promise<void> {
       appOrigin != null ? ` appOrigin=${appOrigin}` : ""
     }`,
   );
+
+  if (mode === "live") {
+    assertDistinctLiveEvmPayers(namespaces);
+  }
 
   const outcomes: Array<{ namespace: number; outcome: string }> = [];
   let failed = false;

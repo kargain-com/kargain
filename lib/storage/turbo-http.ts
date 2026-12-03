@@ -1,5 +1,6 @@
 /**
  * Sole Turbo HTTP transport — the eight payment/upload endpoints.
+ * Decoders follow the pinned Turbo payment shapes (ADR 0017 › Context). No alias chains.
  * Typed unions; never throws on HTTP status. Injectable fetch.
  */
 
@@ -18,36 +19,44 @@ export type TurboFetch = (
   arrayBuffer: () => Promise<ArrayBuffer>;
 }>;
 
+/** Transport / 5xx / network → unavailable. Unknown body shape → protocol. */
 export type TurboBalanceResult =
   | { kind: "balance"; winc: bigint }
   | { kind: "zero" }
-  | { kind: "unavailable" };
+  | { kind: "unavailable" }
+  | { kind: "protocol" };
 
 export type TurboFreeResult =
   | { kind: "free"; bytes: bigint }
-  | { kind: "unavailable" };
+  | { kind: "unlimited" }
+  | { kind: "unavailable" }
+  | { kind: "protocol" };
 
 export type TurboBytesPriceResult =
   | { kind: "price"; winc: bigint }
-  | { kind: "unavailable" };
+  | { kind: "unavailable" }
+  | { kind: "protocol" };
 
 export type TurboTokenPriceResult =
   | { kind: "price"; winc: bigint }
-  | { kind: "unavailable" };
+  | { kind: "unavailable" }
+  | { kind: "protocol" };
 
 export type TurboInfoResult =
   | {
       kind: "info";
       addresses: Partial<Record<StoragePaymentToken, string>>;
     }
-  | { kind: "unavailable" };
+  | { kind: "unavailable" }
+  | { kind: "protocol" };
 
 export type TurboSubmitResult =
   | { kind: "creditedTransaction" }
   | { kind: "pendingTransaction" }
   | { kind: "failedTransaction" }
   | { kind: "notFound" }
-  | { kind: "unavailable" };
+  | { kind: "unavailable" }
+  | { kind: "protocol" };
 
 export type TurboPostResult =
   | { kind: "ok"; status: 200; body: string }
@@ -60,7 +69,8 @@ export type TurboPostResult =
 export type TurboStatusResult =
   | { kind: "exists"; status: string }
   | { kind: "absent" }
-  | { kind: "unavailable" };
+  | { kind: "unavailable" }
+  | { kind: "protocol" };
 
 function joinBase(base: string, path: string): string {
   const b = base.replace(/\/$/, "");
@@ -102,6 +112,66 @@ function parseJsonObject(text: string): Record<string, unknown> | null {
   }
 }
 
+/** Compare deposit destinations: EVM checksum-insensitive; SVM exact. */
+export function turboAddressesEqual(a: string, b: string): boolean {
+  if (a.startsWith("0x") && b.startsWith("0x")) {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+  return a === b;
+}
+
+const SUBMIT_VARIANTS = [
+  "creditedTransaction",
+  "pendingTransaction",
+  "failedTransaction",
+] as const;
+
+type SubmitVariant = (typeof SUBMIT_VARIANTS)[number];
+
+/**
+ * Decode a Turbo POST /account/balance/{token} JSON body.
+ * SDK shape: one top-level variant key holding `{ transactionId, destinationAddress, … }`.
+ */
+export function decodeTurboSubmitBody(
+  bodyText: string,
+  args: { txId: string; destinationAddress: string },
+): Exclude<TurboSubmitResult, { kind: "notFound" | "unavailable" }> {
+  const obj = parseJsonObject(bodyText);
+  if (obj == null) return { kind: "protocol" };
+
+  const present = SUBMIT_VARIANTS.filter((k) => k in obj);
+  if (present.length !== 1) return { kind: "protocol" };
+  const variant = present[0]!;
+  const payload = obj[variant];
+  if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
+    return { kind: "protocol" };
+  }
+  const row = payload as Record<string, unknown>;
+  if (typeof row.transactionId !== "string" || row.transactionId.length === 0) {
+    return { kind: "protocol" };
+  }
+  if (
+    typeof row.destinationAddress !== "string" ||
+    row.destinationAddress.length === 0
+  ) {
+    return { kind: "protocol" };
+  }
+  if (row.transactionId !== args.txId) return { kind: "protocol" };
+  // Credited / pending only when the service names our pinned destination.
+  // failedTransaction may report a different destination (funds went elsewhere).
+  if (
+    variant !== "failedTransaction" &&
+    !turboAddressesEqual(row.destinationAddress, args.destinationAddress)
+  ) {
+    return { kind: "protocol" };
+  }
+  return { kind: variant satisfies SubmitVariant };
+}
+
+/**
+ * Spendable Turbo credit is `winc` (SDK getBalance primary; ADR 0017 credit unit).
+ * `controlledWinc` / `effectiveBalance` are approval machinery — unused here.
+ */
 export async function turboGetBalance(args: {
   paymentBase: string;
   token: StoragePaymentToken;
@@ -118,18 +188,16 @@ export async function turboGetBalance(args: {
     if (res.status === 404) return { kind: "zero" };
     if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
     const obj = parseJsonObject(await readText(res));
-    if (obj == null) return { kind: "unavailable" };
-    const winc =
-      parseWincField(obj.winc) ??
-      parseWincField(obj.balance) ??
-      parseWincField(obj.balanceAtomic);
-    if (winc == null) return { kind: "unavailable" };
+    if (obj == null) return { kind: "protocol" };
+    const winc = parseWincField(obj.winc);
+    if (winc == null) return { kind: "protocol" };
     return { kind: "balance", winc };
   } catch {
     return { kind: "unavailable" };
   }
 }
 
+/** Free tier: SDK `bytesRemaining` (`null` = unlimited). */
 export async function turboGetFree(args: {
   paymentBase: string;
   address: string;
@@ -142,14 +210,14 @@ export async function turboGetFree(args: {
   );
   try {
     const res = await fetchImpl(url, { method: "GET" });
+    if (res.status === 404) return { kind: "free", bytes: 0n };
     if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
     const obj = parseJsonObject(await readText(res));
-    if (obj == null) return { kind: "unavailable" };
-    const bytes =
-      parseWincField(obj.bytes) ??
-      parseWincField(obj.freeBytes) ??
-      parseWincField(obj.remaining);
-    if (bytes == null) return { kind: "unavailable" };
+    if (obj == null) return { kind: "protocol" };
+    if (!("bytesRemaining" in obj)) return { kind: "protocol" };
+    if (obj.bytesRemaining === null) return { kind: "unlimited" };
+    const bytes = parseWincField(obj.bytesRemaining);
+    if (bytes == null) return { kind: "protocol" };
     return { kind: "free", bytes };
   } catch {
     return { kind: "unavailable" };
@@ -169,16 +237,10 @@ export async function turboGetPriceBytes(args: {
   try {
     const res = await fetchImpl(url, { method: "GET" });
     if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
-    const text = await readText(res);
-    const asDirect = parseWincField(text.trim());
-    if (asDirect != null) return { kind: "price", winc: asDirect };
-    const obj = parseJsonObject(text);
-    if (obj == null) return { kind: "unavailable" };
-    const winc =
-      parseWincField(obj.winc) ??
-      parseWincField(obj.price) ??
-      parseWincField(obj.cost);
-    if (winc == null) return { kind: "unavailable" };
+    const obj = parseJsonObject(await readText(res));
+    if (obj == null) return { kind: "protocol" };
+    const winc = parseWincField(obj.winc);
+    if (winc == null) return { kind: "protocol" };
     return { kind: "price", winc };
   } catch {
     return { kind: "unavailable" };
@@ -199,16 +261,10 @@ export async function turboGetPriceToken(args: {
   try {
     const res = await fetchImpl(url, { method: "GET" });
     if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
-    const text = await readText(res);
-    const asDirect = parseWincField(text.trim());
-    if (asDirect != null) return { kind: "price", winc: asDirect };
-    const obj = parseJsonObject(text);
-    if (obj == null) return { kind: "unavailable" };
-    const winc =
-      parseWincField(obj.winc) ??
-      parseWincField(obj.price) ??
-      parseWincField(obj.cost);
-    if (winc == null) return { kind: "unavailable" };
+    const obj = parseJsonObject(await readText(res));
+    if (obj == null) return { kind: "protocol" };
+    const winc = parseWincField(obj.winc);
+    if (winc == null) return { kind: "protocol" };
     return { kind: "price", winc };
   } catch {
     return { kind: "unavailable" };
@@ -225,10 +281,10 @@ export async function turboGetInfo(args: {
     const res = await fetchImpl(url, { method: "GET" });
     if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
     const obj = parseJsonObject(await readText(res));
-    if (obj == null) return { kind: "unavailable" };
+    if (obj == null) return { kind: "protocol" };
     const rawAddresses = obj.addresses;
     if (rawAddresses == null || typeof rawAddresses !== "object") {
-      return { kind: "unavailable" };
+      return { kind: "protocol" };
     }
     const addresses: Partial<Record<StoragePaymentToken, string>> = {};
     for (const token of ["base-eth", "ethereum", "solana"] as const) {
@@ -247,6 +303,7 @@ export async function turboSubmitDeposit(args: {
   paymentBase: string;
   token: StoragePaymentToken;
   txId: string;
+  destinationAddress: string;
   fetchImpl?: TurboFetch;
 }): Promise<TurboSubmitResult> {
   const fetchImpl = args.fetchImpl ?? (globalThis.fetch as TurboFetch);
@@ -263,28 +320,10 @@ export async function turboSubmitDeposit(args: {
     if (res.status === 404) return { kind: "notFound" };
     if (res.status >= 500) return { kind: "unavailable" };
     if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
-    const obj = parseJsonObject(await readText(res));
-    if (obj == null) return { kind: "unavailable" };
-    const status =
-      typeof obj.status === "string"
-        ? obj.status
-        : typeof obj.transactionStatus === "string"
-          ? obj.transactionStatus
-          : null;
-    if (status === "creditedTransaction" || status === "credited") {
-      return { kind: "creditedTransaction" };
-    }
-    if (status === "pendingTransaction" || status === "pending") {
-      return { kind: "pendingTransaction" };
-    }
-    if (status === "failedTransaction" || status === "failed") {
-      return { kind: "failedTransaction" };
-    }
-    // Some responses nest under a key named after the variant.
-    if ("creditedTransaction" in obj) return { kind: "creditedTransaction" };
-    if ("pendingTransaction" in obj) return { kind: "pendingTransaction" };
-    if ("failedTransaction" in obj) return { kind: "failedTransaction" };
-    return { kind: "unavailable" };
+    return decodeTurboSubmitBody(await readText(res), {
+      txId: args.txId,
+      destinationAddress: args.destinationAddress,
+    });
   } catch {
     return { kind: "unavailable" };
   }
@@ -334,12 +373,15 @@ export async function turboGetTxStatus(args: {
     if (res.status === 404) return { kind: "absent" };
     if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
     const text = (await readText(res)).trim();
+    if (text.length === 0) return { kind: "protocol" };
     const obj = parseJsonObject(text);
-    const status =
-      (obj != null && typeof obj.status === "string" && obj.status) ||
-      text ||
-      "CONFIRMED";
-    return { kind: "exists", status };
+    if (obj != null) {
+      if (typeof obj.status !== "string" || obj.status.length === 0) {
+        return { kind: "protocol" };
+      }
+      return { kind: "exists", status: obj.status };
+    }
+    return { kind: "exists", status: text };
   } catch {
     return { kind: "unavailable" };
   }
