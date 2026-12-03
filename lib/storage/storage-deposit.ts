@@ -59,10 +59,12 @@ import {
   evmSwitchChainAvailability,
   type ActiveAccount,
 } from "@/lib/web3/active-account";
-import type {
-  CommercialActiveStack,
-  Eip155ChainId,
-  SvmCommercialActiveStack,
+import {
+  evmChainOf,
+  requireEvmCommercialActive,
+  type CommercialActiveStack,
+  type Eip155ChainId,
+  type SvmCommercialActiveStack,
 } from "@/lib/web3/commercial-active";
 import type {
   FetchSvmLatestBlockhashResult,
@@ -75,7 +77,6 @@ import type {
   SvmConfirmOutcome,
   SvmTxConfirmPort,
 } from "@/lib/web3/svm-tx-confirm";
-import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import {
   txWriteAvailability,
   txWriteGuardRefusalCopy,
@@ -905,19 +906,8 @@ async function sendEvmDeposit(args: {
         guard: { guard: "switch_chain", refusal: switchAvail },
       });
     }
-    const wagmi = evmWagmiChain(ns);
-    if (!wagmi.ok) {
-      throw new StorageDepositRefusal("deposit_write_unavailable", {
-        guard: {
-          guard: "write_availability",
-          refusal:
-            wagmi.cause === "not_evm"
-              ? { available: false, cause: "wrong_vm", wanted: "evm" }
-              : { available: false, cause: "unresolved_namespace" },
-        },
-      });
-    }
-    await evm.switchChain(wagmi.eip155);
+    // EVM-by-construction after avail.vm === "evm" — branded Eip155 for ActiveAccount.
+    await evm.switchChain(evmChainOf(requireEvmCommercialActive(ns)));
   }
 
   const kindReader = evm.readAccountKind ?? readAccountKind;

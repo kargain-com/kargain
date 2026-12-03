@@ -55,12 +55,12 @@ describe("typecheck project membership policy", () => {
     );
   });
 
-  it("live adapter file belongs to exactly one typecheck project", () => {
+  it("live node-only file belongs to exactly one typecheck project", () => {
+    // turbo-http.ts is product HTTP under lib/ (app project). The old pin was
+    // the node-only Irys adapter, which no longer exists — retarget to a real
+    // node-project file so the single-membership assertion still means something.
     const membership = buildTypecheckMembership(ROOT);
-    assert.deepEqual(
-      membership.get("lib/storage/turbo-http.ts"),
-      ["node"],
-    );
+    assert.deepEqual(membership.get("hardhat.config.ts"), ["node"]);
   });
 
   it("package.json typecheck invokes -p for every registry tsconfig", () => {
@@ -119,12 +119,12 @@ describe("typecheck project membership policy", () => {
     });
   });
 
-  it("constructed violation: adapter file in no project is detected", () => {
+  it("constructed violation: node-only file in no project is detected", () => {
     const membership: TypecheckMembership = new Map([
-      ["lib/storage/turbo-http.ts", []],
+      ["hardhat.config.ts", []],
     ]);
     const { none, dual } = findMembershipViolations(membership);
-    assert.deepEqual(none, ["lib/storage/turbo-http.ts"]);
+    assert.deepEqual(none, ["hardhat.config.ts"]);
     assert.deepEqual(dual, []);
   });
 

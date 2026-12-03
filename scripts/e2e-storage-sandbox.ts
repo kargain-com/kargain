@@ -37,51 +37,6 @@ import { readFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { crc32 } from "node:zlib";
 
-import nextImageLoaderModule from "next/dist/shared/lib/image-loader";
-import { imageConfigDefault } from "next/dist/shared/lib/image-config";
-import { hasRemoteMatch } from "next/dist/shared/lib/match-remote-pattern";
-
-/** CJS interop: the loader may be double-wrapped under `default`. */
-const defaultImageLoader: (args: {
-  config: unknown;
-  src: string;
-  width: number;
-  quality: number;
-}) => string = (() => {
-  const mod = nextImageLoaderModule as
-    | ((args: {
-        config: unknown;
-        src: string;
-        width: number;
-        quality: number;
-      }) => string)
-    | { default: unknown };
-  if (typeof mod === "function") return mod;
-  const inner = (mod as { default: unknown }).default;
-  if (typeof inner === "function") {
-    return inner as (args: {
-      config: unknown;
-      src: string;
-      width: number;
-      quality: number;
-    }) => string;
-  }
-  if (
-    inner != null &&
-    typeof inner === "object" &&
-    typeof (inner as { default: unknown }).default === "function"
-  ) {
-    return (inner as {
-      default: (args: {
-        config: unknown;
-        src: string;
-        width: number;
-        quality: number;
-      }) => string;
-    }).default;
-  }
-  throw new Error("next/dist/shared/lib/image-loader export is not a function");
-})();
 import {
   createKeyPairFromBytes,
   generateKeyPair,
@@ -106,7 +61,6 @@ import {
 } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 
-import nextConfig from "../next.config.ts";
 import { arUriToHttp } from "../lib/storage/ar-gateway.ts";
 import {
   createEvmDataItemSigner,
@@ -115,10 +69,15 @@ import {
   type DataItemSignerResult,
   type EvmRawSignMessage,
 } from "../lib/storage/data-item-signers.ts";
+import { contentImageRemotePatterns } from "../lib/storage/next-image-config.ts";
 import {
   createEvmStorageDepositPorts,
   createSvmStorageDepositPorts,
 } from "../lib/storage/storage-deposit-ports.ts";
+import {
+  createSvmSignAndSendPort,
+  createSvmSignMessagePort,
+} from "../lib/web3/svm-sign-and-send-port.ts";
 import { createMemoryStorageDepositRecordStore } from "../lib/storage/storage-deposit-record.ts";
 import {
   isStorageDepositRefusal,
@@ -679,8 +638,12 @@ async function buildSimHarness(
     },
   });
   setSimulatedPayer(w, address);
-  const base = createSvmStorageDepositPorts({ stack, wallet });
-  assert.ok(base != null, "local wallet must bind the sign-and-send port");
+  const signAndSend = createSvmSignAndSendPort(wallet);
+  assert.ok(signAndSend.ok, "local wallet must bind the sign-and-send port");
+  const base = createSvmStorageDepositPorts({
+    stack,
+    signAndSend: signAndSend.port,
+  });
   const svm: StorageDepositSvmPorts = {
     signAndSend: base.signAndSend,
     fetchBlockhash: async () => {
@@ -724,7 +687,11 @@ async function buildSimHarness(
     depositPorts: { ...common, svm },
     jobPorts: {
       ...shared.jobPorts,
-      createSigner: async () => createSvmDataItemSigner({ wallet, address }),
+      createSigner: async () => {
+        const bound = createSvmSignMessagePort(wallet, address);
+        assert.ok(bound.ok, "local wallet must bind solana:signMessage");
+        return createSvmDataItemSigner(bound.port);
+      },
     },
   };
 }
@@ -832,8 +799,12 @@ async function buildLiveHarness(
       sentTxIds.push(sent);
     },
   });
-  const svm = createSvmStorageDepositPorts({ stack, wallet });
-  assert.ok(svm != null, "local wallet must bind the sign-and-send port");
+  const signAndSend = createSvmSignAndSendPort(wallet);
+  assert.ok(signAndSend.ok, "local wallet must bind the sign-and-send port");
+  const svm = createSvmStorageDepositPorts({
+    stack,
+    signAndSend: signAndSend.port,
+  });
   return {
     ...shared,
     account: svmActiveAccountFromAddress(address),
@@ -847,7 +818,11 @@ async function buildLiveHarness(
     },
     jobPorts: {
       ...jobPorts,
-      createSigner: async () => createSvmDataItemSigner({ wallet, address }),
+      createSigner: async () => {
+        const bound = createSvmSignMessagePort(wallet, address);
+        assert.ok(bound.ok, "local wallet must bind solana:signMessage");
+        return createSvmDataItemSigner(bound.port);
+      },
     },
   };
 }
@@ -890,32 +865,23 @@ function evmSigner(
 
 // ---------------------------------------------------------------- next/image
 
-type ImageLoader = typeof defaultImageLoader;
+/** Public Next optimizer path — no private `next/dist` imports. */
+const IMAGE_PATH = "/_next/image";
+/** Next default deviceSizes / imageSizes / qualities (image-config defaults). */
+const IMAGE_DEVICE_SIZES = [640, 750, 828, 1080, 1200, 1920, 2048, 3840] as const;
+const IMAGE_IMAGE_SIZES = [16, 32, 48, 64, 96, 128, 256, 384] as const;
+const IMAGE_QUALITIES = [75] as const;
 
-/**
- * Next ships the loader as CommonJS `exports.default`; under Node ESM the
- * default import is the whole `module.exports`.
- */
-function unwrapDefault(mod: ImageLoader | { default: ImageLoader }): ImageLoader {
-  return typeof mod === "function" ? mod : mod.default;
+/** The URL `next/image` requests for `src` — public optimizer contract. */
+function nextImageUrlFor(src: string): string {
+  return `${IMAGE_PATH}?url=${encodeURIComponent(src)}&w=${IMAGE_WIDTH}&q=${IMAGE_QUALITY}`;
 }
 
-const nextImageLoader = unwrapDefault(defaultImageLoader);
-
-const IMAGE_CONFIG = {
-  ...imageConfigDefault,
-  ...nextConfig.images,
-  path: "/_next/image",
-} as const;
-
-/** The URL `next/image` requests for `src` — Next's own default loader. */
-function nextImageUrlFor(src: string): string {
-  return nextImageLoader({
-    config: IMAGE_CONFIG,
-    src,
-    width: IMAGE_WIDTH,
-    quality: IMAGE_QUALITY,
-  });
+function remoteHostAllowed(remote: URL): boolean {
+  return contentImageRemotePatterns().some(
+    (p) =>
+      remote.protocol === `${p.protocol}:` && remote.hostname === p.hostname,
+  );
 }
 
 /**
@@ -925,8 +891,8 @@ function nextImageUrlFor(src: string): string {
 function startNextImageEndpoint(
   readGateway: GatewayReader,
 ): Promise<{ origin: string; close: () => Promise<void> }> {
-  const sizes = [...IMAGE_CONFIG.deviceSizes, ...IMAGE_CONFIG.imageSizes];
-  const qualities = IMAGE_CONFIG.qualities ?? [75];
+  const sizes: number[] = [...IMAGE_DEVICE_SIZES, ...IMAGE_IMAGE_SIZES];
+  const qualities: number[] = [...IMAGE_QUALITIES];
   const server: Server = createServer((req, res) => {
     void (async () => {
       const reply = (status: number, type: string, body: string | Uint8Array) => {
@@ -934,7 +900,7 @@ function startNextImageEndpoint(
         res.end(body);
       };
       const url = new URL(req.url ?? "/", "http://localhost");
-      if (url.pathname !== IMAGE_CONFIG.path) {
+      if (url.pathname !== IMAGE_PATH) {
         return reply(404, "text/plain", "not found");
       }
       const src = url.searchParams.get("url");
@@ -947,7 +913,7 @@ function startNextImageEndpoint(
       } catch {
         return reply(400, "text/plain", '"url" parameter is invalid');
       }
-      if (!hasRemoteMatch(IMAGE_CONFIG.domains, IMAGE_CONFIG.remotePatterns, remote)) {
+      if (!remoteHostAllowed(remote)) {
         return reply(400, "text/plain", '"url" parameter is not allowed');
       }
       if (!sizes.includes(w)) return reply(400, "text/plain", '"w" is not allowed');

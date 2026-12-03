@@ -5,7 +5,6 @@
  * reads live here, beside the owner that consumes them.
  */
 
-import type { Wallet } from "@wallet-standard/base";
 import { isAddressEqual, type Client } from "viem";
 import {
   getBlock,
@@ -29,13 +28,13 @@ import type {
   SvmCommercialActiveStack,
 } from "@/lib/web3/commercial-active";
 import { formatNativeAmountLabeled } from "@/lib/web3/native-amount";
-import { createSvmSignAndSendPort } from "@/lib/web3/svm-sign-and-send-port";
 import {
   fetchProductSvmFinalizedBlockHeight,
   fetchProductSvmLatestBlockhash,
   findProductSvmDepositSignature,
   createProductSvmFundingTxConfirmPort,
 } from "@/lib/web3/svm-rpc";
+import type { SvmSignAndSendPort } from "@/lib/web3/svm-write-adapter";
 import { shortAddress } from "@/lib/web3/wallet-display";
 
 // ---------------------------------------------------------------- EVM
@@ -233,17 +232,15 @@ export function createEvmStorageDepositPorts(args: {
 // ---------------------------------------------------------------- SVM
 
 /**
- * SVM deposit ports from a Wallet Standard wallet; `null` when the wallet
- * cannot sign and send (the owner then refuses with `missing_svm_ports`).
+ * SVM deposit ports from a bound sign-and-send port (Wallet Standard access
+ * stays in the SVM owner that built the port).
  */
 export function createSvmStorageDepositPorts(args: {
   stack: SvmCommercialActiveStack;
-  wallet: Wallet;
-}): StorageDepositSvmPorts | null {
-  const bound = createSvmSignAndSendPort(args.wallet);
-  if (!bound.ok) return null;
+  signAndSend: SvmSignAndSendPort;
+}): StorageDepositSvmPorts {
   return {
-    signAndSend: bound.port,
+    signAndSend: args.signAndSend,
     fetchBlockhash: () => fetchProductSvmLatestBlockhash(),
     confirmFinalized: createProductSvmFundingTxConfirmPort(args.stack),
     readFinalizedBlockHeight: fetchProductSvmFinalizedBlockHeight,
@@ -252,18 +249,18 @@ export function createSvmStorageDepositPorts(args: {
 }
 
 /**
- * Bind SVM deposit ports when the commercial stack is SVM and a wallet is
- * present. The `stack.vm` fork lives here (hooks stay blind).
+ * Bind SVM deposit ports when the commercial stack is SVM and a sign-and-send
+ * port is present. The `stack.vm` fork lives here (hooks stay blind).
  */
 export function tryCreateSvmStorageDepositPorts(args: {
   stack: CommercialActiveStack | null;
-  wallet: Wallet | null | undefined;
+  signAndSend: SvmSignAndSendPort | null | undefined;
 }): StorageDepositSvmPorts | null {
-  if (args.stack == null || args.wallet == null) return null;
+  if (args.stack == null || args.signAndSend == null) return null;
   if (args.stack.vm !== "svm") return null;
   return createSvmStorageDepositPorts({
     stack: args.stack,
-    wallet: args.wallet,
+    signAndSend: args.signAndSend,
   });
 }
 

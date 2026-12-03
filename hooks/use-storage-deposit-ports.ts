@@ -25,6 +25,7 @@ import {
   type CommercialActiveStack,
 } from "@/lib/web3/commercial-active";
 import { useEvmSendTransaction } from "@/lib/web3/evm-write-adapter";
+import { createSvmSignAndSendPort } from "@/lib/web3/svm-sign-and-send-port";
 
 export type StorageDepositPortsWithSigner = StorageDepositPorts & {
   /** Raw `personal_sign` for ANS-104 EVM data items (viem `signMessage` shape). */
@@ -108,7 +109,12 @@ export function useStorageDepositPorts(svmWallet?: Wallet | null): {
       signMessageAsync({ message: { raw: message.raw } }),
   };
 
-  const svm = tryCreateSvmStorageDepositPorts({ stack, wallet });
+  const bound =
+    wallet != null ? createSvmSignAndSendPort(wallet) : null;
+  const svm = tryCreateSvmStorageDepositPorts({
+    stack,
+    signAndSend: bound?.ok === true ? bound.port : null,
+  });
   if (svm != null) ports.svm = svm;
 
   return {

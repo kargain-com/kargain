@@ -37,6 +37,7 @@ import {
   type EvmRawSignMessage,
   type StorageDataItemSigner,
 } from "@/lib/storage/data-item-signers";
+import { createSvmSignMessagePort } from "@/lib/web3/svm-sign-and-send-port";
 import {
   ensureStorageCredit,
   formatStorageDepositError,
@@ -309,10 +310,18 @@ async function createSessionSigner(
   if (session.svmWallet == null) {
     return { ok: false, cause: "no_connected_account" };
   }
-  return createSvmDataItemSigner({
-    wallet: session.svmWallet,
-    address: account.address,
-  });
+  const bound = createSvmSignMessagePort(session.svmWallet, account.address);
+  if (!bound.ok) {
+    return {
+      ok: false,
+      cause:
+        bound.cause === "no_connected_account"
+          ? "no_connected_account"
+          : "wallet_cannot_sign_message",
+      detail: bound.detail,
+    };
+  }
+  return createSvmDataItemSigner(bound.port);
 }
 
 // ---------------------------------------------------------------- job

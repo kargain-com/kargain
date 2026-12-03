@@ -23,6 +23,10 @@ import {
   dataItemSignerRefusalMessage,
   publicKeyDerivesAddress,
 } from "@/lib/storage/data-item-signers";
+import {
+  createSvmSignMessagePort,
+  type SvmSignMessagePort,
+} from "@/lib/web3/svm-sign-and-send-port";
 
 const EOA = async () => ({ ok: true as const, kind: "eoa" as const });
 
@@ -147,7 +151,7 @@ describe("data-item-signers", () => {
     if (!built.ok) assert.equal(built.cause, "account_kind_unreadable");
   });
 
-  it("Solana: a type-4 item verifies", async () => {
+  it("Solana: a type-4 item verifies over a bound signMessage port", async () => {
     const pair = await generateKeyPair();
     const rawPub = new Uint8Array(
       await crypto.subtle.exportKey("raw", pair.publicKey),
@@ -168,7 +172,10 @@ describe("data-item-signers", () => {
       },
     } as unknown as Wallet;
 
-    const built = createSvmDataItemSigner({ wallet, address });
+    const bound = createSvmSignMessagePort(wallet, address);
+    assert.equal(bound.ok, true);
+    if (!bound.ok) return;
+    const built = createSvmDataItemSigner(bound.port);
     assert.equal(built.ok, true);
     if (!built.ok) return;
     assert.equal(built.signer.signatureType, 4);
@@ -180,26 +187,44 @@ describe("data-item-signers", () => {
     assert.equal(await DataItem.verify(item.getRaw()), true);
   });
 
-  it("Solana: a wallet without signMessage is refused by name", () => {
+  it("Solana: a wallet without signMessage is refused by the port owner", () => {
     const address = "SoLanaAddr1111111111111111111111111111111111";
     const wallet = {
       name: "no-sign-message",
       accounts: [{ address, publicKey: new Uint8Array(32) }],
       features: {},
     } as unknown as Wallet;
-    const built = createSvmDataItemSigner({ wallet, address });
-    assert.equal(built.ok, false);
-    if (!built.ok) assert.equal(built.cause, "wallet_cannot_sign_message");
+    const bound = createSvmSignMessagePort(wallet, address);
+    assert.equal(bound.ok, false);
+    if (!bound.ok) assert.equal(bound.cause, "wallet_cannot_sign_message");
   });
 
-  it("Solana: an address the wallet does not hold is refused", () => {
+  it("Solana: an address the wallet does not hold is refused by the port owner", () => {
     const wallet = {
       name: "w",
       accounts: [],
       features: {},
     } as unknown as Wallet;
-    const built = createSvmDataItemSigner({ wallet, address: "missing" });
-    assert.deepEqual(built, { ok: false, cause: "no_connected_account" });
+    const bound = createSvmSignMessagePort(wallet, "missing");
+    assert.equal(bound.ok, false);
+    if (!bound.ok) assert.equal(bound.cause, "no_connected_account");
+  });
+
+  it("Solana: a bad signature length from the port is refused at sign time", async () => {
+    const port: SvmSignMessagePort = {
+      publicKey: new Uint8Array(32),
+      signMessage: async () => new Uint8Array(16),
+    };
+    const built = createSvmDataItemSigner(port);
+    assert.equal(built.ok, true);
+    if (!built.ok) return;
+    await assert.rejects(
+      async () => {
+        await built.signer.sign(new Uint8Array([1, 2, 3]));
+      },
+      (err: unknown) =>
+        err instanceof Error && err.name === "DataItemSignerRefusal",
+    );
   });
 
   it("throwaway: signs inner items that verify inside a user-signed bundle", async () => {
@@ -362,7 +387,7 @@ describe("throwaway key policy (ADR 0017 Decision 3)", () => {
       assert.equal(pattern.test(throwaway), false, `throwaway section uses ${what}`);
     }
     // The only field holding the key is private and typed nullable.
-    assert.match(throwaway, /private privateKey: CryptoKey \| null;/);
+    assert.match(throwaway, /private privateKey: ThrowawayPrivateKey \| null;/);
     assert.match(throwaway, /this\.privateKey = null;/);
 
     const upload = readCode("lib/storage/storage-upload.ts");

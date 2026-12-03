@@ -6,11 +6,12 @@
  *   The recovered public key is cached per address and accepted only if it
  *   derives that address. Contract wallets are refused before any signing
  *   prompt (ANS-104 type 3 needs ECDSA recovery).
- * - Solana: `HexInjectedSolanaSigner` over Wallet Standard `solana:signMessage`
- *   (type 4). No `@solana/web3.js`, no `signTransaction`.
- * - Throwaway: an in-memory, non-extractable ed25519 key (type 2) that signs
- *   the inner photo items of a bundle. It holds no funds, never leaves memory
- *   and is dropped after the batch is signed.
+ * - Solana: `HexInjectedSolanaSigner` over a `solana:signMessage` port bound
+ *   by the SVM owner (type 4). No Wallet Standard dig, no `@solana/web3.js`,
+ *   no `signTransaction`.
+ * - Throwaway: an in-memory, non-extractable ed25519 key (type 2) via WebCrypto
+ *   that signs the inner photo items of a bundle. It holds no funds, never
+ *   leaves memory and is dropped after the batch is signed.
  *
  * Kargain never sees or stores a user key; the only thing kept in the browser
  * is a public key per EVM address.
@@ -23,9 +24,8 @@ import {
 } from "@dha-team/arbundles/web";
 import { isAddressEqual, isHex, stringToBytes } from "viem";
 import { publicKeyToAddress } from "viem/accounts";
-import { generateKeyPair, signBytes } from "@solana/kit";
-import type { Wallet, WalletAccount } from "@wallet-standard/base";
 
+import type { SvmSignMessagePort } from "@/lib/web3/svm-sign-and-send-port";
 import {
   readAccountKind,
   type ReadAccountKindResult,
@@ -33,10 +33,9 @@ import {
 
 export type StorageDataItemSigner = Signer;
 
-/** Private key of the throwaway ed25519 pair — typed from kit, no DOM CryptoKey. */
-type ThrowawayPrivateKey = Awaited<
-  ReturnType<typeof generateKeyPair>
->["privateKey"];
+/** Non-extractable WebCrypto private key — typed from `crypto.subtle`, no DOM lib. */
+type ThrowawayPrivateKey = Parameters<(typeof crypto.subtle)["sign"]>[1];
+type ThrowawayPublicKey = Parameters<(typeof crypto.subtle)["exportKey"]>[1];
 
 // ---------------------------------------------------------------- causes
 
@@ -226,45 +225,23 @@ export async function createEvmDataItemSigner(
 
 // ---------------------------------------------------------------- Solana
 
-const SOLANA_SIGN_MESSAGE = "solana:signMessage";
 const ED25519_SIGNATURE_BYTES = 64;
 
-type SolanaSignMessageFeature = {
-  signMessage: (
-    ...inputs: readonly { account: WalletAccount; message: Uint8Array }[]
-  ) => Promise<readonly { signedMessage: Uint8Array; signature: Uint8Array }[]>;
-};
-
-export type SvmDataItemSignerArgs = {
-  wallet: Wallet;
-  /** The connected account's address — the signer is bound to it. */
-  address: string;
-};
-
-/** Solana data-item signer (type 4) over Wallet Standard `solana:signMessage`. */
+/**
+ * Solana data-item signer (type 4) over a bound `solana:signMessage` port.
+ * Wallet Standard access stays in the SVM owner that built the port.
+ */
 export function createSvmDataItemSigner(
-  args: SvmDataItemSignerArgs,
+  port: SvmSignMessagePort,
 ): DataItemSignerResult {
-  const account = args.wallet.accounts.find((a) => a.address === args.address);
-  if (account == null) return { ok: false, cause: "no_connected_account" };
-  const feature = args.wallet.features[SOLANA_SIGN_MESSAGE] as
-    | SolanaSignMessageFeature
-    | undefined;
-  if (feature == null || typeof feature.signMessage !== "function") {
-    return {
-      ok: false,
-      cause: "wallet_cannot_sign_message",
-      detail: args.wallet.name,
-    };
-  }
   const signer = new HexInjectedSolanaSigner({
-    publicKey: { toBuffer: () => Buffer.from(account.publicKey) },
+    publicKey: { toBuffer: () => Buffer.from(port.publicKey) },
     signMessage: async (message: Uint8Array): Promise<Uint8Array> => {
-      const [out] = await feature.signMessage({ account, message });
-      if (out == null || out.signature.byteLength !== ED25519_SIGNATURE_BYTES) {
+      const signature = await port.signMessage(message);
+      if (signature.byteLength !== ED25519_SIGNATURE_BYTES) {
         throw new DataItemSignerRefusal("wallet_returned_bad_signature");
       }
-      return out.signature;
+      return signature;
     },
   });
   return { ok: true, signer };
@@ -274,7 +251,7 @@ export function createSvmDataItemSigner(
 
 /**
  * Ephemeral ed25519 (ANS-104 type 2) signer for the inner items of a photo
- * bundle. The private key is non-extractable and lives only in this object.
+ * bundle. The private key is non-extractable WebCrypto and lives only here.
  */
 class ThrowawayEd25519Signer implements Signer {
   readonly signatureType = 2;
@@ -292,7 +269,13 @@ class ThrowawayEd25519Signer implements Signer {
     if (this.privateKey == null) {
       throw new DataItemSignerRefusal("throwaway_unavailable", "disposed");
     }
-    return signBytes(this.privateKey, message);
+    // Copy so the view is ArrayBuffer-backed (SubtleCrypto BufferSource).
+    const signature = await crypto.subtle.sign(
+      "Ed25519",
+      this.privateKey,
+      message.slice(),
+    );
+    return new Uint8Array(signature);
   }
 
   dispose(): void {
@@ -311,7 +294,10 @@ export async function createThrowawayDataItemSigner(): Promise<
   | { ok: false; cause: DataItemSignerCause; detail?: string }
 > {
   try {
-    const pair = await generateKeyPair();
+    const pair = (await crypto.subtle.generateKey("Ed25519", false, [
+      "sign",
+      "verify",
+    ])) as { privateKey: ThrowawayPrivateKey; publicKey: ThrowawayPublicKey };
     const raw = await crypto.subtle.exportKey("raw", pair.publicKey);
     const signer = new ThrowawayEd25519Signer(
       pair.privateKey,
