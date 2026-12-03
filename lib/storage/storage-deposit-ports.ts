@@ -251,23 +251,63 @@ export function createSvmStorageDepositPorts(args: {
   };
 }
 
+/**
+ * Bind SVM deposit ports when the commercial stack is SVM and a wallet is
+ * present. The `stack.vm` fork lives here (hooks stay blind).
+ */
+export function tryCreateSvmStorageDepositPorts(args: {
+  stack: CommercialActiveStack | null;
+  wallet: Wallet | null | undefined;
+}): StorageDepositSvmPorts | null {
+  if (args.stack == null || args.wallet == null) return null;
+  if (args.stack.vm !== "svm") return null;
+  return createSvmStorageDepositPorts({
+    stack: args.stack,
+    wallet: args.wallet,
+  });
+}
+
 // ---------------------------------------------------------------- disclosure
+
+/** Structured disclosure fields; the dialog renders these and nothing else. */
+export type StorageDepositDisclosureView = {
+  title: string;
+  /** Native-token amount with unit label (`font-mono tabular-nums` in the UI). */
+  amount: string;
+  recipientLabel: string;
+  recipientAddress: string;
+  recipientShort: string;
+  holderLabel: string;
+  payerAddress: string;
+  payerShort: string;
+  holderNote: string;
+  refundNote: string;
+  leftoverNote: string;
+};
 
 /**
  * What the user reads before the deposit prompt (ADR 0017 Decision 10):
  * amount in the native token, the recipient, who holds the credit, and that
- * Turbo credits are not refundable.
+ * Turbo credits are not refundable. Sole sentence owner for the disclosure
+ * dialog.
  */
-export function storageDepositDisclosureCopy(
+export function storageDepositDisclosureView(
   disclosure: StorageDepositDisclosure,
   stack: CommercialActiveStack,
-): string {
+): StorageDepositDisclosureView {
   const unit: CommercialNativeUnit = stack.nativeUnit;
-  const amount = formatNativeAmountLabeled(disclosure.amountBaseUnits, unit);
-  return [
-    `Deposit ${amount} for permanent storage?`,
-    `Recipient: Turbo storage service (${shortAddress(disclosure.recipient)}).`,
-    `The credit is held by Turbo under your own address (${shortAddress(disclosure.payer)}). Turbo credits are not refundable.`,
-    "Anything left over stays as your storage credit.",
-  ].join("\n\n");
+  return {
+    title: "Deposit for permanent storage",
+    amount: formatNativeAmountLabeled(disclosure.amountBaseUnits, unit),
+    recipientLabel: "Turbo storage service",
+    recipientAddress: disclosure.recipient,
+    recipientShort: shortAddress(disclosure.recipient),
+    holderLabel: "Credit held by Turbo under your address",
+    payerAddress: disclosure.payer,
+    payerShort: shortAddress(disclosure.payer),
+    holderNote:
+      "Turbo holds the credit under your own address, not under Kargain.",
+    refundNote: "Turbo credits are not refundable.",
+    leftoverNote: "Anything left over stays as your storage credit.",
+  };
 }

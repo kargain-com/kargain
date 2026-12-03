@@ -9,6 +9,7 @@ import {
 } from "@/components/kar-pro/kar-pro-profile-fields";
 import { Button } from "@/components/ui/button";
 import { useActiveAccount } from "@/hooks/use-active-account";
+import { StorageDepositDisclosureDialog } from "@/components/storage/storage-deposit-disclosure-dialog";
 import { useStorageDepositPorts } from "@/hooks/use-storage-deposit-ports";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { KarProPassAbi } from "@/lib/contracts/abis.generated";
@@ -67,7 +68,8 @@ export function KarProProfileSection({
   onUpdated,
 }: KarProProfileSectionProps) {
   const { account, svmWallet } = useActiveAccount();
-  const depositPorts = useStorageDepositPorts(svmWallet);
+  const { ports: depositPorts, disclosure: depositDisclosure } =
+    useStorageDepositPorts(svmWallet);
   const { evmSignMessage } = depositPorts;
   const { writeContractAsync } = useEvmWriteContract();
   const { runTx, phase: txPhase, error: txSyncError, syncLagged } = useTxSync(chainId);
@@ -216,6 +218,7 @@ export function KarProProfileSection({
           {TX_SYNC_LAG_ADVISORY}
         </p>
       )}
+      <StorageDepositDisclosureDialog {...depositDisclosure} />
     </div>
   );
 }

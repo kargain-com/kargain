@@ -1,0 +1,1189 @@
+/**
+ * Harness for the storage automaton port test (ADR 0017).
+ *
+ * Drives the REAL `ensureStorageCredit` and `runStorageUploadJob` (and the real
+ * EVM port factory) through their ports against the simulated chain and the
+ * simulated Turbo world. A crash is a throw right after a store mutation or an
+ * external send; the next process life restarts from the persisted store and
+ * the simulated world only.
+ *
+ * The owners are passed in ({@link PortOwners}) so the same scenarios run
+ * against the product modules and against scratch copies with a planted defect.
+ */
+
+import { createHash, generateKeyPairSync, sign as nodeSign } from "node:crypto";
+
+import { DataItem } from "@dha-team/arbundles/web";
+import {
+  getBase58Encoder,
+  getCompiledTransactionMessageDecoder,
+  getTransactionDecoder,
+} from "@solana/kit";
+import { getAddress } from "viem";
+
+import {
+  createMemoryStorageDepositRecordStore,
+  type StorageDepositRecordStore,
+} from "@/lib/storage/storage-deposit-record";
+import type {
+  StorageDepositDisclosure,
+  StorageDepositEvmPorts,
+  StorageDepositLockPort,
+  StorageDepositPorts,
+  StorageDepositSvmPorts,
+  ensureStorageCredit,
+} from "@/lib/storage/storage-deposit";
+import type { createEvmStorageDepositPorts } from "@/lib/storage/storage-deposit-ports";
+import {
+  storageItemFromJson,
+  type runStorageUploadJob,
+  type StorageUploadItem,
+} from "@/lib/storage/storage-upload";
+import {
+  planStorageUpload,
+  STORAGE_BY_NAMESPACE,
+  STORAGE_SOLANA_DEVNET_NAMESPACE,
+  type StorageUploadPlan,
+} from "@/lib/storage/storage-upload-plan";
+import type { TurboFetch } from "@/lib/storage/turbo-http";
+import {
+  svmActiveAccountFromAddress,
+  type ActiveAccount,
+} from "@/lib/web3/active-account";
+import {
+  commercialActive,
+  COMMERCIAL_ACTIVE,
+  type CommercialActiveStack,
+} from "@/lib/web3/commercial-active";
+import {
+  createSimulatedTurboFetch,
+  createSimulatedTurboWorld,
+  creditSimulatedDeposit,
+  creditSimulatedDepositOnce,
+  setSimulatedPayer,
+  type SimulatedTurboWorld,
+} from "@/test/helpers/simulated-turbo";
+import {
+  SimChain,
+  SVM_LIFETIME_BLOCKS,
+  type ChainTx,
+} from "@/test/helpers/storage-port-sim-chain";
+import { createSimChainClient } from "@/test/helpers/storage-port-sim-rpc";
+
+// ---------------------------------------------------------------- owners
+
+export type PortOwners = {
+  ensureStorageCredit: typeof ensureStorageCredit;
+  runStorageUploadJob: typeof runStorageUploadJob;
+  createEvmStorageDepositPorts: typeof createEvmStorageDepositPorts;
+};
+
+// ---------------------------------------------------------------- scenarios
+
+export type WalletEvent =
+  | "reject"
+  /** Self-transfer at the same nonce mines first, then the chain reorgs back. */
+  | "cancel-reorg"
+  /** Same-nonce replacement that still pays the deposit address. */
+  | "speedup";
+
+export type Scenario = {
+  name: string;
+  vm: "evm" | "svm";
+  kind: "credit" | "job";
+  /** Winc a `credit` scenario asks for. */
+  requiredWinc?: bigint;
+  /** Concurrent browser tabs sharing the store and the lock. */
+  tabs?: 1 | 2;
+  serviceConfirmations?: number;
+  /** Confirmations before the service sees a transaction at all. */
+  serviceLag?: number;
+  creditMode?: "resubmit" | "background";
+  initialBalanceWinc?: bigint;
+  dupCharges?: boolean;
+  uploadFailures?: Array<"before" | "after" | null>;
+  submitFailures?: number;
+  walletEvents?: WalletEvent[];
+  /** EVM: the wallet holds a signed dApp tx at the next nonce and broadcasts it later. */
+  walletQueuedOther?: boolean;
+  /** Credit arrives from elsewhere after the first pending answer. */
+  fundAfterFirstPassWinc?: bigint;
+  /** EVM: the wallet starts on another network, so the owner must switch it. */
+  walletOnOtherChain?: boolean;
+  /** Deposits allowed before the P6 bound is exceeded. */
+  maxDeposits?: number;
+};
+
+// ---------------------------------------------------------------- world
+
+const EVM_PAYER = "0x1111111111111111111111111111111111111111" as const;
+const SVM_PAYER = "So11111111111111111111111111111111111111112";
+const OTHER_EVM_CHAIN_ID = 1;
+const DAPP = "0x2222222222222222222222222222222222222222";
+const BLOCK_MS = 12_000;
+const MAX_LIVES = 4;
+const MAX_PASSES = 400;
+const DEPOSIT_WAIT_MS = 60 * 60_000;
+const MAX_USER_RETRIES = 3;
+const MAX_SLEEPS = 250;
+/** Blocks between a crash and the restart: right away, and after the chain moved on. */
+export const RESTART_BLOCKS = [0, 3] as const;
+
+export class Crash extends Error {
+  constructor() {
+    super("simulated process crash");
+    this.name = "Crash";
+  }
+}
+
+export type PropertyId = "P0" | "P1" | "P2" | "P3" | "P4" | "P5" | "P6";
+
+export type Violation = { property: PropertyId; message: string };
+
+type DepositLogEntry = {
+  id: string;
+  openBefore: string[];
+  replacementOf?: string;
+  amountBaseUnits: bigint;
+  shortfallWinc: bigint;
+};
+
+type PostLogEntry = { life: number; id: string; dataHash: string };
+
+export type PortWorld = {
+  sc: Scenario;
+  stack: CommercialActiveStack;
+  plan: StorageUploadPlan;
+  account: Extract<ActiveAccount, { status: "connected" }>;
+  payer: string;
+  chain: SimChain;
+  turbo: SimulatedTurboWorld;
+  store: StorageDepositRecordStore;
+  crash: { at: number; count: number; dead: boolean };
+  life: number;
+  crashes: number;
+  chargedBeforeCrash: boolean;
+  sendCount: number;
+  approvals: number;
+  switchCalls: number;
+  lastDisclosure: StorageDepositDisclosure | null;
+  funded: boolean;
+  deposits: DepositLogEntry[];
+  posts: PostLogEntry[];
+  signCalls: number[];
+  integrity: string[];
+  failure: string | null;
+  result: { photoUris: string[]; uris: string[] } | null;
+};
+
+/** The SVM storage plan needs an RPC url configured; no request is ever made to it. */
+export function ensureSvmRpcEnv(): () => void {
+  if (process.env.NEXT_PUBLIC_SOLANA_RPC_URL?.trim()) return () => {};
+  process.env.NEXT_PUBLIC_SOLANA_RPC_URL = "http://sim.invalid/never-contacted";
+  return () => {
+    delete process.env.NEXT_PUBLIC_SOLANA_RPC_URL;
+  };
+}
+
+function commercialStackFor(vm: "evm" | "svm"): CommercialActiveStack {
+  if (vm === "svm") {
+    const stack = commercialActive(STORAGE_SOLANA_DEVNET_NAMESPACE);
+    if (stack == null || stack.vm !== "svm") throw new Error("no SVM storage stack");
+    return stack;
+  }
+  for (const stack of Object.values(COMMERCIAL_ACTIVE)) {
+    if (stack.vm === "evm" && STORAGE_BY_NAMESPACE[Number(stack.namespace)] != null) {
+      return stack;
+    }
+  }
+  throw new Error("no EVM storage stack");
+}
+
+function accountFor(
+  stack: CommercialActiveStack,
+  sc: Scenario,
+): PortWorld["account"] {
+  if (stack.vm === "evm") {
+    return {
+      status: "connected",
+      vm: "evm",
+      address: EVM_PAYER,
+      namespace: stack.namespace,
+      chainId: sc.walletOnOtherChain ? OTHER_EVM_CHAIN_ID : Number(stack.namespace),
+    };
+  }
+  return svmActiveAccountFromAddress(SVM_PAYER);
+}
+
+function createPortWorld(sc: Scenario, crashAt: number): PortWorld {
+  const stack = commercialStackFor(sc.vm);
+  const planned = planStorageUpload(stack);
+  if (!planned.ok) throw new Error(`storage plan refused: ${planned.cause}`);
+  const plan = planned.plan;
+  const account = accountFor(stack, sc);
+  const payer = account.vm === "evm" ? getAddress(account.address) : account.address;
+
+  const turbo = createSimulatedTurboWorld({
+    addresses: { [plan.paymentToken]: plan.pinnedDepositAddress },
+    initialFreeBytes: 0,
+    serviceConfirmations: sc.serviceConfirmations ?? 1,
+    dupCharges: sc.dupCharges ?? false,
+  });
+  turbo.uploadFailures = [...(sc.uploadFailures ?? [])];
+  turbo.submitFailuresLeft = sc.submitFailures ?? 0;
+  setSimulatedPayer(turbo, payer);
+  if ((sc.initialBalanceWinc ?? 0n) > 0n) {
+    creditSimulatedDeposit(
+      turbo,
+      plan.paymentToken,
+      payer,
+      sc.initialBalanceWinc! / turbo.config.netWincPerBase,
+    );
+  }
+
+  const chain = new SimChain(sc.vm);
+  if (sc.walletQueuedOther) {
+    chain.broadcastEvm({
+      from: payer,
+      to: DAPP,
+      value: 0n,
+      nonce: chain.walletNonce(payer),
+      heldUntil: chain.height + 3,
+    });
+  }
+
+  return {
+    sc,
+    stack,
+    plan,
+    account,
+    payer,
+    chain,
+    turbo,
+    store: createMemoryStorageDepositRecordStore(),
+    crash: { at: crashAt, count: 0, dead: false },
+    life: 0,
+    crashes: 0,
+    chargedBeforeCrash: false,
+    sendCount: 0,
+    approvals: 0,
+    switchCalls: 0,
+    lastDisclosure: null,
+    funded: false,
+    deposits: [],
+    posts: [],
+    signCalls: [],
+    integrity: [],
+    failure: null,
+    result: null,
+  };
+}
+
+function guard(w: PortWorld): void {
+  if (w.crash.dead) throw new Crash();
+}
+
+/** Count one persistent mutation; the Nth one kills the process right after it. */
+function mutated(w: PortWorld): void {
+  w.crash.count += 1;
+  if (w.crash.count === w.crash.at) {
+    w.crash.dead = true;
+    w.chargedBeforeCrash = w.turbo.charged.size > 0;
+    throw new Crash();
+  }
+}
+
+function nowMs(w: PortWorld): number {
+  return w.chain.height * BLOCK_MS;
+}
+
+function syncTurbo(w: PortWorld): void {
+  const lag = w.sc.serviceLag ?? 1;
+  for (const tx of w.chain.txs) {
+    const conf = w.chain.confirmations(tx);
+    if (tx.status === "mined" && conf >= lag) {
+      w.turbo.txs.set(tx.id, {
+        hash: tx.id,
+        from: tx.from,
+        to: tx.to,
+        value: tx.value,
+        confirmations: conf,
+        status: "success",
+      });
+    } else {
+      w.turbo.txs.delete(tx.id);
+    }
+  }
+}
+
+function advance(w: PortWorld, blocks: number): void {
+  for (let i = 0; i < blocks; i++) {
+    w.chain.mine();
+    syncTurbo(w);
+    if ((w.sc.creditMode ?? "resubmit") === "background") {
+      for (const id of w.turbo.pendingSeen) {
+        const tx = w.turbo.txs.get(id);
+        if (tx != null && tx.confirmations >= w.turbo.config.serviceConfirmations) {
+          creditSimulatedDepositOnce(w.turbo, w.plan.paymentToken, tx);
+        }
+      }
+    }
+  }
+}
+
+function isDepositTx(w: PortWorld, tx: ChainTx): boolean {
+  return (
+    tx.from.toLowerCase() === w.payer.toLowerCase() &&
+    tx.to === w.plan.pinnedDepositAddress
+  );
+}
+
+function depositOpen(w: PortWorld, tx: ChainTx): boolean {
+  if (!isDepositTx(w, tx)) return false;
+  if (tx.status === "mempool" || tx.status === "held") return true;
+  return tx.status === "mined" && !w.turbo.credited.has(tx.id);
+}
+
+function logDeposit(
+  w: PortWorld,
+  tx: ChainTx,
+  extra: { amountBaseUnits: bigint; shortfallWinc: bigint; replacementOf?: string },
+): void {
+  w.deposits.push({
+    id: tx.id,
+    openBefore: w.chain.txs
+      .filter((t) => t !== tx && depositOpen(w, t))
+      .map((t) => t.id),
+    ...extra,
+  });
+}
+
+// ---------------------------------------------------------------- ports
+
+function createMutex(): StorageDepositLockPort {
+  const tails = new Map<string, Promise<unknown>>();
+  return {
+    request: async <T>(name: string, run: () => Promise<T>): Promise<T> => {
+      const prev = tails.get(name) ?? Promise.resolve();
+      let release: () => void = () => {};
+      const mine = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      tails.set(name, prev.then(() => mine));
+      await prev;
+      try {
+        return await run();
+      } finally {
+        release();
+      }
+    },
+  };
+}
+
+function guardedStore(w: PortWorld): StorageDepositRecordStore {
+  const isProbe = (key: string): boolean => key.endsWith("__probe__");
+  return {
+    getItem: (key) => {
+      guard(w);
+      return w.store.getItem(key);
+    },
+    setItem: (key, value) => {
+      guard(w);
+      w.store.setItem(key, value);
+      if (!isProbe(key)) mutated(w);
+    },
+    removeItem: (key) => {
+      guard(w);
+      w.store.removeItem(key);
+      if (!isProbe(key)) mutated(w);
+    },
+    keys: () => {
+      guard(w);
+      return w.store.keys?.() ?? [];
+    },
+  };
+}
+
+function rejection(vm: "evm" | "svm"): unknown {
+  return vm === "evm"
+    ? Object.assign(new Error("User rejected the request."), { code: 4001 })
+    : { name: "WalletSignAndInjectionRejectedError", error: "rejected" };
+}
+
+function takeWalletEvent(w: PortWorld): WalletEvent | null {
+  const ev = w.sc.walletEvents?.[w.sendCount] ?? null;
+  w.sendCount += 1;
+  return ev;
+}
+
+function consumeApproval(w: PortWorld): void {
+  if (w.approvals <= 0) {
+    w.integrity.push("a deposit was sent without the user approving its disclosure");
+    return;
+  }
+  w.approvals -= 1;
+}
+
+function evmPorts(w: PortWorld, owners: PortOwners): StorageDepositEvmPorts {
+  const ns = Number(w.stack.namespace);
+  const client = createSimChainClient({
+    chain: w.chain,
+    chainId: ns,
+    guard: () => guard(w),
+  });
+  const real = owners.createEvmStorageDepositPorts({
+    getClient: () => client,
+    switchChain: async () => {
+      guard(w);
+      w.switchCalls += 1;
+    },
+    sendNative: async ({ chainId, to, value }) => {
+      guard(w);
+      await Promise.resolve();
+      guard(w);
+      if (chainId !== ns) w.integrity.push(`deposit sent on chain ${chainId}, not ${ns}`);
+      if (to !== w.plan.pinnedDepositAddress) {
+        w.integrity.push(`deposit sent to ${to}, not the pinned address`);
+      }
+      const ev = takeWalletEvent(w);
+      if (ev === "reject") {
+        w.approvals = 0;
+        throw rejection("evm");
+      }
+      consumeApproval(w);
+      const shortfallWinc = w.lastDisclosure?.shortfallWinc ?? 0n;
+      const tx = w.chain.broadcastEvm({ from: w.payer, to, value });
+      logDeposit(w, tx, { amountBaseUnits: value, shortfallWinc });
+      if (ev === "cancel-reorg") {
+        const repl = w.chain.broadcastEvm({
+          from: w.payer,
+          to: w.payer,
+          value: 0n,
+          nonce: tx.nonce,
+          priority: 1,
+        });
+        w.chain.reorgs.push({ repl, orig: tx, done: false });
+      } else if (ev === "speedup") {
+        const repl = w.chain.broadcastEvm({
+          from: w.payer,
+          to,
+          value,
+          nonce: tx.nonce,
+          priority: 1,
+        });
+        logDeposit(w, repl, {
+          amountBaseUnits: value,
+          shortfallWinc,
+          replacementOf: tx.id,
+        });
+      }
+      mutated(w);
+      return tx.id as `0x${string}`;
+    },
+  });
+  return {
+    ...real,
+    readAccountKind: async () => {
+      guard(w);
+      return { ok: true, kind: "eoa" };
+    },
+  };
+}
+
+function svmPorts(w: PortWorld): StorageDepositSvmPorts {
+  const decodeTransfer = (wire: Uint8Array) => {
+    const tx = getTransactionDecoder().decode(wire);
+    const msg = getCompiledTransactionMessageDecoder().decode(tx.messageBytes);
+    if (!("instructions" in msg)) {
+      throw new Error("unexpected transaction message version");
+    }
+    const ix = msg.instructions[0];
+    if (ix == null) throw new Error("deposit transaction has no instruction");
+    const bytes = ix.data ?? new Uint8Array(0);
+    const data = new DataView(
+      bytes.buffer,
+      bytes.byteOffset,
+      bytes.byteLength,
+    );
+    const fromIndex = ix.accountIndices?.[0];
+    const toIndex = ix.accountIndices?.[1];
+    if (fromIndex == null || toIndex == null) {
+      throw new Error("transfer accounts missing");
+    }
+    return {
+      blockhash: String(msg.lifetimeToken),
+      from: String(msg.staticAccounts[fromIndex]),
+      to: String(msg.staticAccounts[toIndex]),
+      lamports: data.getBigUint64(4, true),
+    };
+  };
+  return {
+    signAndSend: {
+      signAndSendTransaction: async ({ transaction }) => {
+        guard(w);
+        await Promise.resolve();
+        guard(w);
+        const decoded = decodeTransfer(transaction);
+        if (decoded.to !== w.plan.pinnedDepositAddress) {
+          w.integrity.push(`deposit sent to ${decoded.to}, not the pinned address`);
+        }
+        const ev = takeWalletEvent(w);
+        if (ev === "reject") {
+          w.approvals = 0;
+          throw rejection("svm");
+        }
+        consumeApproval(w);
+        const tx = w.chain.broadcastSvm({
+          from: decoded.from,
+          to: decoded.to,
+          value: decoded.lamports,
+          blockhash: decoded.blockhash,
+          lastValid: w.chain.height + SVM_LIFETIME_BLOCKS,
+        });
+        logDeposit(w, tx, {
+          amountBaseUnits: decoded.lamports,
+          shortfallWinc: w.lastDisclosure?.shortfallWinc ?? 0n,
+        });
+        mutated(w);
+        // The wallet returns the 64 raw signature bytes; the chain id is their base58.
+        return new Uint8Array(getBase58Encoder().encode(tx.id));
+      },
+    },
+    fetchBlockhash: async () => {
+      guard(w);
+      await Promise.resolve();
+      guard(w);
+      return {
+        ok: true,
+        value: {
+          blockhash: w.chain.blockhashAt(w.chain.height),
+          lastValidBlockHeight: BigInt(w.chain.height + SVM_LIFETIME_BLOCKS),
+        },
+      };
+    },
+    confirmFinalized: {
+      confirmSubmission: async (submission) => {
+        guard(w);
+        await Promise.resolve();
+        guard(w);
+        const tx = w.chain.get(submission.signature);
+        const signature = submission.signature;
+        if (tx?.status === "mined" && tx.minedAt != null) {
+          return tx.minedAt <= w.chain.finalizedHeight()
+            ? { kind: "landed_ok", signature, slot: BigInt(tx.minedAt) }
+            : { kind: "status_unknown", signature };
+        }
+        if (
+          (tx == null || tx.status === "dropped") &&
+          BigInt(w.chain.finalizedHeight()) > submission.lastValidBlockHeight
+        ) {
+          return {
+            kind: "expired",
+            signature,
+            lastValidBlockHeight: submission.lastValidBlockHeight,
+            observedBlockHeight: BigInt(w.chain.finalizedHeight()),
+          };
+        }
+        return { kind: "status_unknown", signature };
+      },
+    },
+    readFinalizedBlockHeight: async () => {
+      guard(w);
+      await Promise.resolve();
+      guard(w);
+      return BigInt(w.chain.finalizedHeight());
+    },
+    findDepositSignature: async ({ payer, blockhash, to, lamports, excluded }) => {
+      guard(w);
+      await Promise.resolve();
+      guard(w);
+      const found = w.chain.txs.find(
+        (t) =>
+          t.status === "mined" &&
+          t.from === payer &&
+          t.to === to &&
+          t.value === lamports &&
+          t.blockhash === blockhash &&
+          !excluded.includes(t.id),
+      );
+      return found == null ? { kind: "none" } : { kind: "found", signature: found.id };
+    },
+  };
+}
+
+type Life = { ports: StorageDepositPorts };
+
+function makeLife(
+  w: PortWorld,
+  owners: PortOwners,
+  mutex: StorageDepositLockPort,
+): Life {
+  const simFetch = createSimulatedTurboFetch(w.turbo);
+  const fetchImpl: TurboFetch = async (input, init) => {
+    guard(w);
+    await Promise.resolve();
+    guard(w);
+    syncTurbo(w);
+    const method = (init?.method ?? "GET").toUpperCase();
+    const isUploadPost = method === "POST" && /\/tx\/[^/?]+$/.test(input);
+    if (isUploadPost && init?.body instanceof Uint8Array) {
+      try {
+        const item = new DataItem(Buffer.from(init.body));
+        w.posts.push({
+          life: w.life,
+          id: item.id,
+          dataHash: createHash("sha256").update(item.rawData).digest("hex"),
+        });
+      } catch {
+        /* not a data item */
+      }
+    }
+    const res = await simFetch(input, init);
+    if (method === "POST") mutated(w);
+    return res;
+  };
+
+  const base: StorageDepositPorts = {
+    approveDeposit: async (disclosure) => {
+      guard(w);
+      await Promise.resolve();
+      guard(w);
+      if (disclosure.recipient !== w.plan.pinnedDepositAddress) {
+        w.integrity.push("disclosure names a recipient other than the pinned address");
+      }
+      if (disclosure.amountBaseUnits <= 0n) {
+        w.integrity.push("disclosure amount is not positive");
+      }
+      w.lastDisclosure = disclosure;
+      w.approvals += 1;
+      return true;
+    },
+    store: guardedStore(w),
+    locks: {
+      request: async (name, run) => {
+        guard(w);
+        return mutex.request(name, async () => {
+          guard(w);
+          return run();
+        });
+      },
+    },
+    fetchImpl,
+    now: () => nowMs(w),
+  };
+  const ports: StorageDepositPorts =
+    w.sc.vm === "evm"
+      ? { ...base, evm: evmPorts(w, owners) }
+      : { ...base, svm: svmPorts(w) };
+  return { ports };
+}
+
+// ---------------------------------------------------------------- signer
+
+/** An ed25519 user signer (valid signatures, as the service verifies them), counted per life. */
+function userSigner(w: PortWorld) {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  const jwk = publicKey.export({ format: "jwk" });
+  return {
+    publicKey: Buffer.from(jwk.x as string, "base64url"),
+    signatureType: 2,
+    signatureLength: 64,
+    ownerLength: 32,
+    sign: async (message: Uint8Array) => {
+      guard(w);
+      w.signCalls[w.life] = (w.signCalls[w.life] ?? 0) + 1;
+      return new Uint8Array(nodeSign(null, Buffer.from(message), privateKey));
+    },
+  };
+}
+
+// ---------------------------------------------------------------- drivers
+
+const PHOTOS: StorageUploadItem[] = [
+  { data: new TextEncoder().encode("photo-front"), contentType: "image/jpeg" },
+  { data: new TextEncoder().encode("photo-rear"), contentType: "image/jpeg" },
+];
+
+class UserRetry extends Error {}
+
+function causeOf(err: unknown): { deposit?: string; upload?: string } {
+  const rec = (err ?? {}) as { depositCause?: unknown; uploadCause?: unknown };
+  return {
+    deposit: typeof rec.depositCause === "string" ? rec.depositCause : undefined,
+    upload: typeof rec.uploadCause === "string" ? rec.uploadCause : undefined,
+  };
+}
+
+async function driveCredit(
+  w: PortWorld,
+  owners: PortOwners,
+  life: Life,
+): Promise<void> {
+  const required = w.sc.requiredWinc ?? 3_000n;
+  for (let pass = 0; pass < MAX_PASSES; pass++) {
+    const r = await owners.ensureStorageCredit({
+      stack: w.stack,
+      account: w.account,
+      plan: w.plan,
+      requiredWinc: required,
+      ports: life.ports,
+    });
+    guard(w);
+    if (r.kind === "ok") return;
+    if (r.kind === "refused") {
+      if (r.cause === "wallet_rejected") throw new UserRetry(r.cause);
+      throw new Error(
+        `ensureStorageCredit refused: ${r.cause}${r.detail ? ` (${r.detail})` : ""}`,
+      );
+    }
+    if (!w.funded && w.sc.fundAfterFirstPassWinc != null) {
+      w.funded = true;
+      creditSimulatedDeposit(
+        w.turbo,
+        w.plan.paymentToken,
+        w.payer,
+        w.sc.fundAfterFirstPassWinc / w.turbo.config.netWincPerBase,
+      );
+    }
+    advance(w, 1);
+  }
+  throw new Error("ensureStorageCredit still pending after the pass bound");
+}
+
+async function driveJob(
+  w: PortWorld,
+  owners: PortOwners,
+  life: Life,
+): Promise<void> {
+  const startedAt = nowMs(w);
+  let sleeps = 0;
+  try {
+    w.result = await owners.runStorageUploadJob({
+      session: {
+        stack: w.stack,
+        plan: w.plan,
+        account: w.account,
+        depositPorts: life.ports,
+      },
+      photos: PHOTOS,
+      buildItems: (photoUris) => [
+        storageItemFromJson({ name: "listing", photos: photoUris }),
+      ],
+      ports: {
+        sleep: async () => {
+          guard(w);
+          sleeps += 1;
+          if (sleeps > MAX_SLEEPS) {
+            throw new Error(`job still waiting after ${MAX_SLEEPS} sleeps`);
+          }
+          advance(w, 1);
+        },
+        now: () => nowMs(w),
+        createSigner: async () => {
+          guard(w);
+          return { ok: true, signer: userSigner(w) };
+        },
+        depositWaitMs: DEPOSIT_WAIT_MS,
+      },
+    });
+  } catch (err) {
+    if (w.crash.dead) throw err;
+    const c = causeOf(err);
+    if (c.deposit === "wallet_rejected") throw new UserRetry("wallet_rejected");
+    if (c.upload === "deposit_wait_timeout") {
+      const waited = nowMs(w) - startedAt;
+      if (waited >= DEPOSIT_WAIT_MS) throw new UserRetry("deposit_wait_timeout");
+      throw new Error(
+        `job gave up on a pending deposit after ${waited} ms, before the ${DEPOSIT_WAIT_MS} ms wait it owes`,
+      );
+    }
+    throw err;
+  }
+  guard(w);
+}
+
+async function runLife(w: PortWorld, owners: PortOwners): Promise<void> {
+  const mutex = createMutex();
+  const tabs = w.sc.tabs ?? 1;
+  const runTab = async (): Promise<void> => {
+    const life = makeLife(w, owners, mutex);
+    if (w.sc.kind === "credit") await driveCredit(w, owners, life);
+    else await driveJob(w, owners, life);
+  };
+  const settled = await Promise.allSettled(
+    Array.from({ length: tabs }, () => runTab()),
+  );
+  for (const s of settled) if (s.status === "rejected") throw s.reason;
+}
+
+/** Quiesce: the chain and the service settle, then two resolve-only passes. */
+async function settleAll(w: PortWorld, owners: PortOwners): Promise<void> {
+  advance(w, 200);
+  for (let i = 0; i < 2; i++) {
+    const life = makeLife(w, owners, createMutex());
+    await owners.ensureStorageCredit({
+      stack: w.stack,
+      account: w.account,
+      plan: w.plan,
+      requiredWinc: 0n,
+      ports: life.ports,
+    });
+    advance(w, 20);
+  }
+}
+
+export type RunReport = {
+  scenario: string;
+  crashAt: number;
+  /** Blocks that pass between the crash and the restart. */
+  restartBlocks: number;
+  mutations: number;
+  crashes: number;
+  violations: Violation[];
+  /** What the world looked like at the end. */
+  summary: string;
+};
+
+export async function runScenario(
+  owners: PortOwners,
+  sc: Scenario,
+  crashAt: number,
+  restartBlocks = 0,
+): Promise<RunReport> {
+  const w = createPortWorld(sc, crashAt);
+  let userRetries = 0;
+  for (let life = 0; life < MAX_LIVES + MAX_USER_RETRIES; life++) {
+    w.life = life;
+    try {
+      await runLife(w, owners);
+      guard(w);
+      break;
+    } catch (err) {
+      if (w.crash.dead) {
+        w.crash.dead = false;
+        w.crash.at = -1;
+        w.crashes += 1;
+        w.approvals = 0;
+        advance(w, restartBlocks);
+        continue;
+      }
+      if (err instanceof UserRetry && userRetries < MAX_USER_RETRIES) {
+        userRetries += 1;
+        advance(w, 2);
+        continue;
+      }
+      w.failure = err instanceof Error ? err.message : String(err);
+      break;
+    }
+  }
+  w.crash.at = -1;
+  w.crash.dead = false;
+  try {
+    await settleAll(w, owners);
+  } catch (err) {
+    w.integrity.push(`settle failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return {
+    scenario: sc.name,
+    crashAt,
+    restartBlocks,
+    mutations: w.crash.count,
+    crashes: w.crashes,
+    violations: checkProperties(w),
+    summary: summarize(w),
+  };
+}
+
+function summarize(w: PortWorld): string {
+  const mined = w.chain.txs.filter((t) => isDepositTx(w, t) && t.status === "mined");
+  return [
+    `deposits mined ${mined.length}`,
+    `credited ${mined.filter((t) => w.turbo.credited.has(t.id)).length}`,
+    `items charged ${w.turbo.charged.size}`,
+    `lives ${w.crashes + 1}`,
+    w.failure != null ? `failure: ${w.failure}` : "done",
+  ].join(", ");
+}
+
+// ---------------------------------------------------------------- properties
+
+export function checkProperties(w: PortWorld): Violation[] {
+  const v: Violation[] = [];
+  const add = (property: PropertyId, message: string): void => {
+    v.push({ property, message });
+  };
+  for (const m of w.integrity) add("P0", m);
+  if (w.sc.walletOnOtherChain && w.switchCalls === 0) {
+    add("P0", "the wallet was on another network and the owner never asked to switch");
+  }
+
+  // P1: no deposit sent while an earlier one was still open, both ending mined.
+  for (const d of w.deposits) {
+    if (d.replacementOf != null) continue;
+    if (w.chain.get(d.id)?.status !== "mined") continue;
+    for (const h of d.openBefore) {
+      if (w.chain.get(h)?.status === "mined") {
+        add("P1", `double payment: ${h} was open when ${d.id} was sent; both mined`);
+      }
+    }
+  }
+
+  // P2: every mined deposit is credited, and credits what it was approved for.
+  for (const tx of w.chain.txs) {
+    if (isDepositTx(w, tx) && tx.status === "mined" && !w.turbo.credited.has(tx.id)) {
+      add("P2", `lost funds: ${tx.id} mined, never credited`);
+    }
+  }
+  for (const d of w.deposits) {
+    const credit = d.amountBaseUnits * w.turbo.config.netWincPerBase;
+    if (d.replacementOf == null && d.shortfallWinc > 0n && credit < d.shortfallWinc) {
+      add(
+        "P2",
+        `deposit ${d.id} credits ${credit} winc, below the ${d.shortfallWinc} winc shortfall it was approved for`,
+      );
+    }
+  }
+
+  // P3: no item charged twice.
+  for (const [id, n] of w.turbo.charged) {
+    if (n > 1) add("P3", `double charge: ${id} charged ${n} times`);
+  }
+
+  // P4: liveness.
+  if (w.failure != null) add("P4", `not done: ${w.failure}`);
+
+  // P5: signed ids stay stable and resolve.
+  const idsByItem = new Map<string, Set<string>>();
+  for (const p of w.posts) {
+    const key = `${p.life}|${p.dataHash}`;
+    const ids = idsByItem.get(key) ?? new Set<string>();
+    ids.add(p.id);
+    idsByItem.set(key, ids);
+  }
+  for (const [key, ids] of idsByItem) {
+    if (ids.size > 1) {
+      add(
+        "P5",
+        `one item posted under ${ids.size} ids in life ${key.split("|")[0]}: ${[...ids].join(", ")}`,
+      );
+    }
+  }
+  if (w.sc.kind === "job") {
+    w.signCalls.forEach((n, life) => {
+      if (n > 2) add("P5", `life ${life} signed ${n} times; the job has 2 items`);
+    });
+    if (w.failure == null && w.result != null) {
+      const bare = (u: string): string => u.replace(/^ar:\/\//, "");
+      for (const id of [...w.result.photoUris, ...w.result.uris].map(bare)) {
+        if (!w.turbo.stored.has(id) && !w.turbo.served.has(id)) {
+          add("P5", `returned id ${id} is not held by the service`);
+        }
+      }
+      const metaUri = w.result.uris[0];
+      const meta = metaUri != null ? w.turbo.served.get(bare(metaUri)) : undefined;
+      if (meta == null) {
+        add("P5", "metadata item is not served");
+      } else {
+        const refs = (
+          JSON.parse(new TextDecoder().decode(meta.data)) as { photos: string[] }
+        ).photos;
+        if (JSON.stringify(refs) !== JSON.stringify(w.result.photoUris)) {
+          add(
+            "P5",
+            `metadata references ${refs.join(",")}, job returned ${w.result.photoUris.join(",")}`,
+          );
+        }
+        for (const ref of refs) {
+          if (!w.turbo.served.has(bare(ref))) {
+            add("P5", `metadata references ${ref}, which the service does not serve`);
+          }
+        }
+      }
+    }
+  }
+
+  // P6: deposit bound.
+  const minedDeposits = w.chain.txs.filter(
+    (t) => isDepositTx(w, t) && t.status === "mined",
+  ).length;
+  const bound = (w.sc.maxDeposits ?? 1) + (w.chargedBeforeCrash ? 1 : 0);
+  if (minedDeposits > bound) {
+    add("P6", `too many deposits: ${minedDeposits} mined, bound ${bound}`);
+  }
+  return v;
+}
+
+/** Throws an AssertionError listing the violations — the suite's red signal. */
+export function assertNoViolations(report: RunReport): void {
+  if (report.violations.length === 0) return;
+  // One line per violated property: its first violation and how many there were.
+  const byProperty = new Map<PropertyId, Violation[]>();
+  for (const x of report.violations) {
+    byProperty.set(x.property, [...(byProperty.get(x.property) ?? []), x]);
+  }
+  const shown = [...byProperty].map(
+    ([property, list]) =>
+      `${property} ${list[0]!.message}${list.length > 1 ? ` (+${list.length - 1})` : ""}`,
+  );
+  const err = new Error(
+    `${report.scenario} crash@${report.crashAt}+${report.restartBlocks}blocks: ${shown.join("; ")}`,
+  );
+  err.name = "AssertionError";
+  throw err;
+}
+
+// ---------------------------------------------------------------- scenarios
+
+const BASE: Pick<Scenario, "serviceConfirmations" | "serviceLag"> = {
+  serviceConfirmations: 3,
+  serviceLag: 2,
+};
+
+function both(build: () => Omit<Scenario, "vm">): Scenario[] {
+  return (["evm", "svm"] as const).map((vm) => {
+    const sc = build();
+    return { ...sc, vm, name: `${vm}/${sc.name}` };
+  });
+}
+
+export const SCENARIOS: Scenario[] = [
+  ...both(() => ({ name: "credit/plain", kind: "credit", ...BASE })),
+  ...both(() => ({ name: "job/plain", kind: "job", ...BASE })),
+  ...both(() => ({
+    name: "credit/partial-balance",
+    kind: "credit",
+    ...BASE,
+    initialBalanceWinc: 1_000n,
+  })),
+  ...both(() => ({
+    name: "credit/enough-after-open-deposit",
+    kind: "credit",
+    ...BASE,
+    fundAfterFirstPassWinc: 10_000n,
+  })),
+  ...both(() => ({ name: "credit/two-tabs", kind: "credit", ...BASE, tabs: 2 })),
+  ...both(() => ({
+    name: "credit/wallet-rejects-once",
+    kind: "credit",
+    ...BASE,
+    walletEvents: ["reject"],
+  })),
+  ...both(() => ({
+    name: "credit/submit-5xx",
+    kind: "credit",
+    ...BASE,
+    submitFailures: 3,
+  })),
+  ...both(() => ({
+    name: "credit/service-credits-in-background",
+    kind: "credit",
+    ...BASE,
+    creditMode: "background",
+  })),
+  ...both(() => ({
+    name: "job/upload-lost-ack",
+    kind: "job",
+    ...BASE,
+    uploadFailures: ["after"],
+  })),
+  ...both(() => ({
+    name: "job/upload-lost-ack-duplicate-charges",
+    kind: "job",
+    ...BASE,
+    uploadFailures: ["after"],
+    dupCharges: true,
+  })),
+  ...both(() => ({
+    name: "job/upload-unreachable-twice",
+    kind: "job",
+    ...BASE,
+    uploadFailures: ["before", "before"],
+  })),
+  {
+    name: "evm/credit/wallet-on-another-network",
+    vm: "evm",
+    kind: "credit",
+    ...BASE,
+    walletOnOtherChain: true,
+  },
+  {
+    name: "evm/credit/wallet-cancels-then-chain-reorgs",
+    vm: "evm",
+    kind: "credit",
+    ...BASE,
+    walletEvents: ["cancel-reorg"],
+  },
+  {
+    name: "evm/credit/wallet-speeds-up",
+    vm: "evm",
+    kind: "credit",
+    ...BASE,
+    walletEvents: ["speedup"],
+  },
+  {
+    name: "evm/credit/wallet-holds-a-dapp-tx-at-the-next-nonce",
+    vm: "evm",
+    kind: "credit",
+    ...BASE,
+    walletQueuedOther: true,
+  },
+];
+
+// ---------------------------------------------------------------- sweep
+
+export type SweepResult = {
+  scenario: string;
+  runs: number;
+  red: RunReport[];
+};
+
+/**
+ * One baseline run counts the mutations, then one run per crash point.
+ * `stopWhen` ends the sweep at the first red run it accepts (mutant kill).
+ */
+export async function sweepScenario(
+  owners: PortOwners,
+  sc: Scenario,
+  stopWhen?: (report: RunReport) => boolean,
+): Promise<SweepResult> {
+  const out: SweepResult = { scenario: sc.name, runs: 0, red: [] };
+  const baseline = await runScenario(owners, sc, -1);
+  out.runs += 1;
+  if (baseline.violations.length > 0) {
+    out.red.push(baseline);
+    if (stopWhen?.(baseline)) return out;
+  }
+  for (let at = 1; at <= baseline.mutations; at++) {
+    for (const restartBlocks of RESTART_BLOCKS) {
+      const r = await runScenario(owners, sc, at, restartBlocks);
+      out.runs += 1;
+      if (r.violations.length > 0) {
+        out.red.push(r);
+        if (stopWhen?.(r)) return out;
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The first red run that shows `property`: every scenario without a crash
+ * first, then the crash sweeps. `null` means the defect survived.
+ */
+export async function findRedRun(
+  owners: PortOwners,
+  property: PropertyId,
+): Promise<RunReport | null> {
+  const shows = (r: RunReport): boolean =>
+    r.violations.some((v) => v.property === property);
+  for (const sc of SCENARIOS) {
+    const r = await runScenario(owners, sc, -1);
+    if (shows(r)) return r;
+  }
+  for (const sc of SCENARIOS) {
+    const swept = await sweepScenario(owners, sc, shows);
+    const hit = swept.red.find(shows);
+    if (hit != null) return hit;
+  }
+  return null;
+}

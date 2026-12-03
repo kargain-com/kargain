@@ -27,7 +27,10 @@ function recordedFetch(
     return {
       status: res.status,
       text: async () => res.body,
-      arrayBuffer: async () => new TextEncoder().encode(res.body).buffer,
+      arrayBuffer: async () => {
+        const bytes = new TextEncoder().encode(res.body);
+        return bytes.slice().buffer as ArrayBuffer;
+      },
     };
   };
 }

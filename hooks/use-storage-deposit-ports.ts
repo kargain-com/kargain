@@ -5,19 +5,25 @@
  * Wizards pass the result into the upload doors — no VM fork for deposit wiring.
  */
 
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { Wallet } from "@wallet-standard/base";
 import { useConfig, useSignMessage } from "wagmi";
 
 import { useActiveAccount } from "@/hooks/use-active-account";
 import {
   createEvmStorageDepositPorts,
-  createSvmStorageDepositPorts,
-  storageDepositDisclosureCopy,
+  tryCreateSvmStorageDepositPorts,
 } from "@/lib/storage/storage-deposit-ports";
-import type { StorageDepositPorts } from "@/lib/storage/storage-deposit";
+import type {
+  StorageDepositDisclosure,
+  StorageDepositPorts,
+} from "@/lib/storage/storage-deposit";
 import type { EvmRawSignMessage } from "@/lib/storage/data-item-signers";
 import { commercialNamespaceOf } from "@/lib/web3/active-account";
-import { commercialActive } from "@/lib/web3/commercial-active";
+import {
+  commercialActive,
+  type CommercialActiveStack,
+} from "@/lib/web3/commercial-active";
 import { useEvmSendTransaction } from "@/lib/web3/evm-write-adapter";
 
 export type StorageDepositPortsWithSigner = StorageDepositPorts & {
@@ -26,16 +32,37 @@ export type StorageDepositPortsWithSigner = StorageDepositPorts & {
 };
 
 /**
+ * Props for `StorageDepositDisclosureDialog`. Every caller of this hook mounts
+ * the dialog: `<StorageDepositDisclosureDialog {...disclosure} />`.
+ */
+export type StorageDepositDisclosureState = {
+  open: boolean;
+  disclosure: StorageDepositDisclosure | null;
+  stack: CommercialActiveStack | null;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+};
+
+type PendingDisclosure = {
+  disclosure: StorageDepositDisclosure;
+  stack: CommercialActiveStack;
+  resolve: (approved: boolean) => void;
+};
+
+/**
  * Deposit ports from wagmi send + session switchChain; SVM ports from the
  * connected wallet. Optional `svmWallet` overrides the active-account wallet
  * (callers that already hold it).
  *
- * `approveDeposit` shows the disclosure (amount, recipient, who holds the
- * credit, non-refundable) before any wallet prompt; declining sends nothing.
+ * `approveDeposit` opens the in-app disclosure (amount, recipient, who holds
+ * the credit, non-refundable) before any wallet prompt and resolves with the
+ * user's answer; declining or dismissing sends nothing.
  */
-export function useStorageDepositPorts(
-  svmWallet?: Wallet | null,
-): StorageDepositPortsWithSigner {
+export function useStorageDepositPorts(svmWallet?: Wallet | null): {
+  ports: StorageDepositPortsWithSigner;
+  disclosure: StorageDepositDisclosureState;
+} {
   const { sendTransactionAsync } = useEvmSendTransaction();
   const config = useConfig();
   const { signMessageAsync } = useSignMessage();
@@ -44,7 +71,22 @@ export function useStorageDepositPorts(
   const wallet = svmWallet !== undefined ? svmWallet : sessionSvmWallet;
 
   const ns = commercialNamespaceOf(account);
-  const stack = ns.ok ? commercialActive(Number(ns.namespace)) : null;
+  const stack: CommercialActiveStack | null = ns.ok
+    ? (commercialActive(Number(ns.namespace)) ?? null)
+    : null;
+
+  const [pending, setPending] = useState<PendingDisclosure | null>(null);
+  const pendingRef = useRef<PendingDisclosure | null>(null);
+
+  const settle = useCallback((approved: boolean) => {
+    const current = pendingRef.current;
+    pendingRef.current = null;
+    setPending(null);
+    current?.resolve(approved);
+  }, []);
+
+  // An unmounted caller can no longer answer: decline so nothing is sent.
+  useEffect(() => () => settle(false), [settle]);
 
   const ports: StorageDepositPortsWithSigner = {
     evm: createEvmStorageDepositPorts({
@@ -53,18 +95,33 @@ export function useStorageDepositPorts(
         sendTransactionAsync({ to, value, chainId }),
       switchChain: (chainId) => switchChain(chainId),
     }),
-    approveDeposit: async (disclosure) => {
-      if (stack == null || typeof window === "undefined") return false;
-      return window.confirm(storageDepositDisclosureCopy(disclosure, stack));
+    approveDeposit: (disclosure) => {
+      if (stack == null) return Promise.resolve(false);
+      settle(false);
+      return new Promise<boolean>((resolve) => {
+        const next: PendingDisclosure = { disclosure, stack, resolve };
+        pendingRef.current = next;
+        setPending(next);
+      });
     },
     evmSignMessage: ({ message }) =>
       signMessageAsync({ message: { raw: message.raw } }),
   };
 
-  if (stack?.vm === "svm" && wallet != null) {
-    const svm = createSvmStorageDepositPorts({ stack, wallet });
-    if (svm != null) ports.svm = svm;
-  }
+  const svm = tryCreateSvmStorageDepositPorts({ stack, wallet });
+  if (svm != null) ports.svm = svm;
 
-  return ports;
+  return {
+    ports,
+    disclosure: {
+      open: pending != null,
+      disclosure: pending?.disclosure ?? null,
+      stack: pending?.stack ?? null,
+      onOpenChange: (open) => {
+        if (!open) settle(false);
+      },
+      onConfirm: () => settle(true),
+      onCancel: () => settle(false),
+    },
+  };
 }

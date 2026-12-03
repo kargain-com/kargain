@@ -14,6 +14,7 @@ import { PassportUploadProgressPanel } from "@/components/passport/passport-uplo
 import { PhotoUploadZone } from "@/components/passport/photo-upload-zone";
 import { Button } from "@/components/ui/button";
 import { SurfaceAdmissionRefusalView } from "@/components/shell/surface-admission-refusal";
+import { StorageDepositDisclosureDialog } from "@/components/storage/storage-deposit-disclosure-dialog";
 import { useStorageDepositPorts } from "@/hooks/use-storage-deposit-ports";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { useMintPassport } from "@/hooks/use-mint-passport";
@@ -171,7 +172,8 @@ function CreatePassportWizardBody({
   svmWallet,
 }: BodyProps) {
   const router = useRouter();
-  const depositPorts = useStorageDepositPorts(svmWallet);
+  const { ports: depositPorts, disclosure: depositDisclosure } =
+    useStorageDepositPorts(svmWallet);
   const { evmSignMessage } = depositPorts;
   const { signMessageAsync } = useSignMessage();
   const {
@@ -515,6 +517,7 @@ function CreatePassportWizardBody({
           </div>
         </div>
       )}
+      <StorageDepositDisclosureDialog {...depositDisclosure} />
     </div>
   );
 }

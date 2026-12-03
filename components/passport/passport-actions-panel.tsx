@@ -23,6 +23,7 @@ import { useOpenChallenge } from "@/hooks/use-open-challenge";
 import { useJudgeChallenge } from "@/hooks/use-judge-challenge";
 import { useConcludeChallenge } from "@/hooks/use-conclude-challenge";
 import { useWithdrawChallenge } from "@/hooks/use-withdraw-challenge";
+import { StorageDepositDisclosureDialog } from "@/components/storage/storage-deposit-disclosure-dialog";
 import { useStorageDepositPorts } from "@/hooks/use-storage-deposit-ports";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { useNow } from "@/hooks/use-now";
@@ -124,7 +125,8 @@ export function PassportActionsPanel({
 }: Props) {
   const pathname = usePathname();
   const { account, svmWallet } = useActiveAccount();
-  const depositPorts = useStorageDepositPorts(svmWallet);
+  const { ports: depositPorts, disclosure: depositDisclosure } =
+    useStorageDepositPorts(svmWallet);
   const { evmSignMessage } = depositPorts;
   const sessionAddress =
     account.status === "connected" ? account.address : undefined;
@@ -1079,6 +1081,7 @@ export function PassportActionsPanel({
       )}
     </section>
       )}
+      <StorageDepositDisclosureDialog {...depositDisclosure} />
     </>
   );
 }

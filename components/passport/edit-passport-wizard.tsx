@@ -24,6 +24,7 @@ import { PhotoDropZone } from "@/components/passport/photo-drop-zone";
 import { PhotoThumbGrid } from "@/components/passport/photo-thumb-grid";
 import { Button } from "@/components/ui/button";
 import { TxWriteRefusal } from "@/components/shell/tx-write-refusal";
+import { StorageDepositDisclosureDialog } from "@/components/storage/storage-deposit-disclosure-dialog";
 import { useStorageDepositPorts } from "@/hooks/use-storage-deposit-ports";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { useWalletAccountKind } from "@/hooks/use-wallet-account-kind";
@@ -105,7 +106,8 @@ export function EditPassportWizard({
   existingPhotoUris,
 }: Props) {
   const { account, switchChain, signingBinding, svmWallet } = useActiveAccount();
-  const depositPorts = useStorageDepositPorts(svmWallet);
+  const { ports: depositPorts, disclosure: depositDisclosure } =
+    useStorageDepositPorts(svmWallet);
   const { evmSignMessage } = depositPorts;
   const writeAvail = txWriteAvailability(account, chainId);
   const connector = signingBinding.ok ? signingBinding.connector : undefined;
@@ -567,6 +569,7 @@ export function EditPassportWizard({
           void executeSave();
         }}
       />
+      <StorageDepositDisclosureDialog {...depositDisclosure} />
     </div>
   );
 }

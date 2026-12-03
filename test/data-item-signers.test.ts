@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   bundleAndSignData,
@@ -11,6 +14,7 @@ import { bytesToHex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import type { Wallet } from "@wallet-standard/base";
 
+import * as signerModule from "@/lib/storage/data-item-signers";
 import {
   createEvmDataItemSigner,
   createMemoryDataItemPublicKeyStore,
@@ -235,7 +239,9 @@ describe("data-item-signers", () => {
     );
 
     dispose();
-    await assert.rejects(() => signer.sign(new Uint8Array([9])));
+    await assert.rejects(async () => {
+      await signer.sign(new Uint8Array([9]));
+    });
   });
 
   it("every cause has a sentence", () => {
@@ -250,5 +256,166 @@ describe("data-item-signers", () => {
     ] as const) {
       assert.ok(dataItemSignerRefusalMessage(cause).length > 0);
     }
+  });
+});
+
+// ------------------------------------------------- throwaway key policy
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+function stripComments(src: string): string {
+  return src
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:])\/\/.*$/gm, "$1");
+}
+
+function readCode(rel: string): string {
+  return stripComments(fs.readFileSync(path.join(ROOT, rel), "utf8"));
+}
+
+/** Source of the named top-level function, from its signature to the next top-level `}`. */
+function functionBody(code: string, signature: string): string {
+  const start = code.indexOf(signature);
+  assert.notEqual(start, -1, `${signature} must exist`);
+  const end = code.indexOf("\n}\n", start);
+  assert.notEqual(end, -1);
+  return code.slice(start, end + 3);
+}
+
+const LEAK_SINKS: readonly [RegExp, string][] = [
+  [/\blocalStorage\b/, "localStorage"],
+  [/\bsessionStorage\b/, "sessionStorage"],
+  [/\bindexedDB\b/, "indexedDB"],
+  [/\.setItem\(/, "setItem"],
+  [/\bconsole\./, "console"],
+  [/\bfetch\(/, "fetch"],
+  [/\bpostMessage\(/, "postMessage"],
+  [/\bsendBeacon\(/, "sendBeacon"],
+  [/exportKey\(\s*["'](?:pkcs8|jwk)["']/, "private key export"],
+];
+
+describe("throwaway key policy (ADR 0017 Decision 3)", () => {
+  it("the key is unreachable once the bundle is built: dispose nulls it and signing is refused", async () => {
+    const created = await createThrowawayDataItemSigner();
+    assert.equal(created.ok, true);
+    if (!created.ok) return;
+    const { signer, dispose } = created.value;
+    const held = signer as unknown as { privateKey: CryptoKey | null };
+
+    assert.ok(held.privateKey != null, "key exists while signing");
+    const key = held.privateKey;
+    const inner = [new Uint8Array([1]), new Uint8Array([2])].map((data) =>
+      createData(data, signer, { tags: [] }),
+    );
+    const bundle = await bundleAndSignData(inner, signer);
+    assert.ok(bundle.getRaw().byteLength > 0);
+
+    dispose();
+    assert.equal(held.privateKey, null, "private key field is null after dispose");
+    await assert.rejects(
+      async () => {
+        await signer.sign(new Uint8Array([9]));
+      },
+      (err: unknown) =>
+        err instanceof Error &&
+        (err as { signerCause?: string }).signerCause ===
+          "throwaway_unavailable",
+    );
+
+    // The key was never extractable, so no copy could have been taken.
+    assert.equal(key.extractable, false);
+    await assert.rejects(() => crypto.subtle.exportKey("pkcs8", key));
+  });
+
+  it("dispose is idempotent", async () => {
+    const created = await createThrowawayDataItemSigner();
+    assert.equal(created.ok, true);
+    if (!created.ok) return;
+    created.value.dispose();
+    created.value.dispose();
+  });
+
+  it("the public surface exposes the signer and dispose only, never key material", async () => {
+    const created = await createThrowawayDataItemSigner();
+    assert.equal(created.ok, true);
+    if (!created.ok) return;
+    assert.deepEqual(Object.keys(created.value).sort(), ["dispose", "signer"]);
+
+    // A CryptoKey serializes as `{}`: serializing the signer carries no secret.
+    const serialized = JSON.stringify(created.value.signer);
+    assert.equal(/"d"\s*:/.test(serialized), false);
+    const parsed = JSON.parse(serialized) as { privateKey?: unknown };
+    assert.deepEqual(parsed.privateKey ?? {}, {});
+
+    assert.equal("ThrowawayEd25519Signer" in signerModule, false);
+    for (const name of Object.keys(signerModule)) {
+      assert.equal(/private/i.test(name), false, `export ${name} names a private key`);
+    }
+    created.value.dispose();
+  });
+
+  it("source: the throwaway path never writes, logs, or sends key material", () => {
+    const signers = readCode("lib/storage/data-item-signers.ts");
+    const throwaway = signers.slice(signers.indexOf("class ThrowawayEd25519Signer"));
+    assert.ok(throwaway.length > 0, "throwaway section must exist");
+    for (const [pattern, what] of LEAK_SINKS) {
+      assert.equal(pattern.test(throwaway), false, `throwaway section uses ${what}`);
+    }
+    // The only field holding the key is private and typed nullable.
+    assert.match(throwaway, /private privateKey: CryptoKey \| null;/);
+    assert.match(throwaway, /this\.privateKey = null;/);
+
+    const upload = readCode("lib/storage/storage-upload.ts");
+    for (const [pattern, what] of LEAK_SINKS.filter(([, w]) => w !== "fetch")) {
+      assert.equal(pattern.test(upload), false, `storage-upload.ts uses ${what}`);
+    }
+    const bundle = functionBody(upload, "async function signPhotoBundle(");
+    for (const [pattern, what] of LEAK_SINKS) {
+      assert.equal(pattern.test(bundle), false, `signPhotoBundle uses ${what}`);
+    }
+  });
+
+  it("source: the upload job touches the throwaway only as signer and dispose, and never sends it", () => {
+    const upload = readCode("lib/storage/storage-upload.ts");
+    const uses = upload.match(/throwaway\.value\.\w+/g) ?? [];
+    assert.ok(uses.length > 0);
+    for (const use of uses) {
+      assert.ok(
+        use === "throwaway.value.signer" || use === "throwaway.value.dispose",
+        `unexpected throwaway use: ${use}`,
+      );
+    }
+    assert.equal(/privateKey/.test(upload), false);
+
+    // Nothing the job posts or quotes carries the throwaway.
+    const post = functionBody(upload, "async function postSignedItem(");
+    assert.equal(/throwaway/i.test(post), false);
+    assert.equal(/throwaway/i.test(functionBody(upload, "async function quoteSignedItem(")), false);
+    const http = readCode("lib/storage/turbo-http.ts");
+    assert.equal(/throwaway|privateKey/i.test(http), false);
+  });
+
+  it("source: every throwaway use sits in try with dispose in finally", () => {
+    const upload = readCode("lib/storage/storage-upload.ts");
+    const bundle = functionBody(upload, "async function signPhotoBundle(");
+    const created = bundle.indexOf("createThrowawayDataItemSigner()");
+    const tryAt = bundle.indexOf("try {", created);
+    const finallyAt = bundle.indexOf("} finally {", tryAt);
+    const disposeAt = bundle.indexOf("throwaway.value.dispose();", finallyAt);
+    assert.ok(created !== -1 && tryAt > created, "try follows creation");
+    assert.ok(finallyAt > tryAt, "finally follows try");
+    assert.ok(disposeAt > finallyAt, "dispose runs in finally");
+    const lastSignerUse = bundle.lastIndexOf("throwaway.value.signer");
+    assert.ok(lastSignerUse < finallyAt, "no signer use after dispose");
+    assert.equal(
+      (upload.match(/createThrowawayDataItemSigner\(\)/g) ?? []).length,
+      1,
+      "one owner creates the throwaway",
+    );
+  });
+
+  it("a constructed leak is red", () => {
+    const dirty = "localStorage.setItem('k', JSON.stringify(throwaway.value));";
+    assert.equal(LEAK_SINKS.filter(([p]) => p.test(dirty)).length >= 2, true);
   });
 });

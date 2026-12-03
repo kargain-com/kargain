@@ -41,6 +41,10 @@ export const VM_BRANCH_ALLOWLIST = [
   "lib/storage/storage-deposit.ts",
   // Unit B2 — VM-tagged deposit record parse (evm|svm discriminant at reader).
   "lib/storage/storage-deposit-record.ts",
+  // Storage deposit ports — stack.vm narrow for SVM binding; hooks stay blind.
+  "lib/storage/storage-deposit-ports.ts",
+  // Storage upload job — account.vm signer door; wizards stay blind.
+  "lib/storage/storage-upload.ts",
   // П-8 Turbo session door — account.vm fork lives here, not in wizards.
   "lib/passport/upload-passport-metadata.ts",
   // U6 set-URI write owner — VM fork for EVM/SVM arms; panels stay blind.

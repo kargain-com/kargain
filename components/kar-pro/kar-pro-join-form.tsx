@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { SurfaceAdmissionRefusalView } from "@/components/shell/surface-admission-refusal";
 import { useActiveAccount } from "@/hooks/use-active-account";
 import { useMinStakeNative } from "@/hooks/use-min-stake-native";
+import { StorageDepositDisclosureDialog } from "@/components/storage/storage-deposit-disclosure-dialog";
 import { useStorageDepositPorts } from "@/hooks/use-storage-deposit-ports";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { KarProStakingAbi } from "@/lib/contracts/abis.generated";
@@ -82,7 +83,8 @@ export function KarProJoinForm({
   otherActiveChainIds?: readonly number[];
 }) {
   const { account, svmWallet } = useActiveAccount();
-  const depositPorts = useStorageDepositPorts(svmWallet);
+  const { ports: depositPorts, disclosure: depositDisclosure } =
+    useStorageDepositPorts(svmWallet);
   const { evmSignMessage } = depositPorts;
   const admission = admitSurface(account, "kar_pro_join", chainId);
   const address = admitSurfaceEvmAddress(admission);
@@ -289,6 +291,7 @@ export function KarProJoinForm({
           </p>
         )}
       </div>
+      <StorageDepositDisclosureDialog {...depositDisclosure} />
     </div>
   );
 }

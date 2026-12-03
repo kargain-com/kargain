@@ -3,6 +3,8 @@
  * Implements the eight Turbo endpoints and a simple gateway for ar:// ids.
  */
 
+import { DataItem, unbundleData } from "@dha-team/arbundles/web";
+
 import type { StoragePaymentToken } from "@/lib/storage/storage-service-rows";
 import type { TurboFetch } from "@/lib/storage/turbo-http";
 
@@ -33,14 +35,24 @@ export type SimulatedChainTx = {
   status: "pending" | "success" | "failed";
 };
 
+/** What the gateway serves for an ANS-104 id: the payload and its `Content-Type` tag. */
+export type SimulatedServedItem = {
+  data: Uint8Array;
+  contentType: string | null;
+};
+
 export type SimulatedTurboWorld = {
   config: SimulatedTurboConfig;
   balances: Map<string, bigint>;
   freeRemaining: Map<string, number>;
   stored: Map<string, Uint8Array>;
+  /** ANS-104 ids (outer items and the inner items of a bundle) → served payload. */
+  served: Map<string, SimulatedServedItem>;
   charged: Map<string, number>;
   txs: Map<string, SimulatedChainTx>;
   pendingSeen: Set<string>;
+  /** Tx ids already credited — the service credits a deposit once, however often it is reported. */
+  credited: Set<string>;
   submitFailuresLeft: number;
   uploadFailures: Array<"before" | "after" | null>;
 };
@@ -70,9 +82,11 @@ export function createSimulatedTurboWorld(
     balances: new Map(),
     freeRemaining: new Map(),
     stored: new Map(),
+    served: new Map(),
     charged: new Map(),
     txs: new Map(),
     pendingSeen: new Set(),
+    credited: new Set(),
     submitFailuresLeft: 0,
     uploadFailures: [],
   };
@@ -95,9 +109,24 @@ export function creditSimulatedDeposit(
   w.balances.set(key, (w.balances.get(key) ?? 0n) + baseUnits * w.config.netWincPerBase);
 }
 
+/** Credit a reported deposit once; reporting it again changes nothing. */
+export function creditSimulatedDepositOnce(
+  w: SimulatedTurboWorld,
+  token: StoragePaymentToken,
+  tx: SimulatedChainTx,
+): void {
+  if (w.credited.has(tx.hash)) return;
+  w.credited.add(tx.hash);
+  creditSimulatedDeposit(w, token, tx.from, tx.value);
+}
+
 function parsePath(url: string): { hostPath: string; path: string } {
   const u = new URL(url);
   return { hostPath: `${u.origin}${u.pathname}`, path: u.pathname + u.search };
+}
+
+function asArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  return bytes.slice().buffer as ArrayBuffer;
 }
 
 function jsonResponse(status: number, body: unknown): {
@@ -109,7 +138,7 @@ function jsonResponse(status: number, body: unknown): {
   return {
     status,
     text: async () => text,
-    arrayBuffer: async () => new TextEncoder().encode(text).buffer,
+    arrayBuffer: async () => asArrayBuffer(new TextEncoder().encode(text)),
   };
 }
 
@@ -168,7 +197,7 @@ export function createSimulatedTurboFetch(w: SimulatedTurboWorld): TurboFetch {
           w.pendingSeen.add(tx.hash);
           return jsonResponse(200, { status: "pendingTransaction" });
         }
-        creditSimulatedDeposit(w, token, tx.from, tx.value);
+        creditSimulatedDepositOnce(w, token, tx);
         return jsonResponse(200, { status: "creditedTransaction" });
       }
     }
@@ -223,9 +252,11 @@ export function createSimulatedTurboFetch(w: SimulatedTurboWorld): TurboFetch {
           init?.body instanceof Uint8Array
             ? init.body
             : new Uint8Array(0);
-        // id = first 32 hex of bytes hash-ish: use length+first bytes as stub id from ANS-104 — tests pass id via content
-        // For sim, derive id from a simple hash of bytes
-        const id = simpleId(bytes);
+        // A verifiable ANS-104 item is stored under its own id (like the real
+        // service); inner items of a bundle are served under theirs. Any other
+        // bytes keep the stub id used by transport-level tests.
+        const item = await parseSignedDataItem(bytes);
+        const id = item?.id ?? simpleId(bytes);
         if (w.stored.has(id)) {
           if (!w.config.dupCharges) {
             return jsonResponse(202, "");
@@ -250,6 +281,16 @@ export function createSimulatedTurboFetch(w: SimulatedTurboWorld): TurboFetch {
           w.freeRemaining.set(payer.toLowerCase(), freeLeft - bytes.byteLength);
         }
         w.stored.set(id, bytes);
+        if (item != null) {
+          w.served.set(id, { data: item.data, contentType: item.contentType });
+          for (const child of item.children) {
+            w.stored.set(child.id, child.raw);
+            w.served.set(child.id, {
+              data: child.data,
+              contentType: child.contentType,
+            });
+          }
+        }
         w.charged.set(id, (w.charged.get(id) ?? 0) + 1);
         if (fail === "after") return jsonResponse(503, { error: "unavailable" });
         return jsonResponse(200, { id });
@@ -269,21 +310,88 @@ export function createSimulatedTurboFetch(w: SimulatedTurboWorld): TurboFetch {
     // Gateway GET /{id}
     if (method === "GET" && url.startsWith(w.config.gatewayBase)) {
       const id = url.slice(w.config.gatewayBase.length).replace(/^\//, "");
-      const bytes = w.stored.get(id);
+      const bytes = w.served.get(id)?.data ?? w.stored.get(id);
       if (bytes == null) return jsonResponse(404, "not found");
       return {
         status: 200,
         text: async () => new TextDecoder().decode(bytes),
-        arrayBuffer: async () =>
-          bytes.buffer.slice(
-            bytes.byteOffset,
-            bytes.byteOffset + bytes.byteLength,
-          ),
+        arrayBuffer: async () => asArrayBuffer(bytes),
       };
     }
 
     return jsonResponse(404, { error: "unknown_route", path });
   };
+}
+
+type ParsedDataItem = {
+  id: string;
+  data: Uint8Array;
+  contentType: string | null;
+  children: Array<{
+    id: string;
+    raw: Uint8Array;
+    data: Uint8Array;
+    contentType: string | null;
+  }>;
+};
+
+function contentTypeTag(tags: ReadonlyArray<{ name: string; value: string }>): string | null {
+  return (
+    tags.find((t) => t.name.toLowerCase() === "content-type")?.value ?? null
+  );
+}
+
+/** Signature-verified ANS-104 item (and its nested bundle items), or null. */
+async function parseSignedDataItem(
+  bytes: Uint8Array,
+): Promise<ParsedDataItem | null> {
+  try {
+    const raw = Buffer.from(bytes);
+    if (!(await DataItem.verify(raw))) return null;
+    const item = new DataItem(raw);
+    const isBundle = item.tags.some(
+      (t) => t.name === "Bundle-Format" && t.value === "binary",
+    );
+    const children = isBundle
+      ? unbundleData(Buffer.from(item.rawData)).items.map((inner) => ({
+          id: inner.id,
+          raw: inner.getRaw(),
+          data: inner.rawData,
+          contentType: contentTypeTag(inner.tags),
+        }))
+      : [];
+    return {
+      id: item.id,
+      data: item.rawData,
+      contentType: contentTypeTag(item.tags),
+      children,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Gateway read with headers — what a browser or `next/image` sees from
+ * `GET {gatewayBase}/{id}` (the fetch port itself carries no headers).
+ */
+export function simulatedGatewayRead(
+  w: SimulatedTurboWorld,
+  url: string,
+): { status: number; contentType: string | null; bytes: Uint8Array } {
+  if (!url.startsWith(w.config.gatewayBase)) {
+    return { status: 404, contentType: null, bytes: new Uint8Array(0) };
+  }
+  const id = url.slice(w.config.gatewayBase.length).replace(/^\//, "");
+  const served = w.served.get(id);
+  if (served != null) {
+    return { status: 200, contentType: served.contentType, bytes: served.data };
+  }
+  const bytes = w.stored.get(id);
+  if (bytes == null) {
+    return { status: 404, contentType: null, bytes: new Uint8Array(0) };
+  }
+  return { status: 200, contentType: null, bytes };
 }
 
 function simpleId(bytes: Uint8Array): string {
