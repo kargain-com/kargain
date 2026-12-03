@@ -69,6 +69,16 @@ import {
   type ChainTx,
 } from "@/test/helpers/storage-port-sim-chain";
 import { createSimChainClient } from "@/test/helpers/storage-port-sim-rpc";
+import {
+  COMMON_SLUGS,
+  EVM_ONLY_SLUGS,
+  MODEL_CHAINS,
+  MODEL_CREDIT_MODES,
+  MODEL_SCENARIO_NAMES,
+  RESIDUAL_SCENARIO_NAMES,
+} from "@/test/helpers/storage-automaton-scenario-names";
+
+export { MODEL_SCENARIO_NAMES, RESIDUAL_SCENARIO_NAMES };
 
 // ---------------------------------------------------------------- owners
 
@@ -80,12 +90,26 @@ export type PortOwners = {
 
 // ---------------------------------------------------------------- scenarios
 
-export type WalletEvent =
+/** What the wallet does with the Nth send request (0-based). */
+export type SendEvent =
   | "reject"
+  /**
+   * The tab closes while the wallet prompt is open. The wallet signed and holds
+   * the transaction and broadcasts it after 6 / 14 blocks / after
+   * {@link HOLD_LONG_BLOCKS}. `hold-never`: the request was never approved, nothing is held.
+   */
+  | "hold-short"
+  | "hold-mid"
+  | "hold-long"
+  | "hold-never"
+  /** Same-nonce replacement that still pays the deposit address. */
+  | "speedup"
+  /** Self-transfer at the same nonce replaces the deposit; the chain does not reorg. */
+  | "cancel"
   /** Self-transfer at the same nonce mines first, then the chain reorgs back. */
   | "cancel-reorg"
-  /** Same-nonce replacement that still pays the deposit address. */
-  | "speedup";
+  /** Another dApp transaction follows the deposit at the next nonce. */
+  | "other-tx-after";
 
 export type Scenario = {
   name: string;
@@ -96,21 +120,32 @@ export type Scenario = {
   /** Concurrent browser tabs sharing the store and the lock. */
   tabs?: 1 | 2;
   serviceConfirmations?: number;
-  /** Confirmations before the service sees a transaction at all. */
+  /** Confirmations before the service sees a transaction at all (default 0). */
   serviceLag?: number;
   creditMode?: "resubmit" | "background";
   initialBalanceWinc?: bigint;
   dupCharges?: boolean;
   uploadFailures?: Array<"before" | "after" | null>;
   submitFailures?: number;
-  walletEvents?: WalletEvent[];
+  /** The wallet's answer to the 1st, 2nd, … send request. */
+  sendEvents?: SendEvent[];
+  /** Free bytes the service really holds for the payer. */
+  freeBytes?: number;
+  /** Free bytes the service advertises until a 402 teaches the truth. */
+  freeAdvertised?: number;
+  /** After the first life ends (crash, closed tab, give-up) the payer gets free bytes. */
+  freeAfterFirst?: boolean;
+  /** `job`: only the metadata item, no photo bundle. */
+  metaOnly?: boolean;
+  /** `job`: blocks the job waits on a pending deposit before giving up (default 300). */
+  depositWaitBlocks?: number;
   /** EVM: the wallet holds a signed dApp tx at the next nonce and broadcasts it later. */
   walletQueuedOther?: boolean;
   /** Credit arrives from elsewhere after the first pending answer. */
   fundAfterFirstPassWinc?: bigint;
   /** EVM: the wallet starts on another network, so the owner must switch it. */
   walletOnOtherChain?: boolean;
-  /** Deposits allowed before the P6 bound is exceeded. */
+  /** Deposits allowed before the P6 bound is exceeded (default 1). */
   maxDeposits?: number;
 };
 
@@ -123,7 +158,23 @@ const DAPP = "0x2222222222222222222222222222222222222222";
 const BLOCK_MS = 12_000;
 const MAX_LIVES = 4;
 const MAX_PASSES = 400;
-const DEPOSIT_WAIT_MS = 60 * 60_000;
+const DEFAULT_DEPOSIT_WAIT_BLOCKS = 300;
+/** `STORAGE_DEPOSIT_EVM_ABANDON_MS` (30 min) in blocks. */
+const ABANDON_BLOCKS = 150;
+/** Free bytes a payer gets once the first life is over. */
+const FREE_BYTES_LATER = 10_000;
+/**
+ * Blocks a wallet holds a signed transaction. Short and mid stay inside the
+ * abandon window; long ends just past it, after the owner declared the intent
+ * not sent and sent another deposit (the model: 120 ticks against a 40-tick
+ * window), yet inside the job's sleep budget.
+ */
+export const HOLD_LONG_BLOCKS = ABANDON_BLOCKS + 30;
+const HOLD_BLOCKS: Record<"hold-short" | "hold-mid" | "hold-long", number> = {
+  "hold-short": 6,
+  "hold-mid": 14,
+  "hold-long": HOLD_LONG_BLOCKS,
+};
 const MAX_USER_RETRIES = 3;
 const MAX_SLEEPS = 250;
 /** Blocks between a crash and the restart: right away, and after the chain moved on. */
@@ -148,7 +199,7 @@ type DepositLogEntry = {
   shortfallWinc: bigint;
 };
 
-type PostLogEntry = { life: number; id: string; dataHash: string };
+type PostLogEntry = { life: number; id: string; owner: string; dataHash: string };
 
 export type PortWorld = {
   sc: Scenario;
@@ -160,6 +211,11 @@ export type PortWorld = {
   turbo: SimulatedTurboWorld;
   store: StorageDepositRecordStore;
   crash: { at: number; count: number; dead: boolean };
+  /** The death was a closed tab, not an injected crash: injection stays armed. */
+  tabClosed: boolean;
+  /** What `/account/free` answers until a 402; null = the truth. */
+  freeAdvertised: number | null;
+  freeAppliedLater: boolean;
   life: number;
   crashes: number;
   chargedBeforeCrash: boolean;
@@ -226,12 +282,15 @@ function createPortWorld(sc: Scenario, crashAt: number): PortWorld {
   const turbo = createSimulatedTurboWorld({
     addresses: { [plan.paymentToken]: plan.pinnedDepositAddress },
     initialFreeBytes: 0,
+    // A signed item is more than the model's 80 bytes: the service's per-item free ceiling is lifted.
+    freeMaxItemBytes: 1_000_000,
     serviceConfirmations: sc.serviceConfirmations ?? 1,
     dupCharges: sc.dupCharges ?? false,
   });
   turbo.uploadFailures = [...(sc.uploadFailures ?? [])];
   turbo.submitFailuresLeft = sc.submitFailures ?? 0;
   setSimulatedPayer(turbo, payer);
+  if ((sc.freeBytes ?? 0) > 0) turbo.freeRemaining.set(payer.toLowerCase(), sc.freeBytes!);
   if ((sc.initialBalanceWinc ?? 0n) > 0n) {
     creditSimulatedDeposit(
       turbo,
@@ -248,7 +307,7 @@ function createPortWorld(sc: Scenario, crashAt: number): PortWorld {
       to: DAPP,
       value: 0n,
       nonce: chain.walletNonce(payer),
-      heldUntil: chain.height + 3,
+      heldUntil: chain.height + 6,
     });
   }
 
@@ -262,6 +321,9 @@ function createPortWorld(sc: Scenario, crashAt: number): PortWorld {
     turbo,
     store: createMemoryStorageDepositRecordStore(),
     crash: { at: crashAt, count: 0, dead: false },
+    tabClosed: false,
+    freeAdvertised: sc.freeAdvertised ?? null,
+    freeAppliedLater: false,
     life: 0,
     crashes: 0,
     chargedBeforeCrash: false,
@@ -298,7 +360,7 @@ function nowMs(w: PortWorld): number {
 }
 
 function syncTurbo(w: PortWorld): void {
-  const lag = w.sc.serviceLag ?? 1;
+  const lag = w.sc.serviceLag ?? 0;
   for (const tx of w.chain.txs) {
     const conf = w.chain.confirmations(tx);
     if (tx.status === "mined" && conf >= lag) {
@@ -410,10 +472,23 @@ function rejection(vm: "evm" | "svm"): unknown {
     : { name: "WalletSignAndInjectionRejectedError", error: "rejected" };
 }
 
-function takeWalletEvent(w: PortWorld): WalletEvent | null {
-  const ev = w.sc.walletEvents?.[w.sendCount] ?? null;
+function takeWalletEvent(w: PortWorld): SendEvent | null {
+  const ev = w.sc.sendEvents?.[w.sendCount] ?? null;
   w.sendCount += 1;
   return ev;
+}
+
+/** The browser tab dies in the wallet prompt: this life ends, crash injection stays armed. */
+function closeTab(w: PortWorld): never {
+  w.crash.dead = true;
+  w.tabClosed = true;
+  throw new Crash();
+}
+
+function holdBlocks(ev: SendEvent | null): number | null {
+  return ev === "hold-short" || ev === "hold-mid" || ev === "hold-long"
+    ? HOLD_BLOCKS[ev]
+    : null;
 }
 
 function consumeApproval(w: PortWorld): void {
@@ -450,11 +525,24 @@ function evmPorts(w: PortWorld, owners: PortOwners): StorageDepositEvmPorts {
         w.approvals = 0;
         throw rejection("evm");
       }
+      // Never approved: the tab closed with the prompt open, nothing was signed.
+      if (ev === "hold-never") closeTab(w);
       consumeApproval(w);
       const shortfallWinc = w.lastDisclosure?.shortfallWinc ?? 0n;
-      const tx = w.chain.broadcastEvm({ from: w.payer, to, value });
+      const held = holdBlocks(ev);
+      const tx = w.chain.broadcastEvm({
+        from: w.payer,
+        to,
+        value,
+        heldUntil: held == null ? undefined : w.chain.height + held,
+      });
       logDeposit(w, tx, { amountBaseUnits: value, shortfallWinc });
-      if (ev === "cancel-reorg") {
+      // Signed and held by the wallet; the tab is gone before it learns the hash.
+      if (held != null) closeTab(w);
+      if (ev === "other-tx-after") {
+        w.chain.broadcastEvm({ from: w.payer, to: DAPP, value: 0n });
+      }
+      if (ev === "cancel" || ev === "cancel-reorg") {
         const repl = w.chain.broadcastEvm({
           from: w.payer,
           to: w.payer,
@@ -462,7 +550,7 @@ function evmPorts(w: PortWorld, owners: PortOwners): StorageDepositEvmPorts {
           nonce: tx.nonce,
           priority: 1,
         });
-        w.chain.reorgs.push({ repl, orig: tx, done: false });
+        if (ev === "cancel-reorg") w.chain.reorgs.push({ repl, orig: tx, done: false });
       } else if (ev === "speedup") {
         const repl = w.chain.broadcastEvm({
           from: w.payer,
@@ -532,18 +620,22 @@ function svmPorts(w: PortWorld): StorageDepositSvmPorts {
           w.approvals = 0;
           throw rejection("svm");
         }
+        if (ev === "hold-never") closeTab(w);
         consumeApproval(w);
+        const held = holdBlocks(ev);
         const tx = w.chain.broadcastSvm({
           from: decoded.from,
           to: decoded.to,
           value: decoded.lamports,
           blockhash: decoded.blockhash,
           lastValid: w.chain.height + SVM_LIFETIME_BLOCKS,
+          heldUntil: held == null ? undefined : w.chain.height + held,
         });
         logDeposit(w, tx, {
           amountBaseUnits: decoded.lamports,
           shortfallWinc: w.lastDisclosure?.shortfallWinc ?? 0n,
         });
+        if (held != null) closeTab(w);
         mutated(w);
         // The wallet returns the 64 raw signature bytes; the chain id is their base58.
         return new Uint8Array(getBase58Encoder().encode(tx.id));
@@ -632,13 +724,24 @@ function makeLife(
         w.posts.push({
           life: w.life,
           id: item.id,
+          owner: item.owner,
           dataHash: createHash("sha256").update(item.rawData).digest("hex"),
         });
       } catch {
         /* not a data item */
       }
     }
+    // The free tier is advisory: the service may advertise bytes it no longer holds.
+    if (method === "GET" && w.freeAdvertised != null && /\/account\/free\?/.test(input)) {
+      const text = JSON.stringify({ bytes: String(w.freeAdvertised) });
+      return {
+        status: 200,
+        text: async () => text,
+        arrayBuffer: async () => new TextEncoder().encode(text).slice().buffer as ArrayBuffer,
+      };
+    }
     const res = await simFetch(input, init);
+    if (isUploadPost && res.status === 402) w.freeAdvertised = null;
     if (method === "POST") mutated(w);
     return res;
   };
@@ -756,6 +859,8 @@ async function driveJob(
   life: Life,
 ): Promise<void> {
   const startedAt = nowMs(w);
+  const depositWaitMs =
+    (w.sc.depositWaitBlocks ?? DEFAULT_DEPOSIT_WAIT_BLOCKS) * BLOCK_MS;
   let sleeps = 0;
   try {
     w.result = await owners.runStorageUploadJob({
@@ -765,7 +870,7 @@ async function driveJob(
         account: w.account,
         depositPorts: life.ports,
       },
-      photos: PHOTOS,
+      photos: w.sc.metaOnly ? [] : PHOTOS,
       buildItems: (photoUris) => [
         storageItemFromJson({ name: "listing", photos: photoUris }),
       ],
@@ -783,7 +888,7 @@ async function driveJob(
           guard(w);
           return { ok: true, signer: userSigner(w) };
         },
-        depositWaitMs: DEPOSIT_WAIT_MS,
+        depositWaitMs,
       },
     });
   } catch (err) {
@@ -792,9 +897,9 @@ async function driveJob(
     if (c.deposit === "wallet_rejected") throw new UserRetry("wallet_rejected");
     if (c.upload === "deposit_wait_timeout") {
       const waited = nowMs(w) - startedAt;
-      if (waited >= DEPOSIT_WAIT_MS) throw new UserRetry("deposit_wait_timeout");
+      if (waited >= depositWaitMs) throw new UserRetry("deposit_wait_timeout");
       throw new Error(
-        `job gave up on a pending deposit after ${waited} ms, before the ${DEPOSIT_WAIT_MS} ms wait it owes`,
+        `job gave up on a pending deposit after ${waited} ms, before the ${depositWaitMs} ms wait it owes`,
       );
     }
     throw err;
@@ -818,6 +923,10 @@ async function runLife(w: PortWorld, owners: PortOwners): Promise<void> {
 
 /** Quiesce: the chain and the service settle, then two resolve-only passes. */
 async function settleAll(w: PortWorld, owners: PortOwners): Promise<void> {
+  // A wallet that still holds a signed transaction broadcasts it eventually.
+  for (let i = 0; i < 1_000 && w.chain.txs.some((t) => t.status === "held"); i++) {
+    advance(w, 1);
+  }
   advance(w, 200);
   for (let i = 0; i < 2; i++) {
     const life = makeLife(w, owners, createMutex());
@@ -854,6 +963,12 @@ export async function runScenario(
   let userRetries = 0;
   for (let life = 0; life < MAX_LIVES + MAX_USER_RETRIES; life++) {
     w.life = life;
+    // The payer gets free bytes once the first life is over.
+    if (life > 0 && w.sc.freeAfterFirst && !w.freeAppliedLater) {
+      w.freeAppliedLater = true;
+      w.freeAdvertised = null;
+      w.turbo.freeRemaining.set(w.payer.toLowerCase(), FREE_BYTES_LATER);
+    }
     try {
       await runLife(w, owners);
       guard(w);
@@ -861,7 +976,9 @@ export async function runScenario(
     } catch (err) {
       if (w.crash.dead) {
         w.crash.dead = false;
-        w.crash.at = -1;
+        // An injected crash is spent; a closed tab leaves the injection armed.
+        if (!w.tabClosed) w.crash.at = -1;
+        w.tabClosed = false;
         w.crashes += 1;
         w.approvals = 0;
         advance(w, restartBlocks);
@@ -955,7 +1072,7 @@ export function checkProperties(w: PortWorld): Violation[] {
   // P5: signed ids stay stable and resolve.
   const idsByItem = new Map<string, Set<string>>();
   for (const p of w.posts) {
-    const key = `${p.life}|${p.dataHash}`;
+    const key = `${p.life}|${p.owner}|${p.dataHash}`;
     const ids = idsByItem.get(key) ?? new Set<string>();
     ids.add(p.id);
     idsByItem.set(key, ids);
@@ -969,8 +1086,12 @@ export function checkProperties(w: PortWorld): Violation[] {
     }
   }
   if (w.sc.kind === "job") {
+    const items = w.sc.metaOnly ? 1 : 2;
+    const bound = items * (w.sc.tabs ?? 1);
     w.signCalls.forEach((n, life) => {
-      if (n > 2) add("P5", `life ${life} signed ${n} times; the job has 2 items`);
+      if (n > bound) {
+        add("P5", `life ${life} signed ${n} times; the job has ${items} items in ${w.sc.tabs ?? 1} tab(s)`);
+      }
     });
     if (w.failure == null && w.result != null) {
       const bare = (u: string): string => u.replace(/^ar:\/\//, "");
@@ -1034,98 +1155,111 @@ export function assertNoViolations(report: RunReport): void {
 
 // ---------------------------------------------------------------- scenarios
 
+/** The model's BASE: the service needs 3 confirmations and sees a transaction at once. */
 const BASE: Pick<Scenario, "serviceConfirmations" | "serviceLag"> = {
   serviceConfirmations: 3,
-  serviceLag: 2,
+  serviceLag: 0,
 };
 
-function both(build: () => Omit<Scenario, "vm">): Scenario[] {
-  return (["evm", "svm"] as const).map((vm) => {
-    const sc = build();
-    return { ...sc, vm, name: `${vm}/${sc.name}` };
-  });
+/** What each model slug changes on top of BASE, in the port's terms. */
+const SLUG_CONFIG: Record<
+  (typeof COMMON_SLUGS)[number] | (typeof EVM_ONLY_SLUGS)[number],
+  Partial<Scenario>
+> = {
+  plain: {},
+  "service-lag": { serviceLag: 2 },
+  "submit-5xx": { submitFailures: 3 },
+  "partial-balance": { initialBalanceWinc: 100n },
+  "enough-balance": { initialBalanceWinc: 10_000n, maxDeposits: 0 },
+  "reject-then-ok": { sendEvents: ["reject"] },
+  "tab-closed-in-prompt": { sendEvents: ["hold-short"] },
+  "tab-closed-never-sent": { sendEvents: ["hold-never"] },
+  // Both tabs must reach the deposit lock together, which signing a job would
+  // desynchronize; so this row drives the deposit owner directly. Two jobs
+  // sharing one balance are not the model's question (each tops up what it saw).
+  "two-tabs": { kind: "credit", tabs: 2, maxDeposits: 2 },
+  "free-after-first": { freeAfterFirst: true },
+  "upload-lost-ack": { uploadFailures: ["after"] },
+  "upload-lost-ack-dupcharge": { uploadFailures: ["after"], dupCharges: true },
+  "upload-net-before": { uploadFailures: ["before", "before"] },
+  "free-tier-revoked": { freeAdvertised: 10_000, freeBytes: 0, maxDeposits: 2 },
+  "meta-only-free": { metaOnly: true, freeBytes: 10_000, maxDeposits: 0 },
+  // The service needs longer than the job waits; free bytes arrive meanwhile.
+  "slow-service-then-free": {
+    serviceConfirmations: 60,
+    depositWaitBlocks: 20,
+    metaOnly: true,
+    freeAfterFirst: true,
+  },
+  "tab-closed-mid": { sendEvents: ["hold-mid"] },
+  speedup: { sendEvents: ["speedup"] },
+  cancel: { sendEvents: ["cancel"] },
+  "cancel-then-reorg": { sendEvents: ["cancel-reorg"] },
+  "closed-with-wallet-queued-tx": {
+    walletQueuedOther: true,
+    sendEvents: ["hold-short"],
+  },
+};
+
+function modelScenario(
+  vm: "evm" | "svm",
+  creditMode: "resubmit" | "background",
+  slug: keyof typeof SLUG_CONFIG,
+): Scenario {
+  return {
+    name: `${vm}/${creditMode}/${slug}`,
+    vm,
+    // The model drives every row through its upload session, so every row runs the upload job.
+    kind: "job",
+    creditMode,
+    ...BASE,
+    ...SLUG_CONFIG[slug],
+  };
 }
 
-export const SCENARIOS: Scenario[] = [
-  ...both(() => ({ name: "credit/plain", kind: "credit", ...BASE })),
-  ...both(() => ({ name: "job/plain", kind: "job", ...BASE })),
-  ...both(() => ({
-    name: "credit/partial-balance",
-    kind: "credit",
-    ...BASE,
-    initialBalanceWinc: 1_000n,
-  })),
-  ...both(() => ({
-    name: "credit/enough-after-open-deposit",
-    kind: "credit",
-    ...BASE,
-    fundAfterFirstPassWinc: 10_000n,
-  })),
-  ...both(() => ({ name: "credit/two-tabs", kind: "credit", ...BASE, tabs: 2 })),
-  ...both(() => ({
-    name: "credit/wallet-rejects-once",
-    kind: "credit",
-    ...BASE,
-    walletEvents: ["reject"],
-  })),
-  ...both(() => ({
-    name: "credit/submit-5xx",
-    kind: "credit",
-    ...BASE,
-    submitFailures: 3,
-  })),
-  ...both(() => ({
-    name: "credit/service-credits-in-background",
-    kind: "credit",
-    ...BASE,
-    creditMode: "background",
-  })),
-  ...both(() => ({
-    name: "job/upload-lost-ack",
-    kind: "job",
-    ...BASE,
-    uploadFailures: ["after"],
-  })),
-  ...both(() => ({
-    name: "job/upload-lost-ack-duplicate-charges",
-    kind: "job",
-    ...BASE,
-    uploadFailures: ["after"],
-    dupCharges: true,
-  })),
-  ...both(() => ({
-    name: "job/upload-unreachable-twice",
-    kind: "job",
-    ...BASE,
-    uploadFailures: ["before", "before"],
-  })),
+/** The ADR model's matrix under the model's names: 76 scenarios. */
+export const MODEL_SCENARIOS: Scenario[] = MODEL_CHAINS.flatMap((vm) =>
+  MODEL_CREDIT_MODES.flatMap((creditMode) =>
+    ([...COMMON_SLUGS, ...(vm === "evm" ? EVM_ONLY_SLUGS : [])] as const).map((slug) =>
+      modelScenario(vm, creditMode, slug),
+    ),
+  ),
+);
+
+/** Scenarios of the port's own seams, which the model has no counterpart for. */
+export const PORT_ONLY_SCENARIOS: Scenario[] = [
   {
-    name: "evm/credit/wallet-on-another-network",
+    name: "evm/port/wallet-on-another-network",
     vm: "evm",
     kind: "credit",
     ...BASE,
     walletOnOtherChain: true,
   },
+  ...(["evm", "svm"] as const).map(
+    (vm): Scenario => ({
+      name: `${vm}/port/enough-after-open-deposit`,
+      vm,
+      kind: "credit",
+      ...BASE,
+      fundAfterFirstPassWinc: 10_000n,
+    }),
+  ),
+];
+
+/** Design scenarios: the model's matrix plus the port's own seams. */
+export const SCENARIOS: Scenario[] = [...MODEL_SCENARIOS, ...PORT_ONLY_SCENARIOS];
+
+/**
+ * Residual risk the design does not close: the wallet holds a signed EVM
+ * transaction and broadcasts it after the abandon window, next to the deposit
+ * sent in between. Reported red (P1), never design-green.
+ */
+export const RESIDUAL_SCENARIOS: Scenario[] = [
   {
-    name: "evm/credit/wallet-cancels-then-chain-reorgs",
-    vm: "evm",
-    kind: "credit",
-    ...BASE,
-    walletEvents: ["cancel-reorg"],
-  },
-  {
-    name: "evm/credit/wallet-speeds-up",
-    vm: "evm",
-    kind: "credit",
-    ...BASE,
-    walletEvents: ["speedup"],
-  },
-  {
-    name: "evm/credit/wallet-holds-a-dapp-tx-at-the-next-nonce",
-    vm: "evm",
-    kind: "credit",
-    ...BASE,
-    walletQueuedOther: true,
+    ...modelScenario("evm", "resubmit", "plain"),
+    name: "evm/resubmit/tab-closed-late-broadcast(residual)",
+    sendEvents: ["hold-long"],
+    maxDeposits: 2,
   },
 ];
 

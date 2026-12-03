@@ -4,6 +4,8 @@
 // browser localStorage + Web Locks). Crash is injected after every mutation.
 // Planted defects (mutants) must make at least one property fail.
 
+import { MODEL_SCENARIO_NAMES, RESIDUAL_SCENARIO_NAMES } from "./storage-automaton-scenario-names.ts";
+
 const DEP = "TURBO_DEPOSIT";
 const PAYER = "USER";
 const NET_WINC_PER_BASE = 13n; // after Turbo's crypto top-up fee
@@ -645,6 +647,16 @@ for (const chain of ["evm", "svm"]) {
 const RESIDUAL = [
   { name: "evm/resubmit/tab-closed-late-broadcast(residual)", ...BASE, chain: "evm", credit: "resubmit", sendEvents: ["hold-long"], maxDeposits: 2 },
 ];
+
+// One list of names for the model and its port: drift fails here, not silently.
+for (const [label, got, want] of [
+  ["SCENARIOS", SCENARIOS.map((s) => s.name), MODEL_SCENARIO_NAMES],
+  ["RESIDUAL", RESIDUAL.map((s) => s.name), RESIDUAL_SCENARIO_NAMES],
+]) {
+  if (JSON.stringify(got) !== JSON.stringify(want)) {
+    throw new Error(`${label} differ from storage-automaton-scenario-names.ts`);
+  }
+}
 
 const MUTANTS = {
   clearOnBalance: "clears the pending record when balance covers the price (current Irys owner)",

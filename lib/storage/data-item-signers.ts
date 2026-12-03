@@ -33,6 +33,11 @@ import {
 
 export type StorageDataItemSigner = Signer;
 
+/** Private key of the throwaway ed25519 pair — typed from kit, no DOM CryptoKey. */
+type ThrowawayPrivateKey = Awaited<
+  ReturnType<typeof generateKeyPair>
+>["privateKey"];
+
 // ---------------------------------------------------------------- causes
 
 export type DataItemSignerCause =
@@ -276,9 +281,9 @@ class ThrowawayEd25519Signer implements Signer {
   readonly signatureLength = ED25519_SIGNATURE_BYTES;
   readonly ownerLength = 32;
   readonly publicKey: Buffer;
-  private privateKey: CryptoKey | null;
+  private privateKey: ThrowawayPrivateKey | null;
 
-  constructor(privateKey: CryptoKey, publicKeyRaw: Uint8Array) {
+  constructor(privateKey: ThrowawayPrivateKey, publicKeyRaw: Uint8Array) {
     this.privateKey = privateKey;
     this.publicKey = Buffer.from(publicKeyRaw);
   }

@@ -104,7 +104,9 @@ function resolvePonderDatabase(enableLocal: boolean): PonderDatabaseConfig {
 }
 
 /** The two transport keys of a commercial chain, each read by name. */
-function commercialTransportEnv(chainId: number): NodeJS.ProcessEnv {
+function commercialTransportEnv(
+  chainId: number,
+): Record<string, string | undefined> {
   return {
     [`PONDER_RPC_URLS_${chainId}`]: process.env[`PONDER_RPC_URLS_${chainId}`],
     [`PONDER_GETLOGS_BLOCK_RANGE_${chainId}`]:
@@ -118,7 +120,7 @@ function commercialTransportEnv(chainId: number): NodeJS.ProcessEnv {
  */
 export function resolveGetLogsBlockRange(
   chainId: number,
-  env: NodeJS.ProcessEnv = commercialTransportEnv(chainId),
+  env: Record<string, string | undefined> = commercialTransportEnv(chainId),
 ): number {
   const key = `PONDER_GETLOGS_BLOCK_RANGE_${chainId}`;
   const raw = env[key];
@@ -154,7 +156,7 @@ export function resolveGetLogsBlockRange(
  */
 export function resolveCommercialRpcUrls(
   chainId: number,
-  env: NodeJS.ProcessEnv = commercialTransportEnv(chainId),
+  env: Record<string, string | undefined> = commercialTransportEnv(chainId),
 ): string[] {
   const key = `PONDER_RPC_URLS_${chainId}`;
   const raw = env[key];

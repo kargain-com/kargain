@@ -139,6 +139,8 @@ export class SimChain {
     value: bigint;
     blockhash: string;
     lastValid: number;
+    /** The wallet signed it and holds it; it broadcasts at this height. */
+    heldUntil?: number;
   }): ChainTx {
     const tx: ChainTx = {
       id: this.nextId(),
@@ -148,10 +150,10 @@ export class SimChain {
       nonce: -1,
       blockhash: args.blockhash,
       lastValid: args.lastValid,
-      status: "mempool",
+      status: args.heldUntil != null ? "held" : "mempool",
       minedAt: null,
       priority: 0,
-      releaseAt: null,
+      releaseAt: args.heldUntil ?? null,
     };
     this.txs.push(tx);
     return tx;
