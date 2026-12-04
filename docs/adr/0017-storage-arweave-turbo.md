@@ -136,8 +136,8 @@ Measured on `28a57c9` (`master`, 2026-11-20). Upstream facts were checked on 27 
 
 4. **One upload job per action:**
    1. Sign all items. The photo ids are known after the throwaway key signs them, so the metadata is built and signed before anything is posted.
-   2. Quote the exact signed sizes from `/v1/price/bytes`. The free tier is advisory.
-   3. Make sure the credit is there, in one deposit.
+   2. Quote the exact signed sizes from `/v1/price/bytes`. Quotes are always full price; free is decided separately.
+   3. Free decision is per signed item: free only when size ≤ upload-service `/info` `freeUploadLimitBytes` and the free items together fit wallet `bytesRemaining` (`null` = unlimited). Deposit once for the paid items' winc. The job returns which path it took (`free` | `credit` | `deposited`).
    4. Post in order.
    - **On 402:** deposit for all remaining items at full price, then post the same bytes again.
    - **Retry:** `GET /tx/{id}/status` first; post the same bytes only if the answer is 404.

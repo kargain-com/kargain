@@ -8,7 +8,8 @@
  *    top-level item. Photo ids are known after the throwaway key signs, so the
  *    caller builds the metadata from them before anything is posted.
  * 3. Quote the exact signed sizes (`/price/bytes`, summed).
- * 4. Make sure the credit is there — one deposit for the whole job.
+ * 4. Free decision per signed item (upload `/info` limit + `bytesRemaining`);
+ *    deposit once for the paid items' winc.
  * 5. Post in order. On 402 deposit for the remaining items at full price and
  *    post the same bytes again. After any ambiguous answer ask `/status`
  *    first and post the same bytes only when the service does not hold them.
@@ -53,9 +54,11 @@ import {
   type StorageUploadPlanCause,
 } from "@/lib/storage/storage-upload-plan";
 import {
+  turboGetBalance,
   turboGetFree,
   turboGetPriceBytes,
   turboGetTxStatus,
+  turboGetUploadInfo,
   turboPostDataItem,
   type TurboFetch,
 } from "@/lib/storage/turbo-http";
@@ -347,11 +350,20 @@ export type StorageUploadJobArgs = {
   ports?: StorageUploadJobPorts;
 };
 
+/**
+ * How the job covered storage cost (ADR 0017 free-tier / deposit).
+ * - `free` — every signed item fit the per-item free limit and wallet free bytes
+ * - `credit` — paid items covered by existing Turbo `winc` (no chain deposit)
+ * - `deposited` — the deposit owner sent native for the paid items
+ */
+export type StorageUploadCreditPath = "free" | "credit" | "deposited";
+
 export type StorageUploadJobResult = {
   /** Inner photo ids as `ar://…`, in input order. */
   photoUris: string[];
   /** Top-level ids as `ar://…`, in `buildItems` order. */
   uris: string[];
+  creditPath: StorageUploadCreditPath;
 };
 
 type SignedItem = {
@@ -516,22 +528,40 @@ export async function runStorageUploadJob(
   for (const item of signed) {
     item.priceWinc = await quoteSignedItem(item, plan, fetchImpl, sleep, checkAbort);
   }
-  const totalBytes = signed.reduce((sum, i) => sum + i.bytes.byteLength, 0);
-  const totalWinc = signed.reduce((sum, i) => sum + i.priceWinc, 0n);
-
-  // 4. One deposit for the whole job. The free tier is advisory: when it
-  //    covers every byte no credit is needed; a 402 still gets its deposit.
+  // 4. Free tier is per signed item (upload `/info` ceiling + wallet
+  //    `bytesRemaining`). Only paid items need Turbo credit / a deposit.
+  //    A 402 still deposits for the remaining items at full price.
   const payer = storagePayerAddress(session.account);
+  const uploadInfo = await turboGetUploadInfo({
+    uploadBase: plan.uploadBase,
+    fetchImpl,
+  });
   const free = await turboGetFree({
     paymentBase: plan.paymentBase,
     address: payer,
     fetchImpl,
   });
-  const freeCoversJob =
-    free.kind === "unlimited" ||
-    (free.kind === "free" && free.bytes >= BigInt(totalBytes));
+  const paidWinc = paidWincForSignedItems(signed, uploadInfo, free);
+  let creditPath: StorageUploadCreditPath = "free";
   const ensureCredit = async (requiredWinc: bigint): Promise<void> => {
     if (requiredWinc <= 0n) return;
+    const before = await turboGetBalance({
+      paymentBase: plan.paymentBase,
+      token: plan.paymentToken,
+      address: payer,
+      fetchImpl,
+    });
+    const wincBefore =
+      before.kind === "balance"
+        ? before.winc
+        : before.kind === "zero"
+          ? 0n
+          : null;
+    if (wincBefore != null && wincBefore >= requiredWinc) {
+      if (creditPath === "free") creditPath = "credit";
+    } else {
+      creditPath = "deposited";
+    }
     const startedAt = now();
     for (let attempt = 0; ; attempt++) {
       checkAbort();
@@ -560,7 +590,7 @@ export async function runStorageUploadJob(
       await sleep(storageBackoffMs(attempt));
     }
   };
-  if (!freeCoversJob) await ensureCredit(totalWinc);
+  if (paidWinc > 0n) await ensureCredit(paidWinc);
 
   // 5. Post in order.
   let announcedTopLevel = false;
@@ -600,7 +630,43 @@ export async function runStorageUploadJob(
   const uris = signed
     .filter((i) => i.kind === "item")
     .map((i) => storageArUri(i.id));
-  return { photoUris, uris };
+  return { photoUris, uris, creditPath };
+}
+
+/**
+ * Sum winc for signed items that are not free.
+ * An item is free only when its size ≤ upload `freeUploadLimitBytes` and the
+ * free items together fit wallet `bytesRemaining` (`null` = unlimited).
+ * Unknown upload info or free status → nothing is free (paid path).
+ */
+export function paidWincForSignedItems(
+  signed: readonly { bytes: Uint8Array; priceWinc: bigint }[],
+  uploadInfo: Awaited<ReturnType<typeof turboGetUploadInfo>>,
+  free: Awaited<ReturnType<typeof turboGetFree>>,
+): bigint {
+  if (uploadInfo.kind !== "info") {
+    return signed.reduce((sum, i) => sum + i.priceWinc, 0n);
+  }
+  const maxItem = uploadInfo.freeUploadLimitBytes;
+  let remaining: bigint | null;
+  if (free.kind === "unlimited") remaining = null;
+  else if (free.kind === "free") remaining = free.bytes;
+  else {
+    return signed.reduce((sum, i) => sum + i.priceWinc, 0n);
+  }
+
+  let paid = 0n;
+  for (const item of signed) {
+    const size = item.bytes.byteLength;
+    const withinItem = size <= maxItem;
+    const fitsWallet = remaining === null || BigInt(size) <= remaining;
+    if (withinItem && fitsWallet) {
+      if (remaining !== null) remaining -= BigInt(size);
+      continue;
+    }
+    paid += item.priceWinc;
+  }
+  return paid;
 }
 
 async function quoteSignedItem(

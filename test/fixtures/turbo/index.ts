@@ -3,6 +3,7 @@
  *
  * Provenance (each file):
  * - info.json — captured GET https://payment.services.ar-io.dev/v1/info (2026-12-03)
+ * - upload-info.json — captured GET https://upload.services.ar-io.dev/v1/info (2026-12-04); free-tier fields used by the product
  * - price-bytes.json — captured GET …/v1/price/bytes/1024 (2026-12-03)
  * - price-token-base-eth.json — captured GET …/v1/price/base-eth/1000000000000000 (2026-12-03)
  * - free.json — captured GET …/v1/account/free?address=0x000…001 (2026-12-03)
@@ -29,6 +30,19 @@ function readText(name: string): string {
 
 export const turboFixtureInfo = readJson("info.json") as {
   version: string;
+  addresses: Record<string, string>;
+};
+
+export const turboFixtureUploadInfo = readJson("upload-info.json") as {
+  version: string;
+  freeUploadLimitBytes: number;
+  freeTier: {
+    lifetimeBytes: number;
+    ipBytes: number;
+    maxItemBytes: number;
+  };
+  gateway: string;
+  gateways: string[];
   addresses: Record<string, string>;
 };
 

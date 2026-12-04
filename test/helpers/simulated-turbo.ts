@@ -7,7 +7,10 @@ import { DataItem, unbundleData } from "@dha-team/arbundles/web";
 
 import type { StoragePaymentToken } from "@/lib/storage/storage-service-rows";
 import type { TurboFetch } from "@/lib/storage/turbo-http";
-import { turboSubmitBody } from "../fixtures/turbo/index";
+import {
+  turboFixtureUploadInfo,
+  turboSubmitBody,
+} from "../fixtures/turbo/index";
 
 export type SimulatedTurboConfig = {
   paymentBase: string;
@@ -73,7 +76,8 @@ export function createSimulatedTurboWorld(
     netWincPerBase: 13n,
     perItemWinc: 50n,
     perByteWinc: 1n,
-    freeMaxItemBytes: 100,
+    // Same ceiling as the captured sandbox upload `/info`.
+    freeMaxItemBytes: turboFixtureUploadInfo.freeUploadLimitBytes,
     initialFreeBytes: 0,
     serviceConfirmations: 1,
     ...config,
@@ -261,8 +265,22 @@ export function createSimulatedTurboFetch(w: SimulatedTurboWorld): TurboFetch {
       }
     }
 
-    // GET /info
+    // GET /info — payment service: deposit addresses; upload service: free tier.
     if (method === "GET" && (path === "/v1/info" || path.endsWith("/info"))) {
+      if (url.startsWith(w.config.uploadBase)) {
+        return jsonResponse(200, {
+          ...turboFixtureUploadInfo,
+          freeUploadLimitBytes: w.config.freeMaxItemBytes,
+          freeTier: {
+            ...turboFixtureUploadInfo.freeTier,
+            maxItemBytes: w.config.freeMaxItemBytes,
+          },
+          addresses: {
+            ...turboFixtureUploadInfo.addresses,
+            ...w.config.addresses,
+          },
+        });
+      }
       return jsonResponse(200, { addresses: w.config.addresses });
     }
 

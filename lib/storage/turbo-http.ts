@@ -50,6 +50,12 @@ export type TurboInfoResult =
   | { kind: "unavailable" }
   | { kind: "protocol" };
 
+/** Upload-service `/info` — per-item free ceiling (ADR 0017 › Context). */
+export type TurboUploadInfoResult =
+  | { kind: "info"; freeUploadLimitBytes: number }
+  | { kind: "unavailable" }
+  | { kind: "protocol" };
+
 export type TurboSubmitResult =
   | { kind: "creditedTransaction" }
   | { kind: "pendingTransaction" }
@@ -294,6 +300,30 @@ export async function turboGetInfo(args: {
       }
     }
     return { kind: "info", addresses };
+  } catch {
+    return { kind: "unavailable" };
+  }
+}
+
+/**
+ * Upload-service free-tier ceiling: `freeUploadLimitBytes` from `/info`
+ * (sandbox capture; equals `freeTier.maxItemBytes`).
+ */
+export async function turboGetUploadInfo(args: {
+  uploadBase: string;
+  fetchImpl?: TurboFetch;
+}): Promise<TurboUploadInfoResult> {
+  const fetchImpl = args.fetchImpl ?? (globalThis.fetch as TurboFetch);
+  const url = joinBase(args.uploadBase, "/info");
+  try {
+    const res = await fetchImpl(url, { method: "GET" });
+    if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
+    const obj = parseJsonObject(await readText(res));
+    if (obj == null) return { kind: "protocol" };
+    const limit = parseWincField(obj.freeUploadLimitBytes);
+    if (limit == null || limit < 0n) return { kind: "protocol" };
+    if (limit > BigInt(Number.MAX_SAFE_INTEGER)) return { kind: "protocol" };
+    return { kind: "info", freeUploadLimitBytes: Number(limit) };
   } catch {
     return { kind: "unavailable" };
   }

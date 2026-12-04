@@ -9,6 +9,7 @@ import {
   turboGetPriceBytes,
   turboGetPriceToken,
   turboGetTxStatus,
+  turboGetUploadInfo,
   turboPostDataItem,
   turboSubmitDeposit,
   type TurboFetch,
@@ -20,6 +21,7 @@ import {
   turboFixturePriceBytes,
   turboFixturePriceToken,
   turboFixtureTxStatusFinalized,
+  turboFixtureUploadInfo,
   turboSubmitBody,
 } from "./fixtures/turbo/index";
 
@@ -310,5 +312,29 @@ describe("turbo-http recorded responses", () => {
         turboFixtureInfo.addresses["base-eth"],
       );
     }
+
+    const uploadInfo = await turboGetUploadInfo({
+      uploadBase,
+      fetchImpl: recordedFetch(() => ({
+        status: 200,
+        body: JSON.stringify(turboFixtureUploadInfo),
+      })),
+    });
+    assert.equal(uploadInfo.kind, "info");
+    if (uploadInfo.kind === "info") {
+      assert.equal(
+        uploadInfo.freeUploadLimitBytes,
+        turboFixtureUploadInfo.freeUploadLimitBytes,
+      );
+    }
+
+    const uploadMissing = await turboGetUploadInfo({
+      uploadBase,
+      fetchImpl: recordedFetch(() => ({
+        status: 200,
+        body: JSON.stringify({ version: "0.2.0" }),
+      })),
+    });
+    assert.equal(uploadMissing.kind, "protocol");
   });
 });

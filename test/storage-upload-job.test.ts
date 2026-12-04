@@ -8,6 +8,7 @@ import {
   buildStorageItemTags,
   formatStorageUploadError,
   kargainStorageTags,
+  paidWincForSignedItems,
   runStorageUploadJob,
   storageBackoffMs,
   StorageUploadRefusal,
@@ -16,6 +17,7 @@ import {
 import { StorageDepositRefusal } from "@/lib/storage/storage-deposit";
 import { planStorageUpload } from "@/lib/storage/storage-upload-plan";
 import type { TurboFetch } from "@/lib/storage/turbo-http";
+import { turboFixtureUploadInfo } from "./fixtures/turbo/index";
 import type { ActiveAccount } from "@/lib/web3/active-account";
 import { commercialActive } from "@/lib/web3/commercial-active";
 
@@ -43,11 +45,17 @@ function fakeTurbo(opts: {
   freeBytes: bigint;
   posts: PostAnswer[];
   statusAnswers?: Array<number>;
+  /** Upload `/info` per-item free ceiling; default = sandbox fixture. */
+  freeUploadLimitBytes?: number;
+  /** Spendable Turbo `winc`; omit / 0 → 404 zero balance. */
+  balanceWinc?: bigint;
 }) {
   const posted: Uint8Array[] = [];
   const statusAsked: string[] = [];
   const statuses = [...(opts.statusAnswers ?? [])];
   const posts = [...opts.posts];
+  const freeUploadLimitBytes =
+    opts.freeUploadLimitBytes ?? turboFixtureUploadInfo.freeUploadLimitBytes;
   const fetchImpl: TurboFetch = async (url, init) => {
     const text = (s: string) => async () => s;
     const reply = (status: number, body = "") => ({
@@ -62,6 +70,28 @@ function fakeTurbo(opts: {
       return reply(
         200,
         JSON.stringify({ bytesRemaining: Number(opts.freeBytes) }),
+      );
+    }
+    if (url.includes("/account/balance/")) {
+      const winc = opts.balanceWinc ?? 0n;
+      if (winc <= 0n) return reply(404, JSON.stringify({ error: "not_found" }));
+      return reply(200, JSON.stringify({ winc: winc.toString() }));
+    }
+    // Upload-service `/info` carries the per-item free ceiling.
+    if (
+      url.includes("upload") &&
+      (url.endsWith("/info") || url.includes("/info?"))
+    ) {
+      return reply(
+        200,
+        JSON.stringify({
+          ...turboFixtureUploadInfo,
+          freeUploadLimitBytes,
+          freeTier: {
+            ...turboFixtureUploadInfo.freeTier,
+            maxItemBytes: freeUploadLimitBytes,
+          },
+        }),
       );
     }
     if (url.endsWith("/status")) {
@@ -149,6 +179,7 @@ describe("storage upload job", () => {
     assert.equal(turbo.posted.length, 2, "bundle then metadata");
     assert.equal(result.photoUris.length, 2);
     assert.equal(result.uris.length, 1);
+    assert.equal(result.creditPath, "free");
     const meta = new DataItem(Buffer.from(turbo.posted[1]!));
     assert.equal(result.uris[0], `ar://${meta.id}`);
     assert.deepEqual(JSON.parse(Buffer.from(meta.rawData).toString()), result.photoUris);
@@ -156,6 +187,62 @@ describe("storage upload job", () => {
     const tags = Object.fromEntries(outer.tags.map((t) => [t.name, t.value]));
     assert.equal(tags["Bundle-Format"], "binary");
     assert.equal(tags["Bundle-Version"], "2.0.0");
+  });
+
+  it("paidWincForSignedItems: free only within per-item limit and bytesRemaining", () => {
+    const items = [
+      { bytes: new Uint8Array(100), priceWinc: 10n },
+      { bytes: new Uint8Array(200), priceWinc: 20n },
+      { bytes: new Uint8Array(50), priceWinc: 5n },
+    ];
+    assert.equal(
+      paidWincForSignedItems(
+        items,
+        { kind: "info", freeUploadLimitBytes: 150 },
+        { kind: "free", bytes: 1000n },
+      ),
+      20n,
+      "item over per-item limit is paid",
+    );
+    assert.equal(
+      paidWincForSignedItems(
+        items,
+        { kind: "info", freeUploadLimitBytes: 1000 },
+        { kind: "free", bytes: 120n },
+      ),
+      25n,
+      "items beyond bytesRemaining are paid",
+    );
+    assert.equal(
+      paidWincForSignedItems(
+        items,
+        { kind: "info", freeUploadLimitBytes: 1000 },
+        { kind: "unlimited" },
+      ),
+      0n,
+    );
+    assert.equal(
+      paidWincForSignedItems(items, { kind: "unavailable" }, { kind: "unlimited" }),
+      35n,
+      "unknown upload info → nothing free",
+    );
+  });
+
+  it("item over freeUploadLimitBytes deposits even when bytesRemaining covers the job", async () => {
+    const turbo = fakeTurbo({
+      freeBytes: 10n ** 12n,
+      freeUploadLimitBytes: 80,
+      posts: [],
+    });
+    await assert.rejects(
+      runStorageUploadJob({
+        session: session(turbo.fetchImpl),
+        buildItems: () => [item("metadata-over-free-ceiling-xxxxxxxx")],
+        ports: ports({ count: 0 }),
+      }),
+      (err) => err instanceof StorageDepositRefusal,
+      "paid path reaches the deposit owner",
+    );
   });
 
   it("refuses an oversized item before signing anything", async () => {

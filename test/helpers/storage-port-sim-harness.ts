@@ -281,6 +281,9 @@ function createPortWorld(sc: Scenario, crashAt: number): PortWorld {
 
   const turbo = createSimulatedTurboWorld({
     addresses: { [plan.paymentToken]: plan.pinnedDepositAddress },
+    paymentBase: plan.paymentBase,
+    uploadBase: plan.uploadBase,
+    gatewayBase: plan.readGateways[0]!,
     initialFreeBytes: 0,
     // A signed item is more than the model's 80 bytes: the service's per-item free ceiling is lifted.
     freeMaxItemBytes: 1_000_000,

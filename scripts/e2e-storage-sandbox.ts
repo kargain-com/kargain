@@ -111,6 +111,8 @@ import {
   type TurboFetch,
   type TurboSubmitResult,
 } from "../lib/storage/turbo-http.ts";
+import { turboFixtureUploadInfo } from "../test/fixtures/turbo/index.ts";
+import { STORAGE_MAX_SINGLE_REQUEST_BYTES } from "../lib/storage/storage-service-rows.ts";
 import {
   svmActiveAccountFromAddress,
   type ActiveAccount,
@@ -147,14 +149,21 @@ const ENV_SOLANA_KEYPAIR = "E2E_STORAGE_SOLANA_KEYPAIR_PATH";
 const ENV_SOLANA_RPC = "NEXT_PUBLIC_SOLANA_RPC_URL";
 const EVM_LIVE_NAMESPACES = [84532, 11155111] as const;
 
-/** Sim free tier: a single item up to this size is free (Turbo's is ~105 KiB). */
-const SIM_FREE_MAX_ITEM_BYTES = 105 * 1024;
 /**
- * The padded photo makes the bundle several times the free tier in both
- * worlds, so the job needs a credit and the deposit owner must send one.
+ * Free-tier parameters from the captured sandbox upload `/info` fixture
+ * (ADR 0017 › Context; Acceptance: item over sandbox free tier).
  */
-const PADDED_PHOTO_BYTES = 512 * 1024;
-assert.ok(PADDED_PHOTO_BYTES > SIM_FREE_MAX_ITEM_BYTES);
+const SANDBOX_FREE_MAX_ITEM_BYTES =
+  turboFixtureUploadInfo.freeUploadLimitBytes;
+const SANDBOX_FREE_LIFETIME_BYTES =
+  turboFixtureUploadInfo.freeTier.lifetimeBytes;
+/**
+ * Pad one photo above the per-item free limit and below the single-request
+ * ceiling so the signed bundle is paid and the deposit owner must send.
+ */
+const PADDED_PHOTO_BYTES = 6 * 1024 * 1024;
+assert.ok(PADDED_PHOTO_BYTES > SANDBOX_FREE_MAX_ITEM_BYTES);
+assert.ok(PADDED_PHOTO_BYTES < STORAGE_MAX_SINGLE_REQUEST_BYTES);
 
 /** Live operator wallets: the owner is declined above these deposit amounts. */
 const LIVE_MAX_DEPOSIT_BASE_UNITS = {
@@ -585,8 +594,8 @@ async function buildSimHarness(
     paymentBase: plan.paymentBase,
     uploadBase: plan.uploadBase,
     gatewayBase: plan.readGateways[0]!,
-    freeMaxItemBytes: SIM_FREE_MAX_ITEM_BYTES,
-    initialFreeBytes: 0,
+    freeMaxItemBytes: SANDBOX_FREE_MAX_ITEM_BYTES,
+    initialFreeBytes: SANDBOX_FREE_LIFETIME_BYTES,
     serviceConfirmations: 1,
   });
   const submitAnswers: SubmitAnswer[] = [];
@@ -626,8 +635,9 @@ async function buildSimHarness(
         1,
         "exactly one deposit tx reaches the sim chain, sent by the owner",
       );
-      assert.equal(w.freeRemaining.size, 0, "the free tier must not cover the job");
-      assert.ok(w.charged.size >= 2, "bundle and metadata are both charged");
+      // Small items may still consume free bytes; the over-limit item forced
+      // the deposit (creditPath=deposited asserted by the runner).
+      assert.ok(w.charged.size >= 2, "bundle and metadata are both posted");
       for (const [id, n] of w.charged) {
         assert.equal(n, 1, `item ${id} charged once`);
       }
@@ -1158,11 +1168,17 @@ async function runNamespace(
   for (const uri of [...result.photoUris, ...result.uris]) {
     assert.match(uri, /^ar:\/\/[A-Za-z0-9_-]{43}$/, "ANS-104 id");
   }
+  log(namespace, `creditPath=${result.creditPath}`);
+  assert.equal(
+    result.creditPath,
+    "deposited",
+    `Acceptance requires a deposit for an item over the free-tier limit; owner reported creditPath=${result.creditPath}`,
+  );
 
   // 4. the deposit came from the owner: sent through its ports, credited by the service.
   assert.ok(
     harness.sentTxIds.length >= 1,
-    "the deposit owner sent no deposit — the wallet already held credit above the job; use a fresh wallet",
+    `creditPath=deposited but the deposit owner sent no tx (submit answers: ${JSON.stringify(harness.submitAnswers.map((a) => a.kind))})`,
   );
   const credited = harness.submitAnswers.filter(
     (a) =>
