@@ -59,9 +59,7 @@ export type StorageUploadPlan = {
 export type StorageUploadPlanCause =
   | "wrong_vm"
   | "unsupported_network"
-  | "no_rpc"
-  | "no_deposit_token"
-  | "missing_pinned_deposit";
+  | "no_rpc";
 
 export type StorageUploadPlanResult =
   | { ok: true; plan: StorageUploadPlan }
@@ -77,10 +75,6 @@ export function storageUploadPlanRefusalMessage(
       return "Storage uploads are not configured for this network.";
     case "no_rpc":
       return "No RPC is configured for storage uploads on this network.";
-    case "no_deposit_token":
-      return "Storage deposits are not available for this payment token on this network.";
-    case "missing_pinned_deposit":
-      return "Storage deposit address is not configured for this network.";
   }
 }
 
@@ -115,10 +109,8 @@ export function planStorageUpload(
   }
 
   const service = STORAGE_SERVICES[config.serviceId];
+  // Every service token has a pin (PinnedDepositAddresses); checked at row build.
   const pinned = service.pinnedDepositAddresses[config.paymentToken];
-  if (pinned == null || pinned.length === 0) {
-    return { ok: false, cause: "no_deposit_token" };
-  }
 
   const rpcUrl = rpcUrlForStack(stack);
   if (rpcUrl == null || rpcUrl.length === 0) {

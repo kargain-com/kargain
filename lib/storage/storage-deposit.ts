@@ -504,8 +504,9 @@ function watchSlotKey(
   return `${primaryKey}|watch|${record.createdAt}|${record.pendingNonce}`;
 }
 
-function pinnedFor(plan: StorageUploadPlan, token: StoragePaymentToken): string | null {
-  return storageServiceRow(plan.serviceId).pinnedDepositAddresses[token] ?? null;
+/** Every service token has a pin (PinnedDepositAddresses); never null. */
+function pinnedFor(plan: StorageUploadPlan, token: StoragePaymentToken): string {
+  return storageServiceRow(plan.serviceId).pinnedDepositAddresses[token];
 }
 
 function persist(
@@ -561,11 +562,12 @@ async function resolveIntent(
   commit: (next: StorageDepositRecord) => void,
 ): Promise<Resolved> {
   const to = pinnedFor(ctx.plan, record.token);
-  if (to == null) return { kind: "keep", record };
 
   if (record.vm === "evm") {
     const evm = ctx.ports.evm;
-    if (evm == null || !isAddress(to) || !isAddress(ctx.payer)) {
+    // Missing ports: this session cannot observe the chain — keep.
+    // Pinned `to` is type-guaranteed at the service-row boundary.
+    if (evm == null || !isAddress(ctx.payer)) {
       return { kind: "keep", record };
     }
     let search: EvmDepositIntentSearch;
@@ -669,15 +671,11 @@ async function submitSent(
   record: StorageDepositEvmSent | StorageDepositSvmSent,
 ): Promise<Resolved> {
   const txId = record.vm === "evm" ? record.txHash : record.signature;
-  const destinationAddress = pinnedFor(ctx.plan, record.token);
-  if (destinationAddress == null) {
-    return { kind: "keep", record };
-  }
   const answer = await turboSubmitDeposit({
     paymentBase: ctx.plan.paymentBase,
     token: record.token,
     txId,
-    destinationAddress,
+    destinationAddress: pinnedFor(ctx.plan, record.token),
     fetchImpl: ctx.ports.fetchImpl,
   });
   if (answer.kind === "creditedTransaction") return { kind: "clear" };
@@ -697,7 +695,8 @@ async function resolveSent(
   if (start.vm === "evm") {
     const evm = ctx.ports.evm;
     const to = pinnedFor(ctx.plan, start.token);
-    if (evm == null || to == null || !isAddress(to) || !isAddress(ctx.payer)) {
+    // Missing ports: this session cannot observe the chain — keep.
+    if (evm == null || !isAddress(ctx.payer)) {
       return { kind: "keep", record: start };
     }
     let record = start;
@@ -849,11 +848,6 @@ async function verifyDepositTarget(
   token: StoragePaymentToken,
 ): Promise<string> {
   const pinned = pinnedFor(ctx.plan, token);
-  if (pinned == null) {
-    throw new StorageDepositRefusal("deposit_target_mismatch", {
-      detail: "no_pinned_address",
-    });
-  }
   const info = await turboGetInfo({
     paymentBase: ctx.plan.paymentBase,
     fetchImpl: ctx.ports.fetchImpl,

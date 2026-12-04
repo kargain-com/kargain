@@ -7,6 +7,7 @@ import {
   STORAGE_SOLANA_DEVNET_NAMESPACE,
   storageServiceRow,
 } from "@/lib/storage/storage-upload-plan";
+import { requirePinnedDepositAddresses } from "@/lib/storage/storage-service-rows";
 import { commercialActive } from "@/lib/web3/commercial-active";
 
 describe("storage-upload-plan", () => {
@@ -57,6 +58,26 @@ describe("storage-upload-plan", () => {
         STORAGE_SOLANA_DEVNET_NAMESPACE,
       ]),
       true,
+    );
+  });
+
+  it("requirePinnedDepositAddresses refuses a malformed EVM or SVM pin", () => {
+    const good = storageServiceRow("turbo-ario-sandbox").pinnedDepositAddresses;
+    assert.throws(
+      () =>
+        requirePinnedDepositAddresses({
+          ...good,
+          ethereum: "not-an-address",
+        }),
+      /ethereum/,
+    );
+    assert.throws(
+      () =>
+        requirePinnedDepositAddresses({
+          ...good,
+          solana: "short",
+        }),
+      /solana/,
     );
   });
 });

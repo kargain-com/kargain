@@ -1,6 +1,16 @@
 /**
- * Shared Turbo response fixtures — sandbox captures + SDK submit shapes.
- * Imported by turbo-http tests and the simulated Turbo world.
+ * Shared Turbo response fixtures — imported by turbo-http tests and simulated-turbo.
+ *
+ * Provenance (each file):
+ * - info.json — captured GET https://payment.services.ar-io.dev/v1/info (2026-12-03)
+ * - price-bytes.json — captured GET …/v1/price/bytes/1024 (2026-12-03)
+ * - price-token-base-eth.json — captured GET …/v1/price/base-eth/1000000000000000 (2026-12-03)
+ * - free.json — captured GET …/v1/account/free?address=0x000…001 (2026-12-03)
+ * - balance-404.txt — captured GET …/v1/account/balance/base-eth?address=0x000…001 → 404 body (2026-12-03)
+ * - tx-status-absent.txt — captured GET https://upload.services.ar-io.dev/v1/tx/…/status → 404 body (2026-12-03)
+ * - balance.json — derived from SDK TurboBalanceResponse (`payment.js` getBalance / types.d.ts ~152–169); sandbox returns 404 for an empty address, so a 200 body is constructed with the SDK fields
+ * - tx-status-finalized.json — derived from upload status shape used by the product (`FINALIZED`); sandbox absent path captured above
+ * - submit-creditedTransaction.json / submit-pendingTransaction.json / submit-failedTransaction.json — derived from SDK `payment.js:425–466` TurboPostBalanceResponse (nested variant object; no top-level `status`)
  */
 
 import { readFileSync } from "node:fs";
