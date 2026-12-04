@@ -910,10 +910,25 @@ describe("storage-deposit — three-state reader", () => {
 
   it("unreadable refusal names the tx id when the copy has one", () => {
     assert.match(
-      storageDepositCauseCopy("deposit_record_unreadable", { txId: HASH_A }),
-      /Contact support with transaction/,
+      storageDepositCauseCopy("deposit_record_unreadable", {
+        txId: HASH_A,
+        creditHolderName: "Turbo",
+      }),
+      new RegExp(`Take transaction ${HASH_A} to Turbo`),
     );
-    assert.match(storageDepositCauseCopy("deposit_record_unreadable"), /Do not deposit again/);
+    assert.match(
+      storageDepositCauseCopy("deposit_record_unreadable", {
+        creditHolderName: "Turbo",
+      }),
+      /Take the deposit details to Turbo/,
+    );
+    assert.equal(
+      storageDepositCauseCopy("deposit_record_unreadable", {
+        txId: HASH_A,
+        creditHolderName: "Turbo",
+      }).includes("Contact support"),
+      false,
+    );
   });
 });
 
@@ -1402,16 +1417,25 @@ describe("storage-deposit — submit answers", () => {
     assert.equal(evm.sends.length, 0);
   });
 
-  it("failedTransaction clears the entry and surfaces a support notice with the tx id", async () => {
+  it("failedTransaction clears the entry and surfaces a notice with the full tx id for Turbo", async () => {
     const env = setup((e) => {
       e.world.txs.get(HASH_A)!.status = "failed";
     }, false);
     const evm = evmHarness(env);
     const r = await ensure(env, { evm: evm.ports });
-    assert.deepEqual(r.notices, [{ cause: "deposit_failed", txId: HASH_A }]);
+    assert.deepEqual(r.notices, [
+      { cause: "deposit_failed", txId: HASH_A, creditHolderName: "Turbo" },
+    ]);
     assert.equal(recordOf(env), null);
     assert.equal(causeOf(r), "deposit_declined", "cleared entry → the flow moved on to a new deposit");
-    assert.match(storageDepositNoticeCopy(r.notices[0]!), /Contact support/);
+    assert.match(
+      storageDepositNoticeCopy(r.notices[0]!),
+      new RegExp(`Take transaction ${HASH_A} to Turbo`),
+    );
+    assert.equal(
+      storageDepositNoticeCopy(r.notices[0]!).includes("Contact support"),
+      false,
+    );
   });
 
   it("a deposit that Turbo says went to another address is failed, not credited", async () => {
@@ -1459,8 +1483,18 @@ describe("storage-deposit — submit answers", () => {
     assert.deepEqual(recordOf(env), evmSent(HASH_A), "entry kept — funds were sent");
     assert.deepEqual(env.posts, [HASH_A]);
     assert.match(
-      storageDepositCauseCopy("deposit_ack_protocol", { txId: HASH_A }),
-      /do not send another/i,
+      storageDepositCauseCopy("deposit_ack_protocol", {
+        txId: HASH_A,
+        creditHolderName: "Turbo",
+      }),
+      new RegExp(`Take transaction ${HASH_A} to Turbo`),
+    );
+    assert.equal(
+      storageDepositCauseCopy("deposit_ack_protocol", {
+        txId: HASH_A,
+        creditHolderName: "Turbo",
+      }).includes("Contact support"),
+      false,
     );
   });
 
@@ -2032,7 +2066,12 @@ describe("storage-deposit — product scans (each with a planted red)", () => {
       "wallet_rejected",
       "deposit_ack_protocol",
     ] as const) {
-      assert.ok(storageDepositCauseCopy(cause).length > 10, cause);
+      const text = storageDepositCauseCopy(cause, {
+        txId: HASH_A,
+        creditHolderName: "Turbo",
+      });
+      assert.ok(text.length > 10, cause);
+      assert.equal(text.includes("Contact support"), false, cause);
     }
     for (const cause of [
       "deposit_cancelled",
@@ -2040,7 +2079,13 @@ describe("storage-deposit — product scans (each with a planted red)", () => {
       "deposit_landed_error",
       "deposit_failed",
     ] as const) {
-      assert.ok(storageDepositNoticeCopy({ cause }).length > 10, cause);
+      const text = storageDepositNoticeCopy({
+        cause,
+        txId: HASH_A,
+        creditHolderName: "Turbo",
+      });
+      assert.ok(text.length > 10, cause);
+      assert.equal(text.includes("Contact support"), false, cause);
     }
   });
 });

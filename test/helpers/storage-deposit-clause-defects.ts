@@ -339,17 +339,17 @@ export const CLAUSE_DEFECTS: readonly ClauseDefect[] = [
   defect({
     clause: "submit-state clearing",
     key: "failedKeeps",
-    doc: "keeps the record (and raises no support notice) after failedTransaction",
+    doc: "keeps the record (and raises no credit-holder notice) after failedTransaction",
     files: [DEPOSIT],
     patch: [
       {
         file: DEPOSIT,
         search:
-          /ctx\.notices\.push\(\{ cause: "deposit_failed", txId \}\);\s*return \{ kind: "clear" \};/,
+          /ctx\.notices\.push\(\{\n      cause: "deposit_failed",\n      txId,\n      creditHolderName: creditHolderNameFor\(ctx\.plan\),\n    \}\);\n    return \{ kind: "clear" \};/,
         replace: 'return { kind: "keep", record };',
       },
     ],
-    expectedFailTest: "failedTransaction clears the entry and surfaces a support notice",
+    expectedFailTest: "failedTransaction clears the entry and surfaces a notice with the full tx id for Turbo",
   }),
 
   // ------------------------------------------------------- balance never clears

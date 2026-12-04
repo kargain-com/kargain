@@ -566,6 +566,7 @@ export async function runStorageUploadJob(
           detail: result.detail,
           guard: result.guard,
           txId: result.txId,
+          creditHolderName: result.creditHolderName,
         });
       }
       // pending: an earlier deposit is resolving — wait, holding the bytes.

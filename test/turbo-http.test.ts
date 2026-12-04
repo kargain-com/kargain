@@ -183,7 +183,24 @@ describe("turbo-http recorded responses", () => {
     assert.equal(solLive.kind, "creditedTransaction");
   });
 
+  it("submit ignores unknown top-level keys beside the variant", () => {
+    const withExtra = decodeTurboSubmitBody(
+      JSON.stringify({
+        ...turboSubmitBody("creditedTransaction", {
+          transactionId: "0x1",
+          destinationAddress: PAYER,
+          message: "Transaction credited",
+        }),
+        providerExtra: { ignored: true },
+        another: "also ignored",
+      }),
+      { txId: "0x1", creditAddress: PAYER },
+    );
+    assert.equal(withExtra.kind, "creditedTransaction");
+  });
+
   it("submit protocol carries HTTP status and a bounded body excerpt", async () => {
+    // Missing destinationAddress inside the variant → protocol (not extra keys).
     const body = JSON.stringify({
       creditedTransaction: { transactionId: "0x1" },
       message: "Transaction credited",
@@ -199,7 +216,7 @@ describe("turbo-http recorded responses", () => {
     assert.equal(protocol.kind, "protocol");
     if (protocol.kind === "protocol") {
       assert.equal(protocol.status, 200);
-      assert.ok(protocol.detail.includes("extra"));
+      assert.ok(protocol.detail.includes("creditedTransaction"));
       assert.ok(protocol.detail.length <= 500 + 1);
     }
   });

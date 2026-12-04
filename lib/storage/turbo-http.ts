@@ -149,16 +149,13 @@ const SUBMIT_VARIANTS = [
   "failedTransaction",
 ] as const;
 
-/** Top-level keys the sandbox may send beside the variant (recorded 2026-12-04). */
-const SUBMIT_ADVISORY_KEYS = new Set(["message"]);
-
 type SubmitVariant = (typeof SUBMIT_VARIANTS)[number];
 
 /**
  * Decode a Turbo POST /account/balance/{token} JSON body.
- * Recorded sandbox shape: one variant key (`creditedTransaction` | …) plus an
- * optional advisory `message`. The variant's `destinationAddress` is the
- * **payer** (Turbo credit owner), not the on-chain deposit pin.
+ * Owner contract: exactly one variant key, and that object's `transactionId`
+ * and `destinationAddress`. Other top-level keys (e.g. advisory `message`) are
+ * ignored. `destinationAddress` is the **payer** (credit owner), not the pin.
  */
 export function decodeTurboSubmitBody(
   bodyText: string,
@@ -173,14 +170,6 @@ export function decodeTurboSubmitBody(
 
   const present = SUBMIT_VARIANTS.filter((k) => k in obj);
   if (present.length !== 1) return protocol();
-  for (const key of Object.keys(obj)) {
-    if (
-      !(SUBMIT_VARIANTS as readonly string[]).includes(key) &&
-      !SUBMIT_ADVISORY_KEYS.has(key)
-    ) {
-      return protocol();
-    }
-  }
   const variant = present[0]!;
   const payload = obj[variant];
   if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {

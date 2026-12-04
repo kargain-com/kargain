@@ -164,12 +164,14 @@ Measured on `28a57c9` (`master`, 2026-11-20). Upstream facts were checked on 27 
      - Negative (cancelled, diverted, expired): only when the deciding tx is in a `finalized` block.
    - **Submit:**
      - `creditedTransaction` → clear the entry.
-     - `failedTransaction` → clear it and show a support message with the tx id.
+     - `failedTransaction` → clear it and show a message that names the plan-row credit holder and the full tx id (so the user can take it to that service; Kargain has no support desk for Turbo credit).
      - `pendingTransaction`, not-found, 5xx and network errors → keep the entry and resubmit.
      - Unrecognised submit body (`protocol`) → keep the entry and refuse the job with `deposit_ack_protocol` (funds were sent; do not wait silently). The refusal carries HTTP status and a bounded body excerpt.
      - Balance never clears an entry.
 
    _Correction (4 Dec 2026, #113): submit `protocol` keeps the entry and ends the job; the earlier list omitted that shape and product code waited as if pending._
+
+   _Correction (4 Dec 2026, #113): failed / protocol / unreadable-deposit copy names the storage service from the plan row and shows the full tx id; it does not say "Contact support"._
    - **Amount:**
      - `ceil(shortfall × 11/10 / net rate)`, where the net rate comes from `/v1/price/{token}/{amount}`.
      - A forward quote must return at least the shortfall before sending.

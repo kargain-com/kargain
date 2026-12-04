@@ -21,6 +21,7 @@ import type {
   StorageDepositEvmPorts,
   StorageDepositSvmPorts,
 } from "@/lib/storage/storage-deposit";
+import { storageServiceRow } from "@/lib/storage/storage-service-rows";
 import type {
   CommercialActiveStack,
   CommercialNativeUnit,
@@ -293,18 +294,18 @@ export function storageDepositDisclosureView(
   stack: CommercialActiveStack,
 ): StorageDepositDisclosureView {
   const unit: CommercialNativeUnit = stack.nativeUnit;
+  const holder = storageServiceRow(disclosure.serviceId).creditHolderName;
   return {
     title: "Deposit for permanent storage",
     amount: formatNativeAmountLabeled(disclosure.amountBaseUnits, unit),
-    recipientLabel: "Turbo storage service",
+    recipientLabel: `${holder} storage service`,
     recipientAddress: disclosure.recipient,
     recipientShort: shortAddress(disclosure.recipient),
-    holderLabel: "Credit held by Turbo under your address",
+    holderLabel: `Credit held by ${holder} under your address`,
     payerAddress: disclosure.payer,
     payerShort: shortAddress(disclosure.payer),
-    holderNote:
-      "Turbo holds the credit under your own address, not under Kargain.",
-    refundNote: "Turbo credits are not refundable.",
+    holderNote: `${holder} holds the credit under your own address, not under Kargain.`,
+    refundNote: `${holder} credits are not refundable.`,
     leftoverNote: "Anything left over stays as your storage credit.",
   };
 }

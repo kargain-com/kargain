@@ -13,7 +13,8 @@
  *   blockhash + lastValidBlockHeight, injected into the transfer).
  * - Negative decisions (cancelled, diverted, expired) are made only on
  *   finalized evidence — the ports own that contract.
- * - Submit answers: credited → clear; failed → clear + support notice;
+ * - Submit answers: credited → clear; failed → clear + notice naming the
+ *   plan-row credit holder and full tx id; protocol → keep + refuse;
  *   pending / not found / unavailable → keep and resubmit. Balance never
  *   clears an entry.
  * - Amount = ceil(shortfall × 11/10 / net rate) with a forward quote that must
@@ -90,7 +91,6 @@ import {
   readAccountKind,
   type ReadAccountKindResult,
 } from "@/lib/web3/wallet-account";
-import { shortAddress } from "@/lib/web3/wallet-display";
 
 /** Deposit amount buffer: shortfall × 11/10 (ADR 0017 Decision 5). */
 export const STORAGE_DEPOSIT_AMOUNT_NUMERATOR = 11n;
@@ -135,20 +135,26 @@ export type StorageDepositNoticeCause =
 export type StorageDepositNotice = {
   cause: StorageDepositNoticeCause;
   txId?: string;
+  /** Plan-row credit holder (`StorageServiceRow.creditHolderName`) for failed-credit copy. */
+  creditHolderName?: string;
 };
 
 export function storageDepositCauseCopy(
   cause: StorageDepositCause,
-  opts?: { txId?: string },
+  opts?: { txId?: string; creditHolderName?: string },
 ): string {
+  const holder = opts?.creditHolderName;
   switch (cause) {
     case "deposit_record_unavailable":
       return "Storage deposit could not be tracked in this browser. Enable site storage and try again.";
     case "deposit_record_unreadable": {
-      if (opts?.txId != null && opts.txId.length > 0) {
-        return `The previous storage deposit's status cannot be read. Contact support with transaction ${shortAddress(opts.txId)}. Do not deposit again until this is resolved.`;
+      if (opts?.txId != null && opts.txId.length > 0 && holder != null) {
+        return `The previous storage deposit's status cannot be read. Take transaction ${opts.txId} to ${holder}. Do not deposit again until this is resolved.`;
       }
-      return "The previous storage deposit's status cannot be read. Contact support. Do not deposit again until this is resolved.";
+      if (holder != null) {
+        return `The previous storage deposit's status cannot be read. Take the deposit details to ${holder}. Do not deposit again until this is resolved.`;
+      }
+      return "The previous storage deposit's status cannot be read. Do not deposit again until this is resolved.";
     }
     case "deposit_lock_unavailable":
       return "This browser cannot coordinate storage deposits across tabs. Use a current browser to upload.";
@@ -171,10 +177,13 @@ export function storageDepositCauseCopy(
     case "wallet_rejected":
       return walletRejectionCopy();
     case "deposit_ack_protocol": {
-      if (opts?.txId != null && opts.txId.length > 0) {
-        return `The storage service gave an unexpected answer for deposit ${shortAddress(opts.txId)}. The deposit was sent; do not send another. Contact support.`;
+      if (opts?.txId != null && opts.txId.length > 0 && holder != null) {
+        return `${holder} gave an unexpected answer for this deposit. The deposit was sent; do not send another. Take transaction ${opts.txId} to ${holder}.`;
       }
-      return "The storage service gave an unexpected answer for a storage deposit. The deposit was sent; do not send another. Contact support.";
+      if (holder != null) {
+        return `${holder} gave an unexpected answer for a storage deposit. The deposit was sent; do not send another. Take the deposit details to ${holder}.`;
+      }
+      return "The storage service gave an unexpected answer for a storage deposit. The deposit was sent; do not send another.";
     }
     default: {
       const _exhaustive: never = cause;
@@ -192,11 +201,14 @@ export function storageDepositNoticeCopy(notice: StorageDepositNotice): string {
     case "deposit_landed_error":
       return "The previous storage deposit failed on-chain. Nothing was credited.";
     case "deposit_failed": {
-      const tx =
-        notice.txId != null && notice.txId.length > 0
-          ? ` Transaction ${shortAddress(notice.txId)}.`
-          : "";
-      return `The storage service could not credit a deposit. Contact support.${tx}`;
+      const holder = notice.creditHolderName;
+      if (notice.txId != null && notice.txId.length > 0 && holder != null) {
+        return `${holder} could not credit a deposit. Take transaction ${notice.txId} to ${holder}.`;
+      }
+      if (holder != null) {
+        return `${holder} could not credit a deposit. Take the deposit details to ${holder}.`;
+      }
+      return "The storage service could not credit a deposit.";
     }
     default: {
       const _exhaustive: never = notice.cause;
@@ -209,16 +221,25 @@ export class StorageDepositRefusal extends Error {
   readonly depositCause: StorageDepositCause;
   readonly guard?: TxWriteGuardPayload;
   readonly txId?: string;
+  readonly creditHolderName?: string;
 
   constructor(
     depositCause: StorageDepositCause,
-    opts?: { detail?: string; guard?: TxWriteGuardPayload; txId?: string },
+    opts?: {
+      detail?: string;
+      guard?: TxWriteGuardPayload;
+      txId?: string;
+      creditHolderName?: string;
+    },
   ) {
     super(opts?.detail ?? depositCause);
     this.name = "StorageDepositRefusal";
     this.depositCause = depositCause;
     if (opts?.guard != null) this.guard = opts.guard;
     if (opts?.txId != null) this.txId = opts.txId;
+    if (opts?.creditHolderName != null) {
+      this.creditHolderName = opts.creditHolderName;
+    }
   }
 }
 
@@ -247,7 +268,10 @@ export function formatStorageDepositError(err: unknown): string | null {
     if (err.depositCause === "deposit_write_unavailable" && err.guard != null) {
       return txWriteGuardRefusalCopy(err.guard);
     }
-    return storageDepositCauseCopy(err.depositCause, { txId: err.txId });
+    return storageDepositCauseCopy(err.depositCause, {
+      txId: err.txId,
+      creditHolderName: err.creditHolderName,
+    });
   }
   return null;
 }
@@ -413,6 +437,7 @@ export type StorageCreditResult =
       detail?: string;
       guard?: TxWriteGuardPayload;
       txId?: string;
+      creditHolderName?: string;
       notices: StorageDepositNotice[];
     };
 
@@ -525,6 +550,11 @@ function watchSlotKey(
 /** Every service token has a pin (PinnedDepositAddresses); never null. */
 function pinnedFor(plan: StorageUploadPlan, token: StoragePaymentToken): string {
   return storageServiceRow(plan.serviceId).pinnedDepositAddresses[token];
+}
+
+/** User-facing name of who holds credit after a deposit (plan service row). */
+function creditHolderNameFor(plan: StorageUploadPlan): string {
+  return storageServiceRow(plan.serviceId).creditHolderName;
 }
 
 function persist(
@@ -701,7 +731,11 @@ async function submitSent(
     return { kind: "clear" };
   }
   if (answer.kind === "failedTransaction") {
-    ctx.notices.push({ cause: "deposit_failed", txId });
+    ctx.notices.push({
+      cause: "deposit_failed",
+      txId,
+      creditHolderName: creditHolderNameFor(ctx.plan),
+    });
     return { kind: "clear" };
   }
   if (answer.kind === "protocol") {
@@ -713,6 +747,7 @@ async function submitSent(
     throw new StorageDepositRefusal("deposit_ack_protocol", {
       txId,
       detail: evidence,
+      creditHolderName: creditHolderNameFor(ctx.plan),
     });
   }
   // pending / notFound / unavailable → keep and retry
@@ -1260,12 +1295,19 @@ export async function ensureStorageCredit(args: {
   ports: StorageDepositPorts;
 }): Promise<StorageCreditResult> {
   const notices: StorageDepositNotice[] = [];
+  const creditHolderName = creditHolderNameFor(args.plan);
   const refuse = (
     cause: StorageDepositCause,
-    opts?: { detail?: string; guard?: TxWriteGuardPayload; txId?: string },
+    opts?: {
+      detail?: string;
+      guard?: TxWriteGuardPayload;
+      txId?: string;
+      creditHolderName?: string;
+    },
   ): StorageCreditResult => ({
     kind: "refused",
     cause,
+    creditHolderName: opts?.creditHolderName ?? creditHolderName,
     ...(opts?.detail != null ? { detail: opts.detail } : {}),
     ...(opts?.guard != null ? { guard: opts.guard } : {}),
     ...(opts?.txId != null ? { txId: opts.txId } : {}),
@@ -1328,6 +1370,7 @@ export async function ensureStorageCredit(args: {
         detail: err.message,
         guard: err.guard,
         txId: err.txId,
+        creditHolderName: err.creditHolderName ?? creditHolderName,
       });
     }
     return refuse("deposit_send_failed", {

@@ -22,6 +22,11 @@ export type PinnedDepositAddresses = Readonly<
 
 export type StorageServiceRow = {
   id: StorageServiceId;
+  /**
+   * User-facing name of the party that holds Turbo credit after a deposit
+   * (disclosure + refusal / notice copy). Not a Kargain support desk.
+   */
+  creditHolderName: string;
   uploadBase: string;
   paymentBase: string;
   /** Ordered read gateways; first is the service-declared gateway. */
@@ -43,6 +48,7 @@ export const STORAGE_SOLANA_DEVNET_NAMESPACE = 2_000_040_168;
 
 const TURBO_ARDRIVE: StorageServiceRow = {
   id: "turbo-ardrive",
+  creditHolderName: "Turbo",
   uploadBase: "https://upload.ardrive.io/v1",
   paymentBase: "https://payment.ardrive.io/v1",
   readGateways: ["https://turbo-gateway.com", "https://arweave.net"],
@@ -56,6 +62,7 @@ const TURBO_ARDRIVE: StorageServiceRow = {
 
 const TURBO_ARIO_SANDBOX: StorageServiceRow = {
   id: "turbo-ario-sandbox",
+  creditHolderName: "Turbo",
   uploadBase: "https://upload.services.ar-io.dev/v1",
   paymentBase: "https://payment.services.ar-io.dev/v1",
   readGateways: ["https://ar-io.dev"],

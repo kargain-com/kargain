@@ -12,7 +12,7 @@
  * - balance.json — derived from SDK TurboBalanceResponse (`payment.js` getBalance / types.d.ts ~152–169); sandbox returns 404 for an empty address, so a 200 body is constructed with the SDK fields
  * - tx-status-finalized.json — derived from upload status shape used by the product (`FINALIZED`); sandbox absent path captured above
  * - submit-creditedTransaction.json — captured POST …/v1/account/balance/base-eth for live deposit 0xa810… (84532, 2026-12-04); sibling captures: submit-credited-ethereum.json, submit-credited-solana.json
- * - submit-pendingTransaction.json / submit-failedTransaction.json — same variant object shape as the credited capture (credit-owner `destinationAddress` + optional `message`); pending/failed bodies were not observed live
+ * - submit-pendingTransaction.json / submit-failedTransaction.json — same variant object shape as the credited capture (credit-owner `destinationAddress`); other top-level keys are ignored by the decoder; pending/failed bodies were not observed live
  */
 
 import { readFileSync } from "node:fs";
