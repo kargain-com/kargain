@@ -297,9 +297,10 @@ export const CLAUSE_DEFECTS: readonly ClauseDefect[] = [
     patch: [
       {
         file: DEPOSIT,
-        search: 'if (answer.kind === "creditedTransaction") return { kind: "clear" };',
+        search:
+          'if (answer.kind === "creditedTransaction") {\n    ctx.creditedThisCall = true;\n    return { kind: "clear" };\n  }',
         replace:
-          'if (answer.kind === "creditedTransaction") return { kind: "clear" };\n  if (answer.kind === "pendingTransaction") return { kind: "clear" };',
+          'if (answer.kind === "creditedTransaction") {\n    ctx.creditedThisCall = true;\n    return { kind: "clear" };\n  }\n  if (answer.kind === "pendingTransaction") return { kind: "clear" };',
       },
     ],
     expectedFailTest: "pendingTransaction (service needs more confirmations) keeps the entry",
@@ -312,9 +313,10 @@ export const CLAUSE_DEFECTS: readonly ClauseDefect[] = [
     patch: [
       {
         file: DEPOSIT,
-        search: 'if (answer.kind === "creditedTransaction") return { kind: "clear" };',
+        search:
+          'if (answer.kind === "creditedTransaction") {\n    ctx.creditedThisCall = true;\n    return { kind: "clear" };\n  }',
         replace:
-          'if (answer.kind === "creditedTransaction") return { kind: "clear" };\n  if (answer.kind === "notFound") return { kind: "clear" };',
+          'if (answer.kind === "creditedTransaction") {\n    ctx.creditedThisCall = true;\n    return { kind: "clear" };\n  }\n  if (answer.kind === "notFound") return { kind: "clear" };',
       },
     ],
     expectedFailTest: "notFound keeps the entry",
@@ -327,7 +329,8 @@ export const CLAUSE_DEFECTS: readonly ClauseDefect[] = [
     patch: [
       {
         file: DEPOSIT,
-        search: 'if (answer.kind === "creditedTransaction") return { kind: "clear" };',
+        search:
+          'if (answer.kind === "creditedTransaction") {\n    ctx.creditedThisCall = true;\n    return { kind: "clear" };\n  }',
         replace: "",
       },
     ],
@@ -358,9 +361,10 @@ export const CLAUSE_DEFECTS: readonly ClauseDefect[] = [
     patch: [
       {
         file: DEPOSIT,
-        search: 'if (balance >= requiredWinc) return { kind: "ok", notices: ctx.notices };',
+        search:
+          'if (balance >= requiredWinc) {\n    return {\n      kind: "ok",\n      notices: ctx.notices,\n      metBy: ctx.creditedThisCall ? "deposit" : "balance",\n    };\n  }',
         replace:
-          'if (balance >= requiredWinc) {\n    for (const slot of slots) clearStorageDepositRecord(ctx.store, slot.key);\n    return { kind: "ok", notices: ctx.notices };\n  }',
+          'if (balance >= requiredWinc) {\n    for (const slot of slots) clearStorageDepositRecord(ctx.store, slot.key);\n    return {\n      kind: "ok",\n      notices: ctx.notices,\n      metBy: ctx.creditedThisCall ? "deposit" : "balance",\n    };\n  }',
       },
     ],
     expectedFailTest: "balance ≥ required with an unresolved entry → ok, entry still there",

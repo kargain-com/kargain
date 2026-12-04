@@ -54,7 +54,6 @@ import {
   type StorageUploadPlanCause,
 } from "@/lib/storage/storage-upload-plan";
 import {
-  turboGetBalance,
   turboGetFree,
   turboGetPriceBytes,
   turboGetTxStatus,
@@ -545,23 +544,6 @@ export async function runStorageUploadJob(
   let creditPath: StorageUploadCreditPath = "free";
   const ensureCredit = async (requiredWinc: bigint): Promise<void> => {
     if (requiredWinc <= 0n) return;
-    const before = await turboGetBalance({
-      paymentBase: plan.paymentBase,
-      token: plan.paymentToken,
-      address: payer,
-      fetchImpl,
-    });
-    const wincBefore =
-      before.kind === "balance"
-        ? before.winc
-        : before.kind === "zero"
-          ? 0n
-          : null;
-    if (wincBefore != null && wincBefore >= requiredWinc) {
-      if (creditPath === "free") creditPath = "credit";
-    } else {
-      creditPath = "deposited";
-    }
     const startedAt = now();
     for (let attempt = 0; ; attempt++) {
       checkAbort();
@@ -573,7 +555,12 @@ export async function runStorageUploadJob(
         ports: session.depositPorts,
       });
       for (const notice of result.notices) args.onDepositNotice?.(notice);
-      if (result.kind === "ok") return;
+      if (result.kind === "ok") {
+        // Owner names how credit was met; a later deposit upgrades the path.
+        if (result.metBy === "deposit") creditPath = "deposited";
+        else if (creditPath === "free") creditPath = "credit";
+        return;
+      }
       if (result.kind === "refused") {
         throw new StorageDepositRefusal(result.cause, {
           detail: result.detail,

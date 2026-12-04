@@ -83,10 +83,14 @@ export const PLANTED_DEFECTS: readonly PlantedDefect[] = [
     (src) =>
       replace(
         src,
-        'if (balance >= requiredWinc) return { kind: "ok", notices: ctx.notices };',
+        'if (balance >= requiredWinc) {\n    return {\n      kind: "ok",\n      notices: ctx.notices,\n      metBy: ctx.creditedThisCall ? "deposit" : "balance",\n    };\n  }',
         `if (balance >= requiredWinc) {
     for (const slot of slots) clearStorageDepositRecord(ctx.store, slot.key);
-    return { kind: "ok", notices: ctx.notices };
+    return {
+      kind: "ok",
+      notices: ctx.notices,
+      metBy: ctx.creditedThisCall ? "deposit" : "balance",
+    };
   }`,
       ),
   ),
@@ -97,8 +101,11 @@ export const PLANTED_DEFECTS: readonly PlantedDefect[] = [
     (src) =>
       replace(
         src,
-        'if (answer.kind === "creditedTransaction") return { kind: "clear" };',
-        `if (answer.kind === "creditedTransaction") return { kind: "clear" };
+        'if (answer.kind === "creditedTransaction") {\n    ctx.creditedThisCall = true;\n    return { kind: "clear" };\n  }',
+        `if (answer.kind === "creditedTransaction") {
+    ctx.creditedThisCall = true;
+    return { kind: "clear" };
+  }
   if (answer.kind === "pendingTransaction") return { kind: "clear" };`,
       ),
   ),
@@ -109,8 +116,11 @@ export const PLANTED_DEFECTS: readonly PlantedDefect[] = [
     (src) =>
       replace(
         src,
-        'if (answer.kind === "creditedTransaction") return { kind: "clear" };',
-        `if (answer.kind === "creditedTransaction") return { kind: "clear" };
+        'if (answer.kind === "creditedTransaction") {\n    ctx.creditedThisCall = true;\n    return { kind: "clear" };\n  }',
+        `if (answer.kind === "creditedTransaction") {
+    ctx.creditedThisCall = true;
+    return { kind: "clear" };
+  }
   if (answer.kind === "notFound") return { kind: "clear" };`,
       ),
   ),

@@ -143,6 +143,8 @@ Measured on `28a57c9` (`master`, 2026-11-20). Upstream facts were checked on 27 
    - **Retry:** `GET /tx/{id}/status` first; post the same bytes only if the answer is 404.
    - **While a deposit is pending:** the job waits, holding its signed bytes, instead of ending.
 
+   _Correction (4 Dec 2026, #113): the free tier is decided per item, as Context records; the earlier text called it advisory only._
+
 5. **The storage deposit owner** (`lib/storage/storage-deposit.ts`) is the only code that prepares a storage deposit. The user's wallet signs and sends it.
    - **Pending entries:**
      - Keyed by `kargain:storage-deposit:v2:{serviceId}|{vm}:{payer}`, which is the Turbo balance identity. Base and Ethereum share one winc balance per address.
@@ -313,6 +315,10 @@ Also considered:
 - A missing-media state in `ContentImage`.
 - Persisting signed jobs across reloads (residual b).
 - Fiat.
+
+## Deviations
+
+- Decision 4 (upload job): free tier is decided per signed item from upload `/info` and wallet `bytesRemaining`, not merely advisory. Marked under Decision 4; merge of #113 is the maintainer’s approval of this correction.
 
 ## Status
 

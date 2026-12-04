@@ -37,6 +37,7 @@ import type { createEvmStorageDepositPorts } from "@/lib/storage/storage-deposit
 import {
   storageItemFromJson,
   type runStorageUploadJob,
+  type StorageUploadCreditPath,
   type StorageUploadItem,
 } from "@/lib/storage/storage-upload";
 import {
@@ -147,6 +148,11 @@ export type Scenario = {
   walletOnOtherChain?: boolean;
   /** Deposits allowed before the P6 bound is exceeded (default 1). */
   maxDeposits?: number;
+  /**
+   * When set on a `job` scenario, a successful run must report this
+   * `creditPath` (free / existing balance / deposit this call).
+   */
+  expectCreditPath?: StorageUploadCreditPath;
 };
 
 // ---------------------------------------------------------------- world
@@ -1123,6 +1129,20 @@ export function checkProperties(w: PortWorld): Violation[] {
           }
         }
       }
+      // Baseline (no crash restart): creditPath must match the scenario's path.
+      // After a crash, a later life may meet paid winc from credit already on
+      // the service from a deposit sent before the restart.
+      const expected = w.sc.expectCreditPath;
+      if (
+        expected != null &&
+        w.crashes === 0 &&
+        w.result.creditPath !== expected
+      ) {
+        add(
+          "P5",
+          `creditPath=${w.result.creditPath}, expected ${expected}`,
+        );
+      }
     }
   }
 
@@ -1169,11 +1189,15 @@ const SLUG_CONFIG: Record<
   (typeof COMMON_SLUGS)[number] | (typeof EVM_ONLY_SLUGS)[number],
   Partial<Scenario>
 > = {
-  plain: {},
+  plain: { expectCreditPath: "deposited" },
   "service-lag": { serviceLag: 2 },
   "submit-5xx": { submitFailures: 3 },
   "partial-balance": { initialBalanceWinc: 100n },
-  "enough-balance": { initialBalanceWinc: 10_000n, maxDeposits: 0 },
+  "enough-balance": {
+    initialBalanceWinc: 10_000n,
+    maxDeposits: 0,
+    expectCreditPath: "credit",
+  },
   "reject-then-ok": { sendEvents: ["reject"] },
   "tab-closed-in-prompt": { sendEvents: ["hold-short"] },
   "tab-closed-never-sent": { sendEvents: ["hold-never"] },
@@ -1186,7 +1210,12 @@ const SLUG_CONFIG: Record<
   "upload-lost-ack-dupcharge": { uploadFailures: ["after"], dupCharges: true },
   "upload-net-before": { uploadFailures: ["before", "before"] },
   "free-tier-revoked": { freeAdvertised: 10_000, freeBytes: 0, maxDeposits: 2 },
-  "meta-only-free": { metaOnly: true, freeBytes: 10_000, maxDeposits: 0 },
+  "meta-only-free": {
+    metaOnly: true,
+    freeBytes: 10_000,
+    maxDeposits: 0,
+    expectCreditPath: "free",
+  },
   // The service needs longer than the job waits; free bytes arrive meanwhile.
   "slow-service-then-free": {
     serviceConfirmations: 60,

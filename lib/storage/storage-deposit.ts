@@ -383,8 +383,16 @@ export function defaultStorageDepositLock(): StorageDepositLockPort | null {
 
 // ---------------------------------------------------------------- results
 
+/**
+ * How `ensureStorageCredit` met the required winc on an `ok` pass.
+ * - `balance` — existing Turbo credit already covered the requirement
+ * - `deposit` — this payer sent a deposit this call, or resolve credited an
+ *   open entry during the call (`creditedTransaction`)
+ */
+export type StorageCreditMetBy = "balance" | "deposit";
+
 export type StorageCreditResult =
-  | { kind: "ok"; notices: StorageDepositNotice[] }
+  | { kind: "ok"; notices: StorageDepositNotice[]; metBy: StorageCreditMetBy }
   | {
       kind: "pending";
       notices: StorageDepositNotice[];
@@ -490,6 +498,8 @@ type Ctx = {
   notices: StorageDepositNotice[];
   /** Tx ids already owned by an entry — an intent never claims one twice. */
   claimed: Set<string>;
+  /** True when resolve cleared an entry via `creditedTransaction` this call. */
+  creditedThisCall: boolean;
 };
 
 function recordTxId(record: StorageDepositRecord): string | null {
@@ -678,7 +688,10 @@ async function submitSent(
     destinationAddress: pinnedFor(ctx.plan, record.token),
     fetchImpl: ctx.ports.fetchImpl,
   });
-  if (answer.kind === "creditedTransaction") return { kind: "clear" };
+  if (answer.kind === "creditedTransaction") {
+    ctx.creditedThisCall = true;
+    return { kind: "clear" };
+  }
   if (answer.kind === "failedTransaction") {
     ctx.notices.push({ cause: "deposit_failed", txId });
     return { kind: "clear" };
@@ -1156,7 +1169,13 @@ async function criticalSection(args: {
   let slots = await resolveAll(ctx, loadSlots(ctx.store, ctx.primaryKey));
 
   const balance = await readBalanceWinc(ctx);
-  if (balance >= requiredWinc) return { kind: "ok", notices: ctx.notices };
+  if (balance >= requiredWinc) {
+    return {
+      kind: "ok",
+      notices: ctx.notices,
+      metBy: ctx.creditedThisCall ? "deposit" : "balance",
+    };
+  }
 
   if (slots.some((s) => isBlockingStorageDepositRecord(s.record))) {
     return { kind: "pending", notices: ctx.notices, txId: openTxId(slots) };
@@ -1195,7 +1214,9 @@ async function criticalSection(args: {
   ctx.claimed.clear();
   slots = await resolveAll(ctx, loadSlots(ctx.store, ctx.primaryKey));
   const after = await readBalanceWinc(ctx);
-  if (after >= requiredWinc) return { kind: "ok", notices: ctx.notices };
+  if (after >= requiredWinc) {
+    return { kind: "ok", notices: ctx.notices, metBy: "deposit" };
+  }
   return { kind: "pending", notices: ctx.notices, txId: openTxId(slots) };
 }
 
@@ -1270,6 +1291,7 @@ export async function ensureStorageCredit(args: {
     now: (args.ports.now ?? Date.now)(),
     notices,
     claimed: new Set<string>(),
+    creditedThisCall: false,
   };
 
   try {
