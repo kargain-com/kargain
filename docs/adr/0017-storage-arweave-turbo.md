@@ -316,10 +316,6 @@ Also considered:
 - Persisting signed jobs across reloads (residual b).
 - Fiat.
 
-## Deviations
-
-- Decision 4 (upload job): free tier is decided per signed item from upload `/info` and wallet `bytesRemaining`, not merely advisory. Marked under Decision 4; merge of #113 is the maintainer’s approval of this correction.
-
 ## Status
 
 Accepted. The maintainer’s merge of this ADR PR is the acceptance.

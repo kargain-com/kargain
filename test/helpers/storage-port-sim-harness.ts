@@ -39,6 +39,7 @@ import {
   type runStorageUploadJob,
   type StorageUploadCreditPath,
   type StorageUploadItem,
+  type StorageUploadJobResult,
 } from "@/lib/storage/storage-upload";
 import {
   planStorageUpload,
@@ -235,7 +236,7 @@ export type PortWorld = {
   signCalls: number[];
   integrity: string[];
   failure: string | null;
-  result: { photoUris: string[]; uris: string[] } | null;
+  result: StorageUploadJobResult | null;
 };
 
 /** The SVM storage plan needs an RPC url configured; no request is ever made to it. */
