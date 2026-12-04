@@ -56,13 +56,30 @@ export type TurboUploadInfoResult =
   | { kind: "unavailable" }
   | { kind: "protocol" };
 
+/** Bound excerpt kept on a protocol refusal (HTTP body evidence). */
+export const TURBO_PROTOCOL_BODY_EXCERPT_CHARS = 500;
+
 export type TurboSubmitResult =
   | { kind: "creditedTransaction" }
   | { kind: "pendingTransaction" }
   | { kind: "failedTransaction" }
   | { kind: "notFound" }
   | { kind: "unavailable" }
-  | { kind: "protocol" };
+  | {
+      kind: "protocol";
+      /** HTTP status when known (decode-only paths may omit). */
+      status?: number;
+      /** Bounded body excerpt for support / refusal detail. */
+      detail: string;
+    };
+
+function protocolDetailFromBody(bodyText: string): string {
+  const t = bodyText.trim();
+  if (t.length === 0) return "(empty body)";
+  return t.length <= TURBO_PROTOCOL_BODY_EXCERPT_CHARS
+    ? t
+    : `${t.slice(0, TURBO_PROTOCOL_BODY_EXCERPT_CHARS)}…`;
+}
 
 export type TurboPostResult =
   | { kind: "ok"; status: 200; body: string }
@@ -132,44 +149,61 @@ const SUBMIT_VARIANTS = [
   "failedTransaction",
 ] as const;
 
+/** Top-level keys the sandbox may send beside the variant (recorded 2026-12-04). */
+const SUBMIT_ADVISORY_KEYS = new Set(["message"]);
+
 type SubmitVariant = (typeof SUBMIT_VARIANTS)[number];
 
 /**
  * Decode a Turbo POST /account/balance/{token} JSON body.
- * SDK shape: one top-level variant key holding `{ transactionId, destinationAddress, … }`.
+ * Recorded sandbox shape: one variant key (`creditedTransaction` | …) plus an
+ * optional advisory `message`. The variant's `destinationAddress` is the
+ * **payer** (Turbo credit owner), not the on-chain deposit pin.
  */
 export function decodeTurboSubmitBody(
   bodyText: string,
-  args: { txId: string; destinationAddress: string },
+  args: { txId: string; creditAddress: string },
 ): Exclude<TurboSubmitResult, { kind: "notFound" | "unavailable" }> {
+  const protocol = (): { kind: "protocol"; detail: string } => ({
+    kind: "protocol",
+    detail: protocolDetailFromBody(bodyText),
+  });
   const obj = parseJsonObject(bodyText);
-  if (obj == null) return { kind: "protocol" };
+  if (obj == null) return protocol();
 
   const present = SUBMIT_VARIANTS.filter((k) => k in obj);
-  if (present.length !== 1) return { kind: "protocol" };
+  if (present.length !== 1) return protocol();
+  for (const key of Object.keys(obj)) {
+    if (
+      !(SUBMIT_VARIANTS as readonly string[]).includes(key) &&
+      !SUBMIT_ADVISORY_KEYS.has(key)
+    ) {
+      return protocol();
+    }
+  }
   const variant = present[0]!;
   const payload = obj[variant];
   if (payload == null || typeof payload !== "object" || Array.isArray(payload)) {
-    return { kind: "protocol" };
+    return protocol();
   }
   const row = payload as Record<string, unknown>;
   if (typeof row.transactionId !== "string" || row.transactionId.length === 0) {
-    return { kind: "protocol" };
+    return protocol();
   }
   if (
     typeof row.destinationAddress !== "string" ||
     row.destinationAddress.length === 0
   ) {
-    return { kind: "protocol" };
+    return protocol();
   }
-  if (row.transactionId !== args.txId) return { kind: "protocol" };
-  // Credited / pending only when the service names our pinned destination.
-  // failedTransaction may report a different destination (funds went elsewhere).
+  if (row.transactionId !== args.txId) return protocol();
+  // Credited / pending: destinationAddress is the credit owner (payer).
+  // failedTransaction may name a different destination.
   if (
     variant !== "failedTransaction" &&
-    !turboAddressesEqual(row.destinationAddress, args.destinationAddress)
+    !turboAddressesEqual(row.destinationAddress, args.creditAddress)
   ) {
-    return { kind: "protocol" };
+    return protocol();
   }
   return { kind: variant satisfies SubmitVariant };
 }
@@ -333,7 +367,8 @@ export async function turboSubmitDeposit(args: {
   paymentBase: string;
   token: StoragePaymentToken;
   txId: string;
-  destinationAddress: string;
+  /** Payer address whose Turbo balance the deposit credits. */
+  creditAddress: string;
   fetchImpl?: TurboFetch;
 }): Promise<TurboSubmitResult> {
   const fetchImpl = args.fetchImpl ?? (globalThis.fetch as TurboFetch);
@@ -350,10 +385,15 @@ export async function turboSubmitDeposit(args: {
     if (res.status === 404) return { kind: "notFound" };
     if (res.status >= 500) return { kind: "unavailable" };
     if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
-    return decodeTurboSubmitBody(await readText(res), {
+    const text = await readText(res);
+    const decoded = decodeTurboSubmitBody(text, {
       txId: args.txId,
-      destinationAddress: args.destinationAddress,
+      creditAddress: args.creditAddress,
     });
+    if (decoded.kind === "protocol") {
+      return { kind: "protocol", status: res.status, detail: decoded.detail };
+    }
+    return decoded;
   } catch {
     return { kind: "unavailable" };
   }

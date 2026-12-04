@@ -253,7 +253,8 @@ type SubmitAnswer = { txId: string; kind: TurboSubmitResult["kind"] };
 function recordSubmitAnswers(
   inner: TurboFetch,
   answers: SubmitAnswer[],
-  destinationAddress: string,
+  /** Payer / Turbo credit owner — updated once the harness account is known. */
+  creditAddress: { current: string },
 ): TurboFetch {
   return async (input, init) => {
     const res = await inner(input, init);
@@ -279,7 +280,7 @@ function recordSubmitAnswers(
       } else {
         const decoded = decodeTurboSubmitBody(text, {
           txId,
-          destinationAddress,
+          creditAddress: creditAddress.current,
         });
         answers.push({ txId, kind: decoded.kind });
       }
@@ -600,10 +601,11 @@ async function buildSimHarness(
   });
   const submitAnswers: SubmitAnswer[] = [];
   const sentTxIds: string[] = [];
+  const creditAddress = { current: "" };
   const fetchImpl = recordSubmitAnswers(
     createSimulatedTurboFetch(w),
     submitAnswers,
-    plan.pinnedDepositAddress,
+    creditAddress,
   );
   const store = createMemoryStorageDepositRecordStore();
   const approveDeposit = disclosureLogger(namespace);
@@ -647,13 +649,15 @@ async function buildSimHarness(
 
   if (stack.vm === "evm") {
     const local = privateKeyToAccount(generatePrivateKey());
-    setSimulatedPayer(w, storagePayerAddress({
+    const payer = storagePayerAddress({
       status: "connected",
       vm: "evm",
       address: local.address,
       namespace: stack.namespace,
       chainId: stack.chainId,
-    }));
+    });
+    creditAddress.current = payer;
+    setSimulatedPayer(w, payer);
     const nonces = new Map<string, number>();
     const sent: Array<{
       hash: `0x${string}`;
@@ -754,6 +758,7 @@ async function buildSimHarness(
       sentTxIds.push(signature);
     },
   });
+  creditAddress.current = address;
   setSimulatedPayer(w, address);
   const signAndSend = createSvmSignAndSendPort(wallet);
   assert.ok(signAndSend.ok, "local wallet must bind the sign-and-send port");
@@ -822,10 +827,11 @@ async function buildLiveHarness(
   const namespace = Number(stack.namespace);
   const submitAnswers: SubmitAnswer[] = [];
   const sentTxIds: string[] = [];
+  const creditAddress = { current: "" };
   const fetchImpl = recordSubmitAnswers(
     liveTurboFetch,
     submitAnswers,
-    plan.pinnedDepositAddress,
+    creditAddress,
   );
   const shared = {
     mode: "live",
@@ -849,6 +855,7 @@ async function buildLiveHarness(
 
   if (stack.vm === "evm") {
     const local = readEvmKeyFromEnv(namespace);
+    creditAddress.current = getAddress(local.address);
     const chain = getViemChain(evmChainOf(stack));
     const publicClient = createPublicClient({
       chain,
@@ -920,6 +927,7 @@ async function buildLiveHarness(
       sentTxIds.push(sent);
     },
   });
+  creditAddress.current = address;
   const signAndSend = createSvmSignAndSendPort(wallet);
   assert.ok(signAndSend.ok, "local wallet must bind the sign-and-send port");
   const svm = createSvmStorageDepositPorts({

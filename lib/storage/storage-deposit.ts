@@ -121,7 +121,9 @@ export type StorageDepositCause =
   | "deposit_quote_unavailable"
   | "deposit_disclosure_missing"
   | "deposit_declined"
-  | "wallet_rejected";
+  | "wallet_rejected"
+  /** Submit acknowledgement was not a recognised Turbo shape; entry kept. */
+  | "deposit_ack_protocol";
 
 /** Non-blocking outcomes of resolving an earlier entry. */
 export type StorageDepositNoticeCause =
@@ -168,6 +170,12 @@ export function storageDepositCauseCopy(
       return "Storage deposit was not approved. Nothing was sent.";
     case "wallet_rejected":
       return walletRejectionCopy();
+    case "deposit_ack_protocol": {
+      if (opts?.txId != null && opts.txId.length > 0) {
+        return `The storage service gave an unexpected answer for deposit ${shortAddress(opts.txId)}. The deposit was sent; do not send another. Contact support.`;
+      }
+      return "The storage service gave an unexpected answer for a storage deposit. The deposit was sent; do not send another. Contact support.";
+    }
     default: {
       const _exhaustive: never = cause;
       return _exhaustive;
@@ -685,7 +693,7 @@ async function submitSent(
     paymentBase: ctx.plan.paymentBase,
     token: record.token,
     txId,
-    destinationAddress: pinnedFor(ctx.plan, record.token),
+    creditAddress: ctx.payer,
     fetchImpl: ctx.ports.fetchImpl,
   });
   if (answer.kind === "creditedTransaction") {
@@ -696,7 +704,18 @@ async function submitSent(
     ctx.notices.push({ cause: "deposit_failed", txId });
     return { kind: "clear" };
   }
-  // pending / notFound / unavailable / protocol → keep and retry
+  if (answer.kind === "protocol") {
+    // Entry stays: funds were sent. The job must not wait silently.
+    const evidence =
+      answer.status != null
+        ? `HTTP ${answer.status}: ${answer.detail}`
+        : answer.detail;
+    throw new StorageDepositRefusal("deposit_ack_protocol", {
+      txId,
+      detail: evidence,
+    });
+  }
+  // pending / notFound / unavailable → keep and retry
   return { kind: "keep", record };
 }
 
@@ -1166,15 +1185,19 @@ async function criticalSection(args: {
 }): Promise<StorageCreditResult> {
   const { ctx, account, requiredWinc } = args;
 
-  let slots = await resolveAll(ctx, loadSlots(ctx.store, ctx.primaryKey));
+  const slotsAtStart = loadSlots(ctx.store, ctx.primaryKey);
+  const hadOpenEntry = slotsAtStart.some((s) =>
+    isBlockingStorageDepositRecord(s.record),
+  );
+
+  let slots = await resolveAll(ctx, slotsAtStart);
 
   const balance = await readBalanceWinc(ctx);
   if (balance >= requiredWinc) {
-    return {
-      kind: "ok",
-      notices: ctx.notices,
-      metBy: ctx.creditedThisCall ? "deposit" : "balance",
-    };
+    // `balance` only when this call saw no deposit entry at all.
+    const metBy: StorageCreditMetBy =
+      hadOpenEntry || ctx.creditedThisCall ? "deposit" : "balance";
+    return { kind: "ok", notices: ctx.notices, metBy };
   }
 
   if (slots.some((s) => isBlockingStorageDepositRecord(s.record))) {

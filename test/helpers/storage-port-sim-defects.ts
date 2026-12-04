@@ -83,14 +83,13 @@ export const PLANTED_DEFECTS: readonly PlantedDefect[] = [
     (src) =>
       replace(
         src,
-        'if (balance >= requiredWinc) {\n    return {\n      kind: "ok",\n      notices: ctx.notices,\n      metBy: ctx.creditedThisCall ? "deposit" : "balance",\n    };\n  }',
+        'if (balance >= requiredWinc) {\n    // `balance` only when this call saw no deposit entry at all.\n    const metBy: StorageCreditMetBy =\n      hadOpenEntry || ctx.creditedThisCall ? "deposit" : "balance";\n    return { kind: "ok", notices: ctx.notices, metBy };\n  }',
         `if (balance >= requiredWinc) {
     for (const slot of slots) clearStorageDepositRecord(ctx.store, slot.key);
-    return {
-      kind: "ok",
-      notices: ctx.notices,
-      metBy: ctx.creditedThisCall ? "deposit" : "balance",
-    };
+    // \`balance\` only when this call saw no deposit entry at all.
+    const metBy: StorageCreditMetBy =
+      hadOpenEntry || ctx.creditedThisCall ? "deposit" : "balance";
+    return { kind: "ok", notices: ctx.notices, metBy };
   }`,
       ),
   ),

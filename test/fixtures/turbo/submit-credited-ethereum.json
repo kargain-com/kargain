@@ -1,0 +1,15 @@
+{
+  "creditedTransaction": {
+    "transactionQuantity": "167022287699696",
+    "transactionId": "0x8c042a3f4c30e8ed5cd1316e6a911c9510e0fd04d6d1bf7cdedc5cb7deee5ec5",
+    "tokenType": "ethereum",
+    "destinationAddress": "0xfD9cC329Ebdd11A54ff504eDD82B49f4303a0790",
+    "destinationAddressType": "ethereum",
+    "createdDate": "2026-12-04T20:06:15.736Z",
+    "winstonCreditAmount": "82834826715",
+    "transactionSenderAddress": "0xfD9cC329Ebdd11A54ff504eDD82B49f4303a0790",
+    "usdEquivalent": 0.26,
+    "blockHeight": "12271552"
+  },
+  "message": "Transaction already credited"
+}

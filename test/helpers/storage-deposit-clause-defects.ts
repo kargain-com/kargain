@@ -362,12 +362,12 @@ export const CLAUSE_DEFECTS: readonly ClauseDefect[] = [
       {
         file: DEPOSIT,
         search:
-          'if (balance >= requiredWinc) {\n    return {\n      kind: "ok",\n      notices: ctx.notices,\n      metBy: ctx.creditedThisCall ? "deposit" : "balance",\n    };\n  }',
+          'if (balance >= requiredWinc) {\n    // `balance` only when this call saw no deposit entry at all.\n    const metBy: StorageCreditMetBy =\n      hadOpenEntry || ctx.creditedThisCall ? "deposit" : "balance";\n    return { kind: "ok", notices: ctx.notices, metBy };\n  }',
         replace:
-          'if (balance >= requiredWinc) {\n    for (const slot of slots) clearStorageDepositRecord(ctx.store, slot.key);\n    return {\n      kind: "ok",\n      notices: ctx.notices,\n      metBy: ctx.creditedThisCall ? "deposit" : "balance",\n    };\n  }',
+          'if (balance >= requiredWinc) {\n    for (const slot of slots) clearStorageDepositRecord(ctx.store, slot.key);\n    // `balance` only when this call saw no deposit entry at all.\n    const metBy: StorageCreditMetBy =\n      hadOpenEntry || ctx.creditedThisCall ? "deposit" : "balance";\n    return { kind: "ok", notices: ctx.notices, metBy };\n  }',
       },
     ],
-    expectedFailTest: "balance ≥ required with an unresolved entry → ok, entry still there",
+    expectedFailTest: "balance ≥ required with an unresolved entry → ok metBy deposit, entry still there",
   }),
   defect({
     clause: "balance never clears",

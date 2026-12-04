@@ -1,9 +1,15 @@
 {
   "creditedTransaction": {
-    "transactionId": "0xabc123",
-    "destinationAddress": "0x9B13eb5096264B12532b8C648Eba4A662b4078ce",
-    "winstonCreditAmount": "1000",
+    "transactionQuantity": "166818138658981",
+    "transactionId": "0xa810ea17d7163c82c836dbb7e0857f91856362cd31bd9fff9d414b0533a7fd29",
     "tokenType": "base-eth",
-    "blockHeight": 1
-  }
+    "destinationAddress": "0x5fdC43c766dad69916eD4720a488e2a275B2cc40",
+    "destinationAddressType": "base-eth",
+    "createdDate": "2026-12-04T20:05:56.106Z",
+    "winstonCreditAmount": "82834826715",
+    "transactionSenderAddress": "0x5fdC43c766dad69916eD4720a488e2a275B2cc40",
+    "usdEquivalent": 0.26,
+    "blockHeight": "67464435"
+  },
+  "message": "Transaction already credited"
 }

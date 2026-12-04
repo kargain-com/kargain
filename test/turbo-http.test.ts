@@ -20,6 +20,9 @@ import {
   turboFixtureInfo,
   turboFixturePriceBytes,
   turboFixturePriceToken,
+  turboFixtureSubmitCredited,
+  turboFixtureSubmitCreditedEthereum,
+  turboFixtureSubmitCreditedSolana,
   turboFixtureTxStatusFinalized,
   turboFixtureUploadInfo,
   turboSubmitBody,
@@ -48,7 +51,8 @@ function recordedFetch(
   };
 }
 
-const DEST = "0x9B13eb5096264B12532b8C648Eba4A662b4078ce";
+/** Payer / Turbo credit owner — matches recorded sandbox `destinationAddress`. */
+const PAYER = "0x5fdC43c766dad69916eD4720a488e2a275B2cc40";
 
 describe("turbo-http recorded responses", () => {
   const paymentBase = "https://payment.test/v1";
@@ -59,13 +63,14 @@ describe("turbo-http recorded responses", () => {
       paymentBase,
       token: "base-eth",
       txId: "0x1",
-      destinationAddress: DEST,
+      creditAddress: PAYER,
       fetchImpl: recordedFetch(() => ({
         status: 200,
         body: JSON.stringify(
           turboSubmitBody("creditedTransaction", {
             transactionId: "0x1",
-            destinationAddress: DEST,
+            destinationAddress: PAYER,
+            message: "Transaction credited",
           }),
         ),
       })),
@@ -76,13 +81,13 @@ describe("turbo-http recorded responses", () => {
       paymentBase,
       token: "base-eth",
       txId: "0x2",
-      destinationAddress: DEST,
+      creditAddress: PAYER,
       fetchImpl: recordedFetch(() => ({
         status: 200,
         body: JSON.stringify(
           turboSubmitBody("pendingTransaction", {
             transactionId: "0x2",
-            destinationAddress: DEST,
+            destinationAddress: PAYER,
           }),
         ),
       })),
@@ -93,13 +98,13 @@ describe("turbo-http recorded responses", () => {
       paymentBase,
       token: "base-eth",
       txId: "0x3",
-      destinationAddress: DEST,
+      creditAddress: PAYER,
       fetchImpl: recordedFetch(() => ({
         status: 200,
         body: JSON.stringify(
           turboSubmitBody("failedTransaction", {
             transactionId: "0x3",
-            destinationAddress: DEST,
+            destinationAddress: PAYER,
           }),
         ),
       })),
@@ -110,7 +115,7 @@ describe("turbo-http recorded responses", () => {
       paymentBase,
       token: "base-eth",
       txId: "0x4",
-      destinationAddress: DEST,
+      creditAddress: PAYER,
       fetchImpl: recordedFetch(() => ({ status: 404, body: "" })),
     });
     assert.equal(missing.kind, "notFound");
@@ -118,11 +123,12 @@ describe("turbo-http recorded responses", () => {
     // Guessed flat status is protocol, not a variant.
     const guessed = decodeTurboSubmitBody(
       JSON.stringify({ status: "creditedTransaction" }),
-      { txId: "0x1", destinationAddress: DEST },
+      { txId: "0x1", creditAddress: PAYER },
     );
     assert.equal(guessed.kind, "protocol");
+    if (guessed.kind === "protocol") assert.ok(guessed.detail.length > 0);
 
-    // Credited to another destination is protocol (not credited).
+    // Credited to another credit-owner address is protocol.
     const wrongDest = decodeTurboSubmitBody(
       JSON.stringify(
         turboSubmitBody("creditedTransaction", {
@@ -130,7 +136,7 @@ describe("turbo-http recorded responses", () => {
           destinationAddress: "0x0000000000000000000000000000000000000001",
         }),
       ),
-      { txId: "0x1", destinationAddress: DEST },
+      { txId: "0x1", creditAddress: PAYER },
     );
     assert.equal(wrongDest.kind, "protocol");
 
@@ -142,9 +148,60 @@ describe("turbo-http recorded responses", () => {
           destinationAddress: "0x0000000000000000000000000000000000000001",
         }),
       ),
-      { txId: "0x1", destinationAddress: DEST },
+      { txId: "0x1", creditAddress: PAYER },
     );
     assert.equal(failedElsewhere.kind, "failedTransaction");
+
+    // Recorded sandbox credited bodies (live deposits, all three namespaces).
+    const baseLive = decodeTurboSubmitBody(
+      JSON.stringify(turboFixtureSubmitCredited),
+      {
+        txId: "0xa810ea17d7163c82c836dbb7e0857f91856362cd31bd9fff9d414b0533a7fd29",
+        creditAddress: PAYER,
+      },
+    );
+    assert.equal(baseLive.kind, "creditedTransaction");
+
+    const ethPayer = "0xfD9cC329Ebdd11A54ff504eDD82B49f4303a0790";
+    const ethLive = decodeTurboSubmitBody(
+      JSON.stringify(turboFixtureSubmitCreditedEthereum),
+      {
+        txId: "0x8c042a3f4c30e8ed5cd1316e6a911c9510e0fd04d6d1bf7cdedc5cb7deee5ec5",
+        creditAddress: ethPayer,
+      },
+    );
+    assert.equal(ethLive.kind, "creditedTransaction");
+
+    const solPayer = "H6L7xE1YtRKDHYP4LCP9ZFphA1bdg1HfBWsEhS9BYeyu";
+    const solLive = decodeTurboSubmitBody(
+      JSON.stringify(turboFixtureSubmitCreditedSolana),
+      {
+        txId: "3RWQaSbGentwCPQUWaNqkavFZVb92vpqf94PJ11zUAPPtXxWALz6SVJA7U1CqbZVhShreAZFZM2GZrt1rmyNS5N1",
+        creditAddress: solPayer,
+      },
+    );
+    assert.equal(solLive.kind, "creditedTransaction");
+  });
+
+  it("submit protocol carries HTTP status and a bounded body excerpt", async () => {
+    const body = JSON.stringify({
+      creditedTransaction: { transactionId: "0x1" },
+      message: "Transaction credited",
+      extra: true,
+    });
+    const protocol = await turboSubmitDeposit({
+      paymentBase,
+      token: "base-eth",
+      txId: "0x1",
+      creditAddress: PAYER,
+      fetchImpl: recordedFetch(() => ({ status: 200, body })),
+    });
+    assert.equal(protocol.kind, "protocol");
+    if (protocol.kind === "protocol") {
+      assert.equal(protocol.status, 200);
+      assert.ok(protocol.detail.includes("extra"));
+      assert.ok(protocol.detail.length <= 500 + 1);
+    }
   });
 
   it("post 200 / 202 with and without body / 402 / 413", async () => {

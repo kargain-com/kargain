@@ -1427,6 +1427,43 @@ describe("storage-deposit — submit answers", () => {
     );
   });
 
+  it("protocol submit answer refuses with deposit_ack_protocol; entry kept; no silent wait", async () => {
+    const env = setup(() => undefined);
+    const inner = env.fetchImpl;
+    env.fetchImpl = async (input, init) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      const url = new URL(String(input));
+      if (method === "POST" && /\/account\/balance\//.test(url.pathname)) {
+        env.posts.push(
+          String(
+            (JSON.parse(String(init?.body ?? "{}")) as { tx_id?: string }).tx_id,
+          ),
+        );
+        return res(
+          200,
+          JSON.stringify({
+            status: "creditedTransaction",
+            message: "not a recorded variant object",
+          }),
+        );
+      }
+      return inner(input, init);
+    };
+    const r = await ensure(env, { evm: evmHarness(env).ports });
+    assert.equal(causeOf(r), "deposit_ack_protocol");
+    assert.equal(r.kind === "refused" ? r.txId : undefined, HASH_A);
+    assert.match(
+      r.kind === "refused" ? (r.detail ?? "") : "",
+      /HTTP 200/,
+    );
+    assert.deepEqual(recordOf(env), evmSent(HASH_A), "entry kept — funds were sent");
+    assert.deepEqual(env.posts, [HASH_A]);
+    assert.match(
+      storageDepositCauseCopy("deposit_ack_protocol", { txId: HASH_A }),
+      /do not send another/i,
+    );
+  });
+
   it("SVM: the submitted id is the signature", async () => {
     const env = makeEnv("svm");
     env.seed(svmSent(SVM_SIG_A));
@@ -1451,14 +1488,25 @@ describe("storage-deposit — balance never clears an entry", () => {
   const wealthy = (env: Env) =>
     creditSimulatedDeposit(env.world, "base-eth", env.payer, 100n); // 1300 winc ≥ 1000
 
-  it("balance ≥ required with an unresolved entry → ok, entry still there", async () => {
+  it("balance ≥ required with an unresolved entry → ok metBy deposit, entry still there", async () => {
     const env = makeEnv("evm");
     env.seed(evmSent(HASH_A));
     wealthy(env);
     const evm = evmHarness(env, { confirm: async () => ({ kind: "pending" }) });
-    expectKind(await ensure(env, { evm: evm.ports }), "ok");
+    const r = await ensure(env, { evm: evm.ports });
+    expectKind(r, "ok");
+    assert.equal(r.kind === "ok" ? r.metBy : undefined, "deposit");
     assert.deepEqual(recordOf(env), evmSent(HASH_A), "a balance is not evidence about this deposit");
     assert.equal(evm.sends.length, 0);
+  });
+
+  it("balance ≥ required with no entry at all → ok metBy balance", async () => {
+    const env = makeEnv("evm");
+    wealthy(env);
+    const r = await ensure(env, { evm: evmHarness(env).ports });
+    expectKind(r, "ok");
+    assert.equal(r.kind === "ok" ? r.metBy : undefined, "balance");
+    assert.equal(recordOf(env), null);
   });
 
   it("balance ≥ required while Turbo has not seen the tx → entry kept", async () => {
@@ -1982,6 +2030,7 @@ describe("storage-deposit — product scans (each with a planted red)", () => {
       "deposit_disclosure_missing",
       "deposit_declined",
       "wallet_rejected",
+      "deposit_ack_protocol",
     ] as const) {
       assert.ok(storageDepositCauseCopy(cause).length > 10, cause);
     }

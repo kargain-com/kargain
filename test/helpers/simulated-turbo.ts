@@ -195,14 +195,17 @@ export function createSimulatedTurboFetch(w: SimulatedTurboWorld): TurboFetch {
         if (tx == null || tx.status === "pending") {
           return jsonResponse(404, { error: "not_found" });
         }
-        const destinationAddress = w.config.addresses[token] ?? "";
-        if (tx.status === "failed" || tx.to !== destinationAddress) {
+        const pin = w.config.addresses[token] ?? "";
+        // Acknowledgement `destinationAddress` is the payer (credit owner),
+        // matching recorded sandbox bodies — not the on-chain deposit pin.
+        const creditAddress = tx.from;
+        if (tx.status === "failed" || tx.to !== pin) {
           return jsonResponse(
             200,
             turboSubmitBody("failedTransaction", {
               transactionId: txId,
               destinationAddress:
-                tx.to.length > 0 ? tx.to : destinationAddress,
+                tx.to.length > 0 ? tx.to : pin,
               tokenType: token,
             }),
           );
@@ -213,7 +216,7 @@ export function createSimulatedTurboFetch(w: SimulatedTurboWorld): TurboFetch {
             200,
             turboSubmitBody("pendingTransaction", {
               transactionId: txId,
-              destinationAddress,
+              destinationAddress: creditAddress,
               tokenType: token,
             }),
           );
@@ -223,9 +226,10 @@ export function createSimulatedTurboFetch(w: SimulatedTurboWorld): TurboFetch {
           200,
           turboSubmitBody("creditedTransaction", {
             transactionId: txId,
-            destinationAddress,
+            destinationAddress: creditAddress,
             tokenType: token,
             winstonCreditAmount: String(tx.value),
+            message: "Transaction credited",
           }),
         );
       }

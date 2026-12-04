@@ -11,7 +11,8 @@
  * - tx-status-absent.txt — captured GET https://upload.services.ar-io.dev/v1/tx/…/status → 404 body (2026-12-03)
  * - balance.json — derived from SDK TurboBalanceResponse (`payment.js` getBalance / types.d.ts ~152–169); sandbox returns 404 for an empty address, so a 200 body is constructed with the SDK fields
  * - tx-status-finalized.json — derived from upload status shape used by the product (`FINALIZED`); sandbox absent path captured above
- * - submit-creditedTransaction.json / submit-pendingTransaction.json / submit-failedTransaction.json — derived from SDK `payment.js:425–466` TurboPostBalanceResponse (nested variant object; no top-level `status`)
+ * - submit-creditedTransaction.json — captured POST …/v1/account/balance/base-eth for live deposit 0xa810… (84532, 2026-12-04); sibling captures: submit-credited-ethereum.json, submit-credited-solana.json
+ * - submit-pendingTransaction.json / submit-failedTransaction.json — same variant object shape as the credited capture (credit-owner `destinationAddress` + optional `message`); pending/failed bodies were not observed live
  */
 
 import { readFileSync } from "node:fs";
@@ -79,8 +80,19 @@ export const turboFixtureTxStatusAbsentText = readText(
   "tx-status-absent.txt",
 ).trim();
 
+/** Live 84532 / base-eth deposit submit body (canonical credited fixture). */
 export const turboFixtureSubmitCredited = readJson(
   "submit-creditedTransaction.json",
+) as Record<string, unknown>;
+
+/** Live 11155111 / ethereum deposit submit body. */
+export const turboFixtureSubmitCreditedEthereum = readJson(
+  "submit-credited-ethereum.json",
+) as Record<string, unknown>;
+
+/** Live Solana Devnet deposit submit body. */
+export const turboFixtureSubmitCreditedSolana = readJson(
+  "submit-credited-solana.json",
 ) as Record<string, unknown>;
 
 export const turboFixtureSubmitPending = readJson(
@@ -91,7 +103,10 @@ export const turboFixtureSubmitFailed = readJson(
   "submit-failedTransaction.json",
 ) as Record<string, unknown>;
 
-/** Build an SDK-shaped submit body for a concrete tx / destination. */
+/**
+ * Build a sandbox-shaped submit body for a concrete tx.
+ * `destinationAddress` is the **payer** (Turbo credit owner), matching recorded bodies.
+ */
 export function turboSubmitBody(
   variant: "creditedTransaction" | "pendingTransaction" | "failedTransaction",
   args: {
@@ -99,9 +114,10 @@ export function turboSubmitBody(
     destinationAddress: string;
     tokenType?: string;
     winstonCreditAmount?: string;
+    message?: string;
   },
 ): Record<string, unknown> {
-  return {
+  const body: Record<string, unknown> = {
     [variant]: {
       transactionId: args.transactionId,
       destinationAddress: args.destinationAddress,
@@ -110,4 +126,6 @@ export function turboSubmitBody(
       blockHeight: 1,
     },
   };
+  if (args.message != null) body.message = args.message;
+  return body;
 }

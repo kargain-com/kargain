@@ -1,0 +1,15 @@
+{
+  "creditedTransaction": {
+    "transactionQuantity": "4179019",
+    "transactionId": "3RWQaSbGentwCPQUWaNqkavFZVb92vpqf94PJ11zUAPPtXxWALz6SVJA7U1CqbZVhShreAZFZM2GZrt1rmyNS5N1",
+    "tokenType": "solana",
+    "destinationAddress": "H6L7xE1YtRKDHYP4LCP9ZFphA1bdg1HfBWsEhS9BYeyu",
+    "destinationAddressType": "solana",
+    "createdDate": "2026-12-04T20:08:08.715Z",
+    "winstonCreditAmount": "82834384202",
+    "transactionSenderAddress": "H6L7xE1YtRKDHYP4LCP9ZFphA1bdg1HfBWsEhS9BYeyu",
+    "usdEquivalent": 0.26,
+    "blockHeight": "529498706"
+  },
+  "message": "Transaction already credited"
+}
