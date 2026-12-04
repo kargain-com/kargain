@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { getAddress } from "viem";
+
 import {
   bridgeConnectedNamespacesShareService,
   planStorageUpload,
   STORAGE_SOLANA_DEVNET_NAMESPACE,
   storageServiceRow,
 } from "@/lib/storage/storage-upload-plan";
-import { requirePinnedDepositAddresses } from "@/lib/storage/storage-service-rows";
+import { STORAGE_SERVICES } from "@/lib/storage/storage-service-rows";
 import { commercialActive } from "@/lib/web3/commercial-active";
+import { protocolAddressToBytes32 } from "@/lib/web3/protocol-address";
 
 describe("storage-upload-plan", () => {
   it("admits sandbox rows with pinned deposits and /v1 bases", () => {
@@ -61,23 +64,24 @@ describe("storage-upload-plan", () => {
     );
   });
 
-  it("requirePinnedDepositAddresses refuses a malformed EVM or SVM pin", () => {
-    const good = storageServiceRow("turbo-ario-sandbox").pinnedDepositAddresses;
-    assert.throws(
-      () =>
-        requirePinnedDepositAddresses({
-          ...good,
-          ethereum: "not-an-address",
-        }),
-      /ethereum/,
-    );
-    assert.throws(
-      () =>
-        requirePinnedDepositAddresses({
-          ...good,
-          solana: "short",
-        }),
-      /solana/,
-    );
+  it("every service pin is well-formed via the canonical address owners", () => {
+    for (const row of Object.values(STORAGE_SERVICES)) {
+      for (const token of ["base-eth", "ethereum"] as const) {
+        const pin = row.pinnedDepositAddresses[token];
+        assert.equal(
+          pin,
+          getAddress(pin),
+          `${row.id} ${token} must equal its strict checksum form`,
+        );
+      }
+      const svm = protocolAddressToBytes32(
+        "svm",
+        row.pinnedDepositAddresses.solana,
+      );
+      assert.ok(
+        svm != null && svm.length === 66,
+        `${row.id} solana pin must decode to 32 bytes via protocol-address`,
+      );
+    }
   });
 });

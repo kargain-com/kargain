@@ -109,7 +109,7 @@ export function planStorageUpload(
   }
 
   const service = STORAGE_SERVICES[config.serviceId];
-  // Every service token has a pin (PinnedDepositAddresses); checked at row build.
+  // Every service token has a pin (PinnedDepositAddresses — total Record).
   const pinned = service.pinnedDepositAddresses[config.paymentToken];
 
   const rpcUrl = rpcUrlForStack(stack);
