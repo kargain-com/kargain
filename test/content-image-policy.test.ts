@@ -12,8 +12,12 @@ import {
 import {
   CONTENT_IMAGE_MINIMUM_CACHE_TTL_SECONDS,
   contentImageRemoteHosts,
+  contentImageRemotePatterns,
 } from "@/lib/storage/next-image-config";
-import { allStorageReadGatewayBases } from "@/lib/storage/storage-service-rows";
+import {
+  allStorageReadGatewayBases,
+  STORAGE_SERVICES,
+} from "@/lib/storage/storage-service-rows";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const COMPONENTS = path.join(ROOT, "components");
@@ -133,5 +137,24 @@ describe("content image policy", () => {
     assert.match(config, /contentImageRemotePatterns/);
     assert.match(config, /CONTENT_IMAGE_MINIMUM_CACHE_TTL_SECONDS/);
     assert.match(config, /minimumCacheTTL/);
+  });
+
+  it("contentImageRemotePatterns admits every service-row gateway and refuses others", () => {
+    const patterns = contentImageRemotePatterns({});
+    const admitted = new Set(patterns.map((p) => p.hostname));
+    for (const row of Object.values(STORAGE_SERVICES)) {
+      for (const base of row.readGateways) {
+        const hostname = new URL(base).hostname;
+        assert.ok(
+          admitted.has(hostname),
+          `row ${row.id} gateway host ${hostname} must be in contentImageRemotePatterns()`,
+        );
+      }
+    }
+    assert.equal(
+      admitted.has("unconfigured.example"),
+      false,
+      "unconfigured.example must not be in contentImageRemotePatterns()",
+    );
   });
 });
