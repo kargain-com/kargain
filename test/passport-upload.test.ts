@@ -21,9 +21,17 @@ describe("formatPassportUploadError", () => {
 
   it("maps deposit_record_unreadable without raw Error.message", () => {
     const message = formatPassportUploadError(
-      new StorageDepositRefusal("deposit_record_unreadable"),
+      new StorageDepositRefusal("deposit_record_unreadable", {
+        creditHolderName: "Turbo",
+      }),
     );
-    assert.equal(message, storageDepositCauseCopy("deposit_record_unreadable"));
+    assert.equal(
+      message,
+      storageDepositCauseCopy("deposit_record_unreadable", {
+        creditHolderName: "Turbo",
+      }),
+    );
+    assert.match(message, /Take the deposit details to Turbo/);
     assert.match(message, /Do not deposit again/i);
   });
 

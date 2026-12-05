@@ -13,18 +13,19 @@ import {
   runStorageUploadJob,
   storageBackoffMs,
   StorageUploadRefusal,
+  type StorageUploadItem,
   type StorageUploadSession,
 } from "@/lib/storage/storage-upload";
 import { StorageDepositRefusal } from "@/lib/storage/storage-deposit";
 import { planStorageUpload } from "@/lib/storage/storage-upload-plan";
 import type { TurboFetch } from "@/lib/storage/turbo-http";
 import { PASSPORT_IMAGE_TARGET_MAX_BYTES } from "@/lib/passport/passport-image-encode-plan";
-import { turboFixtureUploadInfo } from "./fixtures/turbo/index";
+import {
+  turboFixtureUploadInfo,
+  turboFixtureUploadInfoProduction,
+} from "./fixtures/turbo/index";
 import type { ActiveAccount } from "@/lib/web3/active-account";
 import { commercialActive } from "@/lib/web3/commercial-active";
-
-/** Production Turbo per-item free ceiling (ADR 0017 › Context 14). */
-const TURBO_ARDRIVE_FREE_UPLOAD_LIMIT_BYTES = 107_520;
 
 const PAYER = "0x0000000000000000000000000000000000000001" as const;
 
@@ -200,15 +201,22 @@ describe("storage upload job", () => {
     assert.equal(throwaway.ok, true);
     if (!throwaway.ok) return;
     try {
-      const data = new Uint8Array(PASSPORT_IMAGE_TARGET_MAX_BYTES);
-      const item = createData(data, throwaway.value.signer, {
-        tags: [{ name: "Content-Type", value: "image/jpeg" }],
+      // Same path as passport photos: webp + kargainStorageTags → buildStorageItemTags.
+      const photo: StorageUploadItem = {
+        data: new Uint8Array(PASSPORT_IMAGE_TARGET_MAX_BYTES),
+        contentType: "image/webp",
+        tags: kargainStorageTags({ type: "passport-photo" }),
+      };
+      const item = createData(photo.data, throwaway.value.signer, {
+        tags: buildStorageItemTags(photo),
       });
       await item.sign(throwaway.value.signer);
       const signed = item.getRaw().byteLength;
+      const productionLimit =
+        turboFixtureUploadInfoProduction.freeUploadLimitBytes;
       assert.ok(
-        signed <= TURBO_ARDRIVE_FREE_UPLOAD_LIMIT_BYTES,
-        `signed ${signed} must fit production freeUploadLimitBytes ${TURBO_ARDRIVE_FREE_UPLOAD_LIMIT_BYTES}`,
+        signed <= productionLimit,
+        `signed ${signed} must fit production freeUploadLimitBytes ${productionLimit}`,
       );
       assert.ok(
         signed <= turboFixtureUploadInfo.freeUploadLimitBytes,

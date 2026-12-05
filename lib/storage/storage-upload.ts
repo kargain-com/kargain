@@ -197,7 +197,7 @@ export function storageUploadCauseCopy(refusal: StorageUploadRefusal): string {
     case "payment_required":
       return "The storage service still asks for payment after a deposit. Try again in a minute.";
     case "photo_payment_required":
-      return "The storage service asked for payment on a photo that must be free. Nothing was deposited. Try again in a minute.";
+      return "The storage service asked for payment on a photo that must be free. Nothing was deposited.";
     case "upload_rejected":
       return "The storage service rejected the upload. Try again.";
     case "upload_unavailable":
@@ -601,6 +601,22 @@ export async function runStorageUploadJob(
         return;
       }
       if (result.kind === "refused") {
+        if (result.cause === "deposit_record_unreadable") {
+          throw new StorageDepositRefusal("deposit_record_unreadable", {
+            creditHolderName: result.creditHolderName,
+            ...(result.detail != null ? { detail: result.detail } : {}),
+            ...(result.guard != null ? { guard: result.guard } : {}),
+            ...(result.txId != null ? { txId: result.txId } : {}),
+          });
+        }
+        if (result.cause === "deposit_ack_protocol") {
+          throw new StorageDepositRefusal("deposit_ack_protocol", {
+            creditHolderName: result.creditHolderName,
+            txId: result.txId!,
+            ...(result.detail != null ? { detail: result.detail } : {}),
+            ...(result.guard != null ? { guard: result.guard } : {}),
+          });
+        }
         throw new StorageDepositRefusal(result.cause, {
           detail: result.detail,
           guard: result.guard,

@@ -2149,7 +2149,6 @@ describe("storage-deposit — product scans (each with a planted red)", () => {
   it("copy: every cause and notice has product copy; no raw error text", () => {
     for (const cause of [
       "deposit_record_unavailable",
-      "deposit_record_unreadable",
       "deposit_lock_unavailable",
       "deposit_contract_wallet",
       "deposit_write_unavailable",
@@ -2160,28 +2159,44 @@ describe("storage-deposit — product scans (each with a planted red)", () => {
       "deposit_disclosure_missing",
       "deposit_declined",
       "wallet_rejected",
-      "deposit_ack_protocol",
     ] as const) {
-      const text = storageDepositCauseCopy(cause, {
+      const text = storageDepositCauseCopy(cause, { txId: HASH_A });
+      assert.ok(text.length > 10, cause);
+      assert.equal(text.includes("Contact support"), false, cause);
+    }
+    {
+      const text = storageDepositCauseCopy("deposit_record_unreadable", {
         txId: HASH_A,
         creditHolderName: "Turbo",
       });
-      assert.ok(text.length > 10, cause);
-      assert.equal(text.includes("Contact support"), false, cause);
+      assert.ok(text.length > 10);
+      assert.equal(text.includes("Contact support"), false);
+    }
+    {
+      const text = storageDepositCauseCopy("deposit_ack_protocol", {
+        txId: HASH_A,
+        creditHolderName: "Turbo",
+      });
+      assert.ok(text.length > 10);
+      assert.equal(text.includes("Contact support"), false);
     }
     for (const cause of [
       "deposit_cancelled",
       "deposit_expired",
       "deposit_landed_error",
-      "deposit_failed",
     ] as const) {
+      const text = storageDepositNoticeCopy({ cause, txId: HASH_A });
+      assert.ok(text.length > 10, cause);
+      assert.equal(text.includes("Contact support"), false, cause);
+    }
+    {
       const text = storageDepositNoticeCopy({
-        cause,
+        cause: "deposit_failed",
         txId: HASH_A,
         creditHolderName: "Turbo",
       });
-      assert.ok(text.length > 10, cause);
-      assert.equal(text.includes("Contact support"), false, cause);
+      assert.ok(text.length > 10);
+      assert.equal(text.includes("Contact support"), false);
     }
   });
 });
