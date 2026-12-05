@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { generateKeyPairSync, sign as nodeSign } from "node:crypto";
 import { describe, it } from "node:test";
 
-import { DataItem } from "@dha-team/arbundles/web";
+import { createData, DataItem } from "@dha-team/arbundles/web";
 
+import { createThrowawayDataItemSigner } from "@/lib/storage/data-item-signers";
 import {
   buildStorageItemTags,
   formatStorageUploadError,
@@ -17,9 +18,13 @@ import {
 import { StorageDepositRefusal } from "@/lib/storage/storage-deposit";
 import { planStorageUpload } from "@/lib/storage/storage-upload-plan";
 import type { TurboFetch } from "@/lib/storage/turbo-http";
+import { PASSPORT_IMAGE_TARGET_MAX_BYTES } from "@/lib/passport/passport-image-encode-plan";
 import { turboFixtureUploadInfo } from "./fixtures/turbo/index";
 import type { ActiveAccount } from "@/lib/web3/active-account";
 import { commercialActive } from "@/lib/web3/commercial-active";
+
+/** Production Turbo per-item free ceiling (ADR 0017 › Context 14). */
+const TURBO_ARDRIVE_FREE_UPLOAD_LIMIT_BYTES = 107_520;
 
 const PAYER = "0x0000000000000000000000000000000000000001" as const;
 
@@ -166,7 +171,7 @@ describe("storage upload job", () => {
     );
   });
 
-  it("signs once, posts the signed bytes in order, ids equal signed ids", async () => {
+  it("signs once, posts photos then metadata as top-level items, ids equal signed ids", async () => {
     const turbo = fakeTurbo({ freeBytes: 10n ** 12n, posts: [] });
     const count = { count: 0 };
     const result = await runStorageUploadJob({
@@ -176,17 +181,82 @@ describe("storage upload job", () => {
       ports: ports(count),
     });
     assert.equal(count.count, 1);
-    assert.equal(turbo.posted.length, 2, "bundle then metadata");
+    assert.equal(turbo.posted.length, 3, "two photos then metadata");
     assert.equal(result.photoUris.length, 2);
     assert.equal(result.uris.length, 1);
     assert.equal(result.creditPath, "free");
-    const meta = new DataItem(Buffer.from(turbo.posted[1]!));
+    const photo0 = new DataItem(Buffer.from(turbo.posted[0]!));
+    const photo1 = new DataItem(Buffer.from(turbo.posted[1]!));
+    assert.equal(result.photoUris[0], `ar://${photo0.id}`);
+    assert.equal(result.photoUris[1], `ar://${photo1.id}`);
+    assert.equal(photo0.tags.some((t) => t.name === "Bundle-Format"), false);
+    const meta = new DataItem(Buffer.from(turbo.posted[2]!));
     assert.equal(result.uris[0], `ar://${meta.id}`);
     assert.deepEqual(JSON.parse(Buffer.from(meta.rawData).toString()), result.photoUris);
-    const outer = new DataItem(Buffer.from(turbo.posted[0]!));
-    const tags = Object.fromEntries(outer.tags.map((t) => [t.name, t.value]));
-    assert.equal(tags["Bundle-Format"], "binary");
-    assert.equal(tags["Bundle-Version"], "2.0.0");
+  });
+
+  it("encoder ceiling plus signed-item overhead fits both rows' free limits", async () => {
+    const throwaway = await createThrowawayDataItemSigner();
+    assert.equal(throwaway.ok, true);
+    if (!throwaway.ok) return;
+    try {
+      const data = new Uint8Array(PASSPORT_IMAGE_TARGET_MAX_BYTES);
+      const item = createData(data, throwaway.value.signer, {
+        tags: [{ name: "Content-Type", value: "image/jpeg" }],
+      });
+      await item.sign(throwaway.value.signer);
+      const signed = item.getRaw().byteLength;
+      assert.ok(
+        signed <= TURBO_ARDRIVE_FREE_UPLOAD_LIMIT_BYTES,
+        `signed ${signed} must fit production freeUploadLimitBytes ${TURBO_ARDRIVE_FREE_UPLOAD_LIMIT_BYTES}`,
+      );
+      assert.ok(
+        signed <= turboFixtureUploadInfo.freeUploadLimitBytes,
+        `signed ${signed} must fit sandbox freeUploadLimitBytes ${turboFixtureUploadInfo.freeUploadLimitBytes}`,
+      );
+    } finally {
+      throwaway.value.dispose();
+    }
+  });
+
+  it("refuses a photo whose signed size exceeds freeUploadLimitBytes", async () => {
+    const turbo = fakeTurbo({
+      freeBytes: 10n ** 12n,
+      freeUploadLimitBytes: 40,
+      posts: [],
+    });
+    await assert.rejects(
+      runStorageUploadJob({
+        session: session(turbo.fetchImpl),
+        photos: [item("photo-bytes-over-tiny-free-ceiling")],
+        buildItems: () => [item("m")],
+        ports: ports({ count: 0 }),
+      }),
+      (err) =>
+        err instanceof StorageUploadRefusal &&
+        err.uploadCause === "photo_over_free_limit",
+    );
+    assert.equal(turbo.posted.length, 0);
+  });
+
+  it("402 on a throwaway photo refuses without calling the deposit owner", async () => {
+    const turbo = fakeTurbo({
+      freeBytes: 10n ** 12n,
+      // First post is the photo — force 402; deposit must not run.
+      posts: [{ status: 402 }],
+    });
+    await assert.rejects(
+      runStorageUploadJob({
+        session: session(turbo.fetchImpl),
+        photos: [item("p")],
+        buildItems: () => [item("m")],
+        ports: ports({ count: 0 }),
+      }),
+      (err) =>
+        err instanceof StorageUploadRefusal &&
+        err.uploadCause === "photo_payment_required",
+    );
+    assert.equal(turbo.posted.length, 1);
   });
 
   it("paidWincForSignedItems: free only within per-item limit and bytesRemaining", () => {

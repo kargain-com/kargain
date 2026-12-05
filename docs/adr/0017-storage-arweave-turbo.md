@@ -128,10 +128,11 @@ Measured on `28a57c9` (`master`, 2026-11-20). Upstream facts were checked on 27 
      - The recovered public key is cached per address and accepted only if it derives that address. This saves the pubkey prompt after the first upload.
      - Contract wallets are refused before signing. ANS-104 type 3 needs ECDSA recovery.
    - **Solana:** the signer is `HexInjectedSolanaSigner` over Wallet Standard `solana:signMessage`. No `@solana/web3.js`, no `signTransaction`.
-   - **Photos:** one bundle data item, as Irys does today.
-     - Each photo is signed in memory by a throwaway ed25519 key (ANS-104 type 2), which is discarded after signing.
-     - The user signs the outer item, and that signature covers the inner items' bytes. That is one prompt for the batch.
-     - Turbo charges the outer item's owner, the user.
+   - **Photos:** each photo is a top-level data item, signed in memory by a throwaway ed25519 key (ANS-104 type 2) that is discarded after signing.
+     - Each signed photo item fits the per-item free limit declared by the upload service (`/info` `freeUploadLimitBytes`), checked before signing. A photo item is never paid; if it does not fit, the job refuses and names the limit.
+     - The user signs only the metadata, which names the photo ids and so binds them. One prompt per action.
+
+   _Correction (5 Dec 2026, #113): photos were one user-signed bundle with throwaway-signed inner items. The sandbox gateway does not serve inner items of a bundle (keyless probes after the `5f2afc6` run, recorded on #113): parents and metadata are served, inner ids return 404. Top-level photo items are served on every row, fit the per-item free limit of both services, and remove the bundle builder._
    - **User-signed top-level items:** passport metadata, KarPro metadata and evidence files.
 
 4. **One upload job per action:**
@@ -202,7 +203,7 @@ Measured on `28a57c9` (`master`, 2026-11-20). Upstream facts were checked on 27 
     - **Keys:**
       - Kargain never sees or stores a user key.
       - What it keeps in the browser is a public key per EVM address, and records holding tx ids.
-      - The throwaway photo key holds no funds and pays for nothing. It never leaves memory and never reaches storage or the network. It can sign only those photo bytes, which the user's signature then covers.
+      - The throwaway photo key holds no funds and pays for nothing. It never leaves memory and never reaches storage or the network. It can sign only those photo bytes; the user-signed metadata names the photo ids and so binds them.
     - **Payments:**
       - Every deposit is a wallet prompt that the user approves.
       - Before the prompt, the UI shows the amount in the native token, the recipient (Turbo, with the pinned address), that the credit is held by Turbo under the user's address, and that Turbo credits are not refundable (Context 18).
@@ -229,7 +230,7 @@ Measured on `28a57c9` (`master`, 2026-11-20). Upstream facts were checked on 27 
 - **12 planted defects, all red:** D1, D2, D3, D4, D5; clear on not-found; re-post without the status check (P3 under duplicate charging); EVM intent matching any tx; gross rate without a forward quote; SVM not-sent before `lastValidBlockHeight`; cancelled at one confirmation (red under reorg); ending the job on a pending deposit.
 - **Residuals:**
   - (a) An EVM wallet that holds a signed deposit for more than 30 min, then broadcasts it, causes a double payment. Both deposits are credited, so nothing is lost.
-  - (b) A crash between the photo-bundle POST and the metadata POST re-signs the batch on the next visit and pays for it once more. This happened in 152 runs, bounded at one extra deposit.
+  - (b) A crash between the photo posts and the metadata post re-signs the photos on the next visit under a new throwaway key. Photo items are free, so nothing is paid twice; the earlier items stay unreferenced.
 
 **Testnet retention: the ar.io Testnet Sandbox for all testnet rows** (maintainer decision, 27 Nov 2026; consequences reviewed the same day).
 - **Why:** testnet runs the same code and the same deposit path as mainnet, and needs no storage tokens inside the free tier.
@@ -239,7 +240,7 @@ Measured on `28a57c9` (`master`, 2026-11-20). Upstream facts were checked on 27 
   - full-window lifecycle e2e on local chains with a simulated storage service (#103).
 - **Not chosen: a Kargain-run testnet gateway.** It would be a new service to operate, and would make Kargain the host of testers' photos, only for testnet.
 - **Not chosen: Irys devnet.** Its 60 days are shorter than the worst window (30 d auction + 45 d protection), and it keeps a second SDK alive.
-- **Not possible: production Turbo with its free tier.** A photo bundle exceeds `maxItemBytes` (107 520), and testnet tokens cannot pay it.
+- **Not possible: production Turbo with its free tier.** Evidence files over its per-item free limit (107 520 bytes) must be paid, and testnet tokens cannot pay it.
 
 ## One rejected alternative and why
 
@@ -253,7 +254,7 @@ Also considered:
 - **`@permaweb/bundlers`:** AO funding.
 - **Akord:** sunset on Arweave, moved to Walrus.
 - **loaded-turbo-api:** Turbo-compatible API but off-chain S3, not Arweave.
-- **Turbo credit sharing (`x-paid-by`) for top-level photo items:** the user would grant spending rights over their credit to a key held by the Kargain page, and a standing approval would live at Turbo. That breaks Context 3, and buys the same single prompt that a bundle item gives.
+- **Turbo credit sharing (`x-paid-by`) for top-level photo items:** the user would grant spending rights over their credit to a key held by the Kargain page, and a standing approval would live at Turbo. That breaks Context 3; throwaway-signed free photo items already give one user prompt (metadata only).
 - **A self-run bundler:** Kargain would take users' payments and hold an AR float to post their data, which breaks Context 3. The only public code is also the 2024 upload service, with no payment service.
 - **x402 (USDC, Base):** Turbo's raw x402 route signs with Turbo's key, so items would not be the user's. USDC is also not the native gas token.
 
@@ -268,7 +269,7 @@ Also considered:
 | `lib/storage/storage-deposit.ts` (from `irys-deposit.ts`) | Decision 5 automaton; drop `uploader.tokenConfig.minConfirm` |
 | `lib/storage/storage-deposit-record.ts` (from `irys-deposit-record.ts`) | v2 key and entries; three-state reader; v1 key deletion |
 | `lib/storage/data-item-signers.ts` (new) | EVM, Solana and throwaway signers; pubkey cache; contract-wallet refusal |
-| `lib/storage/storage-upload.ts` (from `irys-client.ts`) | Upload job (Decision 4); bundle builder; status-checked retries |
+| `lib/storage/storage-upload.ts` (from `irys-client.ts`) | Upload job (Decision 4); photo items; status-checked retries |
 | `lib/storage/storage-upload-estimate.ts` (from `irys-upload-estimate.ts`) | Per-item price from signed sizes; banner estimate keeps `formatUploadSize` / `sumFileBytes` |
 | `lib/storage/ar-gateway.ts`, `next-image-config.ts` | Gateway by service row; D7 fix; hosts per Decision 7 |
 | `lib/passport/upload-passport-metadata.ts`, `upload-evidence.ts`, `lib/kar-pro/upload-kar-pro-metadata.ts` | Callers of the job; one deposit per action |
@@ -285,10 +286,8 @@ Also considered:
 
 **Acceptance probes**
 - e2e on the sandbox for each testnet row:
-  - an item over the free tier (5–10 MiB), so a deposit runs → `creditedTransaction`;
-  - bundle + metadata posted;
-  - inner photo ids and the metadata served by `ar-io.dev`;
-  - `next/image` renders.
+  - photo items and the metadata posted and served by `ar-io.dev`; `next/image` renders a photo;
+  - a user-signed evidence file over the per-item free limit (5–10 MiB), so a deposit runs → `creditedTransaction`, and the file is served.
 - If `ethereum` on Sepolia is refused, that row declares no deposit token. That is a data change plus a named refusal.
 
 **Indexer** (measured on `80b9cd9`)
@@ -304,7 +303,7 @@ Also considered:
 
 **Before mainnet opens (§7.6)**
 - Smoke on `turbo-ardrive` with a funded test wallet.
-- Inner bundle ids resolve on `turbo-gateway.com` and, after settlement, on `arweave.net`.
+- Top-level photo ids resolve on `turbo-gateway.com` and, after settlement, on `arweave.net`.
 - `/tx/{id}/status` reaches `FINALIZED`.
 - #101 is merged: Ponder replay and SVM rebuild with the network blocked reproduce identical rows.
 

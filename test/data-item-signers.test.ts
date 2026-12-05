@@ -5,7 +5,6 @@ import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import {
-  bundleAndSignData,
   createData,
   DataItem,
 } from "@dha-team/arbundles/web";
@@ -265,41 +264,25 @@ describe("data-item-signers", () => {
     );
   });
 
-  it("throwaway: signs inner items that verify inside a user-signed bundle", async () => {
+  it("throwaway: signs top-level photo items that verify", async () => {
     const throwaway = await createThrowawayDataItemSigner();
     assert.equal(throwaway.ok, true);
     if (!throwaway.ok) return;
     const { signer, dispose } = throwaway.value;
     assert.equal(signer.signatureType, 2);
 
-    const inner = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6])].map(
+    const photos = [new Uint8Array([1, 2, 3]), new Uint8Array([4, 5, 6])].map(
       (data) =>
         createData(data, signer, {
           tags: [{ name: "Content-Type", value: "image/jpeg" }],
         }),
     );
-    const bundle = await bundleAndSignData(inner, signer);
-    for (const d of inner) {
+    for (const d of photos) {
+      await d.sign(signer);
       assert.equal(d.id.length, 43);
+      assert.equal(await DataItem.verify(d.getRaw()), true);
     }
-    assert.notEqual(inner[0]!.id, inner[1]!.id);
-
-    const { account, args } = evmArgs();
-    const user = await createEvmDataItemSigner(args);
-    assert.equal(user.ok, true);
-    if (!user.ok) return;
-    const outer = createData(bundle.getRaw(), user.signer, {
-      tags: [
-        { name: "Bundle-Format", value: "binary" },
-        { name: "Bundle-Version", value: "2.0.0" },
-      ],
-    });
-    await outer.sign(user.signer);
-    assert.equal(await DataItem.verify(outer.getRaw()), true);
-    assert.equal(
-      publicKeyDerivesAddress(bytesToHex(user.signer.publicKey), account.address),
-      true,
-    );
+    assert.notEqual(photos[0]!.id, photos[1]!.id);
 
     dispose();
     await assert.rejects(async () => {
@@ -358,17 +341,15 @@ const LEAK_SINKS: readonly [RegExp, string][] = [
 ];
 
 describe("throwaway key policy (ADR 0017 Decision 3)", () => {
-  it("the key is unreachable once the bundle is built: dispose refuses further signing", async () => {
+  it("the key is unreachable once the photos are signed: dispose refuses further signing", async () => {
     const created = await createThrowawayDataItemSigner();
     assert.equal(created.ok, true);
     if (!created.ok) return;
     const { signer, dispose } = created.value;
 
-    const inner = [new Uint8Array([1]), new Uint8Array([2])].map((data) =>
-      createData(data, signer, { tags: [] }),
-    );
-    const bundle = await bundleAndSignData(inner, signer);
-    assert.ok(bundle.getRaw().byteLength > 0);
+    const photo = createData(new Uint8Array([1]), signer, { tags: [] });
+    await photo.sign(signer);
+    assert.ok(photo.getRaw().byteLength > 0);
 
     dispose();
     await assert.rejects(
@@ -422,9 +403,9 @@ describe("throwaway key policy (ADR 0017 Decision 3)", () => {
     for (const [pattern, what] of LEAK_SINKS.filter(([, w]) => w !== "fetch")) {
       assert.equal(pattern.test(upload), false, `storage-upload.ts uses ${what}`);
     }
-    const bundle = functionBody(upload, "async function signPhotoBundle(");
+    const photos = functionBody(upload, "async function signPhotoItems(");
     for (const [pattern, what] of LEAK_SINKS) {
-      assert.equal(pattern.test(bundle), false, `signPhotoBundle uses ${what}`);
+      assert.equal(pattern.test(photos), false, `signPhotoItems uses ${what}`);
     }
   });
 
@@ -450,15 +431,15 @@ describe("throwaway key policy (ADR 0017 Decision 3)", () => {
 
   it("source: every throwaway use sits in try with dispose in finally", () => {
     const upload = readCode("lib/storage/storage-upload.ts");
-    const bundle = functionBody(upload, "async function signPhotoBundle(");
-    const created = bundle.indexOf("createThrowawayDataItemSigner()");
-    const tryAt = bundle.indexOf("try {", created);
-    const finallyAt = bundle.indexOf("} finally {", tryAt);
-    const disposeAt = bundle.indexOf("throwaway.value.dispose();", finallyAt);
+    const photos = functionBody(upload, "async function signPhotoItems(");
+    const created = photos.indexOf("createThrowawayDataItemSigner()");
+    const tryAt = photos.indexOf("try {", created);
+    const finallyAt = photos.indexOf("} finally {", tryAt);
+    const disposeAt = photos.indexOf("throwaway.value.dispose();", finallyAt);
     assert.ok(created !== -1 && tryAt > created, "try follows creation");
     assert.ok(finallyAt > tryAt, "finally follows try");
     assert.ok(disposeAt > finallyAt, "dispose runs in finally");
-    const lastSignerUse = bundle.lastIndexOf("throwaway.value.signer");
+    const lastSignerUse = photos.lastIndexOf("throwaway.value.signer");
     assert.ok(lastSignerUse < finallyAt, "no signer use after dispose");
     assert.equal(
       (upload.match(/createThrowawayDataItemSigner\(\)/g) ?? []).length,

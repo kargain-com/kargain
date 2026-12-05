@@ -8,9 +8,10 @@
  *
  * Both worlds drive the same `runNamespace`:
  *
- *   plan → signers → upload job → deposit through `ensureStorageCredit` for an
- *   item above the sandbox free tier → `creditedTransaction` → bundle and
- *   metadata posted → ids served by the row gateway → next/image check
+ *   plan → signers → photo+metadata job (photos free by construction) →
+ *   photo ids and metadata served by the row gateway → next/image check →
+ *   evidence job with a 6 MiB user-signed file → deposit → `creditedTransaction`
+ *   → evidence served
  *   (sim: remotePatterns config fact; live: real `/_next/image` on --app-origin).
  *
  * The worlds differ only in the transport they hand to the owners: fetch, the
@@ -29,7 +30,7 @@
  *   --sim  asserts the plan gateway host is in `contentImageRemotePatterns()`
  *          and an unconfigured host is not (config fact; no optimizer server).
  *   --live requires `--app-origin` of a running `pnpm build && pnpm start`;
- *          requests the real `/_next/image` for an inner photo (`200`/`image/*`)
+ *          requests the real `/_next/image` for a photo (`200`/`image/*`)
  *          and the same path with an unconfigured host (`400`).
  */
 
@@ -96,6 +97,7 @@ import {
   storageItemFromJson,
   type StorageUploadItem,
   type StorageUploadJobPorts,
+  type StorageUploadProgress,
 } from "../lib/storage/storage-upload.ts";
 import {
   planStorageUpload,
@@ -159,12 +161,12 @@ const SANDBOX_FREE_MAX_ITEM_BYTES =
 const SANDBOX_FREE_LIFETIME_BYTES =
   turboFixtureUploadInfo.freeTier.lifetimeBytes;
 /**
- * Pad one photo above the per-item free limit and below the single-request
- * ceiling so the signed bundle is paid and the deposit owner must send.
+ * User-signed evidence above the per-item free limit and below the single-
+ * request ceiling so the deposit owner must send (photos stay free).
  */
-const PADDED_PHOTO_BYTES = 6 * 1024 * 1024;
-assert.ok(PADDED_PHOTO_BYTES > SANDBOX_FREE_MAX_ITEM_BYTES);
-assert.ok(PADDED_PHOTO_BYTES < STORAGE_MAX_SINGLE_REQUEST_BYTES);
+const EVIDENCE_BYTES = 6 * 1024 * 1024;
+assert.ok(EVIDENCE_BYTES > SANDBOX_FREE_MAX_ITEM_BYTES);
+assert.ok(EVIDENCE_BYTES < STORAGE_MAX_SINGLE_REQUEST_BYTES);
 
 /** Live operator wallets: the owner is declined above these deposit amounts. */
 const LIVE_MAX_DEPOSIT_BASE_UNITS = {
@@ -462,38 +464,28 @@ function assertDistinctLiveEvmPayers(namespaces: readonly number[]): void {
 }
 
 /**
- * Live must prove a deposit: the payer's Turbo balance must be below the job
- * quote before the owner runs (otherwise ensureStorageCredit sends nothing).
+ * Live must prove a deposit on the evidence job: the payer's Turbo balance
+ * must be below the evidence quote before that owner run.
  */
-async function assertPayerBalanceBelowJob(args: {
+async function assertPayerBalanceBelowEvidence(args: {
   namespace: number;
   plan: StorageUploadPlan;
   payer: string;
   fetchImpl: TurboFetch;
-  photoByteLengths: readonly number[];
+  evidenceBytes: number;
 }): Promise<void> {
-  let requiredWinc = 0n;
-  for (const bytes of args.photoByteLengths) {
-    const quote = await turboGetPriceBytes({
-      paymentBase: args.plan.paymentBase,
-      bytes,
-      fetchImpl: args.fetchImpl,
-    });
-    if (quote.kind !== "price") {
-      throw new SandboxRefusal(
-        "quote_unavailable",
-        `namespace ${args.namespace}: cannot quote job bytes=${bytes} (${quote.kind})`,
-      );
-    }
-    requiredWinc += quote.winc;
-  }
-  // Metadata item — small fixed size lower bound for the passport JSON.
-  const meta = await turboGetPriceBytes({
+  const quote = await turboGetPriceBytes({
     paymentBase: args.plan.paymentBase,
-    bytes: 4096,
+    bytes: args.evidenceBytes,
     fetchImpl: args.fetchImpl,
   });
-  if (meta.kind === "price") requiredWinc += meta.winc;
+  if (quote.kind !== "price") {
+    throw new SandboxRefusal(
+      "quote_unavailable",
+      `namespace ${args.namespace}: cannot quote evidence bytes=${args.evidenceBytes} (${quote.kind})`,
+    );
+  }
+  const requiredWinc = quote.winc;
 
   const balance = await turboGetBalance({
     paymentBase: args.plan.paymentBase,
@@ -511,7 +503,7 @@ async function assertPayerBalanceBelowJob(args: {
   if (winc >= requiredWinc) {
     throw new SandboxRefusal(
       "payer_already_credited",
-      `namespace ${args.namespace} payer ${args.payer} balance ${winc} >= job ${requiredWinc}; use a fresh wallet`,
+      `namespace ${args.namespace} payer ${args.payer} balance ${winc} >= evidence ${requiredWinc}; use a fresh wallet`,
     );
   }
 }
@@ -643,9 +635,8 @@ async function buildSimHarness(
         1,
         "exactly one deposit tx reaches the sim chain, sent by the owner",
       );
-      // Small items may still consume free bytes; the over-limit item forced
-      // the deposit (creditPath=deposited asserted by the runner).
-      assert.ok(w.charged.size >= 2, "bundle and metadata are both posted");
+      // Photos + metadata + evidence: at least three top-level posts.
+      assert.ok(w.charged.size >= 3, "photos, metadata, and evidence are posted");
       for (const [id, n] of w.charged) {
         assert.equal(n, 1, `item ${id} charged once`);
       }
@@ -1137,23 +1128,46 @@ async function runNamespace(
   assert.equal(Number(session.stack.namespace), namespace);
   log(namespace, `payer ${storagePayerAddress(session.account)} mode=${mode}`);
 
+  // Photos stay under the free-item ceiling (product encoder budget).
+  // Distinct payloads so one throwaway key yields two ids (ANS-104 id = signature digest).
+  const secondPhotoBytes = paddedPng(64);
   const photos: StorageUploadItem[] = [
     { data: TINY_PNG, contentType: "image/png" },
-    { data: paddedPng(PADDED_PHOTO_BYTES), contentType: "image/png" },
+    { data: secondPhotoBytes, contentType: "image/png" },
   ];
+  const evidenceBytes = paddedPng(EVIDENCE_BYTES);
 
-  if (mode === "live") {
-    await assertPayerBalanceBelowJob({
-      namespace,
-      plan,
-      payer: storagePayerAddress(session.account),
-      fetchImpl: harness.fetchImpl,
-      photoByteLengths: photos.map((p) => p.data.byteLength),
-    });
-  }
-
-  // 3. upload job — signs, quotes, deposits through the owner, posts.
   const baseCreateSigner = harness.jobPorts.createSigner;
+  const jobPorts = {
+    ...harness.jobPorts,
+    createSigner: async () => {
+      const made = baseCreateSigner != null ? await baseCreateSigner() : null;
+      assert.ok(made != null, "world must provide the signer for this account");
+      assert.ok(made.ok, `signer refused: ${made.ok ? "" : made.cause}`);
+      log(namespace, `signer type=${made.signer.signatureType}`);
+      return made;
+    },
+  } satisfies StorageUploadJobPorts;
+
+  const onProgress =
+    (label: string) =>
+    (p: StorageUploadProgress): void => {
+      if (p.kind === "photos") {
+        log(namespace, `${label} post photos ${p.current}/${p.total}`);
+        return;
+      }
+      if (p.kind === "metadata") {
+        log(namespace, `${label} post metadata`);
+        return;
+      }
+      const tx = p.txId != null && p.txId.length > 0 ? ` tx=${p.txId}` : "";
+      log(
+        namespace,
+        `${label} credit_wait awaited=${p.awaited} elapsedMs=${p.elapsedMs}${tx}`,
+      );
+    };
+
+  // 3. Photo + metadata job — photos free by construction; metadata usually free.
   const result = await runStorageUploadJob({
     session,
     photos,
@@ -1163,62 +1177,18 @@ async function runNamespace(
         kargainStorageTags({ type: "sandbox-e2e", version: "1" }),
       ),
     ],
-    onProgress: (p) => {
-      if (p.kind === "photos") {
-        log(namespace, `post photos ${p.current}/${p.total}`);
-        return;
-      }
-      if (p.kind === "metadata") {
-        log(namespace, "post metadata");
-        return;
-      }
-      const tx = p.txId != null && p.txId.length > 0 ? ` tx=${p.txId}` : "";
-      log(
-        namespace,
-        `credit_wait awaited=${p.awaited} elapsedMs=${p.elapsedMs}${tx}`,
-      );
-    },
+    onProgress: onProgress("photos+meta"),
     onDepositNotice: (n) => log(namespace, `deposit notice: ${n.cause}`),
-    ports: {
-      ...harness.jobPorts,
-      createSigner: async () => {
-        const made = baseCreateSigner != null ? await baseCreateSigner() : null;
-        assert.ok(made != null, "world must provide the signer for this account");
-        assert.ok(made.ok, `signer refused: ${made.ok ? "" : made.cause}`);
-        log(namespace, `signer type=${made.signer.signatureType}`);
-        return made;
-      },
-    },
+    ports: jobPorts,
   });
   assert.equal(result.photoUris.length, photos.length);
   assert.equal(result.uris.length, 1);
   for (const uri of [...result.photoUris, ...result.uris]) {
     assert.match(uri, /^ar:\/\/[A-Za-z0-9_-]{43}$/, "ANS-104 id");
   }
-  log(namespace, `creditPath=${result.creditPath}`);
-  assert.equal(
-    result.creditPath,
-    "deposited",
-    `Acceptance requires a deposit for an item over the free-tier limit; owner reported creditPath=${result.creditPath}`,
-  );
+  log(namespace, `photos+meta creditPath=${result.creditPath}`);
 
-  // 4. the deposit came from the owner: sent through its ports, credited by the service.
-  assert.ok(
-    harness.sentTxIds.length >= 1,
-    `creditPath=deposited but the deposit owner sent no tx (submit answers: ${JSON.stringify(harness.submitAnswers.map((a) => a.kind))})`,
-  );
-  const credited = harness.submitAnswers.filter(
-    (a) =>
-      a.kind === "creditedTransaction" && harness.sentTxIds.includes(a.txId),
-  );
-  assert.ok(
-    credited.length >= 1,
-    `no creditedTransaction for an owner-sent deposit (answers: ${JSON.stringify(harness.submitAnswers.map((a) => a.kind))})`,
-  );
-  log(namespace, `deposit=${credited[0]!.txId} kind=creditedTransaction`);
-  harness.assertWorld();
-
-  // 5. ids served by the row gateway.
+  // 4. Photo ids and metadata served by the row gateway.
   const gatewayBase = plan.readGateways[0]!;
   const urls = new Map<string, string>();
   for (const uri of [...result.photoUris, ...result.uris]) {
@@ -1240,14 +1210,15 @@ async function runNamespace(
   assertSameBytes(served.get(firstPhoto)!.bytes, TINY_PNG, "first photo bytes");
   assertSameBytes(served.get(secondPhoto)!.bytes, photos[1]!.data, "second photo bytes");
   assert.match(served.get(firstPhoto)!.contentType ?? "", PNG_TYPE);
+  assert.notEqual(firstPhoto, secondPhoto, "two photos must have distinct ids");
   const metadata = JSON.parse(
     new TextDecoder().decode(served.get(result.uris[0]!)!.bytes),
   ) as { photos?: unknown };
-  assert.deepEqual(metadata.photos, result.photoUris, "metadata names the inner photo ids");
+  assert.deepEqual(metadata.photos, result.photoUris, "metadata names the photo ids");
   const unknown = await harness.readGateway(`${gatewayBase}/${"A".repeat(43)}`);
   assert.notEqual(unknown.status, 200, "an unknown id must not be served");
 
-  // 6. next/image — sim: config fact; live: real optimizer on --app-origin.
+  // 5. next/image — sim: config fact; live: real optimizer on --app-origin.
   const photoUrl = urls.get(firstPhoto)!;
   if (mode === "sim") {
     assertSimNextImageConfig(gatewayBase, namespace);
@@ -1258,6 +1229,61 @@ async function runNamespace(
     );
     await assertLiveNextImage(appOrigin, photoUrl, namespace);
   }
+
+  // 6. Evidence job — user-signed file over the free-item limit drives a deposit.
+  if (mode === "live") {
+    await assertPayerBalanceBelowEvidence({
+      namespace,
+      plan,
+      payer: storagePayerAddress(session.account),
+      fetchImpl: harness.fetchImpl,
+      evidenceBytes: evidenceBytes.byteLength,
+    });
+  }
+  const evidenceItem: StorageUploadItem = {
+    data: evidenceBytes,
+    contentType: "image/png",
+    tags: kargainStorageTags({ type: "sandbox-e2e-evidence", version: "1" }),
+  };
+  const evidence = await runStorageUploadJob({
+    session,
+    buildItems: () => [evidenceItem],
+    onProgress: onProgress("evidence"),
+    onDepositNotice: (n) => log(namespace, `deposit notice: ${n.cause}`),
+    ports: jobPorts,
+  });
+  assert.equal(evidence.uris.length, 1);
+  log(namespace, `evidence creditPath=${evidence.creditPath}`);
+  assert.equal(
+    evidence.creditPath,
+    "deposited",
+    `Acceptance requires a deposit for a user-signed item over the free-tier limit; owner reported creditPath=${evidence.creditPath}`,
+  );
+  assert.ok(
+    harness.sentTxIds.length >= 1,
+    `creditPath=deposited but the deposit owner sent no tx (submit answers: ${JSON.stringify(harness.submitAnswers.map((a) => a.kind))})`,
+  );
+  const credited = harness.submitAnswers.filter(
+    (a) =>
+      a.kind === "creditedTransaction" && harness.sentTxIds.includes(a.txId),
+  );
+  assert.ok(
+    credited.length >= 1,
+    `no creditedTransaction for an owner-sent deposit (answers: ${JSON.stringify(harness.submitAnswers.map((a) => a.kind))})`,
+  );
+  log(namespace, `deposit=${credited[0]!.txId} kind=creditedTransaction`);
+
+  const evidenceUri = evidence.uris[0]!;
+  const evidenceUrl = arUriToHttp(evidenceUri, namespace)!;
+  assert.equal(evidenceUrl, `${gatewayBase}/${evidenceUri.slice("ar://".length)}`);
+  const evidenceServed = await readGatewayWhenServed(harness, evidenceUrl);
+  assertSameBytes(evidenceServed.bytes, evidenceBytes, "evidence bytes");
+  log(
+    namespace,
+    `item=${evidenceUri.slice(5)} gateway=${gatewayBase} status=${evidenceServed.status} type=${evidenceServed.contentType ?? "-"}`,
+  );
+
+  harness.assertWorld();
   return "passed";
 }
 

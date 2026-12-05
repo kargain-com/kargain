@@ -30,10 +30,10 @@ export function formatPassportUploadError(err: unknown): string {
 }
 
 /**
- * One passport action = one upload job: the photo bundle (optional) and the
- * metadata are signed first, quoted together and covered by at most one
- * deposit. `buildMetadata` receives the inner photo URIs of the newly
- * uploaded files, in upload order.
+ * One passport action = one upload job: photo items (optional, throwaway-
+ * signed, free) and the user-signed metadata are signed first; only paid
+ * user-signed items may deposit. `buildMetadata` receives the photo URIs of
+ * the newly uploaded files, in upload order.
  */
 export async function uploadPassportToStorage(params: {
   newPhotoFiles: File[];

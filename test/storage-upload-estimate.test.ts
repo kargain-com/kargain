@@ -2,25 +2,25 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  BUNDLE_OVERHEAD_BYTES,
+  SIGNED_ITEM_OVERHEAD_BYTES,
   estimateStorageUploadBytes,
   formatUploadSize,
   sumFileBytes,
 } from "@/lib/storage/storage-upload-estimate";
 
 describe("estimateStorageUploadBytes", () => {
-  it("applies padding and bundle overhead", () => {
-    assert.equal(estimateStorageUploadBytes(0), BUNDLE_OVERHEAD_BYTES);
+  it("applies padding and signed-item overhead", () => {
+    assert.equal(estimateStorageUploadBytes(0), SIGNED_ITEM_OVERHEAD_BYTES);
     assert.equal(
       estimateStorageUploadBytes(1000),
-      Math.ceil(1150) + BUNDLE_OVERHEAD_BYTES,
+      Math.ceil(1150) + SIGNED_ITEM_OVERHEAD_BYTES,
     );
   });
 
   it("rounds the padded size up", () => {
     assert.equal(
       estimateStorageUploadBytes(1),
-      Math.ceil(1.15) + BUNDLE_OVERHEAD_BYTES,
+      Math.ceil(1.15) + SIGNED_ITEM_OVERHEAD_BYTES,
     );
   });
 });

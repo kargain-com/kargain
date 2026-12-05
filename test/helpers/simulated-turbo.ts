@@ -3,7 +3,7 @@
  * Implements the eight Turbo endpoints and a simple gateway for ar:// ids.
  */
 
-import { DataItem, unbundleData } from "@dha-team/arbundles/web";
+import { DataItem } from "@dha-team/arbundles/web";
 
 import type { StoragePaymentToken } from "@/lib/storage/storage-service-rows";
 import type { TurboFetch } from "@/lib/storage/turbo-http";
@@ -50,7 +50,7 @@ export type SimulatedTurboWorld = {
   balances: Map<string, bigint>;
   freeRemaining: Map<string, number>;
   stored: Map<string, Uint8Array>;
-  /** ANS-104 ids (outer items and the inner items of a bundle) → served payload. */
+  /** ANS-104 ids → served payload. */
   served: Map<string, SimulatedServedItem>;
   charged: Map<string, number>;
   txs: Map<string, SimulatedChainTx>;
@@ -300,8 +300,7 @@ export function createSimulatedTurboFetch(w: SimulatedTurboWorld): TurboFetch {
             ? init.body
             : new Uint8Array(0);
         // A verifiable ANS-104 item is stored under its own id (like the real
-        // service); inner items of a bundle are served under theirs. Any other
-        // bytes keep the stub id used by transport-level tests.
+        // service). Any other bytes keep the stub id used by transport-level tests.
         const item = await parseSignedDataItem(bytes);
         const id = item?.id ?? simpleId(bytes);
         if (w.stored.has(id)) {
@@ -309,10 +308,30 @@ export function createSimulatedTurboFetch(w: SimulatedTurboWorld): TurboFetch {
             return jsonResponse(202, "");
           }
         }
-        // Free tier / balance: use a synthetic payer address "user" unless set on world
+        // Free tier is per data-item owner. Fresh throwaway photo keys
+        // (ANS-104 type 2, not the job's registered user owner) get a full
+        // free lifetime (ADR 0017 Decision 3). The user owner and every other
+        // signer use initialFreeBytes / seeded freeRemaining. Paid cost always
+        // comes from the payer's winc.
         const payer = (w as { lastPayer?: string }).lastPayer ?? "user";
-        const freeLeft =
-          w.freeRemaining.get(payer.toLowerCase()) ?? w.config.initialFreeBytes;
+        const ownerB64 =
+          item != null
+            ? Buffer.from(item.owner).toString("base64url")
+            : null;
+        const userOwnerB64 = (w as { userOwnerB64?: string }).userOwnerB64;
+        const isThrowawayPhoto =
+          item != null &&
+          item.signatureType === 2 &&
+          (userOwnerB64 == null || ownerB64 !== userOwnerB64);
+        // Throwaways: per-owner lifetime. Everyone else: the payer's free bytes
+        // (same identity as GET /account/free and paidWincForSignedItems).
+        const freeOwner = isThrowawayPhoto
+          ? `throwaway:${ownerB64}`
+          : payer.toLowerCase();
+        const defaultFree = isThrowawayPhoto
+          ? turboFixtureUploadInfo.freeTier.lifetimeBytes
+          : w.config.initialFreeBytes;
+        const freeLeft = w.freeRemaining.get(freeOwner) ?? defaultFree;
         const free =
           bytes.byteLength <= w.config.freeMaxItemBytes &&
           freeLeft >= bytes.byteLength;
@@ -325,18 +344,11 @@ export function createSimulatedTurboFetch(w: SimulatedTurboWorld): TurboFetch {
           w.balances.set(balanceKey(token, payer), bal - cost);
         }
         if (free) {
-          w.freeRemaining.set(payer.toLowerCase(), freeLeft - bytes.byteLength);
+          w.freeRemaining.set(freeOwner, freeLeft - bytes.byteLength);
         }
         w.stored.set(id, bytes);
         if (item != null) {
           w.served.set(id, { data: item.data, contentType: item.contentType });
-          for (const child of item.children) {
-            w.stored.set(child.id, child.raw);
-            w.served.set(child.id, {
-              data: child.data,
-              contentType: child.contentType,
-            });
-          }
         }
         w.charged.set(id, (w.charged.get(id) ?? 0) + 1);
         if (fail === "after") return jsonResponse(503, { error: "unavailable" });
@@ -372,14 +384,12 @@ export function createSimulatedTurboFetch(w: SimulatedTurboWorld): TurboFetch {
 
 type ParsedDataItem = {
   id: string;
+  /** ANS-104 owner public key bytes (free-tier identity). */
+  owner: Uint8Array;
+  /** ANS-104 signature type (2 = throwaway ed25519 photo items). */
+  signatureType: number;
   data: Uint8Array;
   contentType: string | null;
-  children: Array<{
-    id: string;
-    raw: Uint8Array;
-    data: Uint8Array;
-    contentType: string | null;
-  }>;
 };
 
 function contentTypeTag(tags: ReadonlyArray<{ name: string; value: string }>): string | null {
@@ -388,7 +398,7 @@ function contentTypeTag(tags: ReadonlyArray<{ name: string; value: string }>): s
   );
 }
 
-/** Signature-verified ANS-104 item (and its nested bundle items), or null. */
+/** Signature-verified ANS-104 item, or null. */
 async function parseSignedDataItem(
   bytes: Uint8Array,
 ): Promise<ParsedDataItem | null> {
@@ -396,22 +406,12 @@ async function parseSignedDataItem(
     const raw = Buffer.from(bytes);
     if (!(await DataItem.verify(raw))) return null;
     const item = new DataItem(raw);
-    const isBundle = item.tags.some(
-      (t) => t.name === "Bundle-Format" && t.value === "binary",
-    );
-    const children = isBundle
-      ? unbundleData(Buffer.from(item.rawData)).items.map((inner) => ({
-          id: inner.id,
-          raw: inner.getRaw(),
-          data: inner.rawData,
-          contentType: contentTypeTag(inner.tags),
-        }))
-      : [];
     return {
       id: item.id,
+      owner: new Uint8Array(item.rawOwner),
+      signatureType: item.signatureType,
       data: item.rawData,
       contentType: contentTypeTag(item.tags),
-      children,
     };
   } catch {
     return null;

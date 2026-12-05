@@ -3,16 +3,19 @@
  *
  * One job per user action:
  * 1. Refuse any item over the plan's single-request ceiling — before signing.
- * 2. Sign everything first: photos as one bundle data item (inner items signed
- *    by a throwaway ed25519 key, outer item signed by the user), then every
- *    top-level item. Photo ids are known after the throwaway key signs, so the
- *    caller builds the metadata from them before anything is posted.
+ * 2. Sign photos as top-level items under one throwaway ed25519 key (each must
+ *    fit the upload-service per-item free limit; photos are never paid), then
+ *    every user-signed top-level item. Photo ids are known after the throwaway
+ *    signs, so the caller builds the metadata from them before anything is posted.
  * 3. Quote the exact signed sizes (`/price/bytes`, summed).
- * 4. Free decision per signed item (upload `/info` limit + `bytesRemaining`);
- *    deposit once for the paid items' winc.
- * 5. Post in order. On 402 deposit for the remaining items at full price and
- *    post the same bytes again. After any ambiguous answer ask `/status`
- *    first and post the same bytes only when the service does not hold them.
+ * 4. Free decision for user-signed items only (upload `/info` limit +
+ *    `bytesRemaining`); deposit once for those paid items' winc. Photo items
+ *    never enter the paid sum.
+ * 5. Post photos, then user items. On 402 for a user-signed item, deposit for
+ *    the remaining paid items at full price and post the same bytes again. A
+ *    402 for a throwaway-signed photo is a named refusal. After any ambiguous
+ *    answer ask `/status` first and post the same bytes only when the service
+ *    does not hold them.
  * 6. While a deposit is still resolving the job waits, holding its signed
  *    bytes, with backoff — it does not end as a failure.
  *
@@ -21,7 +24,6 @@
  */
 
 import {
-  bundleAndSignData,
   createData,
   type DataItem,
 } from "@dha-team/arbundles/web";
@@ -125,9 +127,11 @@ export type StorageUploadCause =
   | "network_unresolved"
   | "plan_refused"
   | "item_too_large"
+  | "photo_over_free_limit"
   | "signing_failed"
   | "quote_unavailable"
   | "payment_required"
+  | "photo_payment_required"
   | "upload_rejected"
   | "upload_unavailable"
   | "upload_id_mismatch"
@@ -136,6 +140,7 @@ export type StorageUploadCause =
 
 export class StorageUploadRefusal extends Error {
   readonly uploadCause: StorageUploadCause;
+  readonly detail?: string;
   readonly planCause?: StorageUploadPlanCause;
   readonly signerCause?: DataItemSignerCause;
   readonly status?: number;
@@ -152,6 +157,7 @@ export class StorageUploadRefusal extends Error {
     super(opts?.detail ?? uploadCause);
     this.name = "StorageUploadRefusal";
     this.uploadCause = uploadCause;
+    if (opts?.detail != null) this.detail = opts.detail;
     if (opts?.planCause != null) this.planCause = opts.planCause;
     if (opts?.signerCause != null) this.signerCause = opts.signerCause;
     if (opts?.status != null) this.status = opts.status;
@@ -176,6 +182,12 @@ export function storageUploadCauseCopy(refusal: StorageUploadRefusal): string {
       );
     case "item_too_large":
       return "A file is larger than the storage service accepts in one request (10 MB). Choose a smaller file.";
+    case "photo_over_free_limit": {
+      const limit = refusal.detail;
+      return limit != null && limit.length > 0
+        ? `A photo is larger than the storage free-item limit (${limit} bytes). Choose a smaller photo.`
+        : "A photo is larger than the storage free-item limit. Choose a smaller photo.";
+    }
     case "signing_failed":
       return dataItemSignerRefusalMessage(
         refusal.signerCause ?? "wallet_returned_bad_signature",
@@ -184,6 +196,8 @@ export function storageUploadCauseCopy(refusal: StorageUploadRefusal): string {
       return "The storage service could not quote this upload. Nothing was sent. Try again in a minute.";
     case "payment_required":
       return "The storage service still asks for payment after a deposit. Try again in a minute.";
+    case "photo_payment_required":
+      return "The storage service asked for payment on a photo that must be free. Nothing was deposited. Try again in a minute.";
     case "upload_rejected":
       return "The storage service rejected the upload. Try again.";
     case "upload_unavailable":
@@ -209,10 +223,6 @@ export function formatStorageUploadError(err: unknown): string {
 // ---------------------------------------------------------------- tags
 
 const CONTENT_TYPE_TAG = "Content-Type";
-const BUNDLE_TAGS: readonly StorageTag[] = [
-  { name: "Bundle-Format", value: "binary" },
-  { name: "Bundle-Version", value: "2.0.0" },
-];
 
 /** Caller tags preserved in order; `Content-Type` added when the caller has none. */
 export function buildStorageItemTags(item: StorageUploadItem): StorageTag[] {
@@ -222,11 +232,6 @@ export function buildStorageItemTags(item: StorageUploadItem): StorageTag[] {
   );
   if (!has) tags.unshift({ name: CONTENT_TYPE_TAG, value: item.contentType });
   return tags;
-}
-
-/** Tags of the outer photo bundle item (ANS-104 nested bundle). */
-export function storageBundleTags(): StorageTag[] {
-  return BUNDLE_TAGS.map((t) => ({ ...t }));
 }
 
 export function kargainStorageTags(args: {
@@ -349,9 +354,12 @@ export type StorageUploadJobPorts = {
 
 export type StorageUploadJobArgs = {
   session: StorageUploadSession;
-  /** Bundled into one user-signed item. Empty / absent → no bundle. */
+  /**
+   * Top-level photo items signed by one throwaway key. Empty / absent → none.
+   * Each must fit the upload-service per-item free limit; never paid.
+   */
   photos?: readonly StorageUploadItem[];
-  /** Top-level user-signed items; receives the inner photo URIs in order. */
+  /** User-signed top-level items; receives the photo URIs in order. */
   buildItems: (photoUris: string[]) => readonly StorageUploadItem[];
   onProgress?: (progress: StorageUploadProgress) => void;
   onDepositNotice?: (notice: StorageDepositNotice) => void;
@@ -361,22 +369,24 @@ export type StorageUploadJobArgs = {
 
 /**
  * How the job covered storage cost (ADR 0017 free-tier / deposit).
- * - `free` — every signed item fit the per-item free limit and wallet free bytes
- * - `credit` — paid items covered by existing Turbo `winc` (no chain deposit)
- * - `deposited` — the deposit owner sent native for the paid items
+ * - `free` — every user-signed item fit the per-item free limit and wallet free bytes
+ * - `credit` — paid user-signed items covered by existing Turbo `winc` (no chain deposit)
+ * - `deposited` — the deposit owner sent native for the paid user-signed items
+ * Photo items are free by construction and never move this path.
  */
 export type StorageUploadCreditPath = "free" | "credit" | "deposited";
 
 export type StorageUploadJobResult = {
-  /** Inner photo ids as `ar://…`, in input order. */
+  /** Photo ids as `ar://…`, in input order. */
   photoUris: string[];
-  /** Top-level ids as `ar://…`, in `buildItems` order. */
+  /** User-signed item ids as `ar://…`, in `buildItems` order. */
   uris: string[];
   creditPath: StorageUploadCreditPath;
 };
 
 type SignedItem = {
-  kind: "bundle" | "item";
+  /** `photo` = throwaway-signed (never paid); `item` = user-signed. */
+  kind: "photo" | "item";
   id: string;
   bytes: Uint8Array;
   priceWinc: bigint;
@@ -432,11 +442,15 @@ async function signTopLevel(
   return dataItem;
 }
 
-/** Photos → inner items signed by a throwaway key → one outer item signed by the user. */
-async function signPhotoBundle(
+/**
+ * Photos → top-level items under one throwaway key. Each signed item must fit
+ * `freeUploadLimitBytes` (checked against unsigned size before sign, and the
+ * signed bytes after). Never paid.
+ */
+async function signPhotoItems(
   photos: readonly StorageUploadItem[],
-  signer: StorageDataItemSigner,
-): Promise<{ outer: DataItem; photoIds: string[] }> {
+  freeUploadLimitBytes: number,
+): Promise<{ photoIds: string[]; items: SignedItem[] }> {
   const throwaway = await createThrowawayDataItemSigner();
   if (!throwaway.ok) {
     throw new StorageUploadRefusal("signing_failed", {
@@ -444,18 +458,34 @@ async function signPhotoBundle(
     });
   }
   try {
-    const inner = photos.map((photo) =>
-      createData(photo.data, throwaway.value.signer, {
+    const photoIds: string[] = [];
+    const items: SignedItem[] = [];
+    for (const photo of photos) {
+      // Before signing: raw payload alone must not exceed the free ceiling.
+      if (photo.data.byteLength > freeUploadLimitBytes) {
+        throw new StorageUploadRefusal("photo_over_free_limit", {
+          detail: String(freeUploadLimitBytes),
+        });
+      }
+      const dataItem = createData(photo.data, throwaway.value.signer, {
         tags: buildStorageItemTags(photo),
-      }),
-    );
-    const bundle = await bundleAndSignData(inner, throwaway.value.signer);
-    const photoIds = inner.map((d) => d.id);
-    const outer = createData(bundle.getRaw(), signer, {
-      tags: storageBundleTags(),
-    });
-    await signWith(() => outer.sign(signer));
-    return { outer, photoIds };
+      });
+      await signWith(() => dataItem.sign(throwaway.value.signer));
+      const bytes = dataItem.getRaw();
+      if (bytes.byteLength > freeUploadLimitBytes) {
+        throw new StorageUploadRefusal("photo_over_free_limit", {
+          detail: String(freeUploadLimitBytes),
+        });
+      }
+      photoIds.push(dataItem.id);
+      items.push({
+        kind: "photo",
+        id: dataItem.id,
+        bytes,
+        priceWinc: 0n,
+      });
+    }
+    return { photoIds, items };
   } finally {
     throwaway.value.dispose();
   }
@@ -483,13 +513,30 @@ export async function runStorageUploadJob(
 
   // 1. Refuse oversized input before signing anything.
   refuseOversizedItems(photos, plan.maxSingleRequestBytes);
-  const photoBytes = photos.reduce((sum, p) => sum + p.data.byteLength, 0);
-  if (photoBytes > plan.maxSingleRequestBytes) {
-    throw new StorageUploadRefusal("item_too_large");
-  }
 
-  // 2. Sign everything first.
+  // Upload `/info` first: photo free ceiling is required before signing photos.
+  const uploadInfo = await turboGetUploadInfo({
+    uploadBase: plan.uploadBase,
+    fetchImpl,
+  });
+  if (uploadInfo.kind !== "info") {
+    throw new StorageUploadRefusal("quote_unavailable", {
+      detail: "upload_info",
+    });
+  }
+  const freeUploadLimitBytes = uploadInfo.freeUploadLimitBytes;
+
+  // 2. Sign everything first (photos under one throwaway, then user items).
   checkAbort();
+  const signed: SignedItem[] = [];
+  let photoIds: string[] = [];
+  if (photos.length > 0) {
+    const photosSigned = await signPhotoItems(photos, freeUploadLimitBytes);
+    photoIds = photosSigned.photoIds;
+    signed.push(...photosSigned.items);
+  }
+  const photoUris = photoIds.map(storageArUri);
+
   const signerResult = await signWith(
     args.ports?.createSigner ?? (() => createSessionSigner(session)),
   );
@@ -500,20 +547,6 @@ export async function runStorageUploadJob(
     });
   }
   const signer = signerResult.signer;
-
-  const signed: SignedItem[] = [];
-  let photoIds: string[] = [];
-  if (photos.length > 0) {
-    const bundle = await signPhotoBundle(photos, signer);
-    photoIds = bundle.photoIds;
-    signed.push({
-      kind: "bundle",
-      id: bundle.outer.id,
-      bytes: bundle.outer.getRaw(),
-      priceWinc: 0n,
-    });
-  }
-  const photoUris = photoIds.map(storageArUri);
 
   const topLevel = args.buildItems(photoUris);
   refuseOversizedItems(topLevel, plan.maxSingleRequestBytes);
@@ -537,20 +570,16 @@ export async function runStorageUploadJob(
   for (const item of signed) {
     item.priceWinc = await quoteSignedItem(item, plan, fetchImpl, sleep, checkAbort);
   }
-  // 4. Free tier is per signed item (upload `/info` ceiling + wallet
-  //    `bytesRemaining`). Only paid items need Turbo credit / a deposit.
-  //    A 402 still deposits for the remaining items at full price.
+  // 4. Free tier for user-signed items only. Photos never enter the paid sum.
+  //    A 402 on a user-signed item still deposits for remaining paid items.
   const payer = storagePayerAddress(session.account);
-  const uploadInfo = await turboGetUploadInfo({
-    uploadBase: plan.uploadBase,
-    fetchImpl,
-  });
   const free = await turboGetFree({
     paymentBase: plan.paymentBase,
     address: payer,
     fetchImpl,
   });
-  const paidWinc = paidWincForSignedItems(signed, uploadInfo, free);
+  const userSigned = signed.filter((i) => i.kind === "item");
+  const paidWinc = paidWincForSignedItems(userSigned, uploadInfo, free);
   let creditPath: StorageUploadCreditPath = "free";
   const ensureCredit = async (requiredWinc: bigint): Promise<void> => {
     if (requiredWinc <= 0n) return;
@@ -599,35 +628,40 @@ export async function runStorageUploadJob(
   };
   if (paidWinc > 0n) await ensureCredit(paidWinc);
 
-  // 5. Post in order.
-  let announcedTopLevel = false;
+  // 5. Post photos, then user-signed items.
+  let photoIndex = 0;
+  let announcedUser = false;
   for (let index = 0; index < signed.length; index++) {
     const item = signed[index]!;
-    if (item.kind === "bundle") {
+    if (item.kind === "photo") {
       args.onProgress?.({
         kind: "photos",
-        current: 0,
+        current: photoIndex,
         total: photos.length,
         batch: photos.length > 1,
       });
-    } else if (!announcedTopLevel) {
-      announcedTopLevel = true;
+    } else if (!announcedUser) {
+      announcedUser = true;
       args.onProgress?.({ kind: "metadata" });
     }
     await postSignedItem({
       item,
       remainingWinc: () =>
-        signed.slice(index).reduce((sum, i) => sum + i.priceWinc, 0n),
+        signed
+          .slice(index)
+          .filter((i) => i.kind === "item")
+          .reduce((sum, i) => sum + i.priceWinc, 0n),
       plan,
       fetchImpl,
       sleep,
       checkAbort,
       ensureCredit,
     });
-    if (item.kind === "bundle") {
+    if (item.kind === "photo") {
+      photoIndex++;
       args.onProgress?.({
         kind: "photos",
-        current: photos.length,
+        current: photoIndex,
         total: photos.length,
         batch: photos.length > 1,
       });
@@ -641,10 +675,12 @@ export async function runStorageUploadJob(
 }
 
 /**
- * Sum winc for signed items that are not free.
+ * Sum winc for user-signed items that are not free.
  * An item is free only when its size ≤ upload `freeUploadLimitBytes` and the
  * free items together fit wallet `bytesRemaining` (`null` = unlimited).
  * Unknown upload info or free status → nothing is free (paid path).
+ * Callers must pass only user-signed items — photo items are free by
+ * construction and never appear here.
  */
 export function paidWincForSignedItems(
   signed: readonly { bytes: Uint8Array; priceWinc: bigint }[],
@@ -766,6 +802,12 @@ async function postSignedItem(args: {
         await sleep(storageBackoffMs(0));
         continue;
       case "paymentRequired":
+        // Throwaway-signed photos are free by construction — never deposit for them.
+        if (item.kind === "photo") {
+          throw new StorageUploadRefusal("photo_payment_required", {
+            status: 402,
+          });
+        }
         paymentRounds++;
         if (paymentRounds > PAYMENT_REQUIRED_ROUNDS) {
           throw new StorageUploadRefusal("payment_required", { status: 402 });

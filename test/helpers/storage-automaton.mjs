@@ -275,14 +275,17 @@ function applyPost(w, item) {
   if (w.stored.has(item.id)) {
     if (!w.cfg.dupCharges) return { code: 202 };
   }
-  const free = item.size <= MAX_FREE_ITEM && w.freeRemaining >= item.size;
+  // Throwaway photo items are free by construction (fresh owner free lifetime).
+  const free =
+    item.free === true ||
+    (item.size <= MAX_FREE_ITEM && w.freeRemaining >= item.size);
   const cost = free ? 0n : price(item.size);
   if (w.balance < cost) {
     w.freeAdvertised = w.freeRemaining;
     return { code: 402 };
   }
   w.balance -= cost;
-  if (free) w.freeRemaining -= item.size;
+  if (free && item.free !== true) w.freeRemaining -= item.size;
   w.stored.add(item.id);
   w.charged.set(item.id, (w.charged.get(item.id) ?? 0) + 1);
   return { code: 200 };
@@ -430,11 +433,18 @@ function* ensureCreditLocked(m, ids, needed) {
 }
 
 function signItems(sess) {
-  // photos bundle (BDI) + metadata that references the bundle's inner ids
+  // Top-level free photo items + user-signed metadata that names the photo ids.
   const k = sess.signSeq++;
-  const bdi = { id: `bdi-${sess.tag}-${k}`, size: sess.cfg.bdiSize ?? 300 };
-  const meta = { id: `meta-${sess.tag}-${k}`, size: 80, refs: bdi.id };
-  return sess.cfg.metaOnly ? [{ id: meta.id, size: meta.size }] : [bdi, meta];
+  const photoA = { id: `photo-a-${sess.tag}-${k}`, size: 70, free: true };
+  const photoB = { id: `photo-b-${sess.tag}-${k}`, size: 70, free: true };
+  const meta = {
+    id: `meta-${sess.tag}-${k}`,
+    size: 80,
+    refs: [photoA.id, photoB.id],
+  };
+  return sess.cfg.metaOnly
+    ? [{ id: meta.id, size: meta.size }]
+    : [photoA, photoB, meta];
 }
 
 function* waitCredit(m, ids, needed) {
@@ -458,6 +468,7 @@ function* postItem(m, sess, it0, ids, remaining) {
     const r = yield { op: "post", item: it };
     if (r.code === 200 || r.code === 202) return { ok: true, id: it.id };
     if (r.code === 402) {
+      if (it.free === true) return { ok: false, why: "photo_payment_required" };
       if (paid402) return { ok: false, why: "credit_short" };
       paid402 = true;
       const c = yield* waitCredit(m, ids, remaining.reduce((a, x) => a + price(x.size), 0n));
@@ -475,6 +486,7 @@ function* uploadSession(m, sess, ids) {
   let freeLeft = yield { op: "freeStatus" };
   let needed = 0n;
   for (const it of items) {
+    if (it.free === true) continue; // photos never drive a deposit
     if (it.size <= MAX_FREE_ITEM && freeLeft >= it.size) freeLeft -= it.size;
     else needed += price(it.size);
   }
@@ -483,11 +495,20 @@ function* uploadSession(m, sess, ids) {
   const accepted = [];
   for (let i = 0; i < items.length; i++) {
     const it = items[i];
-    const r = yield* postItem(m, sess, it, ids, items.slice(i));
+    const remainingPaid = items
+      .slice(i)
+      .filter((x) => x.free !== true)
+      .map((x) => ({ size: x.size }));
+    const r = yield* postItem(m, sess, it, ids, remainingPaid);
     if (!r.ok) return { done: false, why: r.why };
     accepted.push(r.id);
   }
-  return { done: true, signed: items.map((i) => i.id), accepted, refs: items.find((i) => i.refs)?.refs };
+  return {
+    done: true,
+    signed: items.map((i) => i.id),
+    accepted,
+    refs: items.find((i) => i.refs)?.refs,
+  };
 }
 
 // ---------------------------------------------------------------- scheduler
@@ -562,7 +583,14 @@ function checkProperties(w, final, cfg) {
   // P5: ids stable and references resolvable
   if (final?.done) {
     if (JSON.stringify(final.signed) !== JSON.stringify(final.accepted)) v.push(`P5 ids changed: signed ${final.signed} accepted ${final.accepted}`);
-    if (final.refs && !w.stored.has(final.refs)) v.push(`P5 metadata references missing bundle ${final.refs}`);
+    const refs = final.refs;
+    if (Array.isArray(refs)) {
+      for (const id of refs) {
+        if (!w.stored.has(id)) v.push(`P5 metadata references missing photo ${id}`);
+      }
+    } else if (refs && !w.stored.has(refs)) {
+      v.push(`P5 metadata references missing item ${refs}`);
+    }
     for (const id of final.accepted) if (!w.stored.has(id)) v.push(`P5 accepted id not stored ${id}`);
   }
   // P6: deposit count bound for the scenario
@@ -591,8 +619,10 @@ function runScenario(cfg, m, crashAt) {
     w.freeRemaining = 10_000;
     w.freeAdvertised = 10_000;
   }
-  // recovery sessions: the user comes back until done (or gives up)
-  while (!final.done && sessions < 16) {
+  // recovery sessions: the user comes back until done (or gives up).
+  // The noWait mutant ends the job on a pending deposit instead of waiting
+  // with the signed bytes — recovery must not paper over that (P4).
+  while (!final.done && sessions < 16 && !m.noWait) {
     for (let i = 0; i < 6; i++) tick(w);
     const t = makeTab(`R${sessions}`, m, sess, ids);
     final = runTabs(w, [t], { at: -1, count: 0 })[0];
@@ -692,7 +722,7 @@ function sweep(m, scenarios) {
 function main() {
   const out = [];
   const correct = sweep({}, SCENARIOS);
-  out.push(`design: ${SCENARIOS.length} scenarios, ${correct.runs} runs (crash after every mutation), ${correct.fails.length} failing; ${correct.partial} runs crashed between POSTs (one batch re-signed and re-paid, bounded)`);
+  out.push(`design: ${SCENARIOS.length} scenarios, ${correct.runs} runs (crash after every mutation), ${correct.fails.length} failing; ${correct.partial} runs crashed between POSTs (photos re-signed free under a new throwaway key; earlier items stay unreferenced, bounded)`);
   for (const f of correct.fails.slice(0, 20)) out.push(`  FAIL ${f.sc} crash@${f.crashAt}: ${f.v.join("; ")}`);
   const residual = sweep({}, RESIDUAL);
   out.push(`residual: ${residual.runs} runs, ${residual.fails.length} failing`);

@@ -138,7 +138,7 @@ export type Scenario = {
   freeAdvertised?: number;
   /** After the first life ends (crash, closed tab, give-up) the payer gets free bytes. */
   freeAfterFirst?: boolean;
-  /** `job`: only the metadata item, no photo bundle. */
+  /** `job`: only the metadata item, no photos. */
   metaOnly?: boolean;
   /** `job`: blocks the job waits on a pending deposit before giving up (default 300). */
   depositWaitBlocks?: number;
@@ -303,7 +303,10 @@ function createPortWorld(sc: Scenario, crashAt: number): PortWorld {
   turbo.uploadFailures = [...(sc.uploadFailures ?? [])];
   turbo.submitFailuresLeft = sc.submitFailures ?? 0;
   setSimulatedPayer(turbo, payer);
-  if ((sc.freeBytes ?? 0) > 0) turbo.freeRemaining.set(payer.toLowerCase(), sc.freeBytes!);
+  // Payer free tier (GET /account/free and user-signed POST free check).
+  if ((sc.freeBytes ?? 0) > 0) {
+    turbo.freeRemaining.set(payer.toLowerCase(), sc.freeBytes!);
+  }
   if ((sc.initialBalanceWinc ?? 0n) > 0n) {
     creditSimulatedDeposit(
       turbo,
@@ -797,12 +800,28 @@ function makeLife(
 
 // ---------------------------------------------------------------- signer
 
-/** An ed25519 user signer (valid signatures, as the service verifies them), counted per life. */
+/**
+ * An ed25519 user signer (valid signatures, as the service verifies them),
+ * counted per life. Stable key per world so free-tier accounting can tell it
+ * apart from throwaway photo keys (also type 2).
+ */
 function userSigner(w: PortWorld) {
-  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  let keys = (w as { userSignerKeys?: ReturnType<typeof generateKeyPairSync> })
+    .userSignerKeys;
+  if (keys == null) {
+    keys = generateKeyPairSync("ed25519");
+    (w as { userSignerKeys?: ReturnType<typeof generateKeyPairSync> }).userSignerKeys =
+      keys;
+  }
+  const { privateKey, publicKey } = keys;
   const jwk = publicKey.export({ format: "jwk" });
+  const publicKeyBytes = Buffer.from(jwk.x as string, "base64url");
+  // Register with the simulated Turbo so type-2 user items are not treated as
+  // fresh throwaway wallets with a full free lifetime.
+  (w.turbo as { userOwnerB64?: string }).userOwnerB64 =
+    publicKeyBytes.toString("base64url");
   return {
-    publicKey: Buffer.from(jwk.x as string, "base64url"),
+    publicKey: publicKeyBytes,
     signatureType: 2,
     signatureLength: 64,
     ownerLength: 32,

@@ -10,8 +10,8 @@
  *   by the SVM owner (type 4). No Wallet Standard dig, no `@solana/web3.js`,
  *   no `signTransaction`.
  * - Throwaway: an in-memory, non-extractable ed25519 key (type 2) via WebCrypto
- *   that signs the inner photo items of a bundle. It holds no funds, never
- *   leaves memory and is dropped after the batch is signed.
+ *   that signs top-level photo items. It holds no funds, never leaves memory
+ *   and is dropped after the photos are signed.
  *
  * Kargain never sees or stores a user key; the only thing kept in the browser
  * is a public key per EVM address.
@@ -264,8 +264,8 @@ export function createSvmDataItemSigner(
 // ------------------------------------------------------------ throwaway
 
 /**
- * Ephemeral ed25519 (ANS-104 type 2) signer for the inner items of a photo
- * bundle. The private key is non-extractable WebCrypto and lives only here.
+ * Ephemeral ed25519 (ANS-104 type 2) signer for top-level photo items.
+ * The private key is non-extractable WebCrypto and lives only here.
  */
 class ThrowawayEd25519Signer implements Signer {
   readonly signatureType = 2;
