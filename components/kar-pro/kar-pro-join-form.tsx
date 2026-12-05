@@ -11,7 +11,8 @@ import { Button } from "@/components/ui/button";
 import { SurfaceAdmissionRefusalView } from "@/components/shell/surface-admission-refusal";
 import { useActiveAccount } from "@/hooks/use-active-account";
 import { useMinStakeNative } from "@/hooks/use-min-stake-native";
-import { useIrysDepositPorts } from "@/hooks/use-irys-deposit-ports";
+import { StorageDepositDisclosureDialog } from "@/components/storage/storage-deposit-disclosure-dialog";
+import { useStorageDepositPorts } from "@/hooks/use-storage-deposit-ports";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { KarProStakingAbi } from "@/lib/contracts/abis.generated";
 import { categoryIndexToLabel } from "@/lib/kar-pro/kar-pro-metadata";
@@ -81,11 +82,12 @@ export function KarProJoinForm({
   onSuccess: () => void;
   otherActiveChainIds?: readonly number[];
 }) {
-  const { account, signingBinding, svmWallet } = useActiveAccount();
-  const depositPorts = useIrysDepositPorts(svmWallet);
+  const { account, svmWallet } = useActiveAccount();
+  const { ports: depositPorts, disclosure: depositDisclosure } =
+    useStorageDepositPorts(svmWallet);
+  const { evmSignMessage } = depositPorts;
   const admission = admitSurface(account, "kar_pro_join", chainId);
   const address = admitSurfaceEvmAddress(admission);
-  const connector = signingBinding.ok ? signingBinding.connector : undefined;
   const { writeContractAsync } = useEvmWriteContract();
   const { runTx, phase: txPhase, error: txSyncError, syncLagged } = useTxSync(chainId);
   const wagmiChain = evmWagmiChain(chainId);
@@ -170,7 +172,7 @@ export function KarProJoinForm({
         },
         {
           account,
-          evmConnector: connector,
+          evmSignMessage,
           svmWallet,
           depositPorts,
         },
@@ -289,6 +291,7 @@ export function KarProJoinForm({
           </p>
         )}
       </div>
+      <StorageDepositDisclosureDialog {...depositDisclosure} />
     </div>
   );
 }

@@ -14,7 +14,8 @@ import { PassportUploadProgressPanel } from "@/components/passport/passport-uplo
 import { PhotoUploadZone } from "@/components/passport/photo-upload-zone";
 import { Button } from "@/components/ui/button";
 import { SurfaceAdmissionRefusalView } from "@/components/shell/surface-admission-refusal";
-import { useIrysDepositPorts } from "@/hooks/use-irys-deposit-ports";
+import { StorageDepositDisclosureDialog } from "@/components/storage/storage-deposit-disclosure-dialog";
+import { useStorageDepositPorts } from "@/hooks/use-storage-deposit-ports";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { useMintPassport } from "@/hooks/use-mint-passport";
 import { useWalletAccountKind } from "@/hooks/use-wallet-account-kind";
@@ -44,11 +45,10 @@ import {
 } from "@/lib/passport/metadata-schema";
 import {
   formatPassportUploadError,
-  uploadPassportToIrys,
+  uploadPassportToStorage,
   type UploadProgress,
 } from "@/lib/passport/upload-passport-metadata";
 import { reorderArrayItem } from "@/lib/reorder-array";
-import { resetIrysUploaderCache } from "@/lib/storage/irys-client";
 import type { ActiveAccount } from "@/lib/web3/active-account";
 import { unresolvedNamespaceCopy } from "@/lib/web3/commercial-active";
 import {
@@ -160,8 +160,8 @@ type BodyProps = {
   connector: Connector | undefined;
   /** EVM session address when signingBinding is ok — never invent from SVM. */
   evmAddress: `0x${string}` | undefined;
-  /** Opaque wallet handle from useActiveAccount — typed at the Irys upload door. */
-  svmWallet: Parameters<typeof uploadPassportToIrys>[0]["svmWallet"];
+  /** Opaque wallet handle from useActiveAccount — typed at the storage upload door. */
+  svmWallet: Parameters<typeof uploadPassportToStorage>[0]["svmWallet"];
 };
 
 function CreatePassportWizardBody({
@@ -172,7 +172,9 @@ function CreatePassportWizardBody({
   svmWallet,
 }: BodyProps) {
   const router = useRouter();
-  const depositPorts = useIrysDepositPorts(svmWallet);
+  const { ports: depositPorts, disclosure: depositDisclosure } =
+    useStorageDepositPorts(svmWallet);
+  const { evmSignMessage } = depositPorts;
   const { signMessageAsync } = useSignMessage();
   const {
     planMint,
@@ -363,11 +365,11 @@ function CreatePassportWizardBody({
     }
 
     try {
-      const uri = await uploadPassportToIrys({
+      const uri = await uploadPassportToStorage({
         newPhotoFiles: photos,
         buildMetadata: (photoUris) => buildMetadataWire(form, photoUris),
         account,
-        evmConnector: connector,
+        evmSignMessage,
         svmWallet,
         depositPorts,
         onProgress: setUploadProgress,
@@ -377,7 +379,6 @@ function CreatePassportWizardBody({
       setUploadProgress(null);
       await startMint(uri);
     } catch (err) {
-      resetIrysUploaderCache();
       setFormError(formatPassportUploadError(err));
       setUploadProgress(null);
       setPhase("error");
@@ -516,6 +517,7 @@ function CreatePassportWizardBody({
           </div>
         </div>
       )}
+      <StorageDepositDisclosureDialog {...depositDisclosure} />
     </div>
   );
 }

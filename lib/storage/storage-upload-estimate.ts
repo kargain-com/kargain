@@ -1,9 +1,9 @@
-/** Extra bytes reserved for bundle overhead when estimating Irys deposit size. */
-export const BUNDLE_OVERHEAD_BYTES = 16_384;
+/** Extra bytes reserved for ANS-104 overhead when estimating signed size. */
+export const SIGNED_ITEM_OVERHEAD_BYTES = 16_384;
 
-/** Byte estimate for Irys deposit pricing (same formula as pre–Unit B ensureFunded). */
-export function estimateIrysUploadBytes(totalFileBytes: number): number {
-  return Math.ceil(totalFileBytes * 1.15) + BUNDLE_OVERHEAD_BYTES;
+/** Banner / preflight byte estimate (advisory; job quotes signed sizes). */
+export function estimateStorageUploadBytes(totalFileBytes: number): number {
+  return Math.ceil(totalFileBytes * 1.15) + SIGNED_ITEM_OVERHEAD_BYTES;
 }
 
 export function sumFileBytes(files: Pick<File, "size">[]): number {

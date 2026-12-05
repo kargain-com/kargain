@@ -29,14 +29,20 @@ import {
   sendMintPassport,
 } from "@/lib/passport/mint-passport";
 import { executeSetPassportUri } from "@/lib/passport/set-passport-uri";
-import { ensureIrysDeposit } from "@/lib/storage/irys-deposit";
-import { createMemoryIrysDepositRecordStore } from "@/lib/storage/irys-deposit-record";
+import { ensureStorageCredit } from "@/lib/storage/storage-deposit";
+import { createMemoryStorageDepositRecordStore } from "@/lib/storage/storage-deposit-record";
+import { planStorageUpload } from "@/lib/storage/storage-upload-plan";
 import { executeSetVerificationFee } from "@/lib/verifier/set-verification-fee";
 import {
   commercialSvmNamespaceIds,
   requireSvmCommercialActive,
 } from "@/lib/web3/commercial-active";
 import { WALLET_REJECTION_COPY } from "@/lib/web3/wallet-rejection";
+import {
+  createSimulatedTurboFetch,
+  createSimulatedTurboWorld,
+  setSimulatedPayer,
+} from "./helpers/simulated-turbo.ts";
 import {
   isSvmWriteOwnerRefusal,
   SvmWriteOwnerRefusal,
@@ -345,48 +351,65 @@ describe("mint SVM wallet rejection", () => {
   });
 });
 
-describe("Irys deposit SVM wallet rejection", () => {
+describe("Turbo deposit SVM wallet rejection", () => {
   it("sendSvmNativeTransfer wallet_rejected → deposit wallet_rejected", async () => {
-    const store = createMemoryIrysDepositRecordStore();
-    const payer = "So11111111111111111111111111111111111111112";
-    const bundler = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
-    const uploader = {
-      getPrice: async () => ({ toString: () => "1000" }),
-      getBalance: async () => ({ toString: () => "0" }),
-      utils: {
-        getBundlerAddress: async () => bundler,
-      },
-      tokenConfig: { minConfirm: 1 },
-    };
-    const r = await ensureIrysDeposit({
-      stack: FIXTURE_SVM_STACK,
-      account: {
-        status: "connected",
-        vm: "svm",
-        address: payer,
-      },
-      uploader: uploader as never,
-      totalBytes: 100,
-      paymentToken: "solana",
-      bundlerUrl: "https://devnet.irys.xyz",
-      ports: {
-        store,
-        svmSignAndSend: rejectingPort(),
-        fetchSvmBlockhash: mockBlockhashOk(),
-        confirmSvmFunding: {
-          confirmSubmission: async () => {
-            throw new Error("must not confirm");
+    const rpcEnv = "NEXT_PUBLIC_SOLANA_RPC_URL";
+    const priorRpc = process.env[rpcEnv];
+    // The storage plan needs an RPC url on SVM; every chain read below is an injected port.
+    process.env[rpcEnv] = "https://solana-devnet.invalid";
+    try {
+      const planned = planStorageUpload(FIXTURE_SVM_STACK);
+      if (!planned.ok) throw new Error(`plan refused: ${planned.cause}`);
+      const { plan } = planned;
+      const world = createSimulatedTurboWorld({
+        addresses: { [plan.paymentToken]: plan.pinnedDepositAddress },
+      });
+      setSimulatedPayer(world, SVM_OWNER);
+      const store = createMemoryStorageDepositRecordStore();
+      const r = await ensureStorageCredit({
+        stack: FIXTURE_SVM_STACK,
+        account: { status: "connected", vm: "svm", address: SVM_OWNER },
+        plan,
+        requiredWinc: 1_000n,
+        ports: {
+          store,
+          locks: { request: (_name, run) => run() },
+          fetchImpl: createSimulatedTurboFetch(world),
+          approveDeposit: async () => true,
+          now: () => 1_700_000_000_000,
+          svm: {
+            signAndSend: rejectingPort(),
+            fetchBlockhash: mockBlockhashOk(),
+            confirmFinalized: {
+              confirmSubmission: async () => {
+                throw new Error("must not confirm");
+              },
+            },
+            readFinalizedBlockHeight: async () => {
+              throw new Error("must not read height");
+            },
+            findDepositSignature: async () => {
+              throw new Error("must not search");
+            },
           },
         },
-      },
-    });
-    assert.equal(r.ok, false);
-    if (!r.ok) {
-      assert.equal(
-        r.cause,
-        "wallet_rejected",
-        `expected wallet_rejected, got ${r.cause}`,
+      });
+      assert.equal(r.kind, "refused");
+      if (r.kind === "refused") {
+        assert.equal(
+          r.cause,
+          "wallet_rejected",
+          `expected wallet_rejected, got ${r.cause}`,
+        );
+      }
+      assert.deepEqual(
+        store.keys?.() ?? [],
+        [],
+        "a rejected wallet prompt leaves no deposit entry",
       );
+    } finally {
+      if (priorRpc === undefined) delete process.env[rpcEnv];
+      else process.env[rpcEnv] = priorRpc;
     }
   });
 });

@@ -2,7 +2,11 @@
 
 import { Progress } from "@/components/ui/progress";
 import type { PassportFlowContext } from "@/lib/passport/passport-flow-messages";
-import { uploadProgressSubtitle } from "@/lib/passport/passport-flow-messages";
+import {
+  formatUploadCreditWaitElapsed,
+  uploadCreditWaitPrimary,
+  uploadProgressSubtitle,
+} from "@/lib/passport/passport-flow-messages";
 import type { UploadProgress } from "@/lib/passport/upload-passport-metadata";
 
 type Props = {
@@ -14,6 +18,25 @@ export function PassportUploadProgressPanel({
   uploadProgress,
   context = "create",
 }: Props) {
+  if (uploadProgress.kind === "credit_wait") {
+    const elapsed = formatUploadCreditWaitElapsed(uploadProgress.elapsedMs);
+    return (
+      <div className="space-y-2">
+        <p className="font-sans text-sm text-text-secondary">
+          {uploadCreditWaitPrimary(uploadProgress.awaited)}
+        </p>
+        {uploadProgress.txId != null && uploadProgress.txId.length > 0 ? (
+          <p className="font-mono text-xs tabular-nums text-text-tertiary break-all">
+            {uploadProgress.txId}
+          </p>
+        ) : null}
+        <p className="font-sans text-xs text-text-tertiary">
+          Waiting {elapsed}
+        </p>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-2">
       <p className="font-sans text-sm text-text-secondary">

@@ -82,9 +82,12 @@ function buildTitle(listing: PonderListingInput): string {
   return `Vehicle ${formatPassportShortLabel(listing.tokenId, listing.chainId)}`;
 }
 
-function coverPhotoUrl(coverPhotoUri: string | undefined): string | null {
+function coverPhotoUrl(
+  coverPhotoUri: string | undefined,
+  chainId: number,
+): string | null {
   if (!coverPhotoUri?.trim()) return null;
-  return resolveUri(coverPhotoUri);
+  return resolveUri(coverPhotoUri, chainId);
 }
 
 export function mapPonderListingToRow(listing: PonderListingInput): MarketplaceListingRow {
@@ -115,7 +118,7 @@ export function mapPonderListingToRow(listing: PonderListingInput): MarketplaceL
     updatedAtBlock: String(listing.listedAt),
     tokenUri: listing.tokenUri ?? "",
     title: buildTitle(listing),
-    imageUrl: coverPhotoUrl(listing.coverPhotoUri),
+    imageUrl: coverPhotoUrl(listing.coverPhotoUri, listing.chainId),
     make: listing.make || null,
     model: listing.model || null,
     year: listing.year && listing.year > 0 ? listing.year : null,

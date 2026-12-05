@@ -23,7 +23,7 @@ export type SvmConfirmCommitment = "confirmed";
 export const SVM_TX_CONFIRM_COMMITMENT: SvmConfirmCommitment = "confirmed";
 
 /**
- * Irys funding deposit finality — stricter than product writes.
+ * Storage funding deposit finality — stricter than product writes.
  * Bundler credits only after the transfer is finalized on Solana.
  */
 export type SvmFundingConfirmCommitment = "finalized";
@@ -222,7 +222,7 @@ export function createSvmTxConfirmPort(
 }
 
 /**
- * Polling confirm port for Irys funding deposits — success only at `finalized`.
+ * Polling confirm port for storage funding deposits — success only at `finalized`.
  * Same expiry / status_unknown law as product confirm; never softens to confirmed.
  */
 export function createSvmFundingTxConfirmPort(

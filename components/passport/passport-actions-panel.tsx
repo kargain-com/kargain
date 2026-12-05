@@ -23,7 +23,8 @@ import { useOpenChallenge } from "@/hooks/use-open-challenge";
 import { useJudgeChallenge } from "@/hooks/use-judge-challenge";
 import { useConcludeChallenge } from "@/hooks/use-conclude-challenge";
 import { useWithdrawChallenge } from "@/hooks/use-withdraw-challenge";
-import { useIrysDepositPorts } from "@/hooks/use-irys-deposit-ports";
+import { StorageDepositDisclosureDialog } from "@/components/storage/storage-deposit-disclosure-dialog";
+import { useStorageDepositPorts } from "@/hooks/use-storage-deposit-ports";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { useNow } from "@/hooks/use-now";
 import {
@@ -123,11 +124,12 @@ export function PassportActionsPanel({
   embeddedInSheet = false,
 }: Props) {
   const pathname = usePathname();
-  const { account, signingBinding, svmWallet } = useActiveAccount();
-  const depositPorts = useIrysDepositPorts(svmWallet);
+  const { account, svmWallet } = useActiveAccount();
+  const { ports: depositPorts, disclosure: depositDisclosure } =
+    useStorageDepositPorts(svmWallet);
+  const { evmSignMessage } = depositPorts;
   const sessionAddress =
     account.status === "connected" ? account.address : undefined;
-  const connector = signingBinding.ok ? signingBinding.connector : undefined;
   const { signMessageAsync } = useSignMessage();
   const {
     appendPassportRecord,
@@ -299,7 +301,7 @@ export function PassportActionsPanel({
         try {
           return await uploadEvidenceFile(file, {
             account,
-            evmConnector: connector ?? undefined,
+            evmSignMessage,
             svmWallet,
             depositPorts,
           });
@@ -309,7 +311,7 @@ export function PassportActionsPanel({
       }
       return paste.trim();
     },
-    [account, connector, svmWallet, depositPorts],
+    [account, evmSignMessage, svmWallet, depositPorts],
   );
 
   const submitOwnerRecord = useCallback(async () => {
@@ -1079,6 +1081,7 @@ export function PassportActionsPanel({
       )}
     </section>
       )}
+      <StorageDepositDisclosureDialog {...depositDisclosure} />
     </>
   );
 }

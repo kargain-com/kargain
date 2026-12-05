@@ -229,9 +229,12 @@ function buildTitle(raw: PonderAuctionRaw, chainId: number): string {
   return `Vehicle ${formatPassportShortLabel(raw.tokenId, chainId)}`;
 }
 
-function coverPhotoUrl(coverPhotoUri: string | undefined): string | null {
+function coverPhotoUrl(
+  coverPhotoUri: string | undefined,
+  chainId: number,
+): string | null {
   if (!coverPhotoUri?.trim()) return null;
-  return resolveUri(coverPhotoUri);
+  return resolveUri(coverPhotoUri, chainId);
 }
 
 function mapSettlement(raw: PonderSettlementRaw | null | undefined): AuctionSettlement | null {
@@ -282,7 +285,7 @@ export function mapPonderAuctionRow(raw: PonderAuctionRaw): AuctionRow {
     passportStatus: (raw.passportStatus ?? "UNVERIFIED") as PassportStatus,
     verifier: String(raw.verifier ?? ""),
     title: buildTitle(raw, chainId),
-    imageUrl: coverPhotoUrl(raw.coverPhotoUri),
+    imageUrl: coverPhotoUrl(raw.coverPhotoUri, chainId),
     make: raw.make ?? null,
     model: raw.model ?? null,
     year: raw.year ?? null,

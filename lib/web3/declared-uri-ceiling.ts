@@ -7,7 +7,7 @@
  *
  * Derivation (S4a-2): production foreign-mint lz_receive list, no ALT, three
  * spare Endpoint account metas (h=3) → assembled tx 1208 ≤ 1232; EVM
- * destination gas model ≈ 342_669 ≪ 1_000_000. Product Irys `ar://` pointers
+ * destination gas model ≈ 342_669 ≪ 1_000_000. Product `ar://` pointers
  * are 48–49 B.
  */
 export const DECLARED_PASSPORT_URI_CEILING_BYTES = 160;

@@ -22,7 +22,7 @@ const BASE58_ALPHABET_LITERAL =
   /["']123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz["']/;
 
 /**
- * Hand-written encode sizing / carry loop (the Irys fractional-size class).
+ * Hand-written encode sizing / carry loop (the Turbo fractional-size class).
  * Kit `getBase58Decoder` / pubkey owner are outside this pattern by construction.
  */
 const HAND_ROLLED_ENCODE_SIZE =
@@ -79,7 +79,7 @@ describe("base58 hand-roll policy", () => {
     const planted =
       'const BASE58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";\n';
     assert.equal(
-      base58HandrollViolation("adapters/irys-solana/to-irys-provider.ts", planted),
+      base58HandrollViolation("lib/storage/turbo-http.ts", planted),
       "base58 alphabet literal outside protocol-address pubkey owner",
     );
     assert.equal(
@@ -92,7 +92,7 @@ describe("base58 hand-roll policy", () => {
     const planted =
       "const size = ((bytes.length - zeros) * 138) / 100 + 1;\n";
     assert.equal(
-      base58HandrollViolation("adapters/irys-solana/plant.ts", planted),
+      base58HandrollViolation("lib/storage/turbo-http.ts", planted),
       "hand-rolled base58 encode size formula (138/100 class)",
     );
   });

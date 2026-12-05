@@ -154,6 +154,7 @@ export function ProfileEditClient() {
     verifierActive && verifierProfile?.metadataURI
       ? verifierProfile.metadataURI
       : null;
+  const karProNamespace = verifierProfile?.chainId ?? null;
 
   useEffect(() => {
     if (!profile) return;
@@ -168,9 +169,9 @@ export function ProfileEditClient() {
   }, [profile]);
 
   useEffect(() => {
-    if (!karProMetadataURI) return;
+    if (!karProMetadataURI || karProNamespace == null) return;
     let cancelled = false;
-    void fetchKarProMetadata(karProMetadataURI).then((meta) => {
+    void fetchKarProMetadata(karProMetadataURI, karProNamespace).then((meta) => {
       if (cancelled) return;
       setKarProLocationFetch({
         uri: karProMetadataURI,
@@ -180,7 +181,7 @@ export function ProfileEditClient() {
     return () => {
       cancelled = true;
     };
-  }, [karProMetadataURI]);
+  }, [karProMetadataURI, karProNamespace]);
 
   const karProLocationLabel =
     karProMetadataURI != null && karProLocationFetch?.uri === karProMetadataURI

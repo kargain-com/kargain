@@ -19,13 +19,13 @@ const SVM_OWNERS = [
   "lib/web3/svm-wallet-discovery.ts",
   "lib/web3/active-account.ts",
   "lib/web3/active-account-provider.tsx",
-  // П-8: entry re-exports UseActiveAccountResult with svmWallet; Irys door types Wallet.
+  // П-8: entry re-exports UseActiveAccountResult with svmWallet; Turbo door types Wallet.
   "hooks/use-active-account.ts",
   "lib/passport/upload-passport-metadata.ts",
-  // Unit B Irys deposit ports — Wallet type for SVM sign-and-send inject.
-  "lib/storage/irys-deposit.ts",
-  "lib/storage/irys-client.ts",
-  "hooks/use-irys-deposit-ports.ts",
+  // Unit B Turbo deposit ports — Wallet type for SVM sign-and-send inject.
+  "lib/storage/storage-deposit.ts",
+  "lib/storage/storage-upload.ts",
+  "hooks/use-storage-deposit-ports.ts",
   // §7.2 U4: sole PDA derivation owner — async getProgramDerivedAddress from kit.
   "lib/svm/derive-pda.ts",
   // §7.2 U5: write adapter (kit assemble) + sign-and-send port (Wallet Standard).

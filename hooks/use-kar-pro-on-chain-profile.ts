@@ -105,8 +105,14 @@ export function useKarProOnChainProfile(
       chainId ?? "unresolved",
       metadataURI,
     ),
-    queryFn: () => resolveKarProSlugFromMetadataUri(metadataURI!),
-    enabled: chainFieldsReady && Boolean(metadataURI?.trim()),
+    queryFn: () => {
+      if (chainId == null) {
+        throw new Error("kar-pro slug read requires a resolved network");
+      }
+      return resolveKarProSlugFromMetadataUri(metadataURI!, chainId);
+    },
+    enabled:
+      chainFieldsReady && chainId != null && Boolean(metadataURI?.trim()),
     staleTime: 60_000,
   });
 

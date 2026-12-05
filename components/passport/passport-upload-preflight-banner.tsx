@@ -2,7 +2,7 @@
 
 import { CircleInformationIcon, WarningIcon } from "@/components/ui/icons";
 
-import { formatUploadSize, sumFileBytes } from "@/lib/storage/irys-upload-estimate";
+import { formatUploadSize, sumFileBytes } from "@/lib/storage/storage-upload-estimate";
 import type { PassportFlowContext } from "@/lib/passport/passport-flow-messages";
 import { preflightPhotoCountLabel } from "@/lib/passport/passport-flow-messages";
 import {

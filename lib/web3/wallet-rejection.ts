@@ -1,5 +1,5 @@
 /**
- * Sole typed classifier for user wallet rejection (Create / KarPro / Irys / tx-error).
+ * Sole typed classifier for user wallet rejection (Create / KarPro / storage / tx-error).
  * Detects viem UserRejectedRequestError, EIP-1193 code 4001, and Wallet Standard
  * rejection discriminants — never message substring matching.
  */
@@ -45,7 +45,7 @@ function isWalletStandardRejection(err: unknown): boolean {
 
 /**
  * True when the user declined a signature or send in the wallet UI.
- * Program failures, RPC errors, and Irys funding errors are false.
+ * Program failures, RPC errors, and storage funding errors are false.
  */
 export function isWalletRejection(err: unknown): boolean {
   if (err instanceof UserRejectedRequestError) return true;

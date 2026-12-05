@@ -155,6 +155,20 @@ describe("svm metadata snapshot raw semantics", () => {
     assert.equal(count.rows[0]?.n, 1);
   });
 
+  it("hands the payload namespace to the fetcher (gateway follows the record)", async () => {
+    const seen: Array<{ uri: string; namespace: number }> = [];
+    await buildMetadataSnapshotDraft({
+      payload: mintPayload("payload-ns", 100),
+      fetcher: async (uri, namespace) => {
+        seen.push({ uri, namespace });
+        return { status: "unavailable", reason: "x" };
+      },
+    });
+    assert.deepEqual(seen, [
+      { uri: "ar://unavailable-fixture", namespace: FIXTURE_NAMESPACE },
+    ]);
+  });
+
   it("unavailable fetch writes null digest + observation-keyed id (not silent absence)", async () => {
     const draft = await buildMetadataSnapshotDraft({
       payload: mintPayload("payload-unavail", 100),

@@ -1,6 +1,6 @@
 /**
  * EVM-only preparation before a passport edit write (U6.1).
- * Panel always awaits this before Irys / setPassportUri — SVM returns a named
+ * Panel always awaits this before storage upload / setPassportUri — SVM returns a named
  * "nothing required" result, never a silent skip.
  */
 
@@ -146,7 +146,7 @@ export function passportEditSwitchUnavailableCopy(
   }
 }
 
-/** Stable English when prep refuses before Irys / set-URI. */
+/** Stable English when prep refuses before storage upload / set-URI. */
 export function passportEditWritePrepRefusalMessage(
   prep: Extract<PassportEditWritePrep, { ok: false }>,
 ): string {

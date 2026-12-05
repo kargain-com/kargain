@@ -9,7 +9,8 @@ import {
 } from "@/components/kar-pro/kar-pro-profile-fields";
 import { Button } from "@/components/ui/button";
 import { useActiveAccount } from "@/hooks/use-active-account";
-import { useIrysDepositPorts } from "@/hooks/use-irys-deposit-ports";
+import { StorageDepositDisclosureDialog } from "@/components/storage/storage-deposit-disclosure-dialog";
+import { useStorageDepositPorts } from "@/hooks/use-storage-deposit-ports";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { KarProPassAbi } from "@/lib/contracts/abis.generated";
 import { parseKarProMetadataJson } from "@/lib/kar-pro/kar-pro-metadata";
@@ -34,12 +35,13 @@ type KarProProfileSectionProps = {
 
 async function fetchMetadataFields(
   metadataURI: string | undefined,
+  namespace: number,
 ): Promise<Pick<KarProProfileFieldValues, "slug" | "description" | "website" | "location">> {
   if (!metadataURI?.startsWith("ar://")) {
     return { slug: "", description: "", website: "", location: null };
   }
   try {
-    const url = arUriToHttp(metadataURI);
+    const url = arUriToHttp(metadataURI, namespace);
     if (!url) return { slug: "", description: "", website: "", location: null };
     const res = await fetch(url);
     if (!res.ok) return { slug: "", description: "", website: "", location: null };
@@ -65,9 +67,10 @@ export function KarProProfileSection({
   address,
   onUpdated,
 }: KarProProfileSectionProps) {
-  const { account, signingBinding, svmWallet } = useActiveAccount();
-  const depositPorts = useIrysDepositPorts(svmWallet);
-  const connector = signingBinding.ok ? signingBinding.connector : undefined;
+  const { account, svmWallet } = useActiveAccount();
+  const { ports: depositPorts, disclosure: depositDisclosure } =
+    useStorageDepositPorts(svmWallet);
+  const { evmSignMessage } = depositPorts;
   const { writeContractAsync } = useEvmWriteContract();
   const { runTx, phase: txPhase, error: txSyncError, syncLagged } = useTxSync(chainId);
   const wagmiChain = evmWagmiChain(chainId);
@@ -95,7 +98,7 @@ export function KarProProfileSection({
     if (!editing) return;
     let cancelled = false;
     void (async () => {
-      const extra = await fetchMetadataFields(metadataURI);
+      const extra = await fetchMetadataFields(metadataURI, chainId);
       if (!cancelled) {
         setFields({
           categoryIndex: category,
@@ -110,7 +113,7 @@ export function KarProProfileSection({
     return () => {
       cancelled = true;
     };
-  }, [editing, category, name, metadataURI, slugProp]);
+  }, [editing, category, name, metadataURI, slugProp, chainId]);
 
   const onSaveProfile = async () => {
     if (!proPass || !fields.name.trim() || !fields.slug.trim()) return;
@@ -129,7 +132,7 @@ export function KarProProfileSection({
         },
         {
           account,
-          evmConnector: connector,
+          evmSignMessage,
           svmWallet,
           depositPorts,
         },
@@ -215,6 +218,7 @@ export function KarProProfileSection({
           {TX_SYNC_LAG_ADVISORY}
         </p>
       )}
+      <StorageDepositDisclosureDialog {...depositDisclosure} />
     </div>
   );
 }

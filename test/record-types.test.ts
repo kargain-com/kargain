@@ -44,6 +44,7 @@ function record(
 }
 
 const ctx = {
+  namespace: 84532,
   passportOwner: owner,
   lastDisputer: disputer,
   disputeReason: "Odometer mismatch",
@@ -156,7 +157,19 @@ describe("getRecordDisplay", () => {
       ctx,
     );
 
-    assert.equal(display.evidenceHref, "https://gateway.irys.xyz/evidence-123");
+    assert.equal(display.evidenceHref, "https://ar-io.dev/evidence-123");
+  });
+
+  it("names no evidence link for a namespace without a storage row", () => {
+    const display = getRecordDisplay(
+      record({
+        recordType: "service",
+        evidenceCID: "ar://evidence-123",
+      }),
+      { ...ctx, namespace: 8453 },
+    );
+
+    assert.equal(display.evidenceHref, null);
   });
 });
 

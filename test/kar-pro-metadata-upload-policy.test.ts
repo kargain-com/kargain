@@ -14,22 +14,22 @@ const PROFILE_SECTION = path.join(
   "components/kar-pro/kar-pro-profile-section.tsx",
 );
 
-const IRYS_IMPORT =
-  /from\s+["']@\/lib\/storage\/irys-client["']|from\s+["']@irys\//;
+const TURBO_SDK_IMPORT =
+  /from\s+["']@\/lib\/storage\/storage-upload["']|from\s+["']@turbo\//;
 const UPLOAD_FN_IMPORT =
   /uploadKarProMetadata[\s\S]*?from\s+["']@\/lib\/kar-pro\/upload-kar-pro-metadata["']|from\s+["']@\/lib\/kar-pro\/upload-kar-pro-metadata["'][\s\S]*?uploadKarProMetadata/;
 
 /**
- * Pure KarPro metadata must not pull the Irys SDK. Upload lives in
+ * Pure KarPro metadata must not pull the Turbo SDK. Upload lives in
  * upload-kar-pro-metadata.ts (passport pattern: upload-passport-metadata.ts).
  */
 describe("kar-pro metadata upload policy", () => {
-  it("forbids irys / irys-client imports in pure kar-pro-metadata", () => {
+  it("forbids turbo / storage-upload imports in pure kar-pro-metadata", () => {
     const text = fs.readFileSync(PURE_METADATA, "utf8");
     assert.doesNotMatch(
       text,
-      IRYS_IMPORT,
-      "kar-pro-metadata.ts must not import @irys/* or irys-client",
+      TURBO_SDK_IMPORT,
+      "kar-pro-metadata.ts must not import @turbo/* or storage-upload",
     );
     assert.doesNotMatch(
       text,

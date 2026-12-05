@@ -52,7 +52,7 @@ export const MSG_TYPE_SEND_AND_COMPOSE = 2;
 
 /**
  * Pathway enforcedOptions floors (owned by `lib/web3/bridge/lz-receive-gas.ts`).
- * Typical Irys/`ar://` URIs fit under type2 250k; hub UI may raise lzReceive via
+ * Typical `ar://` URIs fit under type2 250k; hub UI may raise lzReceive via
  * sender `extraOptions` from URI-length policy — do not bump these floors lightly
  * (changes `pathwayConfigHash` / requires re-wire).
  */

@@ -22,6 +22,8 @@ export type FetchJson = (url: string) => Promise<unknown>;
 
 type PonderPassportRow = {
   id: string;
+  /** Commercial namespace of the passport row — selects the read gateway. */
+  chainId: number;
   status: string;
   tokenUri: string;
   vin: string;
@@ -129,7 +131,7 @@ async function buildObservation(
   row: PonderPassportRow,
   fetchMetadataJson: FetchJson,
 ): Promise<ObservationOutcome> {
-  const url = arUriToHttp(row.tokenUri);
+  const url = arUriToHttp(row.tokenUri, row.chainId);
   if (!url) {
     return { failure: { tokenId: row.id, reason: "unsupported-token-uri" } };
   }

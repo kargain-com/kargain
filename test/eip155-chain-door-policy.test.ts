@@ -77,7 +77,7 @@ const EVM_NS = 84532;
 const EVM_BY_CONSTRUCTION = [
   "lib/passport/passport-holder.ts",
   "lib/passport/passport-commerce-facts.ts",
-  "lib/storage/irys-upload-plan.ts",
+  "lib/storage/storage-upload-plan.ts",
 ] as const;
 
 function runDoorProbe(source: string): {

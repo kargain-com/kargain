@@ -9,10 +9,10 @@ export type KarProProfileMetadata = {
   location?: PlaceSelection;
 };
 
-function metadataUriToHttp(uri: string): string | null {
+function metadataUriToHttp(uri: string, namespace: number): string | null {
   const trimmed = uri.trim();
   if (trimmed.startsWith("ar://")) {
-    return arUriToHttp(trimmed);
+    return arUriToHttp(trimmed, namespace);
   }
   if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
     return trimmed;
@@ -22,8 +22,9 @@ function metadataUriToHttp(uri: string): string | null {
 
 export async function fetchKarProMetadata(
   metadataURI: string,
+  namespace: number,
 ): Promise<KarProProfileMetadata | null> {
-  const url = metadataUriToHttp(metadataURI);
+  const url = metadataUriToHttp(metadataURI, namespace);
   if (!url) return null;
 
   try {
