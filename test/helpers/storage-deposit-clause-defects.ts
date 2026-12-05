@@ -364,9 +364,9 @@ export const CLAUSE_DEFECTS: readonly ClauseDefect[] = [
       {
         file: DEPOSIT,
         search:
-          'if (balance >= requiredWinc) {\n    // `balance` only when this call saw no deposit entry at all.\n    const metBy: StorageCreditMetBy =\n      hadOpenEntry || ctx.creditedThisCall ? "deposit" : "balance";\n    return { kind: "ok", notices: ctx.notices, metBy };\n  }',
+          'if (balance.kind === "winc" && balance.winc >= requiredWinc) {\n      // `balance` only when this call saw no deposit entry at all.\n      const metBy: StorageCreditMetBy =\n        hadOpenEntry || ctx.creditedThisCall || sendCount > 0\n          ? "deposit"\n          : "balance";\n      return { kind: "ok", notices: ctx.notices, metBy };\n    }',
         replace:
-          'if (balance >= requiredWinc) {\n    for (const slot of slots) clearStorageDepositRecord(ctx.store, slot.key);\n    // `balance` only when this call saw no deposit entry at all.\n    const metBy: StorageCreditMetBy =\n      hadOpenEntry || ctx.creditedThisCall ? "deposit" : "balance";\n    return { kind: "ok", notices: ctx.notices, metBy };\n  }',
+          'if (balance.kind === "winc" && balance.winc >= requiredWinc) {\n      for (const slot of slots) clearStorageDepositRecord(ctx.store, slot.key);\n      // `balance` only when this call saw no deposit entry at all.\n      const metBy: StorageCreditMetBy =\n        hadOpenEntry || ctx.creditedThisCall || sendCount > 0\n          ? "deposit"\n          : "balance";\n      return { kind: "ok", notices: ctx.notices, metBy };\n    }',
       },
     ],
     expectedFailTest: "balance ≥ required with an unresolved entry → ok metBy deposit, entry still there",
@@ -380,7 +380,7 @@ export const CLAUSE_DEFECTS: readonly ClauseDefect[] = [
       {
         file: DEPOSIT,
         search:
-          /if \(slots\.some\(\(s\) => isBlockingStorageDepositRecord\(s\.record\)\)\) \{\s*return \{\s*kind: "pending",\s*notices: ctx\.notices,\s*txId: openTxId\(slots\),\s*awaited: ctx\.pendingAwaited \?\? "chain_confirmation",\s*\};\s*\}/,
+          /if \(hasBlocking\) \{\s*\/\/ In flight: never refuse on a transient\/unreadable balance — wait on the service\.\s*if \(balance\.kind !== "winc"\) \{\s*return pendingWhileOpen\(ctx, slots, "service_acknowledgement"\);\s*\}\s*const awaited = ctx\.pendingAwaited;\s*if \(awaited == null\) \{\s*throw new StorageDepositRefusal\("deposit_service_unavailable", \{\s*detail: "pending_awaited_unset",\s*\}\);\s*\}\s*return pendingWhileOpen\(ctx, slots, awaited\);\s*\}/,
         replace: "",
       },
     ],

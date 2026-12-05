@@ -1211,20 +1211,54 @@ async function approveOrRefuse(
 
 // ---------------------------------------------------------------- owner
 
-async function readBalanceWinc(ctx: Ctx): Promise<bigint> {
+/**
+ * Balance read for the critical section. Never throws: while a deposit is in
+ * flight the caller must wait (`pending`), not refuse on a transient stall.
+ */
+type BalanceRead =
+  | { kind: "winc"; winc: bigint }
+  | { kind: "unavailable"; detail?: "timeout" }
+  | { kind: "protocol" };
+
+async function readBalance(ctx: Ctx): Promise<BalanceRead> {
   const balance = await turboGetBalance({
     paymentBase: ctx.plan.paymentBase,
     token: ctx.plan.paymentToken,
     address: ctx.payer,
     fetchImpl: ctx.ports.fetchImpl,
   });
-  if (balance.kind === "unavailable" || balance.kind === "protocol") {
+  if (balance.kind === "unavailable") {
+    return balance.detail === "timeout"
+      ? { kind: "unavailable", detail: "timeout" }
+      : { kind: "unavailable" };
+  }
+  if (balance.kind === "protocol") return { kind: "protocol" };
+  return { kind: "winc", winc: balance.kind === "zero" ? 0n : balance.winc };
+}
+
+function refuseUnreadableBalance(balance: Exclude<BalanceRead, { kind: "winc" }>): never {
+  if (balance.kind === "protocol") {
     throw new StorageDepositRefusal("deposit_service_unavailable", {
-      detail:
-        balance.kind === "protocol" ? "balance_protocol" : "balance_unavailable",
+      detail: "balance_protocol",
     });
   }
-  return balance.kind === "zero" ? 0n : balance.winc;
+  throw new StorageDepositRefusal("deposit_service_unavailable", {
+    detail: balance.detail === "timeout" ? "timeout" : "balance_unavailable",
+  });
+}
+
+/** Pending while an entry is open — `awaited` must already be named (never defaulted). */
+function pendingWhileOpen(
+  ctx: Ctx,
+  slots: readonly Slot[],
+  awaited: StorageCreditAwaited,
+): StorageCreditResult {
+  return {
+    kind: "pending",
+    notices: ctx.notices,
+    txId: openTxId(slots),
+    awaited,
+  };
 }
 
 function openTxId(slots: readonly Slot[]): string | undefined {
@@ -1259,66 +1293,83 @@ async function criticalSection(args: {
   );
 
   let slots = await resolveAll(ctx, slotsAtStart);
+  /** At most one user send per call; a negative clear may open a second attempt. */
+  let sendCount = 0;
 
-  const balance = await readBalanceWinc(ctx);
-  if (balance >= requiredWinc) {
-    // `balance` only when this call saw no deposit entry at all.
-    const metBy: StorageCreditMetBy =
-      hadOpenEntry || ctx.creditedThisCall ? "deposit" : "balance";
-    return { kind: "ok", notices: ctx.notices, metBy };
-  }
+  for (;;) {
+    const balance = await readBalance(ctx);
+    const hasBlocking = slots.some((s) =>
+      isBlockingStorageDepositRecord(s.record),
+    );
 
-  if (slots.some((s) => isBlockingStorageDepositRecord(s.record))) {
-    return {
-      kind: "pending",
-      notices: ctx.notices,
-      txId: openTxId(slots),
-      awaited: ctx.pendingAwaited ?? "chain_confirmation",
-    };
-  }
+    if (balance.kind === "winc" && balance.winc >= requiredWinc) {
+      // `balance` only when this call saw no deposit entry at all.
+      const metBy: StorageCreditMetBy =
+        hadOpenEntry || ctx.creditedThisCall || sendCount > 0
+          ? "deposit"
+          : "balance";
+      return { kind: "ok", notices: ctx.notices, metBy };
+    }
 
-  const shortfall = requiredWinc - balance;
-  const token = ctx.plan.paymentToken;
-  const to = await verifyDepositTarget(ctx, token);
-  const quote = await quoteStorageDepositAmount({
-    paymentBase: ctx.plan.paymentBase,
-    token,
-    vm: account.vm,
-    shortfallWinc: shortfall,
-    fetchImpl: ctx.ports.fetchImpl,
-  });
-  if (!quote.ok) throw new StorageDepositRefusal(quote.cause);
+    if (hasBlocking) {
+      // In flight: never refuse on a transient/unreadable balance — wait on the service.
+      if (balance.kind !== "winc") {
+        return pendingWhileOpen(ctx, slots, "service_acknowledgement");
+      }
+      const awaited = ctx.pendingAwaited;
+      if (awaited == null) {
+        throw new StorageDepositRefusal("deposit_service_unavailable", {
+          detail: "pending_awaited_unset",
+        });
+      }
+      return pendingWhileOpen(ctx, slots, awaited);
+    }
 
-  if (account.vm === "evm") {
-    await sendEvmDeposit({
-      ctx,
-      account,
-      to,
-      amount: quote.amountBaseUnits,
+    // No open entry — a refusal keeps the transport detail; then we may send.
+    if (balance.kind !== "winc") {
+      refuseUnreadableBalance(balance);
+    }
+
+    if (sendCount >= 2) {
+      throw new StorageDepositRefusal("deposit_send_failed", {
+        detail: "cleared_without_credit",
+      });
+    }
+
+    const shortfall = requiredWinc - balance.winc;
+    const token = ctx.plan.paymentToken;
+    const to = await verifyDepositTarget(ctx, token);
+    const quote = await quoteStorageDepositAmount({
+      paymentBase: ctx.plan.paymentBase,
+      token,
+      vm: account.vm,
       shortfallWinc: shortfall,
+      fetchImpl: ctx.ports.fetchImpl,
     });
-  } else {
-    await sendSvmDeposit({
-      ctx,
-      account,
-      to,
-      amount: quote.amountBaseUnits,
-      shortfallWinc: shortfall,
-    });
-  }
+    if (!quote.ok) throw new StorageDepositRefusal(quote.cause);
 
-  ctx.claimed.clear();
-  slots = await resolveAll(ctx, loadSlots(ctx.store, ctx.primaryKey));
-  const after = await readBalanceWinc(ctx);
-  if (after >= requiredWinc) {
-    return { kind: "ok", notices: ctx.notices, metBy: "deposit" };
+    if (account.vm === "evm") {
+      await sendEvmDeposit({
+        ctx,
+        account,
+        to,
+        amount: quote.amountBaseUnits,
+        shortfallWinc: shortfall,
+      });
+    } else {
+      await sendSvmDeposit({
+        ctx,
+        account,
+        to,
+        amount: quote.amountBaseUnits,
+        shortfallWinc: shortfall,
+      });
+    }
+
+    sendCount += 1;
+    ctx.claimed.clear();
+    slots = await resolveAll(ctx, loadSlots(ctx.store, ctx.primaryKey));
   }
-  return {
-    kind: "pending",
-    notices: ctx.notices,
-    txId: openTxId(slots),
-    awaited: ctx.pendingAwaited ?? "chain_confirmation",
-  };
 }
 
 /**

@@ -46,9 +46,10 @@ export function turboPostTimeoutMs(byteLength: number): number {
 }
 
 /** Transport / 5xx / network → unavailable. Timeout carries `detail: "timeout"`. */
-export type TurboUnavailable =
-  | { kind: "unavailable" }
-  | { kind: "unavailable"; detail: "timeout" };
+export type TurboUnavailable = {
+  kind: "unavailable";
+  detail?: "timeout";
+};
 
 /** Transport / 5xx / network → unavailable. Unknown body shape → protocol. */
 export type TurboBalanceResult =
@@ -158,9 +159,16 @@ export async function callTurboFetch(
   | { kind: "unavailable" }
 > {
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  const fetchPromise = fetchImpl(input, { ...init, signal: timeoutSignal });
+  // When the timeout wins the race, a signal-honoring fetch still rejects —
+  // attach a handler so the loser never surfaces as an unhandled rejection.
+  void fetchPromise.then(
+    () => undefined,
+    () => undefined,
+  );
   try {
     const res = await Promise.race([
-      fetchImpl(input, { ...init, signal: timeoutSignal }),
+      fetchPromise,
       new Promise<never>((_, reject) => {
         const fail = (): void => {
           reject(Object.assign(new Error("timeout"), { name: "TimeoutError" }));

@@ -1151,8 +1151,8 @@ export function checkProperties(w: PortWorld): Violation[] {
           `creditPath=${w.result.creditPath}, expected ${expected}`,
         );
       }
-      // Background credit: the job must emit credit_wait while the service
-      // credits after confirmations (visible wait; never silent).
+      // Background credit: ordered credit_wait sequence while the deposit
+      // confirms on-chain, then while the service acknowledges/credits.
       if (
         w.crashes === 0 &&
         w.sc.kind === "job" &&
@@ -1168,19 +1168,37 @@ export function checkProperties(w: PortWorld): Violation[] {
             "background credit emitted no credit_wait progress while the deposit was pending",
           );
         } else {
-          const kinds = new Set(waits.map((p) => p.awaited));
-          const ok =
-            kinds.has("chain_confirmation") ||
-            kinds.has("service_acknowledgement") ||
-            kinds.has("service_not_seen");
-          if (!ok) {
-            add(
-              "P4",
-              `credit_wait awaited values unexpected: ${[...kinds].join(",")}`,
-            );
-          }
           if (waits.some((p) => p.txId == null || p.txId.length === 0)) {
             add("P4", "credit_wait after send must carry the deposit tx id");
+          }
+          // Ordered sequence: chain_confirmation* then optional service_*.
+          // Background may credit in the same tick as confirmation (no service
+          // wait); service-lag / slow submit must not reverse the order.
+          const seq = waits.map((p) => p.awaited);
+          let phase: "chain" | "service" = "chain";
+          for (const a of seq) {
+            if (phase === "chain") {
+              if (a === "chain_confirmation") continue;
+              if (
+                a === "service_acknowledgement" ||
+                a === "service_not_seen"
+              ) {
+                phase = "service";
+                continue;
+              }
+              add("P4", `credit_wait sequence unexpected awaited ${a} (${seq.join("→")})`);
+              break;
+            }
+            if (
+              a !== "service_acknowledgement" &&
+              a !== "service_not_seen"
+            ) {
+              add(
+                "P4",
+                `credit_wait sequence reversed after service: ${seq.join("→")}`,
+              );
+              break;
+            }
           }
         }
       }
