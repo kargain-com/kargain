@@ -83,16 +83,14 @@ export const PLANTED_DEFECTS: readonly PlantedDefect[] = [
     (src) =>
       replace(
         src,
-        'if (balance.kind === "winc" && balance.winc >= requiredWinc) {\n      // `balance` only when this call saw no deposit entry at all.\n      const metBy: StorageCreditMetBy =\n        hadOpenEntry || ctx.creditedThisCall || sendCount > 0\n          ? "deposit"\n          : "balance";\n      return { kind: "ok", notices: ctx.notices, metBy };\n    }',
+        'if (balance.kind === "winc" && balance.winc >= requiredWinc) {\n    // `balance` only when this call saw no deposit entry at all.\n    const metBy: StorageCreditMetBy =\n      hadOpenEntry || ctx.creditedThisCall ? "deposit" : "balance";\n    return { kind: "ok", notices: ctx.notices, metBy };\n  }',
         `if (balance.kind === "winc" && balance.winc >= requiredWinc) {
-      for (const slot of slots) clearStorageDepositRecord(ctx.store, slot.key);
-      // \`balance\` only when this call saw no deposit entry at all.
-      const metBy: StorageCreditMetBy =
-        hadOpenEntry || ctx.creditedThisCall || sendCount > 0
-          ? "deposit"
-          : "balance";
-      return { kind: "ok", notices: ctx.notices, metBy };
-    }`,
+    for (const slot of slots) clearStorageDepositRecord(ctx.store, slot.key);
+    // \`balance\` only when this call saw no deposit entry at all.
+    const metBy: StorageCreditMetBy =
+      hadOpenEntry || ctx.creditedThisCall ? "deposit" : "balance";
+    return { kind: "ok", notices: ctx.notices, metBy };
+  }`,
       ),
   ),
   deposit(

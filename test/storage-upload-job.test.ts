@@ -337,6 +337,21 @@ describe("storage upload job", () => {
     assert.equal(storageBackoffMs(10), 15_000);
   });
 
+  it("credit loop: retry re-enters ensure immediately (no credit_wait)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const src = readFileSync(
+      join(process.cwd(), "lib/storage/storage-upload.ts"),
+      "utf8",
+    );
+    // retry continues before any credit_wait emission in the same branch.
+    assert.match(
+      src,
+      /\/\/ One send already ran and cleared without credit — decide again immediately\.\n\s*if \(result\.kind === "retry"\) continue;\n\s*\/\/ pending: deposit resolving/,
+      "retry must continue the ensure loop before the credit_wait branch",
+    );
+  });
+
   it("generic errors never leak their message", () => {
     assert.equal(
       formatStorageUploadError(new Error("402 secret internals")),

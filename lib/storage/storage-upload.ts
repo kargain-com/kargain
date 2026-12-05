@@ -579,6 +579,8 @@ export async function runStorageUploadJob(
           creditHolderName: result.creditHolderName,
         });
       }
+      // One send already ran and cleared without credit — decide again immediately.
+      if (result.kind === "retry") continue;
       // pending: deposit resolving — emit a visible wait state, hold the bytes.
       const elapsedMs = now() - startedAt;
       args.onProgress?.({

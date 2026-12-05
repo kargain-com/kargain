@@ -443,6 +443,15 @@ export type StorageCreditResult =
       awaited: StorageCreditAwaited;
     }
   | {
+      /**
+       * This call already sent once; the entry then cleared without credit.
+       * The upload job calls `ensureStorageCredit` again (fresh disclosure) —
+       * never a second send inside the same call.
+       */
+      kind: "retry";
+      notices: StorageDepositNotice[];
+    }
+  | {
       kind: "refused";
       cause: StorageDepositCause;
       detail?: string;
@@ -529,7 +538,18 @@ export async function quoteStorageDepositAmount(args: {
 
 // ---------------------------------------------------------------- entries
 
-type Slot = { key: string; record: StorageDepositRecord };
+/** Store-loaded entry before resolve — no keep reason yet. */
+type LoadedSlot = { key: string; record: StorageDepositRecord };
+
+/**
+ * Kept entry after resolve. `awaited` comes from `Resolved.keep` so a
+ * `pending` result always names its reason from an open slot (by construction).
+ */
+type Slot = {
+  key: string;
+  record: StorageDepositRecord;
+  awaited: StorageCreditAwaited;
+};
 
 type Ctx = {
   stack: CommercialActiveStack;
@@ -544,11 +564,6 @@ type Ctx = {
   claimed: Set<string>;
   /** True when resolve cleared an entry via `creditedTransaction` this call. */
   creditedThisCall: boolean;
-  /**
-   * Last keep reason for a blocking entry during this resolve pass — becomes
-   * the `pending.awaited` the upload job shows.
-   */
-  pendingAwaited: StorageCreditAwaited | null;
 };
 
 function recordTxId(record: StorageDepositRecord): string | null {
@@ -586,8 +601,8 @@ function persist(
 function loadSlots(
   store: StorageDepositRecordStore,
   primaryKey: string,
-): Slot[] {
-  const slots: Slot[] = [];
+): LoadedSlot[] {
+  const slots: LoadedSlot[] = [];
   const primary = readStorageDepositRecord(store, primaryKey);
   if (primary.kind === "unreadable") {
     throw new StorageDepositRefusal("deposit_record_unreadable");
@@ -888,10 +903,13 @@ async function resolveRecord(
 
 /**
  * Resolve every entry of this balance identity (primary slot + watch slots).
- * Every transition is persisted before the next effect.
+ * Every transition is persisted before the next effect. Kept slots carry the
+ * keep reason from `Resolved.keep` so pending never invents an awaited value.
  */
-async function resolveAll(ctx: Ctx, slots: Slot[]): Promise<Slot[]> {
-  ctx.pendingAwaited = null;
+async function resolveAll(
+  ctx: Ctx,
+  slots: readonly LoadedSlot[],
+): Promise<Slot[]> {
   for (const slot of slots) {
     const id = recordTxId(slot.record);
     if (id != null) ctx.claimed.add(id);
@@ -914,16 +932,13 @@ async function resolveAll(ctx: Ctx, slots: Slot[]): Promise<Slot[]> {
       const key = watchSlotKey(ctx.primaryKey, next);
       persist(ctx.store, key, next);
       clearStorageDepositRecord(ctx.store, slot.key);
-      out.push({ key, record: next });
+      out.push({ key, record: next, awaited: resolved.awaited });
       continue;
     }
     if (JSON.stringify(next) !== JSON.stringify(current)) {
       persist(ctx.store, slot.key, next);
     }
-    if (isBlockingStorageDepositRecord(next)) {
-      ctx.pendingAwaited = resolved.awaited;
-    }
-    out.push({ key: slot.key, record: next });
+    out.push({ key: slot.key, record: next, awaited: resolved.awaited });
   }
   return out;
 }
@@ -1247,27 +1262,26 @@ function refuseUnreadableBalance(balance: Exclude<BalanceRead, { kind: "winc" }>
   });
 }
 
-/** Pending while an entry is open — `awaited` must already be named (never defaulted). */
-function pendingWhileOpen(
+function firstBlocking(slots: readonly Slot[]): Slot | undefined {
+  return slots.find((s) => isBlockingStorageDepositRecord(s.record));
+}
+
+/**
+ * Pending while an entry is open. `awaited` is taken from the open slot
+ * (or named as the service when the balance read is unreadable).
+ */
+function pendingFromOpen(
   ctx: Ctx,
-  slots: readonly Slot[],
-  awaited: StorageCreditAwaited,
+  open: Slot,
+  balance: BalanceRead,
 ): StorageCreditResult {
   return {
     kind: "pending",
     notices: ctx.notices,
-    txId: openTxId(slots),
-    awaited,
+    txId: recordTxId(open.record) ?? undefined,
+    awaited:
+      balance.kind !== "winc" ? "service_acknowledgement" : open.awaited,
   };
-}
-
-function openTxId(slots: readonly Slot[]): string | undefined {
-  for (const slot of slots) {
-    if (isBlockingStorageDepositRecord(slot.record)) {
-      return recordTxId(slot.record) ?? undefined;
-    }
-  }
-  return undefined;
 }
 
 /**
@@ -1293,83 +1307,69 @@ async function criticalSection(args: {
   );
 
   let slots = await resolveAll(ctx, slotsAtStart);
-  /** At most one user send per call; a negative clear may open a second attempt. */
-  let sendCount = 0;
 
-  for (;;) {
-    const balance = await readBalance(ctx);
-    const hasBlocking = slots.some((s) =>
-      isBlockingStorageDepositRecord(s.record),
-    );
-
-    if (balance.kind === "winc" && balance.winc >= requiredWinc) {
-      // `balance` only when this call saw no deposit entry at all.
-      const metBy: StorageCreditMetBy =
-        hadOpenEntry || ctx.creditedThisCall || sendCount > 0
-          ? "deposit"
-          : "balance";
-      return { kind: "ok", notices: ctx.notices, metBy };
-    }
-
-    if (hasBlocking) {
-      // In flight: never refuse on a transient/unreadable balance — wait on the service.
-      if (balance.kind !== "winc") {
-        return pendingWhileOpen(ctx, slots, "service_acknowledgement");
-      }
-      const awaited = ctx.pendingAwaited;
-      if (awaited == null) {
-        throw new StorageDepositRefusal("deposit_service_unavailable", {
-          detail: "pending_awaited_unset",
-        });
-      }
-      return pendingWhileOpen(ctx, slots, awaited);
-    }
-
-    // No open entry — a refusal keeps the transport detail; then we may send.
-    if (balance.kind !== "winc") {
-      refuseUnreadableBalance(balance);
-    }
-
-    if (sendCount >= 2) {
-      throw new StorageDepositRefusal("deposit_send_failed", {
-        detail: "cleared_without_credit",
-      });
-    }
-
-    const shortfall = requiredWinc - balance.winc;
-    const token = ctx.plan.paymentToken;
-    const to = await verifyDepositTarget(ctx, token);
-    const quote = await quoteStorageDepositAmount({
-      paymentBase: ctx.plan.paymentBase,
-      token,
-      vm: account.vm,
-      shortfallWinc: shortfall,
-      fetchImpl: ctx.ports.fetchImpl,
-    });
-    if (!quote.ok) throw new StorageDepositRefusal(quote.cause);
-
-    if (account.vm === "evm") {
-      await sendEvmDeposit({
-        ctx,
-        account,
-        to,
-        amount: quote.amountBaseUnits,
-        shortfallWinc: shortfall,
-      });
-    } else {
-      await sendSvmDeposit({
-        ctx,
-        account,
-        to,
-        amount: quote.amountBaseUnits,
-        shortfallWinc: shortfall,
-      });
-    }
-
-    sendCount += 1;
-    ctx.claimed.clear();
-    slots = await resolveAll(ctx, loadSlots(ctx.store, ctx.primaryKey));
+  const balance = await readBalance(ctx);
+  if (balance.kind === "winc" && balance.winc >= requiredWinc) {
+    // `balance` only when this call saw no deposit entry at all.
+    const metBy: StorageCreditMetBy =
+      hadOpenEntry || ctx.creditedThisCall ? "deposit" : "balance";
+    return { kind: "ok", notices: ctx.notices, metBy };
   }
+
+  const openBeforeSend = firstBlocking(slots);
+  if (openBeforeSend != null) {
+    // In flight: never refuse on a transient/unreadable balance — wait.
+    return pendingFromOpen(ctx, openBeforeSend, balance);
+  }
+
+  // No open entry — a refusal keeps the transport detail; then we may send once.
+  if (balance.kind !== "winc") {
+    refuseUnreadableBalance(balance);
+  }
+
+  const shortfall = requiredWinc - balance.winc;
+  const token = ctx.plan.paymentToken;
+  const to = await verifyDepositTarget(ctx, token);
+  const quote = await quoteStorageDepositAmount({
+    paymentBase: ctx.plan.paymentBase,
+    token,
+    vm: account.vm,
+    shortfallWinc: shortfall,
+    fetchImpl: ctx.ports.fetchImpl,
+  });
+  if (!quote.ok) throw new StorageDepositRefusal(quote.cause);
+
+  if (account.vm === "evm") {
+    await sendEvmDeposit({
+      ctx,
+      account,
+      to,
+      amount: quote.amountBaseUnits,
+      shortfallWinc: shortfall,
+    });
+  } else {
+    await sendSvmDeposit({
+      ctx,
+      account,
+      to,
+      amount: quote.amountBaseUnits,
+      shortfallWinc: shortfall,
+    });
+  }
+
+  // Exactly one send this call. Resolve; do not send again if the entry clears.
+  ctx.claimed.clear();
+  slots = await resolveAll(ctx, loadSlots(ctx.store, ctx.primaryKey));
+  const after = await readBalance(ctx);
+  if (after.kind === "winc" && after.winc >= requiredWinc) {
+    return { kind: "ok", notices: ctx.notices, metBy: "deposit" };
+  }
+  const openAfterSend = firstBlocking(slots);
+  if (openAfterSend != null) {
+    return pendingFromOpen(ctx, openAfterSend, after);
+  }
+  // Negative clear without credit: job's next ensure decides again.
+  return { kind: "retry", notices: ctx.notices };
 }
 
 /**
@@ -1451,7 +1451,6 @@ export async function ensureStorageCredit(args: {
     notices,
     claimed: new Set<string>(),
     creditedThisCall: false,
-    pendingAwaited: null,
   };
 
   try {

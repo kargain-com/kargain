@@ -853,6 +853,7 @@ async function driveCredit(
         `ensureStorageCredit refused: ${r.cause}${r.detail ? ` (${r.detail})` : ""}`,
       );
     }
+    // `pending` (wait) and `retry` (re-decide after a negative clear) both loop.
     if (!w.funded && w.sc.fundAfterFirstPassWinc != null) {
       w.funded = true;
       creditSimulatedDeposit(

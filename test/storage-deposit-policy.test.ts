@@ -1623,26 +1623,46 @@ describe("storage-deposit — balance never clears an entry", () => {
     assert.equal(recordOf(env), null);
   });
 
-  it("pending never invents awaited; refusal keeps timeout detail; in-flight waits on service", async () => {
+  it("pending awaited comes from the open slot; one send per call; no invent / unset refusal", async () => {
     const { readFileSync } = await import("node:fs");
     const { join } = await import("node:path");
     const src = readFileSync(
       join(process.cwd(), "lib/storage/storage-deposit.ts"),
       "utf8",
     );
+    assert.doesNotMatch(src, /pendingAwaited/);
+    assert.doesNotMatch(src, /pending_awaited_unset/);
+    assert.doesNotMatch(src, /cleared_without_credit/);
+    assert.doesNotMatch(src, /\bsendCount\b/);
     assert.doesNotMatch(
       src,
       /pendingAwaited\s*\?\?\s*["']chain_confirmation["']/,
     );
-    assert.match(src, /pending_awaited_unset/);
+    assert.match(src, /awaited:\s*resolved\.awaited/);
     assert.match(
       src,
       /detail:\s*balance\.detail === "timeout" \? "timeout" : "balance_unavailable"/,
     );
     assert.match(
       src,
-      /balance\.kind !== "winc"\) \{\s*return pendingWhileOpen\(ctx, slots, "service_acknowledgement"\)/s,
+      /balance\.kind !== "winc" \? "service_acknowledgement" : open\.awaited/,
     );
+  });
+
+  it("one send per call: negative clear after send → retry; next ensure may send once", async () => {
+    const env = makeEnv("evm");
+    const firstPorts = evmHarness(env, { txStatus: "failed" });
+    const first = await ensure(env, { evm: firstPorts.ports });
+    expectKind(first, "retry");
+    assert.equal(firstPorts.sends.length, 1, "exactly one send in the first call");
+    assert.equal(recordOf(env), null);
+    assert.equal(first.notices[0]?.cause, "deposit_failed");
+
+    const secondPorts = evmHarness(env);
+    const second = await ensure(env, { evm: secondPorts.ports });
+    expectKind(second, "ok");
+    assert.equal(secondPorts.sends.length, 1, "next ensure may send once");
+    assert.equal(second.kind === "ok" ? second.metBy : undefined, "deposit");
   });
 });
 
@@ -1689,10 +1709,13 @@ describe("storage-deposit — pinned deposit target", () => {
     const evm = evmHarness(env);
     // Target check is case-insensitive; the wallet send uses the checksum pin.
     // The simulated Turbo `/info` override is lowercase, so submit may fail to
-    // credit — that is outside this assertion. We only require: not a target
-    // mismatch, and the first send went to the pinned checksum address.
+    // credit (retry / pending) — that is outside this assertion. We only
+    // require: not a target mismatch, and the first send went to the pin.
     const r = await ensure(env, { evm: evm.ports });
-    assert.notEqual(causeOf(r), "deposit_target_mismatch");
+    assert.notEqual(
+      r.kind === "refused" ? r.cause : null,
+      "deposit_target_mismatch",
+    );
     assert.ok(evm.sends.length >= 1, "at least one deposit send");
     assert.equal(evm.sends[0]!.to, getAddress(plan.pinnedDepositAddress));
     assert.equal(evm.sends[0]!.chainId, 84532);
