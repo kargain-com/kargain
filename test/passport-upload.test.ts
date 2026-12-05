@@ -4,26 +4,42 @@ import { UserRejectedRequestError } from "viem";
 
 import { formatPassportUploadError } from "../lib/passport/upload-passport-metadata.ts";
 import {
-  IrysDepositRefusal,
-  irysDepositCauseCopy,
-} from "../lib/storage/irys-deposit.ts";
+  StorageDepositRefusal,
+  storageDepositCauseCopy,
+} from "../lib/storage/storage-deposit.ts";
+import { StorageUploadRefusal } from "../lib/storage/storage-upload.ts";
 import { walletRejectionCopy } from "../lib/web3/wallet-rejection.ts";
 
 describe("formatPassportUploadError", () => {
   it("maps deposit_contract_wallet to sole deposit copy", () => {
     const message = formatPassportUploadError(
-      new IrysDepositRefusal("deposit_contract_wallet"),
+      new StorageDepositRefusal("deposit_contract_wallet"),
     );
-    assert.equal(message, irysDepositCauseCopy("deposit_contract_wallet"));
+    assert.equal(message, storageDepositCauseCopy("deposit_contract_wallet"));
     assert.match(message, /Smart contract wallets/i);
   });
 
-  it("maps deposit_pending without raw Error.message", () => {
+  it("maps deposit_record_unreadable without raw Error.message", () => {
     const message = formatPassportUploadError(
-      new IrysDepositRefusal("deposit_pending"),
+      new StorageDepositRefusal("deposit_record_unreadable", {
+        creditHolderName: "Turbo",
+      }),
     );
-    assert.equal(message, irysDepositCauseCopy("deposit_pending"));
-    assert.match(message, /not be charged twice/i);
+    assert.equal(
+      message,
+      storageDepositCauseCopy("deposit_record_unreadable", {
+        creditHolderName: "Turbo",
+      }),
+    );
+    assert.match(message, /Take the deposit details to Turbo/);
+    assert.match(message, /Do not deposit again/i);
+  });
+
+  it("maps upload refusals to sole upload copy", () => {
+    const message = formatPassportUploadError(
+      new StorageUploadRefusal("item_too_large"),
+    );
+    assert.match(message, /10 MB/);
   });
 
   it("maps user rejection to cancelled message", () => {

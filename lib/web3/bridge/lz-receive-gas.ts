@@ -2,7 +2,7 @@
  * Hub→spoke SEND_AND_COMPOSE lzReceive gas policy.
  *
  * Pathway `enforcedOptions` pin type2 gas at {@link ENFORCED_GAS_SEND_AND_COMPOSE}
- * (floor for typical Irys/`ar://` URIs). Sender may raise Executor lzReceive gas
+ * (floor for typical `ar://` URIs). Sender may raise Executor lzReceive gas
  * via `extraOptions` when the compose URI is longer — see Hardhat dest gas table
  * in `test/KarPassportBridgeGateway.test.ts` (endpoint-impersonated lzReceive):
  *

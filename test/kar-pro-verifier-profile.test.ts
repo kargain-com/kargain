@@ -165,7 +165,7 @@ describe("resolveKarProJoinedAt", () => {
 
 describe("resolveKarProSlugFromMetadataUri", () => {
   it("returns empty string for unsupported uri schemes", async () => {
-    assert.equal(await resolveKarProSlugFromMetadataUri(""), "");
-    assert.equal(await resolveKarProSlugFromMetadataUri("ipfs://abc"), "");
+    assert.equal(await resolveKarProSlugFromMetadataUri("", 84532), "");
+    assert.equal(await resolveKarProSlugFromMetadataUri("ipfs://abc", 84532), "");
   });
 });

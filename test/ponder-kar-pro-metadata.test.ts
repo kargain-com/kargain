@@ -8,7 +8,7 @@ import {
 
 describe("indexKarProMetadataFromUri place denorm", () => {
   it("returns empty place fields for non-arweave URI", async () => {
-    const indexed = await indexKarProMetadataFromUri("ipfs://not-supported");
+    const indexed = await indexKarProMetadataFromUri("ipfs://not-supported", 84532);
     assert.deepEqual(indexed, EMPTY_INDEXED_KAR_PRO_METADATA);
   });
 
@@ -32,7 +32,7 @@ describe("indexKarProMetadataFromUri place denorm", () => {
       )) as typeof fetch;
 
     try {
-      const indexed = await indexKarProMetadataFromUri("https://example.com/meta.json");
+      const indexed = await indexKarProMetadataFromUri("https://example.com/meta.json", 84532);
       assert.deepEqual(indexed, {
         slug: "berlin-broker",
         locationLabel: "Berlin, Germany",
@@ -58,7 +58,7 @@ describe("indexKarProMetadataFromUri place denorm", () => {
       )) as typeof fetch;
 
     try {
-      const indexed = await indexKarProMetadataFromUri("https://example.com/meta.json");
+      const indexed = await indexKarProMetadataFromUri("https://example.com/meta.json", 84532);
       assert.equal(indexed.slug, "ada-mechanic");
       assert.equal(indexed.locationPlaceId, "");
       assert.equal(indexed.locationCountryCode, "");
@@ -83,7 +83,7 @@ describe("indexKarProMetadataFromUri place denorm", () => {
       )) as typeof fetch;
 
     try {
-      const indexed = await indexKarProMetadataFromUri("https://example.com/meta.json");
+      const indexed = await indexKarProMetadataFromUri("https://example.com/meta.json", 84532);
       assert.equal(indexed.slug, "ada-mechanic");
       assert.equal(indexed.locationPlaceId, "");
     } finally {

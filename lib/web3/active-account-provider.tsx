@@ -72,7 +72,7 @@ export type UseActiveAccountResult = {
    */
   signingBinding: AccountSigningBinding;
   /**
-   * Wallet Standard wallet while an SVM session is live — Irys Solana payment door.
+   * Wallet Standard wallet while an SVM session is live — storage Solana signing and payment door.
    * Null when disconnected or on an EVM session.
    */
   svmWallet: Wallet | null;

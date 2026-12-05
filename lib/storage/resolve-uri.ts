@@ -1,23 +1,15 @@
 import { arUriToHttp } from "@/lib/storage/ar-gateway";
-import {
-  STORAGE_ENV_CHAIN_ID,
-  storageEnvChainIdFor,
-} from "@/lib/web3/chain-context";
-import { requireCommercialActive } from "@/lib/web3/commercial-active";
 
-function defaultStorageEnvChainId(): number {
-  return storageEnvChainIdFor(requireCommercialActive(STORAGE_ENV_CHAIN_ID));
-}
-
-/** Map `ar://` URIs to HTTP gateway URLs for rendering. */
-export function resolveUri(
-  uri: string,
-  chainId: number = defaultStorageEnvChainId(),
-): string {
+/**
+ * Map `ar://` URIs to HTTP gateway URLs for rendering.
+ * `namespace` is the commercial namespace where the URI was written
+ * (the record's own `chainId`) — never a default pin.
+ */
+export function resolveUri(uri: string, namespace: number): string {
   const u = uri.trim();
   if (!u) return u;
   if (u.startsWith("ar://")) {
-    return arUriToHttp(u, chainId) ?? u;
+    return arUriToHttp(u, namespace) ?? u;
   }
   if (/^https?:\/\//i.test(u)) return u;
   return u;

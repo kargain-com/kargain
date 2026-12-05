@@ -421,6 +421,108 @@ async function fetchProductSvmBlockHeight(rpcUrl: string): Promise<bigint> {
   return BigInt(height);
 }
 
+/** Block height at `finalized` commitment — storage-deposit "not sent" decisions. */
+export async function fetchProductSvmFinalizedBlockHeight(): Promise<bigint> {
+  const rpcUrl = productSvmRpcUrl();
+  if (!rpcUrl) {
+    throw new Error(productSvmRpcUrlRefusalCopy());
+  }
+  const height = await postSolanaJsonRpc<number | string>(
+    rpcUrl,
+    "getBlockHeight",
+    [{ commitment: "finalized" }],
+    SVM_PRODUCT_RPC_TIMEOUT_MS,
+  );
+  return BigInt(height);
+}
+
+type ParsedTransferInstruction = {
+  program?: string;
+  parsed?: {
+    type?: string;
+    info?: { source?: string; destination?: string; lamports?: number | string };
+  };
+};
+
+type SignaturesForAddressRow = { signature?: string; err?: unknown } | null;
+
+type GetParsedTransactionResult = {
+  transaction?: {
+    message?: {
+      recentBlockhash?: string;
+      instructions?: ParsedTransferInstruction[];
+    };
+  };
+} | null;
+
+export type FindSvmDepositSignatureResult =
+  | { kind: "found"; signature: string }
+  | { kind: "none" }
+  | { kind: "unavailable" };
+
+/** Recent payer signatures scanned for a deposit by blockhash. */
+const SVM_DEPOSIT_SCAN_LIMIT = 50;
+
+/**
+ * Payer signature whose transaction used `blockhash` and transfers exactly
+ * `lamports` to `to` (system program). Never throws.
+ */
+export async function findProductSvmDepositSignature(args: {
+  payer: string;
+  blockhash: string;
+  to: string;
+  lamports: bigint;
+  excluded: readonly string[];
+}): Promise<FindSvmDepositSignatureResult> {
+  const rpcUrl = productSvmRpcUrl();
+  if (!rpcUrl) return { kind: "unavailable" };
+  try {
+    const rows = await postSolanaJsonRpc<SignaturesForAddressRow[]>(
+      rpcUrl,
+      "getSignaturesForAddress",
+      [args.payer, { limit: SVM_DEPOSIT_SCAN_LIMIT, commitment: "confirmed" }],
+      SVM_PRODUCT_RPC_TIMEOUT_MS,
+    );
+    for (const row of rows) {
+      const signature = row?.signature;
+      if (typeof signature !== "string" || args.excluded.includes(signature)) {
+        continue;
+      }
+      const tx = await postSolanaJsonRpc<GetParsedTransactionResult>(
+        rpcUrl,
+        "getTransaction",
+        [
+          signature,
+          {
+            commitment: "confirmed",
+            encoding: "jsonParsed",
+            maxSupportedTransactionVersion: RPC_MAX_SUPPORTED_TRANSACTION_VERSION,
+          },
+        ],
+        SVM_PRODUCT_RPC_TIMEOUT_MS,
+      );
+      const message = tx?.transaction?.message;
+      if (message?.recentBlockhash !== args.blockhash) continue;
+      for (const ix of message.instructions ?? []) {
+        const info = ix.parsed?.info;
+        if (
+          ix.program === "system" &&
+          ix.parsed?.type === "transfer" &&
+          info?.source === args.payer &&
+          info.destination === args.to &&
+          info.lamports != null &&
+          BigInt(info.lamports) === args.lamports
+        ) {
+          return { kind: "found", signature };
+        }
+      }
+    }
+    return { kind: "none" };
+  } catch {
+    return { kind: "unavailable" };
+  }
+}
+
 async function fetchProductSvmTransactionLogMessages(
   rpcUrl: string,
   signature: string,
@@ -462,7 +564,7 @@ export function createProductSvmTxConfirmPort(
 }
 
 /**
- * JSON-RPC confirm port for Irys funding — success only at `finalized`.
+ * JSON-RPC confirm port for storage funding — success only at `finalized`.
  */
 export function createProductSvmFundingTxConfirmPort(
   stack: SvmCommercialActiveStack,

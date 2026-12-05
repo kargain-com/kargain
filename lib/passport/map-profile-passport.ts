@@ -60,9 +60,12 @@ function parseVin(value: unknown): string | null {
   return v ? v : null;
 }
 
-function coverImageUrl(coverPhotoUri: unknown): string | null {
+function coverImageUrl(
+  coverPhotoUri: unknown,
+  chainId: number,
+): string | null {
   if (typeof coverPhotoUri !== "string" || !coverPhotoUri.trim()) return null;
-  return resolveUri(coverPhotoUri);
+  return resolveUri(coverPhotoUri, chainId);
 }
 
 /** True when the passport lives off its origin chain. */
@@ -115,7 +118,7 @@ export function mapProfilePassport(raw: unknown): ProfilePassportRow | null {
     make: parseOptionalString(obj.make),
     model: parseOptionalString(obj.model),
     year: parseYear(obj.year),
-    imageUrl: coverImageUrl(obj.coverPhotoUri),
+    imageUrl: coverImageUrl(obj.coverPhotoUri, chainId),
     chainId,
     custodyChain: hasResolved ? custodyChain : null,
     custodyUnresolved: hasUnresolved ? custodyUnresolved : null,
@@ -142,7 +145,7 @@ export function mapProfileListingFromConsignment(
     model: row.model?.trim() ?? "",
     year: parseYear(row.year),
     vin: parseVin(row.vin),
-    imageUrl: coverImageUrl(row.coverPhotoUri),
+    imageUrl: coverImageUrl(row.coverPhotoUri, row.chainId),
     custodyChain: row.custodyChain,
     custodyUnresolved: row.custodyUnresolved ?? null,
     originChainId: row.originChainId,

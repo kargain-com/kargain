@@ -50,7 +50,7 @@ UI layout: **[docs/design-spec.md](docs/design-spec.md)**.
 | Frontend | Next.js 16, React 19, Tailwind v4, wagmi 2, viem |
 | Indexer | Ponder 0.16, PostgreSQL |
 | Contracts | Solidity 0.8.28, Hardhat 3, OpenZeppelin 5 |
-| Storage | Arweave via Irys |
+| Storage | Arweave via Turbo (ArDrive / ar.io) |
 | Social / messaging | Nostr (NIP-01, NIP-51, NIP-78), XMTP |
 | Payments | ETH / USDC on-chain; Lightning (LNURL-pay, NWC); seller settlement notes (bank / BTC / Lightning) |
 | Display FX | USD hub + fiat/crypto display currencies (Chainlink + CoinGecko) |
@@ -137,7 +137,7 @@ After compile: `node scripts/export-abis.mjs`
 
 ## Known limitations
 
-- **Irys uploads** use the connected wallet for Arweave storage deposits. Photos are re-encoded to WebP (up to 100 KB each) in the browser before upload. Smart contract wallets may still fail when multiple photos require a separate Irys ETH deposit; the app shows a preflight warning on the photo step.
+- **Storage uploads** use the connected wallet to sign ANS-104 items and to pay Turbo for Arweave storage. Photos are re-encoded to WebP (up to 100 KB each) in the browser before upload. Contract wallets cannot sign the items and are refused before upload; the app shows a preflight warning on the photo step. Testnet media sits on the ar.io Testnet Sandbox and is purged after about 3 days.
 - **Create passport** (`/passport/new`) mints on the selected commercial network (EVM or Solana). On Solana, a concurrent mint may require a one-time resubmit — see [SPEC](docs/contracts/SPEC.md).
 - **Passport bridge** is testnet-scope until the LayerZero Phase 2 checkpoint in [SPEC §7.6](docs/contracts/SPEC.md#76-layerzero-security-configuration-normative) clears — no mainnet pathway yet.
 - **Disputed passports** can still be listed; status is shown in the UI before purchase.

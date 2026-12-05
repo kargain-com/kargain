@@ -216,11 +216,14 @@ function formatAttestationDate(timestampSec: string): string {
   }).format(new Date(sec * 1000));
 }
 
-function evidenceHref(evidenceCID: string): string | null {
+function evidenceHref(
+  evidenceCID: string,
+  namespace: number,
+): string | null {
   const trimmed = evidenceCID.trim();
   if (!trimmed) return null;
   return (
-    arUriToHttp(trimmed) ??
+    arUriToHttp(trimmed, namespace) ??
     (trimmed.startsWith("http") ? trimmed : `https://arweave.net/${trimmed}`)
   );
 }
@@ -287,7 +290,7 @@ function AttestationRow({
   attestation: PonderVerifierAttestation;
   chainId: number;
 }) {
-  const href = evidenceHref(attestation.evidenceCID);
+  const href = evidenceHref(attestation.evidenceCID, chainId);
   const date = formatAttestationDate(attestation.timestamp);
 
   return (
@@ -472,15 +475,16 @@ export function ProfilePage({
     isActiveVerifier && verifierProfile?.metadataURI
       ? verifierProfile.metadataURI
       : null;
+  const karProNamespace = verifierProfile?.chainId ?? null;
   const [karProLocationFetch, setKarProLocationFetch] = useState<{
     uri: string;
     label: string | null;
   } | null>(null);
 
   useEffect(() => {
-    if (!karProMetadataURI) return;
+    if (!karProMetadataURI || karProNamespace == null) return;
     let cancelled = false;
-    void fetchKarProMetadata(karProMetadataURI).then((meta) => {
+    void fetchKarProMetadata(karProMetadataURI, karProNamespace).then((meta) => {
       if (cancelled) return;
       setKarProLocationFetch({
         uri: karProMetadataURI,
@@ -490,7 +494,7 @@ export function ProfilePage({
     return () => {
       cancelled = true;
     };
-  }, [karProMetadataURI]);
+  }, [karProMetadataURI, karProNamespace]);
 
   const karProLocationLabel =
     karProMetadataURI != null && karProLocationFetch?.uri === karProMetadataURI

@@ -26,7 +26,7 @@ export {
 
 export type SvmAccountAdapterSnapshot = {
   connected: ActiveAccountSvm | null;
-  /** Live Wallet Standard handle while connected — Irys provider door. */
+  /** Live Wallet Standard handle while connected — storage signing door. */
   wallet: Wallet | null;
   isConnectPending: boolean;
   connectError: Error | null;

@@ -1,0 +1,9 @@
+{
+  "failedTransaction": {
+    "transactionId": "0xabc123",
+    "destinationAddress": "0x0000000000000000000000000000000000000001",
+    "winstonCreditAmount": "1000",
+    "tokenType": "base-eth",
+    "blockHeight": 1
+  }
+}

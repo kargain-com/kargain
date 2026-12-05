@@ -13,7 +13,7 @@ Public map of services, truth, and owners. Host names, IPs, users, and server pa
 | **svm-ingest** | Solana raw ingest into `kargain_svm_raw`; projection is rebuilt by replay, never by dropping raw |
 | **strfry** | Nostr relay (kinds the product publishes and reads) |
 | **Tunnel** | Edge front for the writer HTTP port; Compose target remains `http://ponder:42069` |
-| **Storage** | Arweave via Irys — client-side upload; the user wallet pays; deposit owned by `lib/storage/irys-deposit.ts` |
+| **Storage** | Arweave via Turbo — client-side upload of user-signed ANS-104 items; the user wallet pays; deposit owned by `lib/storage/storage-deposit.ts` |
 | **Messaging** | XMTP private sessions; product door `lib/messaging/session-registry.ts` |
 
 Commercial addresses, SVM program ids, and start cursors come only from [`lib/web3/commercial-active.ts`](../../lib/web3/commercial-active.ts). There is no nginx front, no blue/green writer slots, and no views schema over writers ([ADR 0016](../adr/0016-one-writer-schema-per-indexing-identity.md)).
@@ -27,7 +27,7 @@ flowchart LR
   pg[("Postgres")]
   tunnel["Tunnel"]
   relay["strfry"]
-  storage["Irys / Arweave"]
+  storage["Turbo / Arweave"]
   msg["XMTP"]
   ui -->|writes| chain
   ui -->|tagged reads| tunnel

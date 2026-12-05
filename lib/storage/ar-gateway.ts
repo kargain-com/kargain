@@ -1,38 +1,66 @@
 import {
-  STORAGE_ENV_CHAIN_ID,
-  storageEnvChainIdFor,
-} from "@/lib/web3/chain-context";
-import { requireCommercialActive } from "@/lib/web3/commercial-active";
+  storageNamespaceRow,
+  storageServiceRow,
+  type StorageServiceId,
+} from "@/lib/storage/storage-service-rows";
 
-/** Irys devnet / testnet uploads are served from the Irys gateway, not arweave.net. */
-export const IRYS_DEVNET_GATEWAY = "https://gateway.irys.xyz";
+/**
+ * Gateways follow the record's service row (ADR 0017 Decision 7).
+ * Env override keeps working; empty trimmed public env does not hide ARWEAVE_GATEWAY.
+ */
 
-export const ARWEAVE_MAINNET_GATEWAY = "https://arweave.net";
-
-const MAINNET_CHAIN_IDS = new Set([1, 8453]);
-
-function defaultStorageEnvChainId(): number {
-  return storageEnvChainIdFor(requireCommercialActive(STORAGE_ENV_CHAIN_ID));
+function firstNonEmpty(...values: Array<string | undefined>): string | null {
+  for (const v of values) {
+    if (v == null) continue;
+    const t = v.trim();
+    if (t.length > 0) return t;
+  }
+  return null;
 }
 
-export function isArweaveMainnetChain(chainId: number): boolean {
-  return MAINNET_CHAIN_IDS.has(chainId);
-}
-
-/** HTTP gateway for `ar://` ids — override with ARWEAVE_GATEWAY / NEXT_PUBLIC_ARWEAVE_GATEWAY. */
-export function arweaveGateway(chainId: number = defaultStorageEnvChainId()): string {
-  const override =
-    process.env.NEXT_PUBLIC_ARWEAVE_GATEWAY?.trim() ??
-    process.env.ARWEAVE_GATEWAY?.trim();
-  if (override) return override.replace(/\/$/, "");
-  return isArweaveMainnetChain(chainId) ? ARWEAVE_MAINNET_GATEWAY : IRYS_DEVNET_GATEWAY;
-}
-
-export function arUriToHttp(
-  uri: string,
-  chainId: number = defaultStorageEnvChainId(),
+export function arweaveGatewayOverride(
+  env: NodeJS.ProcessEnv = process.env,
 ): string | null {
+  const override = firstNonEmpty(
+    env.NEXT_PUBLIC_ARWEAVE_GATEWAY,
+    env.ARWEAVE_GATEWAY,
+  );
+  if (override == null) return null;
+  return override.replace(/\/$/, "");
+}
+
+export function readGatewaysForNamespace(namespace: number): string[] {
+  const override = arweaveGatewayOverride();
+  if (override != null) return [override];
+
+  const row = storageNamespaceRow(namespace);
+  if (row != null) {
+    return [...storageServiceRow(row.serviceId).readGateways].map((g) =>
+      g.replace(/\/$/, ""),
+    );
+  }
+  return [];
+}
+
+export function arweaveGatewayForNamespace(namespace: number): string | null {
+  const gateways = readGatewaysForNamespace(namespace);
+  return gateways[0] ?? null;
+}
+
+export function serviceIdForNamespace(
+  namespace: number,
+): StorageServiceId | null {
+  return storageNamespaceRow(namespace)?.serviceId ?? null;
+}
+
+/**
+ * `ar://` → HTTP. Requires the commercial namespace where the URI was written.
+ * No default-pin overload — callers must pass the namespace (ADR Decision 7).
+ */
+export function arUriToHttp(uri: string, namespace: number): string | null {
   const u = uri.trim();
   if (!u.startsWith("ar://")) return null;
-  return `${arweaveGateway(chainId)}/${u.slice("ar://".length)}`;
+  const gateway = arweaveGatewayForNamespace(namespace);
+  if (gateway == null) return null;
+  return `${gateway}/${u.slice("ar://".length)}`;
 }

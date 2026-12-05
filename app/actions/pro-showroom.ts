@@ -143,7 +143,7 @@ async function loadResolvedShowroom(
 
   let profileMetadata: { slug?: string; description?: string; website?: string } | null = null;
   if (verifier?.metadataURI) {
-    profileMetadata = await fetchKarProMetadata(verifier.metadataURI);
+    profileMetadata = await fetchKarProMetadata(verifier.metadataURI, chainId);
   }
   if (profileMetadata && verifier?.slug && !profileMetadata.slug) {
     profileMetadata.slug = verifier.slug;

@@ -51,11 +51,14 @@ function formatChainDate(timestampSec: string): string {
   }).format(new Date(sec * 1000));
 }
 
-function evidenceHref(evidenceCID: string): string | null {
+function evidenceHref(
+  evidenceCID: string,
+  namespace: number,
+): string | null {
   const trimmed = evidenceCID.trim();
   if (!trimmed) return null;
   return (
-    arUriToHttp(trimmed) ??
+    arUriToHttp(trimmed, namespace) ??
     (trimmed.startsWith("http") ? trimmed : `https://arweave.net/${trimmed}`)
   );
 }
@@ -76,8 +79,11 @@ function displayName(
 
 function AttestationRow({
   attestation,
+  membershipChainId,
 }: {
   attestation: PonderVerifierAttestation;
+  /** Showroom network where the attestation was written. */
+  membershipChainId: number;
 }) {
   const parsed = parsePassportTokenId(attestation.tokenId);
   const chainId = parsed.isV2Prefixed ? parsed.chainId : undefined;
@@ -85,7 +91,7 @@ function AttestationRow({
     chainId != null
       ? `/marketplace/${attestation.tokenId}?chain=${chainId}`
       : `/marketplace/${attestation.tokenId}`;
-  const href = evidenceHref(attestation.evidenceCID);
+  const href = evidenceHref(attestation.evidenceCID, membershipChainId);
   const date = formatChainDate(attestation.timestamp);
 
   return (
@@ -502,6 +508,7 @@ export default async function ProShowroomPage({
                 <AttestationRow
                   key={`${attestation.tokenId}-${attestation.timestamp}`}
                   attestation={attestation}
+                  membershipChainId={membershipChainId}
                 />
               ))}
             </div>

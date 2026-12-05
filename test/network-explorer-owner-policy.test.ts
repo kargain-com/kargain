@@ -19,6 +19,9 @@ const OWNER = "lib/web3/network-explorer.ts";
 const ALLOWLIST = [
   OWNER,
   "lib/web3/commercial-active.ts",
+  // Turbo payment/upload API paths (`/tx/{token}`, `/tx/{id}/status`) — not
+  // commercial explorers; owned by the turbo-transport chokepoint.
+  "lib/storage/turbo-http.ts",
 ] as const;
 
 const FORBIDDEN = [

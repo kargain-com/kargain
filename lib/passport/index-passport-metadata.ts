@@ -23,8 +23,9 @@ export type IndexedPassportMetadata = {
 
 export async function fetchMetadataFromUri(
   tokenUri: string,
+  namespace: number,
 ): Promise<IndexedPassportMetadata | null> {
-  const url = arUriToHttp(tokenUri);
+  const url = arUriToHttp(tokenUri, namespace);
   if (!url) return null;
 
   try {

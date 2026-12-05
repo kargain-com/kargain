@@ -15,7 +15,7 @@ export type ContentImageProps = {
 };
 
 /**
- * Sole renderer for content-addressed passport/listing photos (Arweave/Irys HTTP).
+ * Sole renderer for content-addressed passport/listing photos (Arweave HTTP).
  * Parent must be `position: relative` with a definite size (`fill`).
  */
 export function ContentImage({

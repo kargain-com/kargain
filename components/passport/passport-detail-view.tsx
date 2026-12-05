@@ -176,6 +176,7 @@ export function PassportDetailView(props: Props) {
     <div className="space-y-6">
       <PassportRecordsTimeline
         records={passport.records}
+        chainId={chainId}
         passportOwner={passport.owner}
         lastDisputer={passport.lastDisputer}
         disputeReason={passport.disputeReason}
