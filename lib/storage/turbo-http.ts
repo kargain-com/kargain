@@ -2,44 +2,75 @@
  * Sole Turbo HTTP transport — the eight payment/upload endpoints.
  * Decoders follow the pinned Turbo payment shapes (ADR 0017 › Context). No alias chains.
  * Typed unions; never throws on HTTP status. Injectable fetch.
+ * Owns the request timeout policy: every call is bounded; timeout → unavailable.
  */
 
 import type { StoragePaymentToken } from "@/lib/storage/storage-upload-plan";
 
+export type TurboFetchInit = {
+  method?: string;
+  headers?: Record<string, string>;
+  body?: string | Uint8Array;
+  signal?: AbortSignal;
+};
+
 export type TurboFetch = (
   input: string,
-  init?: {
-    method?: string;
-    headers?: Record<string, string>;
-    body?: string | Uint8Array;
-  },
+  init?: TurboFetchInit,
 ) => Promise<{
   status: number;
   text: () => Promise<string>;
   arrayBuffer: () => Promise<ArrayBuffer>;
 }>;
 
+/**
+ * Bound for payment GETs, submit, upload info/status, and gateway reads that
+ * reuse this policy. One owner of the number.
+ */
+export const TURBO_REQUEST_TIMEOUT_MS = 30_000;
+
+/** Floor for a data-item POST before the size-scaled term. */
+export const TURBO_POST_TIMEOUT_FLOOR_MS = 30_000;
+
+/**
+ * Assumed minimum upload throughput used only to scale the POST deadline
+ * (bytes / second). A 6 MiB item → floor + ~94 s.
+ */
+export const TURBO_POST_MIN_BYTES_PER_SEC = 64 * 1024;
+
+/** POST deadline: floor + ceil(bytes / TURBO_POST_MIN_BYTES_PER_SEC) × 1000. */
+export function turboPostTimeoutMs(byteLength: number): number {
+  const n = Number.isFinite(byteLength) && byteLength > 0 ? byteLength : 0;
+  const scaledMs = Math.ceil((n / TURBO_POST_MIN_BYTES_PER_SEC) * 1000);
+  return TURBO_POST_TIMEOUT_FLOOR_MS + scaledMs;
+}
+
+/** Transport / 5xx / network → unavailable. Timeout carries `detail: "timeout"`. */
+export type TurboUnavailable =
+  | { kind: "unavailable" }
+  | { kind: "unavailable"; detail: "timeout" };
+
 /** Transport / 5xx / network → unavailable. Unknown body shape → protocol. */
 export type TurboBalanceResult =
   | { kind: "balance"; winc: bigint }
   | { kind: "zero" }
-  | { kind: "unavailable" }
+  | TurboUnavailable
   | { kind: "protocol" };
 
 export type TurboFreeResult =
   | { kind: "free"; bytes: bigint }
   | { kind: "unlimited" }
-  | { kind: "unavailable" }
+  | TurboUnavailable
   | { kind: "protocol" };
 
 export type TurboBytesPriceResult =
   | { kind: "price"; winc: bigint }
-  | { kind: "unavailable" }
+  | TurboUnavailable
   | { kind: "protocol" };
 
 export type TurboTokenPriceResult =
   | { kind: "price"; winc: bigint }
-  | { kind: "unavailable" }
+  | TurboUnavailable
   | { kind: "protocol" };
 
 export type TurboInfoResult =
@@ -47,13 +78,13 @@ export type TurboInfoResult =
       kind: "info";
       addresses: Partial<Record<StoragePaymentToken, string>>;
     }
-  | { kind: "unavailable" }
+  | TurboUnavailable
   | { kind: "protocol" };
 
 /** Upload-service `/info` — per-item free ceiling (ADR 0017 › Context). */
 export type TurboUploadInfoResult =
   | { kind: "info"; freeUploadLimitBytes: number }
-  | { kind: "unavailable" }
+  | TurboUnavailable
   | { kind: "protocol" };
 
 /** Bound excerpt kept on a protocol refusal (HTTP body evidence). */
@@ -64,7 +95,7 @@ export type TurboSubmitResult =
   | { kind: "pendingTransaction" }
   | { kind: "failedTransaction" }
   | { kind: "notFound" }
-  | { kind: "unavailable" }
+  | TurboUnavailable
   | {
       kind: "protocol";
       /** HTTP status when known (decode-only paths may omit). */
@@ -87,18 +118,67 @@ export type TurboPostResult =
   | { kind: "paymentRequired"; status: 402 }
   | { kind: "tooLarge"; status: 413 }
   | { kind: "other"; status: number; body: string }
-  | { kind: "unavailable" };
+  | TurboUnavailable;
 
 export type TurboStatusResult =
   | { kind: "exists"; status: string }
   | { kind: "absent" }
-  | { kind: "unavailable" }
+  | TurboUnavailable
   | { kind: "protocol" };
 
 function joinBase(base: string, path: string): string {
   const b = base.replace(/\/$/, "");
   const p = path.startsWith("/") ? path : `/${path}`;
   return `${b}${p}`;
+}
+
+function isAbortOrTimeout(err: unknown): boolean {
+  if (err == null || typeof err !== "object") return false;
+  const name = (err as { name?: unknown }).name;
+  if (name === "TimeoutError" || name === "AbortError") return true;
+  const code = (err as { code?: unknown }).code;
+  return code === "ABORT_ERR";
+}
+
+type TurboFetchResponse = Awaited<ReturnType<TurboFetch>>;
+
+/**
+ * Sole bound around an injectable fetch. The transport races the call against
+ * `timeoutMs` even when the impl ignores `signal`, so a stall cannot hang the
+ * upload job. Timeout → `{ kind: "unavailable", detail: "timeout" }`.
+ */
+export async function callTurboFetch(
+  fetchImpl: TurboFetch,
+  input: string,
+  init: TurboFetchInit | undefined,
+  timeoutMs: number,
+): Promise<
+  | { kind: "ok"; res: TurboFetchResponse }
+  | { kind: "unavailable"; detail: "timeout" }
+  | { kind: "unavailable" }
+> {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  try {
+    const res = await Promise.race([
+      fetchImpl(input, { ...init, signal: timeoutSignal }),
+      new Promise<never>((_, reject) => {
+        const fail = (): void => {
+          reject(Object.assign(new Error("timeout"), { name: "TimeoutError" }));
+        };
+        if (timeoutSignal.aborted) {
+          fail();
+          return;
+        }
+        timeoutSignal.addEventListener("abort", fail, { once: true });
+      }),
+    ]);
+    return { kind: "ok", res };
+  } catch (err) {
+    if (timeoutSignal.aborted || isAbortOrTimeout(err)) {
+      return { kind: "unavailable", detail: "timeout" };
+    }
+    return { kind: "unavailable" };
+  }
 }
 
 async function readText(
@@ -212,18 +292,21 @@ export async function turboGetBalance(args: {
     args.paymentBase,
     `/account/balance/${encodeURIComponent(args.token)}?address=${encodeURIComponent(args.address)}`,
   );
-  try {
-    const res = await fetchImpl(url, { method: "GET" });
-    if (res.status === 404) return { kind: "zero" };
-    if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
-    const obj = parseJsonObject(await readText(res));
-    if (obj == null) return { kind: "protocol" };
-    const winc = parseWincField(obj.winc);
-    if (winc == null) return { kind: "protocol" };
-    return { kind: "balance", winc };
-  } catch {
-    return { kind: "unavailable" };
-  }
+  const got = await callTurboFetch(
+    fetchImpl,
+    url,
+    { method: "GET" },
+    TURBO_REQUEST_TIMEOUT_MS,
+  );
+  if (got.kind !== "ok") return got;
+  const res = got.res;
+  if (res.status === 404) return { kind: "zero" };
+  if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
+  const obj = parseJsonObject(await readText(res));
+  if (obj == null) return { kind: "protocol" };
+  const winc = parseWincField(obj.winc);
+  if (winc == null) return { kind: "protocol" };
+  return { kind: "balance", winc };
 }
 
 /** Free tier: SDK `bytesRemaining` (`null` = unlimited). */
@@ -237,20 +320,23 @@ export async function turboGetFree(args: {
     args.paymentBase,
     `/account/free?address=${encodeURIComponent(args.address)}`,
   );
-  try {
-    const res = await fetchImpl(url, { method: "GET" });
-    if (res.status === 404) return { kind: "free", bytes: 0n };
-    if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
-    const obj = parseJsonObject(await readText(res));
-    if (obj == null) return { kind: "protocol" };
-    if (!("bytesRemaining" in obj)) return { kind: "protocol" };
-    if (obj.bytesRemaining === null) return { kind: "unlimited" };
-    const bytes = parseWincField(obj.bytesRemaining);
-    if (bytes == null) return { kind: "protocol" };
-    return { kind: "free", bytes };
-  } catch {
-    return { kind: "unavailable" };
-  }
+  const got = await callTurboFetch(
+    fetchImpl,
+    url,
+    { method: "GET" },
+    TURBO_REQUEST_TIMEOUT_MS,
+  );
+  if (got.kind !== "ok") return got;
+  const res = got.res;
+  if (res.status === 404) return { kind: "free", bytes: 0n };
+  if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
+  const obj = parseJsonObject(await readText(res));
+  if (obj == null) return { kind: "protocol" };
+  if (!("bytesRemaining" in obj)) return { kind: "protocol" };
+  if (obj.bytesRemaining === null) return { kind: "unlimited" };
+  const bytes = parseWincField(obj.bytesRemaining);
+  if (bytes == null) return { kind: "protocol" };
+  return { kind: "free", bytes };
 }
 
 export async function turboGetPriceBytes(args: {
@@ -263,17 +349,20 @@ export async function turboGetPriceBytes(args: {
     args.paymentBase,
     `/price/bytes/${encodeURIComponent(String(args.bytes))}`,
   );
-  try {
-    const res = await fetchImpl(url, { method: "GET" });
-    if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
-    const obj = parseJsonObject(await readText(res));
-    if (obj == null) return { kind: "protocol" };
-    const winc = parseWincField(obj.winc);
-    if (winc == null) return { kind: "protocol" };
-    return { kind: "price", winc };
-  } catch {
-    return { kind: "unavailable" };
-  }
+  const got = await callTurboFetch(
+    fetchImpl,
+    url,
+    { method: "GET" },
+    TURBO_REQUEST_TIMEOUT_MS,
+  );
+  if (got.kind !== "ok") return got;
+  const res = got.res;
+  if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
+  const obj = parseJsonObject(await readText(res));
+  if (obj == null) return { kind: "protocol" };
+  const winc = parseWincField(obj.winc);
+  if (winc == null) return { kind: "protocol" };
+  return { kind: "price", winc };
 }
 
 export async function turboGetPriceToken(args: {
@@ -287,17 +376,20 @@ export async function turboGetPriceToken(args: {
     args.paymentBase,
     `/price/${encodeURIComponent(args.token)}/${encodeURIComponent(args.amountBaseUnits.toString())}`,
   );
-  try {
-    const res = await fetchImpl(url, { method: "GET" });
-    if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
-    const obj = parseJsonObject(await readText(res));
-    if (obj == null) return { kind: "protocol" };
-    const winc = parseWincField(obj.winc);
-    if (winc == null) return { kind: "protocol" };
-    return { kind: "price", winc };
-  } catch {
-    return { kind: "unavailable" };
-  }
+  const got = await callTurboFetch(
+    fetchImpl,
+    url,
+    { method: "GET" },
+    TURBO_REQUEST_TIMEOUT_MS,
+  );
+  if (got.kind !== "ok") return got;
+  const res = got.res;
+  if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
+  const obj = parseJsonObject(await readText(res));
+  if (obj == null) return { kind: "protocol" };
+  const winc = parseWincField(obj.winc);
+  if (winc == null) return { kind: "protocol" };
+  return { kind: "price", winc };
 }
 
 export async function turboGetInfo(args: {
@@ -306,26 +398,29 @@ export async function turboGetInfo(args: {
 }): Promise<TurboInfoResult> {
   const fetchImpl = args.fetchImpl ?? (globalThis.fetch as TurboFetch);
   const url = joinBase(args.paymentBase, "/info");
-  try {
-    const res = await fetchImpl(url, { method: "GET" });
-    if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
-    const obj = parseJsonObject(await readText(res));
-    if (obj == null) return { kind: "protocol" };
-    const rawAddresses = obj.addresses;
-    if (rawAddresses == null || typeof rawAddresses !== "object") {
-      return { kind: "protocol" };
-    }
-    const addresses: Partial<Record<StoragePaymentToken, string>> = {};
-    for (const token of ["base-eth", "ethereum", "solana"] as const) {
-      const v = (rawAddresses as Record<string, unknown>)[token];
-      if (typeof v === "string" && v.length > 0) {
-        addresses[token] = v;
-      }
-    }
-    return { kind: "info", addresses };
-  } catch {
-    return { kind: "unavailable" };
+  const got = await callTurboFetch(
+    fetchImpl,
+    url,
+    { method: "GET" },
+    TURBO_REQUEST_TIMEOUT_MS,
+  );
+  if (got.kind !== "ok") return got;
+  const res = got.res;
+  if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
+  const obj = parseJsonObject(await readText(res));
+  if (obj == null) return { kind: "protocol" };
+  const rawAddresses = obj.addresses;
+  if (rawAddresses == null || typeof rawAddresses !== "object") {
+    return { kind: "protocol" };
   }
+  const addresses: Partial<Record<StoragePaymentToken, string>> = {};
+  for (const token of ["base-eth", "ethereum", "solana"] as const) {
+    const v = (rawAddresses as Record<string, unknown>)[token];
+    if (typeof v === "string" && v.length > 0) {
+      addresses[token] = v;
+    }
+  }
+  return { kind: "info", addresses };
 }
 
 /**
@@ -338,18 +433,21 @@ export async function turboGetUploadInfo(args: {
 }): Promise<TurboUploadInfoResult> {
   const fetchImpl = args.fetchImpl ?? (globalThis.fetch as TurboFetch);
   const url = joinBase(args.uploadBase, "/info");
-  try {
-    const res = await fetchImpl(url, { method: "GET" });
-    if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
-    const obj = parseJsonObject(await readText(res));
-    if (obj == null) return { kind: "protocol" };
-    const limit = parseWincField(obj.freeUploadLimitBytes);
-    if (limit == null || limit < 0n) return { kind: "protocol" };
-    if (limit > BigInt(Number.MAX_SAFE_INTEGER)) return { kind: "protocol" };
-    return { kind: "info", freeUploadLimitBytes: Number(limit) };
-  } catch {
-    return { kind: "unavailable" };
-  }
+  const got = await callTurboFetch(
+    fetchImpl,
+    url,
+    { method: "GET" },
+    TURBO_REQUEST_TIMEOUT_MS,
+  );
+  if (got.kind !== "ok") return got;
+  const res = got.res;
+  if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
+  const obj = parseJsonObject(await readText(res));
+  if (obj == null) return { kind: "protocol" };
+  const limit = parseWincField(obj.freeUploadLimitBytes);
+  if (limit == null || limit < 0n) return { kind: "protocol" };
+  if (limit > BigInt(Number.MAX_SAFE_INTEGER)) return { kind: "protocol" };
+  return { kind: "info", freeUploadLimitBytes: Number(limit) };
 }
 
 export async function turboSubmitDeposit(args: {
@@ -365,27 +463,30 @@ export async function turboSubmitDeposit(args: {
     args.paymentBase,
     `/account/balance/${encodeURIComponent(args.token)}`,
   );
-  try {
-    const res = await fetchImpl(url, {
+  const got = await callTurboFetch(
+    fetchImpl,
+    url,
+    {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ tx_id: args.txId }),
-    });
-    if (res.status === 404) return { kind: "notFound" };
-    if (res.status >= 500) return { kind: "unavailable" };
-    if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
-    const text = await readText(res);
-    const decoded = decodeTurboSubmitBody(text, {
-      txId: args.txId,
-      creditAddress: args.creditAddress,
-    });
-    if (decoded.kind === "protocol") {
-      return { kind: "protocol", status: res.status, detail: decoded.detail };
-    }
-    return decoded;
-  } catch {
-    return { kind: "unavailable" };
+    },
+    TURBO_REQUEST_TIMEOUT_MS,
+  );
+  if (got.kind !== "ok") return got;
+  const res = got.res;
+  if (res.status === 404) return { kind: "notFound" };
+  if (res.status >= 500) return { kind: "unavailable" };
+  if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
+  const text = await readText(res);
+  const decoded = decodeTurboSubmitBody(text, {
+    txId: args.txId,
+    creditAddress: args.creditAddress,
+  });
+  if (decoded.kind === "protocol") {
+    return { kind: "protocol", status: res.status, detail: decoded.detail };
   }
+  return decoded;
 }
 
 export async function turboPostDataItem(args: {
@@ -399,22 +500,25 @@ export async function turboPostDataItem(args: {
     args.uploadBase,
     `/tx/${encodeURIComponent(args.token)}`,
   );
-  try {
-    const res = await fetchImpl(url, {
+  const got = await callTurboFetch(
+    fetchImpl,
+    url,
+    {
       method: "POST",
       headers: { "content-type": "application/octet-stream" },
       body: args.bytes,
-    });
-    if (res.status === 402) return { kind: "paymentRequired", status: 402 };
-    if (res.status === 413) return { kind: "tooLarge", status: 413 };
-    const body = await readText(res);
-    if (res.status === 200) return { kind: "ok", status: 200, body };
-    if (res.status === 202) return { kind: "accepted", status: 202, body };
-    if (res.status >= 500) return { kind: "unavailable" };
-    return { kind: "other", status: res.status, body };
-  } catch {
-    return { kind: "unavailable" };
-  }
+    },
+    turboPostTimeoutMs(args.bytes.byteLength),
+  );
+  if (got.kind !== "ok") return got;
+  const res = got.res;
+  if (res.status === 402) return { kind: "paymentRequired", status: 402 };
+  if (res.status === 413) return { kind: "tooLarge", status: 413 };
+  const body = await readText(res);
+  if (res.status === 200) return { kind: "ok", status: 200, body };
+  if (res.status === 202) return { kind: "accepted", status: 202, body };
+  if (res.status >= 500) return { kind: "unavailable" };
+  return { kind: "other", status: res.status, body };
 }
 
 export async function turboGetTxStatus(args: {
@@ -427,21 +531,24 @@ export async function turboGetTxStatus(args: {
     args.uploadBase,
     `/tx/${encodeURIComponent(args.id)}/status`,
   );
-  try {
-    const res = await fetchImpl(url, { method: "GET" });
-    if (res.status === 404) return { kind: "absent" };
-    if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
-    const text = (await readText(res)).trim();
-    if (text.length === 0) return { kind: "protocol" };
-    const obj = parseJsonObject(text);
-    if (obj != null) {
-      if (typeof obj.status !== "string" || obj.status.length === 0) {
-        return { kind: "protocol" };
-      }
-      return { kind: "exists", status: obj.status };
+  const got = await callTurboFetch(
+    fetchImpl,
+    url,
+    { method: "GET" },
+    TURBO_REQUEST_TIMEOUT_MS,
+  );
+  if (got.kind !== "ok") return got;
+  const res = got.res;
+  if (res.status === 404) return { kind: "absent" };
+  if (res.status < 200 || res.status >= 300) return { kind: "unavailable" };
+  const text = (await readText(res)).trim();
+  if (text.length === 0) return { kind: "protocol" };
+  const obj = parseJsonObject(text);
+  if (obj != null) {
+    if (typeof obj.status !== "string" || obj.status.length === 0) {
+      return { kind: "protocol" };
     }
-    return { kind: "exists", status: text };
-  } catch {
-    return { kind: "unavailable" };
+    return { kind: "exists", status: obj.status };
   }
+  return { kind: "exists", status: text };
 }

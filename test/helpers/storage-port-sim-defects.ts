@@ -240,7 +240,11 @@ export const PLANTED_DEFECTS: readonly PlantedDefect[] = [
     owner: "upload",
     patch: (s) => ({
       ...s,
-      upload: replace(s.upload, "if (now() - startedAt >= depositWaitMs) {", "if (true) {"),
+      upload: replace(
+        s.upload,
+        "if (elapsedMs >= depositWaitMs) {",
+        "if (true) {",
+      ),
     }),
   },
 ];

@@ -423,6 +423,15 @@ export function defaultStorageDepositLock(): StorageDepositLockPort | null {
  */
 export type StorageCreditMetBy = "balance" | "deposit";
 
+/**
+ * Why a `pending` credit result is still open — the upload job surfaces this
+ * as a credit-wait progress state (ADR 0017: wait holding signed bytes).
+ */
+export type StorageCreditAwaited =
+  | "chain_confirmation"
+  | "service_acknowledgement"
+  | "service_not_seen";
+
 export type StorageCreditResult =
   | { kind: "ok"; notices: StorageDepositNotice[]; metBy: StorageCreditMetBy }
   | {
@@ -430,6 +439,8 @@ export type StorageCreditResult =
       notices: StorageDepositNotice[];
       /** An earlier deposit is still resolving; the caller waits and asks again. */
       txId?: string;
+      /** What must happen before credit can be treated as met. */
+      awaited: StorageCreditAwaited;
     }
   | {
       kind: "refused";
@@ -533,6 +544,11 @@ type Ctx = {
   claimed: Set<string>;
   /** True when resolve cleared an entry via `creditedTransaction` this call. */
   creditedThisCall: boolean;
+  /**
+   * Last keep reason for a blocking entry during this resolve pass — becomes
+   * the `pending.awaited` the upload job shows.
+   */
+  pendingAwaited: StorageCreditAwaited | null;
 };
 
 function recordTxId(record: StorageDepositRecord): string | null {
@@ -597,7 +613,11 @@ function loadSlots(
 }
 
 type Resolved =
-  | { kind: "keep"; record: StorageDepositRecord }
+  | {
+      kind: "keep";
+      record: StorageDepositRecord;
+      awaited: StorageCreditAwaited;
+    }
   | { kind: "clear" };
 
 /** Intent / watch → sent when the chain shows the deposit; otherwise a decision. */
@@ -616,7 +636,7 @@ async function resolveIntent(
     // Missing ports: this session cannot observe the chain — keep.
     // Pinned `to` is type-guaranteed at the service-row boundary.
     if (evm == null || !isAddress(ctx.payer)) {
-      return { kind: "keep", record };
+      return { kind: "keep", record, awaited: "chain_confirmation" };
     }
     let search: EvmDepositIntentSearch;
     try {
@@ -629,7 +649,7 @@ async function resolveIntent(
         excluded: [...ctx.claimed] as `0x${string}`[],
       });
     } catch {
-      return { kind: "keep", record };
+      return { kind: "keep", record, awaited: "chain_confirmation" };
     }
     if (search.kind === "found") {
       ctx.claimed.add(search.hash);
@@ -664,15 +684,16 @@ async function resolveIntent(
           createdAt: record.createdAt,
           watchStartedAt: ctx.now,
         },
+        awaited: "chain_confirmation",
       };
     }
-    return { kind: "keep", record };
+    return { kind: "keep", record, awaited: "chain_confirmation" };
   }
 
   // SVM intent: not-sent only when the finalized height is past lastValid.
   const svm = ctx.ports.svm;
   if (svm == null || record.namespace !== Number(ctx.stack.namespace)) {
-    return { kind: "keep", record };
+    return { kind: "keep", record, awaited: "chain_confirmation" };
   }
   let height: bigint;
   let search: SvmDepositIntentSearch;
@@ -686,7 +707,7 @@ async function resolveIntent(
       excluded: [...ctx.claimed],
     });
   } catch {
-    return { kind: "keep", record };
+    return { kind: "keep", record, awaited: "chain_confirmation" };
   }
   if (search.kind === "found") {
     ctx.claimed.add(search.signature);
@@ -710,7 +731,7 @@ async function resolveIntent(
   ) {
     return { kind: "clear" };
   }
-  return { kind: "keep", record };
+  return { kind: "keep", record, awaited: "chain_confirmation" };
 }
 
 /** Submit the user's own tx id; decide the entry's fate from the service's answer. */
@@ -751,7 +772,11 @@ async function submitSent(
     });
   }
   // pending / notFound / unavailable → keep and retry
-  return { kind: "keep", record };
+  if (answer.kind === "notFound") {
+    return { kind: "keep", record, awaited: "service_not_seen" };
+  }
+  // pendingTransaction or unavailable (incl. timeout): still waiting on Turbo.
+  return { kind: "keep", record, awaited: "service_acknowledgement" };
 }
 
 async function resolveSent(
@@ -764,7 +789,7 @@ async function resolveSent(
     const to = pinnedFor(ctx.plan, start.token);
     // Missing ports: this session cannot observe the chain — keep.
     if (evm == null || !isAddress(ctx.payer)) {
-      return { kind: "keep", record: start };
+      return { kind: "keep", record: start, awaited: "chain_confirmation" };
     }
     let record = start;
     for (let hop = 0; hop <= EVM_REPLACEMENT_MAX_HOPS; hop++) {
@@ -778,9 +803,11 @@ async function resolveSent(
           minValue: BigInt(record.amountBaseUnits),
         });
       } catch {
-        return { kind: "keep", record };
+        return { kind: "keep", record, awaited: "chain_confirmation" };
       }
-      if (outcome.kind === "pending") return { kind: "keep", record };
+      if (outcome.kind === "pending") {
+        return { kind: "keep", record, awaited: "chain_confirmation" };
+      }
       if (outcome.kind === "cancelled") {
         ctx.notices.push({ cause: "deposit_cancelled", txId: record.txHash });
         return { kind: "clear" };
@@ -804,12 +831,12 @@ async function resolveSent(
       }
       return submitSent(ctx, record);
     }
-    return { kind: "keep", record };
+    return { kind: "keep", record, awaited: "chain_confirmation" };
   }
 
   const svm = ctx.ports.svm;
   if (svm == null || start.namespace !== Number(ctx.stack.namespace)) {
-    return { kind: "keep", record: start };
+    return { kind: "keep", record: start, awaited: "chain_confirmation" };
   }
   let outcome: SvmConfirmOutcome;
   try {
@@ -819,9 +846,11 @@ async function resolveSent(
       lastValidBlockHeight: BigInt(start.lastValidBlockHeight),
     });
   } catch {
-    return { kind: "keep", record: start };
+    return { kind: "keep", record: start, awaited: "chain_confirmation" };
   }
-  if (outcome.kind === "status_unknown") return { kind: "keep", record: start };
+  if (outcome.kind === "status_unknown") {
+    return { kind: "keep", record: start, awaited: "chain_confirmation" };
+  }
   if (outcome.kind === "landed_with_error") {
     ctx.notices.push({ cause: "deposit_landed_error", txId: start.signature });
     return { kind: "clear" };
@@ -831,10 +860,10 @@ async function resolveSent(
     try {
       const finalized = await svm.readFinalizedBlockHeight();
       if (finalized <= BigInt(start.lastValidBlockHeight)) {
-        return { kind: "keep", record: start };
+        return { kind: "keep", record: start, awaited: "chain_confirmation" };
       }
     } catch {
-      return { kind: "keep", record: start };
+      return { kind: "keep", record: start, awaited: "chain_confirmation" };
     }
     ctx.notices.push({ cause: "deposit_expired", txId: start.signature });
     return { kind: "clear" };
@@ -862,6 +891,7 @@ async function resolveRecord(
  * Every transition is persisted before the next effect.
  */
 async function resolveAll(ctx: Ctx, slots: Slot[]): Promise<Slot[]> {
+  ctx.pendingAwaited = null;
   for (const slot of slots) {
     const id = recordTxId(slot.record);
     if (id != null) ctx.claimed.add(id);
@@ -889,6 +919,9 @@ async function resolveAll(ctx: Ctx, slots: Slot[]): Promise<Slot[]> {
     }
     if (JSON.stringify(next) !== JSON.stringify(current)) {
       persist(ctx.store, slot.key, next);
+    }
+    if (isBlockingStorageDepositRecord(next)) {
+      ctx.pendingAwaited = resolved.awaited;
     }
     out.push({ key: slot.key, record: next });
   }
@@ -1236,7 +1269,12 @@ async function criticalSection(args: {
   }
 
   if (slots.some((s) => isBlockingStorageDepositRecord(s.record))) {
-    return { kind: "pending", notices: ctx.notices, txId: openTxId(slots) };
+    return {
+      kind: "pending",
+      notices: ctx.notices,
+      txId: openTxId(slots),
+      awaited: ctx.pendingAwaited ?? "chain_confirmation",
+    };
   }
 
   const shortfall = requiredWinc - balance;
@@ -1275,7 +1313,12 @@ async function criticalSection(args: {
   if (after >= requiredWinc) {
     return { kind: "ok", notices: ctx.notices, metBy: "deposit" };
   }
-  return { kind: "pending", notices: ctx.notices, txId: openTxId(slots) };
+  return {
+    kind: "pending",
+    notices: ctx.notices,
+    txId: openTxId(slots),
+    awaited: ctx.pendingAwaited ?? "chain_confirmation",
+  };
 }
 
 /**
@@ -1357,6 +1400,7 @@ export async function ensureStorageCredit(args: {
     notices,
     claimed: new Set<string>(),
     creditedThisCall: false,
+    pendingAwaited: null,
   };
 
   try {

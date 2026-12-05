@@ -44,9 +44,12 @@ import {
   formatStorageDepositError,
   StorageDepositRefusal,
   storagePayerAddress,
+  type StorageCreditAwaited,
   type StorageDepositNotice,
   type StorageDepositPorts,
 } from "@/lib/storage/storage-deposit";
+
+export type { StorageCreditAwaited };
 import {
   planStorageUpload,
   storageUploadPlanRefusalMessage,
@@ -90,7 +93,14 @@ export type StorageUploadItem = {
 
 export type StorageUploadProgress =
   | { kind: "photos"; current: number; total: number; batch?: boolean }
-  | { kind: "metadata" };
+  | { kind: "metadata" }
+  | {
+      kind: "credit_wait";
+      /** Deposit tx id when known (sent entry); omitted while still an intent. */
+      txId?: string;
+      awaited: StorageCreditAwaited;
+      elapsedMs: number;
+    };
 
 export type StorageUploadWalletArgs = {
   account: ActiveAccount;
@@ -569,8 +579,15 @@ export async function runStorageUploadJob(
           creditHolderName: result.creditHolderName,
         });
       }
-      // pending: an earlier deposit is resolving — wait, holding the bytes.
-      if (now() - startedAt >= depositWaitMs) {
+      // pending: deposit resolving — emit a visible wait state, hold the bytes.
+      const elapsedMs = now() - startedAt;
+      args.onProgress?.({
+        kind: "credit_wait",
+        ...(result.txId != null ? { txId: result.txId } : {}),
+        awaited: result.awaited,
+        elapsedMs,
+      });
+      if (elapsedMs >= depositWaitMs) {
         throw new StorageUploadRefusal("deposit_wait_timeout", {
           detail: result.txId,
         });

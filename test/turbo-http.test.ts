@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
+  callTurboFetch,
   decodeTurboSubmitBody,
+  TURBO_POST_TIMEOUT_FLOOR_MS,
+  TURBO_REQUEST_TIMEOUT_MS,
   turboGetBalance,
   turboGetFree,
   turboGetInfo,
@@ -11,6 +14,7 @@ import {
   turboGetTxStatus,
   turboGetUploadInfo,
   turboPostDataItem,
+  turboPostTimeoutMs,
   turboSubmitDeposit,
   type TurboFetch,
 } from "@/lib/storage/turbo-http";
@@ -410,5 +414,46 @@ describe("turbo-http recorded responses", () => {
       })),
     });
     assert.equal(uploadMissing.kind, "protocol");
+  });
+});
+
+describe("turbo-http timeout policy", () => {
+  it("callTurboFetch maps a hung fetch to unavailable detail timeout", async () => {
+    const hung: TurboFetch = () => new Promise(() => {});
+    const started = Date.now();
+    const got = await callTurboFetch(hung, "https://example.test/x", { method: "GET" }, 40);
+    assert.ok(Date.now() - started < 2_000, "bound must fire well under the hang");
+    assert.deepEqual(got, { kind: "unavailable", detail: "timeout" });
+  });
+
+  it("POST bound scales with item size; request bound is the shared GET/submit figure", () => {
+    assert.equal(TURBO_REQUEST_TIMEOUT_MS, 30_000);
+    assert.equal(TURBO_POST_TIMEOUT_FLOOR_MS, 30_000);
+    assert.ok(turboPostTimeoutMs(6 * 1024 * 1024) > TURBO_POST_TIMEOUT_FLOOR_MS);
+    assert.equal(turboPostTimeoutMs(0), TURBO_POST_TIMEOUT_FLOOR_MS);
+  });
+
+  it("source: every Turbo fetch goes through callTurboFetch with the policy bound", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const src = readFileSync(
+      join(process.cwd(), "lib/storage/turbo-http.ts"),
+      "utf8",
+    );
+    assert.match(src, /export async function callTurboFetch/);
+    assert.match(src, /TURBO_REQUEST_TIMEOUT_MS/);
+    assert.match(src, /turboPostTimeoutMs\(args\.bytes\.byteLength\)/);
+    // Nine product call sites: balance, free, price bytes, price token, info,
+    // upload info, submit, post, status — each via callTurboFetch.
+    const calls = src.match(/await callTurboFetch\(/g) ?? [];
+    assert.equal(calls.length, 9, `expected 9 callTurboFetch sites, got ${calls.length}`);
+    // No bare fetchImpl( outside callTurboFetch's own body.
+    const bare = [
+      ...src.matchAll(/await fetchImpl\(/g),
+    ].filter((m) => {
+      const before = src.slice(Math.max(0, m.index! - 80), m.index!);
+      return !before.includes("Promise.race");
+    });
+    assert.equal(bare.length, 0, "endpoint bodies must not call fetchImpl directly");
   });
 });

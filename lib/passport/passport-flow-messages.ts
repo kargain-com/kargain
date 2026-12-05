@@ -61,6 +61,35 @@ export function uploadProgressSubtitle(context: PassportFlowContext): string {
   return `${cap} ${storage}`;
 }
 
+/** Elapsed wait for a storage deposit credit (seconds / minutes). */
+export function formatUploadCreditWaitElapsed(elapsedMs: number): string {
+  const totalSec = Math.max(0, Math.floor(elapsedMs / 1000));
+  if (totalSec < 60) return `${totalSec}s`;
+  const minutes = Math.floor(totalSec / 60);
+  const seconds = totalSec % 60;
+  return seconds === 0 ? `${minutes}m` : `${minutes}m ${seconds}s`;
+}
+
+/**
+ * Primary line while the upload job waits on a pending Turbo deposit.
+ * `awaited` comes from the deposit owner; the credit holder is Turbo.
+ */
+export function uploadCreditWaitPrimary(
+  awaited:
+    | "chain_confirmation"
+    | "service_acknowledgement"
+    | "service_not_seen",
+): string {
+  switch (awaited) {
+    case "chain_confirmation":
+      return "Deposit sent. Waiting for on-chain confirmation…";
+    case "service_not_seen":
+      return "Deposit sent. Waiting for Turbo to see the transaction…";
+    case "service_acknowledgement":
+      return "Deposit sent. Waiting for Turbo to credit it…";
+  }
+}
+
 /** Sole chrome sentence for photo optimize failure — never Error.message. */
 export function passportImageOptimizeErrorMessage(_err?: unknown): string {
   return "Could not optimize one or more photos. Try different images.";

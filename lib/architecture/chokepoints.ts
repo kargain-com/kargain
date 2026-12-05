@@ -607,7 +607,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "turbo-transport",
     owner: "lib/storage/turbo-http.ts",
-    rule: "Sole HTTP client for the eight Turbo payment/upload endpoints; typed unions; never throws on HTTP status; no @ardrive/turbo-sdk; `/tx/{token}` and `/tx/{id}/status` are Turbo API paths (not commercial explorers) and are allowlisted in network-explorer-owner-policy for that reason",
+    rule: "Sole HTTP client for the eight Turbo payment/upload endpoints; owns request timeout policy (every call bounded; POST scales with bytes; timeout → unavailable detail timeout); typed unions; never throws on HTTP status; no @ardrive/turbo-sdk; `/tx/{token}` and `/tx/{id}/status` are Turbo API paths (not commercial explorers) and are allowlisted in network-explorer-owner-policy for that reason",
     guardTests: [
       "turbo-http.test.ts",
       "solana-web3-app-graph-policy.test.ts",

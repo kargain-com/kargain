@@ -106,6 +106,7 @@ import {
 } from "../lib/storage/storage-upload-plan.ts";
 import {
   decodeTurboSubmitBody,
+  TURBO_REQUEST_TIMEOUT_MS,
   turboGetBalance,
   turboGetPriceBytes,
   type TurboFetch,
@@ -302,6 +303,7 @@ const liveTurboFetch: TurboFetch = async (input, init) => {
     method: init?.method,
     headers: init?.headers,
     body: init?.body,
+    signal: init?.signal,
   });
   const bytes = new Uint8Array(await res.arrayBuffer());
   return {
@@ -311,8 +313,12 @@ const liveTurboFetch: TurboFetch = async (input, init) => {
   };
 };
 
+/** Gateway reads reuse the Turbo transport request bound (same policy owner). */
 const liveGatewayReader: GatewayReader = async (url) => {
-  const res = await fetch(url, { redirect: "follow" });
+  const res = await fetch(url, {
+    redirect: "follow",
+    signal: AbortSignal.timeout(TURBO_REQUEST_TIMEOUT_MS),
+  });
   return {
     status: res.status,
     contentType: res.headers.get("content-type"),
@@ -1157,8 +1163,21 @@ async function runNamespace(
         kargainStorageTags({ type: "sandbox-e2e", version: "1" }),
       ),
     ],
-    onProgress: (p) =>
-      log(namespace, p.kind === "photos" ? `post photos ${p.current}/${p.total}` : "post metadata"),
+    onProgress: (p) => {
+      if (p.kind === "photos") {
+        log(namespace, `post photos ${p.current}/${p.total}`);
+        return;
+      }
+      if (p.kind === "metadata") {
+        log(namespace, "post metadata");
+        return;
+      }
+      const tx = p.txId != null && p.txId.length > 0 ? ` tx=${p.txId}` : "";
+      log(
+        namespace,
+        `credit_wait awaited=${p.awaited} elapsedMs=${p.elapsedMs}${tx}`,
+      );
+    },
     onDepositNotice: (n) => log(namespace, `deposit notice: ${n.cause}`),
     ports: {
       ...harness.jobPorts,

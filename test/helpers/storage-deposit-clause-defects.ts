@@ -251,7 +251,8 @@ export const CLAUSE_DEFECTS: readonly ClauseDefect[] = [
     patch: [
       {
         file: DEPOSIT,
-        search: 'if (outcome.kind === "pending") return { kind: "keep", record };',
+        search:
+          'if (outcome.kind === "pending") {\n        return { kind: "keep", record, awaited: "chain_confirmation" };\n      }',
         replace:
           'if (outcome.kind === "pending") {\n        ctx.notices.push({ cause: "deposit_cancelled", txId: record.txHash });\n        return { kind: "clear" };\n      }',
       },
@@ -346,7 +347,8 @@ export const CLAUSE_DEFECTS: readonly ClauseDefect[] = [
         file: DEPOSIT,
         search:
           /ctx\.notices\.push\(\{\n      cause: "deposit_failed",\n      txId,\n      creditHolderName: creditHolderNameFor\(ctx\.plan\),\n    \}\);\n    return \{ kind: "clear" \};/,
-        replace: 'return { kind: "keep", record };',
+        replace:
+          'return { kind: "keep", record, awaited: "service_acknowledgement" };',
       },
     ],
     expectedFailTest: "failedTransaction clears the entry and surfaces a notice with the full tx id for Turbo",
@@ -378,7 +380,7 @@ export const CLAUSE_DEFECTS: readonly ClauseDefect[] = [
       {
         file: DEPOSIT,
         search:
-          /if \(slots\.some\(\(s\) => isBlockingStorageDepositRecord\(s\.record\)\)\) \{\s*return \{ kind: "pending", notices: ctx\.notices, txId: openTxId\(slots\) \};\s*\}/,
+          /if \(slots\.some\(\(s\) => isBlockingStorageDepositRecord\(s\.record\)\)\) \{\s*return \{\s*kind: "pending",\s*notices: ctx\.notices,\s*txId: openTxId\(slots\),\s*awaited: ctx\.pendingAwaited \?\? "chain_confirmation",\s*\};\s*\}/,
         replace: "",
       },
     ],

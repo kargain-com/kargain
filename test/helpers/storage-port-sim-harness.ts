@@ -40,6 +40,7 @@ import {
   type StorageUploadCreditPath,
   type StorageUploadItem,
   type StorageUploadJobResult,
+  type StorageUploadProgress,
 } from "@/lib/storage/storage-upload";
 import {
   planStorageUpload,
@@ -237,6 +238,8 @@ export type PortWorld = {
   integrity: string[];
   failure: string | null;
   result: StorageUploadJobResult | null;
+  /** Progress events from the upload job (credit_wait / photos / metadata). */
+  progress: StorageUploadProgress[];
 };
 
 /** The SVM storage plan needs an RPC url configured; no request is ever made to it. */
@@ -348,6 +351,7 @@ function createPortWorld(sc: Scenario, crashAt: number): PortWorld {
     integrity: [],
     failure: null,
     result: null,
+    progress: [],
   };
 }
 
@@ -884,6 +888,9 @@ async function driveJob(
       buildItems: (photoUris) => [
         storageItemFromJson({ name: "listing", photos: photoUris }),
       ],
+      onProgress: (p) => {
+        w.progress.push(p);
+      },
       ports: {
         sleep: async () => {
           guard(w);
@@ -1143,6 +1150,39 @@ export function checkProperties(w: PortWorld): Violation[] {
           "P5",
           `creditPath=${w.result.creditPath}, expected ${expected}`,
         );
+      }
+      // Background credit: the job must emit credit_wait while the service
+      // credits after confirmations (visible wait; never silent).
+      if (
+        w.crashes === 0 &&
+        w.sc.kind === "job" &&
+        (w.sc.creditMode ?? "resubmit") === "background" &&
+        (w.sc.expectCreditPath ?? "deposited") === "deposited" &&
+        !w.sc.metaOnly &&
+        (w.sc.initialBalanceWinc ?? 0n) === 0n
+      ) {
+        const waits = w.progress.filter((p) => p.kind === "credit_wait");
+        if (waits.length === 0) {
+          add(
+            "P4",
+            "background credit emitted no credit_wait progress while the deposit was pending",
+          );
+        } else {
+          const kinds = new Set(waits.map((p) => p.awaited));
+          const ok =
+            kinds.has("chain_confirmation") ||
+            kinds.has("service_acknowledgement") ||
+            kinds.has("service_not_seen");
+          if (!ok) {
+            add(
+              "P4",
+              `credit_wait awaited values unexpected: ${[...kinds].join(",")}`,
+            );
+          }
+          if (waits.some((p) => p.txId == null || p.txId.length === 0)) {
+            add("P4", "credit_wait after send must carry the deposit tx id");
+          }
+        }
       }
     }
   }
