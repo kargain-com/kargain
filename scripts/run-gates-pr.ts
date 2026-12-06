@@ -6,6 +6,7 @@
  * A missing host toolchain fails the named gate; nothing is skipped.
  */
 import { spawnSync } from "node:child_process";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -17,6 +18,16 @@ import {
 import { collectChangedFilesFromGit } from "./ci-affected-areas.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** Local Rust/Agave installs often live outside a non-login PATH. */
+function gateEnv(): NodeJS.ProcessEnv {
+  const extras = [
+    join(homedir(), ".cargo", "bin"),
+    join(homedir(), ".local", "share", "solana", "install", "active_release", "bin"),
+  ];
+  const path = [extras.join(":"), process.env.PATH ?? ""].filter(Boolean).join(":");
+  return { ...process.env, PATH: path };
+}
 
 function gitStdout(args: string[]): string {
   const result = spawnSync("git", args, {
@@ -43,6 +54,7 @@ function isCommandPresent(command: string): boolean {
   const result = spawnSync("sh", ["-c", `command -v ${command}`], {
     cwd: ROOT,
     encoding: "utf8",
+    env: gateEnv(),
     shell: false,
   });
   return result.status === 0;
@@ -53,7 +65,7 @@ function runGate(gate: FullGateScript): number {
   const result = spawnSync("pnpm", [gate], {
     cwd: ROOT,
     stdio: "inherit",
-    env: process.env,
+    env: gateEnv(),
     shell: false,
   });
   if (result.error) {
