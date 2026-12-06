@@ -6,7 +6,7 @@ Decentralized peer-to-peer marketplace for used vehicles. Multi-VM (EVM + SVM): 
 
 ## How work flows
 
-One issue → one branch → one PR. The brief is the issue body plus its comments. If the brief conflicts with the code or a merged ADR, stop and report before writing code. Branch `<N>-<short-slug>` from a fresh `master`. Never delete, move, or overwrite untracked or gitignored files. For the [pause classes](#pause-classes-adr-first) below, design first: open an ADR PR and get maintainer approval before product code. A change to a Dockerfile, runtime dependencies, service start-up, or environment ships with a local Docker run of the service and its output in the PR. **Evidence** (PR section) holds what CI does not produce: measurements and red/green output named in the issue's Acceptance, the local Docker run when required, and gates that are not yet in CI — each command run on the PR head with the tail of its output; do not paste CI job results. Nobody pushes to `master`; only the maintainer merges, deploys, and runs on-chain operations. Never read, print, or commit `.env*` files (except `.env.example`) or keypairs. The report is the PR URL and head SHA; CI is read at review.
+One issue → one branch → one PR. The brief is the issue body plus its comments. If the brief conflicts with the code or a merged ADR, stop and report before writing code. Branch `<N>-<short-slug>` from a fresh `master`. Never delete, move, or overwrite untracked or gitignored files. For the [pause classes](#pause-classes-adr-first) below, design first: open an ADR PR and get maintainer approval before product code. A change to a Dockerfile, runtime dependencies, service start-up, or environment ships with a local Docker run of the service and its output in the PR. **Evidence** (PR section) holds what CI does not produce: measurements and red/green output named in the issue's Acceptance, the local Docker run when required, and gates that are not yet in CI — each command run on the PR head with the tail of its output; do not paste CI job results. `pnpm gates:pr` is green on the head before every push. Nobody pushes to `master`; only the maintainer merges, deploys, and runs on-chain operations. Never read, print, or commit `.env*` files (except `.env.example`) or keypairs. The report is the PR URL and head SHA; CI is read at review.
 
 ## Before any decision — three questions
 
@@ -27,6 +27,8 @@ Stop and file an ADR before changing:
 - Bridge / LayerZero / cross-chain custody
 - Commercial network registry, deploys, program upgrades, capacity extension
 - Auth, sessions, Nostr keys, denylist / resolver
+
+After the ADR, the verification harness lands in its own PR, proven on reference and planted cases. The implementation PR binds the real code to the merged harness and does not weaken it.
 
 ## Engineering rules
 

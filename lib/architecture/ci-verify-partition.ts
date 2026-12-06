@@ -6,7 +6,10 @@
  *   with ordered gate scripts. YAML must match job by job.
  * - POSITIONED_GATES / CI_GATE_SCRIPTS = always-on job steps (compile/typecheck/
  *   lint / layer suites / build).
- * - AREA_GATE_MAP = contributor `gates:<area>` lists + PR path globs.
+ * - AREA_GATE_MAP = contributor `gates:<area>` lists + PR path globs
+ *   (incl. `docs` — documentation-only PRs skip toolchain jobs).
+ * - `computePrGatePlan` = local `gates:pr` gate set (always-on ∪ affected
+ *   toolchain jobs); must equal the gates CI would run for the same change set.
  * - Outside CI: DEPLOY_MACHINE_VERIFY_SUITES and opt-in live gates (test:vincent:live).
  *
  * Every suite under test/ (*.test.ts) must be reachable from a CI job gate
@@ -229,7 +232,7 @@ export function closeUnderPrerequisites(
   return out;
 }
 
-export const AREA_KEYS = ["app", "contracts", "svm", "indexer"] as const;
+export const AREA_KEYS = ["app", "contracts", "svm", "indexer", "docs"] as const;
 
 export type AreaKey = (typeof AREA_KEYS)[number];
 
@@ -238,6 +241,21 @@ export type AreaGateEntry = {
   /** Path globs (minimatch-style prefixes / ** patterns) for PR affected-areas. */
   paths: readonly string[];
 };
+
+/**
+ * Areas that must not carry a toolchain-job gate (`app`, `docs`).
+ * Derived from CI_JOBS: every area that is never a path-filtered job's `area`.
+ */
+export function areasWithoutToolchainJob(
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+  keys: readonly AreaKey[] = AREA_KEYS,
+): ReadonlySet<AreaKey> {
+  const withJob = new Set<AreaKey>();
+  for (const job of jobs) {
+    if (job.area != null) withJob.add(job.area);
+  }
+  return new Set(keys.filter((a) => !withJob.has(a)));
+}
 
 /**
  * CI-config paths: any change forces every toolchain job on pull_request.
@@ -305,9 +323,9 @@ export const TOOLCHAIN_PROCESS_ENTRY_ROOTS: Readonly<
 
 /**
  * Per-area gate lists for `pnpm gates:<area>` + PR path filters.
- * `app` must contain no toolchain-job gate.
- * Prerequisites (e.g. `compile` for `test:ci`) are added by
- * `areaGatesInCiOrder` — do not hand-copy them into every area.
+ * Areas without a toolchain job (`app`, `docs`) must contain no
+ * toolchain-job gate. Prerequisites (e.g. `compile` for `test:ci`) are
+ * added by `areaGatesInCiOrder` — do not hand-copy them into every area.
  */
 export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
   app: {
@@ -466,6 +484,20 @@ export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
       "test:svm-ingest",
     ],
   },
+  docs: {
+    paths: [
+      "docs/**",
+      "README.md",
+      "CONTRIBUTING.md",
+      "SECURITY.md",
+      "AGENTS.md",
+      "LICENSE",
+      ".github/ISSUE_TEMPLATE/**",
+      ".github/PULL_REQUEST_TEMPLATE.md",
+    ],
+    // Like app: no toolchain-job gate. Prerequisites close under areaGatesInCiOrder.
+    gates: ["test:ci"],
+  },
 };
 
 /** Area gates closed under prerequisites, in canonical CI order. */
@@ -484,7 +516,7 @@ export function areaGatesInCiOrder(
 export type AreaMembershipHole =
   | { kind: "orphan_gate"; gate: FullGateScript }
   | { kind: "unknown_gate"; area: AreaKey; gate: string }
-  | { kind: "app_toolchain"; gate: FullGateScript }
+  | { kind: "area_toolchain"; area: AreaKey; gate: FullGateScript }
   | {
       kind: "prerequisite_order";
       gate: FullGateScript;
@@ -498,9 +530,10 @@ export type AreaMembershipHole =
     };
 
 /**
- * Every full-set gate ∈ ≥1 area; union = full set; app ∩ toolchain-job gates = ∅;
- * prerequisites precede dependents in canonical order; every area's resolved
- * list (via `closurePrereqs`) is closed under `requiredPrereqs`.
+ * Every full-set gate ∈ ≥1 area; union = full set; areas without a toolchain
+ * job ∩ toolchain-job gates = ∅; prerequisites precede dependents in canonical
+ * order; every area's resolved list (via `closurePrereqs`) is closed under
+ * `requiredPrereqs`.
  *
  * Plant: pass `closurePrereqs: {}` while `requiredPrereqs` stays live — areas
  * that declare `test:ci` then miss `compile`.
@@ -519,6 +552,7 @@ export function findAreaMembershipHoles(
   const holes: AreaMembershipHole[] = [];
   const covered = new Set<FullGateScript>();
   const toolchain = toolchainJobGateSet(jobs);
+  const noToolchainAreas = areasWithoutToolchainJob(jobs);
   const order = fullGateSetInCiOrder(jobs);
   const index = new Map(order.map((g, i) => [g, i]));
 
@@ -542,8 +576,15 @@ export function findAreaMembershipHoles(
         continue;
       }
       covered.add(gate as FullGateScript);
-      if (area === "app" && toolchain.has(gate as FullGateScript)) {
-        holes.push({ kind: "app_toolchain", gate: gate as FullGateScript });
+      if (
+        noToolchainAreas.has(area) &&
+        toolchain.has(gate as FullGateScript)
+      ) {
+        holes.push({
+          kind: "area_toolchain",
+          area,
+          gate: gate as FullGateScript,
+        });
       }
     }
     const resolved = new Set(
@@ -1210,4 +1251,181 @@ export function findAreaPathClosureHoles(args: {
     });
   }
   return holes;
+}
+
+// ─── Local gates:pr plan (same owner as CI job selection) ───────────────────
+
+export type PrGatePlan = {
+  affected: AreaKey[];
+  unmatched: boolean;
+  ciConfig: boolean;
+  runAllToolchain: boolean;
+  toolchainJobs: CiJobId[];
+  /**
+   * Gates CI would run for this change set: always-on ∪ affected toolchain
+   * jobs, in canonical CI order. Sole input for `pnpm gates:pr`.
+   */
+  gates: FullGateScript[];
+};
+
+/**
+ * Gate plan for a local change set. Derived only from `computeAffectedAreas`
+ * + `CI_JOBS` — the same decision CI's affected-areas job uses.
+ */
+export function computePrGatePlan(args: {
+  changedFiles: readonly string[];
+  forceAll?: boolean;
+  map?: Record<AreaKey, AreaGateEntry>;
+  jobs?: readonly CiJobEntry[];
+}): PrGatePlan {
+  const jobs = args.jobs ?? CI_JOBS;
+  const affected = computeAffectedAreas(args);
+  const runIds = new Set<CiJobId>(["always-on", ...affected.toolchainJobs]);
+  const wanted = new Set<FullGateScript>();
+  for (const job of jobs) {
+    if (!runIds.has(job.id)) continue;
+    for (const g of job.gates) wanted.add(g);
+  }
+  return {
+    affected: affected.affected,
+    unmatched: affected.unmatched,
+    ciConfig: affected.ciConfig,
+    runAllToolchain: affected.runAllToolchain,
+    toolchainJobs: affected.toolchainJobs,
+    gates: fullGateSetInCiOrder(jobs).filter((g) => wanted.has(g)),
+  };
+}
+
+/**
+ * Host commands a toolchain-job gate needs before `pnpm <gate>` can run.
+ * Absence must fail the named gate — never skip.
+ */
+export const TOOLCHAIN_GATE_HOST_COMMANDS: Readonly<
+  Partial<Record<ToolchainJobGateScript, string>>
+> = {
+  "test:e2e": "docker",
+  "test:svm": "cargo",
+  "test:svm-stand": "cargo",
+  "test:svm-ingest": "docker",
+};
+
+export type MissingGateToolchain = {
+  gate: FullGateScript;
+  command: string;
+};
+
+/** Gates in `gates` whose declared host command is absent. */
+export function findMissingGateToolchains(
+  gates: readonly FullGateScript[],
+  isCommandPresent: (command: string) => boolean,
+  requirements: Readonly<
+    Partial<Record<FullGateScript, string>>
+  > = TOOLCHAIN_GATE_HOST_COMMANDS,
+): MissingGateToolchain[] {
+  const missing: MissingGateToolchain[] = [];
+  for (const gate of gates) {
+    const command = requirements[gate];
+    if (command == null) continue;
+    if (!isCommandPresent(command)) {
+      missing.push({ gate, command });
+    }
+  }
+  return missing;
+}
+
+// ─── Toolchain jobs must not refer to docs-area paths ───────────────────────
+
+export type ToolchainDocsRefHole = {
+  file: string;
+  detail: string;
+};
+
+const INCLUDE_MACRO_RE =
+  /include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)/g;
+
+/**
+ * Whether a path-shaped string names a docs-area path (direct, after stripping
+ * leading `../`, or via a `docs/` / root-doc suffix).
+ */
+export function pathRefersToDocsArea(
+  raw: string,
+  docsGlobs: readonly string[] = AREA_GATE_MAP.docs.paths,
+): boolean {
+  const norm = raw.replace(/\\/g, "/").replace(/^\.\//, "").trim();
+  if (norm.length === 0) return false;
+  if (pathMatchesAnyGlob(norm, docsGlobs)) return true;
+  const stripped = norm.replace(/^(?:\.\.\/)+/, "");
+  if (stripped !== norm && pathMatchesAnyGlob(stripped, docsGlobs)) return true;
+  const docsIdx = norm.search(/(?:^|\/)docs\//);
+  if (docsIdx >= 0) {
+    const fromDocs = norm.slice(docsIdx).replace(/^\//, "");
+    if (pathMatchesAnyGlob(fromDocs, docsGlobs)) return true;
+  }
+  for (const g of docsGlobs) {
+    if (g.includes("*")) continue;
+    if (norm === g || norm.endsWith(`/${g}`)) return true;
+  }
+  return false;
+}
+
+/**
+ * Docs-area path references inside a single source file (string literals and
+ * Rust `include_str!` / `include_bytes!` arguments).
+ */
+export function findDocsAreaRefsInSource(
+  source: string,
+  docsGlobs: readonly string[] = AREA_GATE_MAP.docs.paths,
+): string[] {
+  const hits: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw: string) => {
+    if (!pathRefersToDocsArea(raw, docsGlobs)) return;
+    if (seen.has(raw)) return;
+    seen.add(raw);
+    hits.push(raw);
+  };
+
+  INCLUDE_MACRO_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = INCLUDE_MACRO_RE.exec(source)) !== null) {
+    push(m[1]!);
+  }
+
+  // Quoted path-shaped literals (TS/JS/Rust strings). Narrow to candidates
+  // that mention a docs-area stem before the glob check.
+  const litRe = /["'`]([^"'`\n]{1,240})["'`]/g;
+  while ((m = litRe.exec(source)) !== null) {
+    const raw = m[1]!;
+    if (
+      !/(?:^|\/|\.)docs\/|(?:^|\/)(?:README|CONTRIBUTING|SECURITY|AGENTS)\.md(?:$|[?#])|(?:^|\/)LICENSE(?:$|[?#])|(?:^|\/)\.github\/(?:ISSUE_TEMPLATE|PULL_REQUEST_TEMPLATE)/.test(
+        raw,
+      )
+    ) {
+      continue;
+    }
+    push(raw);
+  }
+  return hits;
+}
+
+/**
+ * Holes when any toolchain-job input file refers to a docs-area path.
+ * `files` is the job suite ∪ process-entry closure ∪ dirRoots ∪ Rust sources
+ * under `svm/` — collected by the policy suite, scanned here.
+ */
+export function findToolchainDocsRefHoles(args: {
+  files: ReadonlyMap<string, string>;
+  docsGlobs?: readonly string[];
+}): ToolchainDocsRefHole[] {
+  const docsGlobs = args.docsGlobs ?? AREA_GATE_MAP.docs.paths;
+  const holes: ToolchainDocsRefHole[] = [];
+  for (const [file, source] of args.files) {
+    for (const detail of findDocsAreaRefsInSource(source, docsGlobs)) {
+      holes.push({ file, detail });
+    }
+  }
+  return holes.sort(
+    (a, b) =>
+      a.file.localeCompare(b.file) || a.detail.localeCompare(b.detail),
+  );
 }

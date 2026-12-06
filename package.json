@@ -25,6 +25,8 @@
     "gates:contracts": "node --import tsx scripts/run-gates-area.ts contracts",
     "gates:svm": "node --import tsx scripts/run-gates-area.ts svm",
     "gates:indexer": "node --import tsx scripts/run-gates-area.ts indexer",
+    "gates:docs": "node --import tsx scripts/run-gates-area.ts docs",
+    "gates:pr": "node --import tsx scripts/run-gates-pr.ts",
     "test": "node --import tsx scripts/run-hardhat-test.ts",
     "deploy:local": "hardhat run scripts/deploy-local.ts --network localhost",
     "deploy:sepolia": "hardhat run scripts/deploy.ts --network baseSepolia",

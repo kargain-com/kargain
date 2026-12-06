@@ -60,13 +60,17 @@ stack: `./scripts/dev-local.sh` (see README).
 
 Locally, run the area that matches your change (and the `area:*` label). A UI
 contributor needs neither Docker nor Rust (`gates:app` closes under `compile`
-via gate prerequisites):
+via gate prerequisites). Documentation-only changes use `gates:docs`. Before
+every push, `pnpm gates:pr` must be green on the head — it runs the same gate
+set CI will run for the change set against `origin/master`:
 
 ```bash
 pnpm gates:app
 pnpm gates:contracts
 pnpm gates:svm
 pnpm gates:indexer
+pnpm gates:docs
+pnpm gates:pr
 ```
 
 Area membership lives only in
