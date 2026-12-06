@@ -403,7 +403,7 @@ describe("gate membership policy", () => {
           h.area === "docs" &&
           h.gate === "test:svm",
       ),
-      `expected area_toolchain docs/test:svm; got ${JSON.stringify(docsHoles)}`,
+      `expected area_toolchain for docs carrying test:svm; got ${JSON.stringify(docsHoles)}`,
     );
   });
 
