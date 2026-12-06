@@ -1381,8 +1381,8 @@ export function pathRefersToDocsArea(
     if (!joined.startsWith("../") && joined !== "..") pushCand(joined);
   }
 
-  // A nested `docs/…` segment only counts when the remainder is a docs-area path
-  // (not e.g. svm/… or a URL path already rejected above).
+  // A nested documents-root segment only counts when the remainder is a
+  // docs-area path (not e.g. svm/README.md or a URL path already rejected).
   const docsIdx = trimmed.search(/(?:^|\/)docs\//);
   if (docsIdx >= 0) {
     pushCand(trimmed.slice(docsIdx).replace(/^\//, ""));
@@ -1486,7 +1486,7 @@ function collectTsPathCandidates(fileName: string, source: string): string[] {
 
 function collectShellPathCandidates(source: string): string[] {
   const out: string[] = [];
-  // Unquoted docs/… tokens (and common file commands).
+  // Unquoted documents-root tokens (and common file commands).
   const re =
     /(?:^|[\s;|&])(?:(?:cat|head|tail|less|more|source|\.)\s+)?((?:\.\/|\.\.\/)*(?:docs\/[^\s;&|'"]+|(?:README|CONTRIBUTING|SECURITY|AGENTS)\.md|LICENSE|\.github\/(?:ISSUE_TEMPLATE\/[^\s;&|'"]+|PULL_REQUEST_TEMPLATE\.md)))/gm;
   let m: RegExpExecArray | null;

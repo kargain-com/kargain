@@ -871,7 +871,9 @@ describe("gate membership policy", () => {
       },
       {
         file: "scripts/e2e-local.sh",
-        source: "#!/usr/bin/env bash\ncat docs/contracts/SPEC.md\n",
+        source: ["#!/usr/bin/env bash", "cat docs/contracts/SPEC.md", ""].join(
+          "\n",
+        ),
         expectRed: true,
         needle: "docs/contracts/SPEC.md",
       },
