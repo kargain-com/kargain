@@ -840,11 +840,14 @@ describe("gate membership policy", () => {
     const fileSet = new Set<string>();
     for (const job of CI_JOBS) {
       if (job.area == null) continue;
+      const area = job.area;
+      if (!(area in TOOLCHAIN_PROCESS_ENTRY_ROOTS)) continue;
+      const processArea = area as keyof typeof TOOLCHAIN_PROCESS_ENTRY_ROOTS;
       for (const gate of job.gates) {
         if (gate === "test:svm") continue;
         for (const f of filesForCiGateScript(gate, PKG.scripts)) fileSet.add(f);
       }
-      const process = TOOLCHAIN_PROCESS_ENTRY_ROOTS[job.area];
+      const process = TOOLCHAIN_PROCESS_ENTRY_ROOTS[processArea];
       for (const e of process.tsEntries) fileSet.add(e);
       for (const root of process.dirRoots) {
         for (const f of listFilesUnder(root.replace(/\/$/, ""))) fileSet.add(f);
