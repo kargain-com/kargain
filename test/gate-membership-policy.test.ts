@@ -43,6 +43,7 @@ import {
   type FullGateScript,
 } from "../lib/architecture/ci-verify-partition.ts";
 import { listTestSuiteFiles } from "../lib/architecture/hardhat-test-suites.ts";
+import { dirtyWorkingTreePaths } from "../scripts/lib/run-gates.ts";
 import { buildStaticImportGraph } from "./policy-scan-helpers.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -807,8 +808,100 @@ describe("gate membership policy", () => {
       missing.some((m) => m.gate === "test:e2e" && m.command === "docker"),
       `expected test:e2e/docker missing; got ${JSON.stringify(missing)}`,
     );
+    const svmPlan = computePrGatePlan({
+      changedFiles: ["svm/Cargo.toml"],
+    });
+    assert.ok(svmPlan.gates.includes("test:svm-stand"));
+    const missingStand = findMissingGateToolchains(
+      svmPlan.gates,
+      (cmd) => cmd !== "solana-keygen",
+    );
+    assert.ok(
+      missingStand.some(
+        (m) => m.gate === "test:svm-stand" && m.command === "solana-keygen",
+      ),
+      `expected test:svm-stand/solana-keygen missing; got ${JSON.stringify(missingStand)}`,
+    );
     const present = findMissingGateToolchains(plan.gates, () => true);
     assert.deepEqual(present, []);
+  });
+
+  it("gates:pr dirty working tree plants are red; clean is green", () => {
+    assert.deepEqual(dirtyWorkingTreePaths({ porcelainStdout: "" }), []);
+    assert.deepEqual(
+      dirtyWorkingTreePaths({
+        porcelainStdout: " M lib/architecture/ci-verify-partition.ts\n",
+      }),
+      ["lib/architecture/ci-verify-partition.ts"],
+    );
+    assert.deepEqual(
+      dirtyWorkingTreePaths({
+        porcelainStdout: "?? scripts/run-gates-pr.ts\n",
+      }),
+      ["scripts/run-gates-pr.ts"],
+    );
+    assert.deepEqual(
+      dirtyWorkingTreePaths({
+        porcelainStdout:
+          " M package.json\n?? new-file.ts\nR  old.ts -> new.ts\n",
+      }).sort(),
+      ["new-file.ts", "new.ts", "old.ts", "package.json"].sort(),
+    );
+  });
+
+  it("docs-area ref table: join/resolve/shell/apostrophe red; svm README and URL green", () => {
+    const cases: Array<{ file: string; source: string; expectRed: boolean; needle?: string }> = [
+      {
+        file: "test/e2e-local.test.ts",
+        source: `import path from "node:path";\nconst p = path.join(ROOT, "docs", "contracts", "SPEC.md");\n`,
+        expectRed: true,
+        needle: "docs/contracts/SPEC.md",
+      },
+      {
+        file: "test/e2e-local.test.ts",
+        source: `import { resolve } from "node:path";\nimport { readdirSync } from "node:fs";\nreaddirSync(resolve(ROOT, "docs"));\n`,
+        expectRed: true,
+        needle: "docs",
+      },
+      {
+        file: "test/e2e-local.test.ts",
+        source: `it("doesn't drift", () => readFileSync("docs/contracts/SPEC.md"));\n`,
+        expectRed: true,
+        needle: "docs/contracts/SPEC.md",
+      },
+      {
+        file: "scripts/e2e-local.sh",
+        source: "#!/usr/bin/env bash\ncat docs/contracts/SPEC.md\n",
+        expectRed: true,
+        needle: "docs/contracts/SPEC.md",
+      },
+      {
+        file: "test/e2e-local.test.ts",
+        source: `const p = "svm/README.md";\n`,
+        expectRed: false,
+      },
+      {
+        file: "test/e2e-local.test.ts",
+        source: `const u = "https://example.com/docs/intro";\n`,
+        expectRed: false,
+      },
+    ];
+    for (const c of cases) {
+      const hits = findDocsAreaRefsInSource(c.file, c.source);
+      if (c.expectRed) {
+        assert.ok(
+          hits.length > 0 &&
+            (c.needle == null || hits.some((h) => h.includes(c.needle!))),
+          `expected red for ${c.needle ?? c.source.slice(0, 40)}; got ${JSON.stringify(hits)}`,
+        );
+      } else {
+        assert.deepEqual(
+          hits,
+          [],
+          `expected green for ${c.source.trim()}; got ${JSON.stringify(hits)}`,
+        );
+      }
+    }
   });
 
   it("live toolchain inputs do not refer to docs-area paths; planted refs are red then green", () => {
@@ -856,7 +949,6 @@ describe("gate membership policy", () => {
     for (const f of listFilesUnder("svm")) {
       if (/\.(?:rs|toml)$/.test(f)) fileSet.add(f);
     }
-    // Closures for path-filtered areas (static imports of process entries).
     for (const [area, jobId] of [
       ["contracts", "e2e"],
       ["svm", "svm"],
@@ -879,12 +971,15 @@ describe("gate membership policy", () => {
       "live toolchain inputs must not refer to docs-area paths",
     );
 
-    const e2ePlant = new Map(liveFiles);
     const e2eKey = "test/e2e-local.test.ts";
-    assert.ok(e2ePlant.has(e2eKey), "e2e suite must be in toolchain file set");
+    assert.ok(
+      liveFiles.has(e2eKey),
+      "e2e suite must be in collected live toolchain file set",
+    );
+    const e2ePlant = new Map(liveFiles);
     e2ePlant.set(
       e2eKey,
-      `${e2ePlant.get(e2eKey)}\nconst planted = "docs/adr/README.md";\n`,
+      `${liveFiles.get(e2eKey)}\nconst planted = "docs/adr/README.md";\n`,
     );
     const e2eRed = findToolchainDocsRefHoles({ files: e2ePlant });
     assert.ok(
@@ -894,38 +989,33 @@ describe("gate membership policy", () => {
       `expected e2e docs plant red; got ${JSON.stringify(e2eRed)}`,
     );
     assert.deepEqual(
-      findDocsAreaRefsInSource(liveFiles.get(e2eKey)!),
+      findDocsAreaRefsInSource(e2eKey, liveFiles.get(e2eKey)!),
       [],
       "unplanted e2e source must be green",
     );
 
-    const rustPlant = new Map<string, string>([
-      [
-        "svm/crates/kargain-price/src/lib.rs",
-        'fn plant() { let _ = include_str!("../../../../docs/contracts/SPEC.md"); }\n',
-      ],
-    ]);
+    const rustKey = "svm/crates/kargain-price/src/lib.rs";
+    assert.ok(
+      liveFiles.has(rustKey),
+      "Rust source must be in collected live toolchain file set",
+    );
+    const rustPlant = new Map(liveFiles);
+    rustPlant.set(
+      rustKey,
+      `${liveFiles.get(rustKey)}\nfn plant() { let _ = include_str!("../../../../docs/contracts/SPEC.md"); }\n`,
+    );
     const rustRed = findToolchainDocsRefHoles({ files: rustPlant });
     assert.ok(
       rustRed.some(
         (h) =>
-          h.file === "svm/crates/kargain-price/src/lib.rs" &&
-          h.detail.includes("docs/contracts/SPEC.md"),
+          h.file === rustKey && h.detail.includes("docs/contracts/SPEC.md"),
       ),
       `expected include_str! docs plant red; got ${JSON.stringify(rustRed)}`,
     );
     assert.deepEqual(
-      findToolchainDocsRefHoles({
-        files: new Map([
-          [
-            "svm/crates/kargain-price/src/lib.rs",
-            liveFiles.get("svm/crates/kargain-price/src/lib.rs") ??
-              'fn ok() { let _ = include_str!("../fixtures/ok.json"); }\n',
-          ],
-        ]),
-      }),
+      findDocsAreaRefsInSource(rustKey, liveFiles.get(rustKey)!),
       [],
-      "fixture include_str! must stay green",
+      "live Rust source without docs include must stay green",
     );
   });
 });

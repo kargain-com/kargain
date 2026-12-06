@@ -80,6 +80,7 @@ import {
   standRequestAirdropAndConfirm,
   confirmStandSentSignature,
 } from "./stand-tx-confirm.ts";
+import { standBlockTimeUnix } from "./stand-block-time.ts";
 import { isStandValidatorReadyNow } from "./stand-validator-ready.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -320,10 +321,7 @@ function readHold(data: Buffer): {
 }
 
 async function blockTime(conn: Conn): Promise<bigint> {
-  const slot = await conn.getSlot("confirmed");
-  const t = await conn.getBlockTime(slot);
-  if (t == null) throw new Error("getBlockTime returned null");
-  return BigInt(t);
+  return BigInt(await standBlockTimeUnix(conn));
 }
 
 function forceAuctionEndsAtIx(

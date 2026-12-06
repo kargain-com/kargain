@@ -24,6 +24,7 @@ import {
 } from "./stand-tx-confirm.ts";
 import { isStandValidatorReadyNow } from "./stand-validator-ready.ts";
 import { expectCustom } from "./stand-passport-commerce.ts";
+import { standRecallRequestedAtPastCooldown } from "./stand-block-time.ts";
 
 import {
   withStandArtifactBindings,
@@ -586,8 +587,8 @@ export async function runLiveConsignmentAutomaton(opts?: {
     ERR.ReturnCooldownPending,
   );
 
-  // Warp requested_at into the past (7d + 1)
-  const past = Math.floor(Date.now() / 1000) - 7 * 24 * 60 * 60 - 10;
+  // Warp requested_at from chain time (never host Date.now).
+  const past = await standRecallRequestedAtPastCooldown(conn);
   await sendAndConfirmTransaction(
     conn,
     new Transaction().add(

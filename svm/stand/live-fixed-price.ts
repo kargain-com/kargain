@@ -57,6 +57,10 @@ import {
   type StandArtifactBindings,
 } from "./stand-artifact-bindings.ts";
 import {
+  standBlockTimeUnix,
+  standRecallRequestedAtPastCooldown,
+} from "./stand-block-time.ts";
+import {
   STAND_PRICE_BAD,
   STAND_PRICE_FEED_ID,
   STAND_PRICE_FRESH,
@@ -1754,9 +1758,7 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
     "fresh price owner must be Pyth receiver",
   );
   const pricePublishTime = readPricePublishTime(Buffer.from(priceFreshInfo.data));
-  const slot = await conn.getSlot("confirmed");
-  let nowUnix = await conn.getBlockTime(slot);
-  if (nowUnix == null) nowUnix = Math.floor(Date.now() / 1000);
+  const nowUnix = await standBlockTimeUnix(conn);
   const skew = Math.max(0, nowUnix - pricePublishTime);
   const priceStalenessTolerance = admitStalenessTolerance(skew);
   console.warn(
@@ -2706,7 +2708,7 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
       ),
       [seller, payer],
     );
-    const past = Math.floor(Date.now() / 1000) - 7 * 24 * 60 * 60 - 10;
+    const past = await standRecallRequestedAtPastCooldown(conn);
     await sendAndConfirmTransaction(
       conn,
       new Transaction().add(

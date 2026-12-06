@@ -1,33 +1,23 @@
 /**
  * Derived `pnpm gates:pr` — runs the gates CI will run for this change set.
- * Change set = commits on HEAD against merge-base with origin/master
- * (`git diff --name-status base...HEAD`), same shape CI's affected-areas uses.
+ * Change set = commits on HEAD against merge-base with origin/master.
+ * Exit 0 means the content of HEAD passed: dirty working trees are refused.
  * Gate list owner: lib/architecture/ci-verify-partition `computePrGatePlan`.
- * A missing host toolchain fails the named gate; nothing is skipped.
+ * Execution: scripts/lib/run-gates (shared with gates:<area>).
  */
 import { spawnSync } from "node:child_process";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  computePrGatePlan,
-  findMissingGateToolchains,
-  type FullGateScript,
-} from "../lib/architecture/ci-verify-partition.ts";
+import { computePrGatePlan } from "../lib/architecture/ci-verify-partition.ts";
 import { collectChangedFilesFromGit } from "./ci-affected-areas.ts";
+import {
+  dirtyWorkingTreePaths,
+  readGitPorcelain,
+  runGatesInOrder,
+} from "./lib/run-gates.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-
-/** Local Rust/Agave installs often live outside a non-login PATH. */
-function gateEnv(): NodeJS.ProcessEnv {
-  const extras = [
-    join(homedir(), ".cargo", "bin"),
-    join(homedir(), ".local", "share", "solana", "install", "active_release", "bin"),
-  ];
-  const path = [extras.join(":"), process.env.PATH ?? ""].filter(Boolean).join(":");
-  return { ...process.env, PATH: path };
-}
 
 function gitStdout(args: string[]): string {
   const result = spawnSync("git", args, {
@@ -43,40 +33,19 @@ function gitStdout(args: string[]): string {
   return (result.stdout ?? "").trim();
 }
 
-function mergeBaseWithOriginMaster(): string {
-  return gitStdout(["merge-base", "HEAD", "origin/master"]);
-}
-
-function isCommandPresent(command: string): boolean {
-  if (!/^[A-Za-z0-9_:-]+$/.test(command)) {
-    throw new Error(`gates:pr: refused host-command probe for ${command}`);
-  }
-  const result = spawnSync("sh", ["-c", `command -v ${command}`], {
-    cwd: ROOT,
-    encoding: "utf8",
-    env: gateEnv(),
-    shell: false,
-  });
-  return result.status === 0;
-}
-
-function runGate(gate: FullGateScript): number {
-  console.log(`gates:pr: running pnpm ${gate}`);
-  const result = spawnSync("pnpm", [gate], {
-    cwd: ROOT,
-    stdio: "inherit",
-    env: gateEnv(),
-    shell: false,
-  });
-  if (result.error) {
-    console.error(result.error);
-    return 1;
-  }
-  return result.status === null ? 1 : result.status;
-}
-
 function main(): void {
-  const base = mergeBaseWithOriginMaster();
+  const dirty = dirtyWorkingTreePaths({
+    porcelainStdout: readGitPorcelain(ROOT),
+  });
+  if (dirty.length > 0) {
+    console.error(
+      "gates:pr: refusing a dirty working tree — commit or remove these paths so a green run describes HEAD:",
+    );
+    for (const p of dirty) console.error(`  ${p}`);
+    process.exit(1);
+  }
+
+  const base = gitStdout(["merge-base", "HEAD", "origin/master"]);
   const head = gitStdout(["rev-parse", "HEAD"]);
   const changedFiles = collectChangedFilesFromGit({ base, head, cwd: ROOT });
   if (changedFiles.length === 0) {
@@ -93,20 +62,12 @@ function main(): void {
       `toolchain=[${plan.toolchainJobs.join(",")}] gates=${plan.gates.length}`,
   );
 
-  const missing = findMissingGateToolchains(plan.gates, isCommandPresent);
-  if (missing.length > 0) {
-    for (const m of missing) {
-      console.error(
-        `gates:pr: gate ${m.gate} requires host command '${m.command}' — not found`,
-      );
-    }
-    process.exit(1);
-  }
-
-  for (const gate of plan.gates) {
-    const status = runGate(gate);
-    if (status !== 0) process.exit(status);
-  }
+  const result = runGatesInOrder({
+    label: "pr",
+    gates: plan.gates,
+    cwd: ROOT,
+  });
+  if (!result.ok) process.exit(result.exitCode);
 }
 
 main();

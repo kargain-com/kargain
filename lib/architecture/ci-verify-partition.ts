@@ -17,7 +17,11 @@
  * `test:verify` is not a full-gate-set member (CI already runs its runnable part as test:ci).
  */
 
+import path from "node:path";
+import ts from "typescript";
+
 import { HARDHAT_NATIVE_SUITES } from "./hardhat-test-suites";
+import { collectStringLiterals } from "./path-document-refs";
 
 export const VERIFY_SCRIPT_NAME = "test:verify" as const;
 
@@ -1298,15 +1302,16 @@ export function computePrGatePlan(args: {
 
 /**
  * Host commands a toolchain-job gate needs before `pnpm <gate>` can run.
- * Absence must fail the named gate — never skip.
+ * Absence must fail the named gate — never skip. Lists are complete: every
+ * command the gate's entry script requires (e.g. Agave `solana-keygen` for stand).
  */
 export const TOOLCHAIN_GATE_HOST_COMMANDS: Readonly<
-  Partial<Record<ToolchainJobGateScript, string>>
+  Partial<Record<ToolchainJobGateScript, readonly string[]>>
 > = {
-  "test:e2e": "docker",
-  "test:svm": "cargo",
-  "test:svm-stand": "cargo",
-  "test:svm-ingest": "docker",
+  "test:e2e": ["docker"],
+  "test:svm": ["cargo"],
+  "test:svm-stand": ["cargo", "solana-keygen"],
+  "test:svm-ingest": ["docker"],
 };
 
 export type MissingGateToolchain = {
@@ -1319,15 +1324,17 @@ export function findMissingGateToolchains(
   gates: readonly FullGateScript[],
   isCommandPresent: (command: string) => boolean,
   requirements: Readonly<
-    Partial<Record<FullGateScript, string>>
+    Partial<Record<FullGateScript, readonly string[]>>
   > = TOOLCHAIN_GATE_HOST_COMMANDS,
 ): MissingGateToolchain[] {
   const missing: MissingGateToolchain[] = [];
   for (const gate of gates) {
-    const command = requirements[gate];
-    if (command == null) continue;
-    if (!isCommandPresent(command)) {
-      missing.push({ gate, command });
+    const commands = requirements[gate];
+    if (commands == null) continue;
+    for (const command of commands) {
+      if (!isCommandPresent(command)) {
+        missing.push({ gate, command });
+      }
     }
   }
   return missing;
@@ -1344,66 +1351,200 @@ const INCLUDE_MACRO_RE =
   /include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)/g;
 
 /**
- * Whether a path-shaped string names a docs-area path (direct, after stripping
- * leading `../`, or via a `docs/` / root-doc suffix).
+ * Resolve a candidate to a repo-relative path and ask docs-area globs.
+ * URLs and non-path strings are never docs-area refs.
  */
 export function pathRefersToDocsArea(
   raw: string,
   docsGlobs: readonly string[] = AREA_GATE_MAP.docs.paths,
+  fromFile?: string,
 ): boolean {
-  const norm = raw.replace(/\\/g, "/").replace(/^\.\//, "").trim();
-  if (norm.length === 0) return false;
-  if (pathMatchesAnyGlob(norm, docsGlobs)) return true;
-  const stripped = norm.replace(/^(?:\.\.\/)+/, "");
-  if (stripped !== norm && pathMatchesAnyGlob(stripped, docsGlobs)) return true;
-  const docsIdx = norm.search(/(?:^|\/)docs\//);
-  if (docsIdx >= 0) {
-    const fromDocs = norm.slice(docsIdx).replace(/^\//, "");
-    if (pathMatchesAnyGlob(fromDocs, docsGlobs)) return true;
+  const trimmed = raw.replace(/\\/g, "/").trim();
+  if (trimmed.length === 0) return false;
+  // Scheme / URL — not a repository path.
+  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return false;
+  if (trimmed.startsWith("//")) return false;
+
+  const candidates = new Set<string>();
+  const pushCand = (p: string) => {
+    const n = p.replace(/^\.\//, "").replace(/\/+$/, "");
+    if (n.length > 0) candidates.add(n);
+  };
+
+  pushCand(trimmed);
+  pushCand(trimmed.replace(/^(?:\.\.\/)+/, ""));
+
+  if (fromFile != null && (trimmed.startsWith("./") || trimmed.startsWith("../"))) {
+    const joined = path.posix.normalize(
+      path.posix.join(path.posix.dirname(fromFile.replace(/\\/g, "/")), trimmed),
+    );
+    if (!joined.startsWith("../") && joined !== "..") pushCand(joined);
   }
-  for (const g of docsGlobs) {
-    if (g.includes("*")) continue;
-    if (norm === g || norm.endsWith(`/${g}`)) return true;
+
+  // A nested `docs/…` segment only counts when the remainder is a docs-area path
+  // (not e.g. svm/… or a URL path already rejected above).
+  const docsIdx = trimmed.search(/(?:^|\/)docs\//);
+  if (docsIdx >= 0) {
+    pushCand(trimmed.slice(docsIdx).replace(/^\//, ""));
+  }
+
+  for (const cand of candidates) {
+    if (pathMatchesAnyGlob(cand, docsGlobs)) return true;
   }
   return false;
 }
 
+function tsScriptKind(fileName: string): ts.ScriptKind {
+  if (fileName.endsWith(".tsx")) return ts.ScriptKind.TSX;
+  if (fileName.endsWith(".jsx")) return ts.ScriptKind.JSX;
+  if (fileName.endsWith(".js") || fileName.endsWith(".mjs") || fileName.endsWith(".cjs")) {
+    return ts.ScriptKind.JS;
+  }
+  return ts.ScriptKind.TS;
+}
+
+function unwrapExpr(expr: ts.Expression): ts.Expression {
+  let e: ts.Expression = expr;
+  while (
+    ts.isParenthesizedExpression(e) ||
+    ts.isAsExpression(e) ||
+    ts.isTypeAssertionExpression(e) ||
+    ts.isNonNullExpression(e)
+  ) {
+    e = e.expression;
+  }
+  return e;
+}
+
+function isPathBuildCallee(expr: ts.Expression): boolean {
+  const e = unwrapExpr(expr);
+  if (ts.isIdentifier(e)) {
+    return (
+      e.text === "join" ||
+      e.text === "resolve" ||
+      e.text === "readdirSync" ||
+      e.text === "readFileSync" ||
+      e.text === "writeFileSync" ||
+      e.text === "existsSync"
+    );
+  }
+  if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name)) {
+    const name = e.name.text;
+    return (
+      name === "join" ||
+      name === "resolve" ||
+      name === "readdirSync" ||
+      name === "readFileSync" ||
+      name === "writeFileSync" ||
+      name === "existsSync"
+    );
+  }
+  return false;
+}
+
+/** String-literal path segments from a join/resolve/fs call (nested builds flattened). */
+function pathBuildStringSegments(call: ts.CallExpression): string[] {
+  const segs: string[] = [];
+  for (const arg of call.arguments) {
+    const e = unwrapExpr(arg);
+    if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) {
+      segs.push(e.text);
+      continue;
+    }
+    if (ts.isCallExpression(e) && isPathBuildCallee(e.expression)) {
+      segs.push(...pathBuildStringSegments(e));
+    }
+  }
+  return segs;
+}
+
+function collectTsPathCandidates(fileName: string, source: string): string[] {
+  const out: string[] = [];
+  for (const lit of collectStringLiterals(fileName, source)) {
+    out.push(lit);
+  }
+  const sf = ts.createSourceFile(
+    fileName,
+    source,
+    ts.ScriptTarget.Latest,
+    true,
+    tsScriptKind(fileName),
+  );
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && isPathBuildCallee(node.expression)) {
+      const segs = pathBuildStringSegments(node);
+      if (segs.length > 0) {
+        out.push(segs.join("/"));
+        for (const s of segs) out.push(s);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return out;
+}
+
+function collectShellPathCandidates(source: string): string[] {
+  const out: string[] = [];
+  // Unquoted docs/… tokens (and common file commands).
+  const re =
+    /(?:^|[\s;|&])(?:(?:cat|head|tail|less|more|source|\.)\s+)?((?:\.\/|\.\.\/)*(?:docs\/[^\s;&|'"]+|(?:README|CONTRIBUTING|SECURITY|AGENTS)\.md|LICENSE|\.github\/(?:ISSUE_TEMPLATE\/[^\s;&|'"]+|PULL_REQUEST_TEMPLATE\.md)))/gm;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(source)) !== null) {
+    out.push(m[1]!);
+  }
+  return out;
+}
+
+function collectRustIncludeCandidates(
+  file: string,
+  source: string,
+): string[] {
+  const out: string[] = [];
+  INCLUDE_MACRO_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = INCLUDE_MACRO_RE.exec(source)) !== null) {
+    const raw = m[1]!;
+    out.push(raw);
+    const resolved = path.posix.normalize(
+      path.posix.join(path.posix.dirname(file.replace(/\\/g, "/")), raw),
+    );
+    if (!resolved.startsWith("../") && resolved !== "..") out.push(resolved);
+  }
+  return out;
+}
+
 /**
- * Docs-area path references inside a single source file (string literals and
- * Rust `include_str!` / `include_bytes!` arguments).
+ * Docs-area path references in one toolchain input file.
+ * TS/JS: AST literals + path.join/resolve/fs builds. Rust: include_str!/bytes!.
+ * Shell: path-shaped tokens. Candidates are resolved then matched to docs globs.
  */
 export function findDocsAreaRefsInSource(
+  file: string,
   source: string,
   docsGlobs: readonly string[] = AREA_GATE_MAP.docs.paths,
 ): string[] {
   const hits: string[] = [];
   const seen = new Set<string>();
-  const push = (raw: string) => {
-    if (!pathRefersToDocsArea(raw, docsGlobs)) return;
+  const consider = (raw: string) => {
+    if (!pathRefersToDocsArea(raw, docsGlobs, file)) return;
     if (seen.has(raw)) return;
     seen.add(raw);
     hits.push(raw);
   };
 
-  INCLUDE_MACRO_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = INCLUDE_MACRO_RE.exec(source)) !== null) {
-    push(m[1]!);
-  }
-
-  // Quoted path-shaped literals (TS/JS/Rust strings). Narrow to candidates
-  // that mention a docs-area stem before the glob check.
-  const litRe = /["'`]([^"'`\n]{1,240})["'`]/g;
-  while ((m = litRe.exec(source)) !== null) {
-    const raw = m[1]!;
-    if (
-      !/(?:^|\/|\.)docs\/|(?:^|\/)(?:README|CONTRIBUTING|SECURITY|AGENTS)\.md(?:$|[?#])|(?:^|\/)LICENSE(?:$|[?#])|(?:^|\/)\.github\/(?:ISSUE_TEMPLATE|PULL_REQUEST_TEMPLATE)/.test(
-        raw,
-      )
-    ) {
-      continue;
-    }
-    push(raw);
+  const norm = file.replace(/\\/g, "/");
+  if (/\.(?:ts|tsx|js|jsx|mjs|cjs)$/.test(norm)) {
+    for (const c of collectTsPathCandidates(norm, source)) consider(c);
+  } else if (/\.rs$/.test(norm)) {
+    for (const c of collectRustIncludeCandidates(norm, source)) consider(c);
+  } else if (/\.sh$/.test(norm)) {
+    for (const c of collectShellPathCandidates(source)) consider(c);
+  } else {
+    // Other text in the toolchain set: still scan TS-style literals via AST when
+    // the content looks like JS, otherwise shell-style tokens only.
+    for (const c of collectStringLiterals(norm, source)) consider(c);
+    for (const c of collectShellPathCandidates(source)) consider(c);
   }
   return hits;
 }
@@ -1420,7 +1561,7 @@ export function findToolchainDocsRefHoles(args: {
   const docsGlobs = args.docsGlobs ?? AREA_GATE_MAP.docs.paths;
   const holes: ToolchainDocsRefHole[] = [];
   for (const [file, source] of args.files) {
-    for (const detail of findDocsAreaRefsInSource(source, docsGlobs)) {
+    for (const detail of findDocsAreaRefsInSource(file, source, docsGlobs)) {
       holes.push({ file, detail });
     }
   }
