@@ -6,13 +6,19 @@
  *   with ordered gate scripts. YAML must match job by job.
  * - POSITIONED_GATES / CI_GATE_SCRIPTS = always-on job steps (compile/typecheck/
  *   lint / layer suites / build).
- * - AREA_GATE_MAP = contributor `gates:<area>` lists + PR path globs.
+ * - AREA_GATE_MAP = contributor `gates:<area>` lists + PR path globs
+ *   (incl. `docs` — documentation-only PRs skip toolchain jobs).
+ * - `computePrGatePlan` = local `gates:pr` gate set (always-on ∪ affected
+ *   toolchain jobs); must equal the gates CI would run for the same change set.
+ * - Toolchain CI jobs exclude the docs area from checkout via patterns derived
+ *   from `AREA_GATE_MAP.docs.paths` (no path list in ci.yml).
  * - Outside CI: DEPLOY_MACHINE_VERIFY_SUITES and opt-in live gates (test:vincent:live).
  *
  * Every suite under test/ (*.test.ts) must be reachable from a CI job gate
  * (incl. Hardhat via bare `test`) or the deploy-machine enumerator.
  * `test:verify` is not a full-gate-set member (CI already runs its runnable part as test:ci).
  */
+
 
 import { HARDHAT_NATIVE_SUITES } from "./hardhat-test-suites";
 
@@ -229,7 +235,7 @@ export function closeUnderPrerequisites(
   return out;
 }
 
-export const AREA_KEYS = ["app", "contracts", "svm", "indexer"] as const;
+export const AREA_KEYS = ["app", "contracts", "svm", "indexer", "docs"] as const;
 
 export type AreaKey = (typeof AREA_KEYS)[number];
 
@@ -238,6 +244,21 @@ export type AreaGateEntry = {
   /** Path globs (minimatch-style prefixes / ** patterns) for PR affected-areas. */
   paths: readonly string[];
 };
+
+/**
+ * Areas that must not carry a toolchain-job gate (`app`, `docs`).
+ * Derived from CI_JOBS: every area that is never a path-filtered job's `area`.
+ */
+export function areasWithoutToolchainJob(
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+  keys: readonly AreaKey[] = AREA_KEYS,
+): ReadonlySet<AreaKey> {
+  const withJob = new Set<AreaKey>();
+  for (const job of jobs) {
+    if (job.area != null) withJob.add(job.area);
+  }
+  return new Set(keys.filter((a) => !withJob.has(a)));
+}
 
 /**
  * CI-config paths: any change forces every toolchain job on pull_request.
@@ -249,6 +270,7 @@ export const CI_CONFIG_PATHS = [
   "lib/architecture/postgres-pin.ts",
   "scripts/ci-affected-areas.ts",
   "scripts/ci-gates-aggregate.ts",
+  "scripts/ci-exclude-docs-area.ts",
   "package.json",
   "pnpm-lock.yaml",
   ".node-version",
@@ -305,9 +327,9 @@ export const TOOLCHAIN_PROCESS_ENTRY_ROOTS: Readonly<
 
 /**
  * Per-area gate lists for `pnpm gates:<area>` + PR path filters.
- * `app` must contain no toolchain-job gate.
- * Prerequisites (e.g. `compile` for `test:ci`) are added by
- * `areaGatesInCiOrder` — do not hand-copy them into every area.
+ * Areas without a toolchain job (`app`, `docs`) must contain no
+ * toolchain-job gate. Prerequisites (e.g. `compile` for `test:ci`) are
+ * added by `areaGatesInCiOrder` — do not hand-copy them into every area.
  */
 export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
   app: {
@@ -466,6 +488,20 @@ export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
       "test:svm-ingest",
     ],
   },
+  docs: {
+    paths: [
+      "docs/**",
+      "README.md",
+      "CONTRIBUTING.md",
+      "SECURITY.md",
+      "AGENTS.md",
+      "LICENSE",
+      ".github/ISSUE_TEMPLATE/**",
+      ".github/PULL_REQUEST_TEMPLATE.md",
+    ],
+    // Like app: no toolchain-job gate. Prerequisites close under areaGatesInCiOrder.
+    gates: ["test:ci"],
+  },
 };
 
 /** Area gates closed under prerequisites, in canonical CI order. */
@@ -484,7 +520,7 @@ export function areaGatesInCiOrder(
 export type AreaMembershipHole =
   | { kind: "orphan_gate"; gate: FullGateScript }
   | { kind: "unknown_gate"; area: AreaKey; gate: string }
-  | { kind: "app_toolchain"; gate: FullGateScript }
+  | { kind: "area_toolchain"; area: AreaKey; gate: FullGateScript }
   | {
       kind: "prerequisite_order";
       gate: FullGateScript;
@@ -498,9 +534,10 @@ export type AreaMembershipHole =
     };
 
 /**
- * Every full-set gate ∈ ≥1 area; union = full set; app ∩ toolchain-job gates = ∅;
- * prerequisites precede dependents in canonical order; every area's resolved
- * list (via `closurePrereqs`) is closed under `requiredPrereqs`.
+ * Every full-set gate ∈ ≥1 area; union = full set; areas without a toolchain
+ * job ∩ toolchain-job gates = ∅; prerequisites precede dependents in canonical
+ * order; every area's resolved list (via `closurePrereqs`) is closed under
+ * `requiredPrereqs`.
  *
  * Plant: pass `closurePrereqs: {}` while `requiredPrereqs` stays live — areas
  * that declare `test:ci` then miss `compile`.
@@ -519,6 +556,7 @@ export function findAreaMembershipHoles(
   const holes: AreaMembershipHole[] = [];
   const covered = new Set<FullGateScript>();
   const toolchain = toolchainJobGateSet(jobs);
+  const noToolchainAreas = areasWithoutToolchainJob(jobs);
   const order = fullGateSetInCiOrder(jobs);
   const index = new Map(order.map((g, i) => [g, i]));
 
@@ -542,8 +580,15 @@ export function findAreaMembershipHoles(
         continue;
       }
       covered.add(gate as FullGateScript);
-      if (area === "app" && toolchain.has(gate as FullGateScript)) {
-        holes.push({ kind: "app_toolchain", gate: gate as FullGateScript });
+      if (
+        noToolchainAreas.has(area) &&
+        toolchain.has(gate as FullGateScript)
+      ) {
+        holes.push({
+          kind: "area_toolchain",
+          area,
+          gate: gate as FullGateScript,
+        });
       }
     }
     const resolved = new Set(
@@ -1208,6 +1253,177 @@ export function findAreaPathClosureHoles(args: {
       file,
       reason: "matches_other_area_only",
     });
+  }
+  return holes;
+}
+
+// ─── Local gates:pr plan (same owner as CI job selection) ───────────────────
+
+export type PrGatePlan = {
+  affected: AreaKey[];
+  unmatched: boolean;
+  ciConfig: boolean;
+  runAllToolchain: boolean;
+  toolchainJobs: CiJobId[];
+  /**
+   * Gates CI would run for this change set: always-on ∪ affected toolchain
+   * jobs, in canonical CI order. Sole input for `pnpm gates:pr`.
+   */
+  gates: FullGateScript[];
+};
+
+/**
+ * Gate plan for a local change set. Derived only from `computeAffectedAreas`
+ * + `CI_JOBS` — the same decision CI's affected-areas job uses.
+ */
+export function computePrGatePlan(args: {
+  changedFiles: readonly string[];
+  forceAll?: boolean;
+  map?: Record<AreaKey, AreaGateEntry>;
+  jobs?: readonly CiJobEntry[];
+}): PrGatePlan {
+  const jobs = args.jobs ?? CI_JOBS;
+  const affected = computeAffectedAreas(args);
+  const runIds = new Set<CiJobId>(["always-on", ...affected.toolchainJobs]);
+  const wanted = new Set<FullGateScript>();
+  for (const job of jobs) {
+    if (!runIds.has(job.id)) continue;
+    for (const g of job.gates) wanted.add(g);
+  }
+  return {
+    affected: affected.affected,
+    unmatched: affected.unmatched,
+    ciConfig: affected.ciConfig,
+    runAllToolchain: affected.runAllToolchain,
+    toolchainJobs: affected.toolchainJobs,
+    gates: fullGateSetInCiOrder(jobs).filter((g) => wanted.has(g)),
+  };
+}
+
+/**
+ * Host commands a toolchain-job gate needs before `pnpm <gate>` can run.
+ * Absence must fail the named gate — never skip. Lists are complete: every
+ * command the gate's entry script requires (e.g. Agave `solana-keygen` for stand).
+ */
+export const TOOLCHAIN_GATE_HOST_COMMANDS: Readonly<
+  Partial<Record<ToolchainJobGateScript, readonly string[]>>
+> = {
+  "test:e2e": ["docker"],
+  "test:svm": ["cargo"],
+  "test:svm-stand": ["cargo", "solana-keygen"],
+  "test:svm-ingest": ["docker"],
+};
+
+export type MissingGateToolchain = {
+  gate: FullGateScript;
+  command: string;
+};
+
+/** Gates in `gates` whose declared host command is absent. */
+export function findMissingGateToolchains(
+  gates: readonly FullGateScript[],
+  isCommandPresent: (command: string) => boolean,
+  requirements: Readonly<
+    Partial<Record<FullGateScript, readonly string[]>>
+  > = TOOLCHAIN_GATE_HOST_COMMANDS,
+): MissingGateToolchain[] {
+  const missing: MissingGateToolchain[] = [];
+  for (const gate of gates) {
+    const commands = requirements[gate];
+    if (commands == null) continue;
+    for (const command of commands) {
+      if (!isCommandPresent(command)) {
+        missing.push({ gate, command });
+      }
+    }
+  }
+  return missing;
+}
+
+
+// ─── Docs area excluded from toolchain checkouts ────────────────────────────
+
+/** Script CI toolchain jobs run after checkout to drop the docs area. */
+export const CI_EXCLUDE_DOCS_AREA_SCRIPT =
+  "scripts/ci-exclude-docs-area.ts" as const;
+
+/**
+ * Non-cone sparse-checkout patterns: keep the full tree, then negate every
+ * docs-area path. Sole derivation from AREA_GATE_MAP.docs.paths — never hand-copy
+ * into ci.yml.
+ */
+export function docsAreaSparseCheckoutPatterns(
+  docsPaths: readonly string[] = AREA_GATE_MAP.docs.paths,
+): string[] {
+  const out: string[] = ["**"];
+  for (const raw of docsPaths) {
+    const g = raw.replace(/\\/g, "/").replace(/^\.\//, "");
+    if (g.endsWith("/**")) {
+      const dir = g.slice(0, -3);
+      out.push(`!/${dir}`);
+      out.push(`!/${dir}/**`);
+      continue;
+    }
+    out.push(`!/${g}`);
+  }
+  return out;
+}
+
+export type ToolchainDocsExcludeHole =
+  | { kind: "missing_step"; jobId: CiJobId }
+  | { kind: "step_after_gate"; jobId: CiJobId; gate: string };
+
+/**
+ * Every path-filtered CI job must run CI_EXCLUDE_DOCS_AREA_SCRIPT as the `run:`
+ * command (not a comment) after Install and before its first `run: pnpm <gate>`.
+ */
+export function findToolchainDocsExcludeStepHoles(
+  yaml: string,
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+  prereqs: Partial<
+    Record<FullGateScript, readonly FullGateScript[]>
+  > = GATE_PREREQUISITES,
+): ToolchainDocsExcludeHole[] {
+  const holes: ToolchainDocsExcludeHole[] = [];
+  const runRe = new RegExp(
+    `^\\s*run:\\s*node\\s+--import\\s+tsx\\s+${CI_EXCLUDE_DOCS_AREA_SCRIPT.replace(
+      /\./g,
+      "\\.",
+    )}\\s*$`,
+    "m",
+  );
+  for (const job of jobs) {
+    if (job.area == null) continue;
+    const body = extractCiJobYaml(yaml, job.id);
+    if (body == null) {
+      holes.push({ kind: "missing_step", jobId: job.id });
+      continue;
+    }
+    const runMatch = runRe.exec(body);
+    if (runMatch == null) {
+      holes.push({ kind: "missing_step", jobId: job.id });
+      continue;
+    }
+    const scriptIdx = runMatch.index;
+    const expected = expectedCiJobGateSteps(job, prereqs);
+    const firstGate = expected[0];
+    if (firstGate == null) continue;
+    // First dedicated pnpm gate step in this job body.
+    const gateRe =
+      firstGate === "test"
+        ? /^\s*run:\s*pnpm\s+test\s*$/m
+        : new RegExp(
+            `^\\s*run:\\s*pnpm\\s+${firstGate.replace(":", "\\:")}\\s*$`,
+            "m",
+          );
+    const gateMatch = gateRe.exec(body);
+    if (gateMatch != null && gateMatch.index < scriptIdx) {
+      holes.push({
+        kind: "step_after_gate",
+        jobId: job.id,
+        gate: firstGate,
+      });
+    }
   }
   return holes;
 }

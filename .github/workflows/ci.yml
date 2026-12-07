@@ -227,6 +227,9 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm install:svm-lab
 
+      - name: Exclude docs area from checkout
+        run: node --import tsx scripts/ci-exclude-docs-area.ts
+
       - name: Compile Hardhat artifacts
         run: pnpm compile
 
@@ -256,6 +259,9 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm install:svm-lab
+
+      - name: Exclude docs area from checkout
+        run: node --import tsx scripts/ci-exclude-docs-area.ts
 
       - name: Read Agave pin
         id: agave
@@ -326,6 +332,9 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm install:svm-lab
+
+      - name: Exclude docs area from checkout
+        run: node --import tsx scripts/ci-exclude-docs-area.ts
 
       - name: test:svm-ingest
         run: pnpm test:svm-ingest

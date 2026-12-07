@@ -251,10 +251,31 @@ export async function sendIxWithAlt(
     });
     await sendAndConfirmStandTransaction(conn, new Transaction().add(extendIx), [payer]);
   }
-  // Wait so the ALT is active for lookups.
-  await new Promise((r) => setTimeout(r, 1500));
-  const { value: altAccount } = await conn.getAddressLookupTable(altAddress);
-  if (!altAccount) throw new Error("ALT not found after create");
+  // ALT lookups are valid only after the extend slot is rooted. Poll chain
+  // slot + address count — a fixed host sleep races under long suites.
+  // Wall-time budget also ends the wait if the validator stalls (not a program ts).
+  const readyAfterSlot = await conn.getSlot("confirmed");
+  const giveUpSlot = readyAfterSlot + 150;
+  const giveUpAtMs = Date.now() + 30_000;
+  let altAccount: NonNullable<
+    Awaited<ReturnType<Conn["getAddressLookupTable"]>>["value"]
+  > | null = null;
+  for (;;) {
+    const slotNow = await conn.getSlot("confirmed");
+    if (slotNow > readyAfterSlot) {
+      const { value } = await conn.getAddressLookupTable(altAddress);
+      if (value != null && value.state.addresses.length >= addresses.length) {
+        altAccount = value;
+        break;
+      }
+    }
+    if (slotNow >= giveUpSlot || Date.now() >= giveUpAtMs) {
+      throw new Error(
+        `ALT ${altAddress.toBase58()} not ready (need ${addresses.length} addresses after slot ${readyAfterSlot}; gave up at slot ${slotNow})`,
+      );
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
 
   // Measure legacy size without serializing a send (avoids 1232 throw).
   const legacyProbe = new Transaction().add(instruction);

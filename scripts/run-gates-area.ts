@@ -1,9 +1,8 @@
 /**
  * Derived `pnpm gates:<area>` — runs that area's gates in canonical CI order.
- * Gate lists are never hand-maintained; sole owner is
- * lib/architecture/ci-verify-partition AREA_GATE_MAP.
+ * Gate lists: lib/architecture/ci-verify-partition AREA_GATE_MAP.
+ * Execution: scripts/lib/run-gates (shared with gates:pr).
  */
-import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -12,6 +11,7 @@ import {
   areaGatesInCiOrder,
   type AreaKey,
 } from "../lib/architecture/ci-verify-partition.ts";
+import { runGatesInOrder } from "./lib/run-gates.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -32,23 +32,12 @@ function main(): void {
     console.error(`gates:${areaArg}: area gate list is empty — refusing`);
     process.exit(1);
   }
-  for (const gate of gates) {
-    console.log(`gates:${areaArg}: running pnpm ${gate}`);
-    const result = spawnSync("pnpm", [gate], {
-      cwd: ROOT,
-      stdio: "inherit",
-      env: process.env,
-      shell: false,
-    });
-    if (result.error) {
-      console.error(result.error);
-      process.exit(1);
-    }
-    const status = result.status === null ? 1 : result.status;
-    if (status !== 0) {
-      process.exit(status);
-    }
-  }
+  const result = runGatesInOrder({
+    label: areaArg,
+    gates,
+    cwd: ROOT,
+  });
+  if (!result.ok) process.exit(result.exitCode);
 }
 
 main();
