@@ -17,9 +17,12 @@ import {
   ciReachableTestFiles,
   ciRunnableVacuousDeploymentsViolation,
   ciVerifyMembers,
+  CI_EXCLUDE_DOCS_AREA_SCRIPT,
+  docsAreaSparseCheckoutPatterns,
   extractCiJobYaml,
   findCiJobOverlapHoles,
   findCiYamlJobMismatches,
+  findToolchainDocsExcludeStepHoles,
   findVerifyPartitionHoles,
   isVacuousGreenOnAbsentDeploymentsSource,
   missingCiYamlGateSteps,
@@ -1616,6 +1619,66 @@ concurrency:
     assert.match(alwaysOn!, /fetch-depth:\s*0/);
     const planted = alwaysOn!.replace(/fetch-depth:\s*0\n?/, "");
     assert.doesNotMatch(planted, /fetch-depth:\s*0/);
+  });
+
+  it("ci.yml toolchain jobs exclude docs area before first gate; plants red", () => {
+    const live = readFileSync(CI_WF, "utf8");
+    assert.deepEqual(
+      findToolchainDocsExcludeStepHoles(live),
+      [],
+      `docs exclude step holes: ${JSON.stringify(findToolchainDocsExcludeStepHoles(live))}`,
+    );
+    // Patterns derive from AREA_GATE_MAP.docs.paths — never empty, always include-all first.
+    const patterns = docsAreaSparseCheckoutPatterns();
+    assert.equal(patterns[0], "**");
+    assert.ok(patterns.some((p) => p === "!/docs" || p.startsWith("!/docs/")));
+    assert.ok(patterns.includes("!/AGENTS.md"));
+
+    // Missing exclude step → red.
+    const missingPlant = live.replace(
+      new RegExp(
+        String.raw`\n\s+- name: Exclude docs area from checkout\n\s+run: node --import tsx ${CI_EXCLUDE_DOCS_AREA_SCRIPT.replace(/\./g, "\\.")}\n`,
+        "g",
+      ),
+      "\n",
+    );
+    const missingHoles = findToolchainDocsExcludeStepHoles(missingPlant);
+    assert.ok(
+      missingHoles.some((h) => h.kind === "missing_step"),
+      `expected missing_step; got ${JSON.stringify(missingHoles)}`,
+    );
+
+    // Exclude step after first gate → red (e2e: move past compile).
+    const e2eBody = extractCiJobYaml(live, "e2e");
+    assert.ok(e2eBody);
+    const excludeBlock =
+      `      - name: Exclude docs area from checkout\n` +
+      `        run: node --import tsx ${CI_EXCLUDE_DOCS_AREA_SCRIPT}\n`;
+    assert.ok(
+      e2eBody!.includes(excludeBlock.trimStart()) ||
+        e2eBody!.includes(CI_EXCLUDE_DOCS_AREA_SCRIPT),
+    );
+    const withoutExclude = e2eBody!.replace(
+      /\n\s+- name: Exclude docs area from checkout\n\s+run: node --import tsx scripts\/ci-exclude-docs-area\.ts\n/,
+      "\n",
+    );
+    const afterGateBody = withoutExclude.replace(
+      /(\n\s+- name: Compile Hardhat artifacts\n\s+run: pnpm compile\n)/,
+      `$1\n${excludeBlock}`,
+    );
+    assert.ok(
+      afterGateBody.indexOf(CI_EXCLUDE_DOCS_AREA_SCRIPT) >
+        afterGateBody.search(/run:\s*pnpm\s+compile/),
+      "plant must place exclude after compile",
+    );
+    const afterGateYaml = live.replace(e2eBody!, afterGateBody);
+    const afterHoles = findToolchainDocsExcludeStepHoles(afterGateYaml);
+    assert.ok(
+      afterHoles.some(
+        (h) => h.kind === "step_after_gate" && h.jobId === "e2e",
+      ),
+      `expected step_after_gate for e2e; got ${JSON.stringify(afterHoles)}`,
+    );
   });
 
   it("ci.yml matches CI_JOBS job-by-job; gates aggregator needs + if: always()", () => {

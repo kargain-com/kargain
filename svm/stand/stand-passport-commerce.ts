@@ -253,8 +253,10 @@ export async function sendIxWithAlt(
   }
   // ALT lookups are valid only after the extend slot is rooted. Poll chain
   // slot + address count — a fixed host sleep races under long suites.
+  // Wall-time budget also ends the wait if the validator stalls (not a program ts).
   const readyAfterSlot = await conn.getSlot("confirmed");
   const giveUpSlot = readyAfterSlot + 150;
+  const giveUpAtMs = Date.now() + 30_000;
   let altAccount: NonNullable<
     Awaited<ReturnType<Conn["getAddressLookupTable"]>>["value"]
   > | null = null;
@@ -267,9 +269,9 @@ export async function sendIxWithAlt(
         break;
       }
     }
-    if (slotNow >= giveUpSlot) {
+    if (slotNow >= giveUpSlot || Date.now() >= giveUpAtMs) {
       throw new Error(
-        `ALT ${altAddress.toBase58()} not ready (need ${addresses.length} addresses after slot ${readyAfterSlot}; gave up at ${slotNow})`,
+        `ALT ${altAddress.toBase58()} not ready (need ${addresses.length} addresses after slot ${readyAfterSlot}; gave up at slot ${slotNow})`,
       );
     }
     await new Promise((r) => setTimeout(r, 200));

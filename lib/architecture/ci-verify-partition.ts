@@ -10,6 +10,8 @@
  *   (incl. `docs` — documentation-only PRs skip toolchain jobs).
  * - `computePrGatePlan` = local `gates:pr` gate set (always-on ∪ affected
  *   toolchain jobs); must equal the gates CI would run for the same change set.
+ * - Toolchain CI jobs exclude the docs area from checkout via patterns derived
+ *   from `AREA_GATE_MAP.docs.paths` (no path list in ci.yml).
  * - Outside CI: DEPLOY_MACHINE_VERIFY_SUITES and opt-in live gates (test:vincent:live).
  *
  * Every suite under test/ (*.test.ts) must be reachable from a CI job gate
@@ -17,11 +19,8 @@
  * `test:verify` is not a full-gate-set member (CI already runs its runnable part as test:ci).
  */
 
-import path from "node:path";
-import ts from "typescript";
 
 import { HARDHAT_NATIVE_SUITES } from "./hardhat-test-suites";
-import { collectStringLiterals } from "./path-document-refs";
 
 export const VERIFY_SCRIPT_NAME = "test:verify" as const;
 
@@ -271,6 +270,7 @@ export const CI_CONFIG_PATHS = [
   "lib/architecture/postgres-pin.ts",
   "scripts/ci-affected-areas.ts",
   "scripts/ci-gates-aggregate.ts",
+  "scripts/ci-exclude-docs-area.ts",
   "package.json",
   "pnpm-lock.yaml",
   ".node-version",
@@ -1340,233 +1340,83 @@ export function findMissingGateToolchains(
   return missing;
 }
 
-// ─── Toolchain jobs must not refer to docs-area paths ───────────────────────
 
-export type ToolchainDocsRefHole = {
-  file: string;
-  detail: string;
-};
+// ─── Docs area excluded from toolchain checkouts ────────────────────────────
 
-const INCLUDE_MACRO_RE =
-  /include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)/g;
+/** Script CI toolchain jobs run after checkout to drop the docs area. */
+export const CI_EXCLUDE_DOCS_AREA_SCRIPT =
+  "scripts/ci-exclude-docs-area.ts" as const;
 
 /**
- * Resolve a candidate to a repo-relative path and ask docs-area globs.
- * URLs and non-path strings are never docs-area refs.
+ * Non-cone sparse-checkout patterns: keep the full tree, then negate every
+ * docs-area path. Sole derivation from AREA_GATE_MAP.docs.paths — never hand-copy
+ * into ci.yml.
  */
-export function pathRefersToDocsArea(
-  raw: string,
-  docsGlobs: readonly string[] = AREA_GATE_MAP.docs.paths,
-  fromFile?: string,
-): boolean {
-  const trimmed = raw.replace(/\\/g, "/").trim();
-  if (trimmed.length === 0) return false;
-  // Scheme / URL — not a repository path.
-  if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed)) return false;
-  if (trimmed.startsWith("//")) return false;
-
-  const candidates = new Set<string>();
-  const pushCand = (p: string) => {
-    const n = p.replace(/^\.\//, "").replace(/\/+$/, "");
-    if (n.length > 0) candidates.add(n);
-  };
-
-  pushCand(trimmed);
-  pushCand(trimmed.replace(/^(?:\.\.\/)+/, ""));
-
-  if (fromFile != null && (trimmed.startsWith("./") || trimmed.startsWith("../"))) {
-    const joined = path.posix.normalize(
-      path.posix.join(path.posix.dirname(fromFile.replace(/\\/g, "/")), trimmed),
-    );
-    if (!joined.startsWith("../") && joined !== "..") pushCand(joined);
-  }
-
-  // A nested documents-root segment only counts when the remainder is a
-  // docs-area path (not e.g. svm/README.md or a URL path already rejected).
-  const docsIdx = trimmed.search(/(?:^|\/)docs\//);
-  if (docsIdx >= 0) {
-    pushCand(trimmed.slice(docsIdx).replace(/^\//, ""));
-  }
-
-  for (const cand of candidates) {
-    if (pathMatchesAnyGlob(cand, docsGlobs)) return true;
-  }
-  return false;
-}
-
-function tsScriptKind(fileName: string): ts.ScriptKind {
-  if (fileName.endsWith(".tsx")) return ts.ScriptKind.TSX;
-  if (fileName.endsWith(".jsx")) return ts.ScriptKind.JSX;
-  if (fileName.endsWith(".js") || fileName.endsWith(".mjs") || fileName.endsWith(".cjs")) {
-    return ts.ScriptKind.JS;
-  }
-  return ts.ScriptKind.TS;
-}
-
-function unwrapExpr(expr: ts.Expression): ts.Expression {
-  let e: ts.Expression = expr;
-  while (
-    ts.isParenthesizedExpression(e) ||
-    ts.isAsExpression(e) ||
-    ts.isTypeAssertionExpression(e) ||
-    ts.isNonNullExpression(e)
-  ) {
-    e = e.expression;
-  }
-  return e;
-}
-
-function isPathBuildCallee(expr: ts.Expression): boolean {
-  const e = unwrapExpr(expr);
-  if (ts.isIdentifier(e)) {
-    return (
-      e.text === "join" ||
-      e.text === "resolve" ||
-      e.text === "readdirSync" ||
-      e.text === "readFileSync" ||
-      e.text === "writeFileSync" ||
-      e.text === "existsSync"
-    );
-  }
-  if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(e.name)) {
-    const name = e.name.text;
-    return (
-      name === "join" ||
-      name === "resolve" ||
-      name === "readdirSync" ||
-      name === "readFileSync" ||
-      name === "writeFileSync" ||
-      name === "existsSync"
-    );
-  }
-  return false;
-}
-
-/** String-literal path segments from a join/resolve/fs call (nested builds flattened). */
-function pathBuildStringSegments(call: ts.CallExpression): string[] {
-  const segs: string[] = [];
-  for (const arg of call.arguments) {
-    const e = unwrapExpr(arg);
-    if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) {
-      segs.push(e.text);
+export function docsAreaSparseCheckoutPatterns(
+  docsPaths: readonly string[] = AREA_GATE_MAP.docs.paths,
+): string[] {
+  const out: string[] = ["**"];
+  for (const raw of docsPaths) {
+    const g = raw.replace(/\\/g, "/").replace(/^\.\//, "");
+    if (g.endsWith("/**")) {
+      const dir = g.slice(0, -3);
+      out.push(`!/${dir}`);
+      out.push(`!/${dir}/**`);
       continue;
     }
-    if (ts.isCallExpression(e) && isPathBuildCallee(e.expression)) {
-      segs.push(...pathBuildStringSegments(e));
-    }
-  }
-  return segs;
-}
-
-function collectTsPathCandidates(fileName: string, source: string): string[] {
-  const out: string[] = [];
-  for (const lit of collectStringLiterals(fileName, source)) {
-    out.push(lit);
-  }
-  const sf = ts.createSourceFile(
-    fileName,
-    source,
-    ts.ScriptTarget.Latest,
-    true,
-    tsScriptKind(fileName),
-  );
-  const visit = (node: ts.Node): void => {
-    if (ts.isCallExpression(node) && isPathBuildCallee(node.expression)) {
-      const segs = pathBuildStringSegments(node);
-      if (segs.length > 0) {
-        out.push(segs.join("/"));
-        for (const s of segs) out.push(s);
-      }
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(sf);
-  return out;
-}
-
-function collectShellPathCandidates(source: string): string[] {
-  const out: string[] = [];
-  // Unquoted documents-root tokens (and common file commands).
-  const re =
-    /(?:^|[\s;|&])(?:(?:cat|head|tail|less|more|source|\.)\s+)?((?:\.\/|\.\.\/)*(?:docs\/[^\s;&|'"]+|(?:README|CONTRIBUTING|SECURITY|AGENTS)\.md|LICENSE|\.github\/(?:ISSUE_TEMPLATE\/[^\s;&|'"]+|PULL_REQUEST_TEMPLATE\.md)))/gm;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(source)) !== null) {
-    out.push(m[1]!);
+    out.push(`!/${g}`);
   }
   return out;
 }
 
-function collectRustIncludeCandidates(
-  file: string,
-  source: string,
-): string[] {
-  const out: string[] = [];
-  INCLUDE_MACRO_RE.lastIndex = 0;
-  let m: RegExpExecArray | null;
-  while ((m = INCLUDE_MACRO_RE.exec(source)) !== null) {
-    const raw = m[1]!;
-    out.push(raw);
-    const resolved = path.posix.normalize(
-      path.posix.join(path.posix.dirname(file.replace(/\\/g, "/")), raw),
-    );
-    if (!resolved.startsWith("../") && resolved !== "..") out.push(resolved);
-  }
-  return out;
-}
+export type ToolchainDocsExcludeHole =
+  | { kind: "missing_step"; jobId: CiJobId }
+  | { kind: "step_after_gate"; jobId: CiJobId; gate: string };
 
 /**
- * Docs-area path references in one toolchain input file.
- * TS/JS: AST literals + path.join/resolve/fs builds. Rust: include_str!/bytes!.
- * Shell: path-shaped tokens. Candidates are resolved then matched to docs globs.
+ * Every path-filtered CI job must run CI_EXCLUDE_DOCS_AREA_SCRIPT after checkout
+ * and before its first `run: pnpm <gate>` step.
  */
-export function findDocsAreaRefsInSource(
-  file: string,
-  source: string,
-  docsGlobs: readonly string[] = AREA_GATE_MAP.docs.paths,
-): string[] {
-  const hits: string[] = [];
-  const seen = new Set<string>();
-  const consider = (raw: string) => {
-    if (!pathRefersToDocsArea(raw, docsGlobs, file)) return;
-    if (seen.has(raw)) return;
-    seen.add(raw);
-    hits.push(raw);
-  };
-
-  const norm = file.replace(/\\/g, "/");
-  if (/\.(?:ts|tsx|js|jsx|mjs|cjs)$/.test(norm)) {
-    for (const c of collectTsPathCandidates(norm, source)) consider(c);
-  } else if (/\.rs$/.test(norm)) {
-    for (const c of collectRustIncludeCandidates(norm, source)) consider(c);
-  } else if (/\.sh$/.test(norm)) {
-    for (const c of collectShellPathCandidates(source)) consider(c);
-  } else {
-    // Other text in the toolchain set: still scan TS-style literals via AST when
-    // the content looks like JS, otherwise shell-style tokens only.
-    for (const c of collectStringLiterals(norm, source)) consider(c);
-    for (const c of collectShellPathCandidates(source)) consider(c);
-  }
-  return hits;
-}
-
-/**
- * Holes when any toolchain-job input file refers to a docs-area path.
- * `files` is the job suite ∪ process-entry closure ∪ dirRoots ∪ Rust sources
- * under `svm/` — collected by the policy suite, scanned here.
- */
-export function findToolchainDocsRefHoles(args: {
-  files: ReadonlyMap<string, string>;
-  docsGlobs?: readonly string[];
-}): ToolchainDocsRefHole[] {
-  const docsGlobs = args.docsGlobs ?? AREA_GATE_MAP.docs.paths;
-  const holes: ToolchainDocsRefHole[] = [];
-  for (const [file, source] of args.files) {
-    for (const detail of findDocsAreaRefsInSource(file, source, docsGlobs)) {
-      holes.push({ file, detail });
+export function findToolchainDocsExcludeStepHoles(
+  yaml: string,
+  jobs: readonly CiJobEntry[] = CI_JOBS,
+  prereqs: Partial<
+    Record<FullGateScript, readonly FullGateScript[]>
+  > = GATE_PREREQUISITES,
+): ToolchainDocsExcludeHole[] {
+  const holes: ToolchainDocsExcludeHole[] = [];
+  const scriptNeedle = CI_EXCLUDE_DOCS_AREA_SCRIPT;
+  for (const job of jobs) {
+    if (job.area == null) continue;
+    const body = extractCiJobYaml(yaml, job.id);
+    if (body == null) {
+      holes.push({ kind: "missing_step", jobId: job.id });
+      continue;
+    }
+    const scriptIdx = body.indexOf(scriptNeedle);
+    if (scriptIdx < 0) {
+      holes.push({ kind: "missing_step", jobId: job.id });
+      continue;
+    }
+    const expected = expectedCiJobGateSteps(job, prereqs);
+    const firstGate = expected[0];
+    if (firstGate == null) continue;
+    // First dedicated pnpm gate step in this job body.
+    const gateRe =
+      firstGate === "test"
+        ? /^\s*run:\s*pnpm\s+test\s*$/m
+        : new RegExp(
+            `^\\s*run:\\s*pnpm\\s+${firstGate.replace(":", "\\:")}\\s*$`,
+            "m",
+          );
+    const gateMatch = gateRe.exec(body);
+    if (gateMatch != null && gateMatch.index < scriptIdx) {
+      holes.push({
+        kind: "step_after_gate",
+        jobId: job.id,
+        gate: firstGate,
+      });
     }
   }
-  return holes.sort(
-    (a, b) =>
-      a.file.localeCompare(b.file) || a.detail.localeCompare(b.detail),
-  );
+  return holes;
 }
