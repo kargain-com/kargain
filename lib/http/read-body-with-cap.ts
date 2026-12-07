@@ -1,7 +1,12 @@
 /** Minimal response surface shared by undici and the Web Fetch API. */
 export type BodyCapResponse = {
   headers: { get(name: string): string | null };
-  body: ReadableStream<Uint8Array> | null;
+  body: {
+    getReader(): {
+      read(): Promise<{ done: boolean; value?: Uint8Array }>;
+      cancel(): Promise<void>;
+    };
+  } | null;
   text(): Promise<string>;
 };
 
