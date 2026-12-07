@@ -1,5 +1,5 @@
 import { parseMetadataJson } from "@/lib/passport/parse-metadata-json";
-import { arUriToHttp } from "@/lib/storage/ar-gateway";
+import { readMetadataDocument } from "@/lib/storage/read-metadata-document";
 
 export { arUriToHttp } from "@/lib/storage/ar-gateway";
 
@@ -25,13 +25,11 @@ export async function fetchMetadataFromUri(
   tokenUri: string,
   namespace: number,
 ): Promise<IndexedPassportMetadata | null> {
-  const url = arUriToHttp(tokenUri, namespace);
-  if (!url) return null;
+  const text = await readMetadataDocument(tokenUri, namespace);
+  if (text == null) return null;
 
   try {
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const json: unknown = await res.json();
+    const json: unknown = JSON.parse(text);
     const parsed = parseMetadataJson(json);
     if (!parsed) return null;
     return {

@@ -3,6 +3,7 @@ import type { LookupFunction } from "node:net";
 
 import { Agent, fetch } from "undici";
 
+import { readBodyWithCap } from "@/lib/http/read-body-with-cap";
 import {
   assertResolvedAddressesAllowed,
   ForbiddenAddressError,
@@ -60,45 +61,6 @@ const pinnedAgent = new Agent({
     lookup: createPinnedLookup(),
   },
 });
-
-async function readBodyWithCap(
-  response: Awaited<ReturnType<typeof fetch>>,
-  maxBytes: number,
-): Promise<string | null> {
-  const lengthHeader = response.headers.get("content-length");
-  if (lengthHeader != null) {
-    const length = Number(lengthHeader);
-    if (Number.isFinite(length) && length > maxBytes) return null;
-  }
-
-  if (!response.body) {
-    const text = await response.text();
-    if (text.length > maxBytes) return null;
-    return text;
-  }
-
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > maxBytes) return null;
-    chunks.push(value);
-  }
-
-  const merged = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-
-  return new TextDecoder().decode(merged);
-}
 
 /** Server-side JSON fetch with timeout, no redirects, and response size cap. */
 export async function guardedJsonFetch(

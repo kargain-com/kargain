@@ -3,7 +3,7 @@ export { parseMetadataJson } from "@/lib/passport/parse-metadata-json";
 
 import { parseMetadataJson } from "@/lib/passport/parse-metadata-json";
 import type { PassportMetadata } from "@/lib/passport/metadata-schema";
-import { arUriToHttp } from "@/lib/storage/ar-gateway";
+import { readMetadataDocument } from "@/lib/storage/read-metadata-document";
 
 export type FetchArweaveMetadataResult =
   | { ok: true; metadata: PassportMetadata }
@@ -13,16 +13,13 @@ export async function fetchArweaveMetadata(
   tokenUri: string,
   chainId: number,
 ): Promise<FetchArweaveMetadataResult> {
-  const url = arUriToHttp(tokenUri, chainId);
-  if (!url) return { ok: false };
+  const text = await readMetadataDocument(tokenUri, chainId, {
+    next: { revalidate: 300 },
+  });
+  if (text == null) return { ok: false };
 
   try {
-    const init: RequestInit & { next?: { revalidate: number } } = {
-      next: { revalidate: 300 },
-    };
-    const res = await fetch(url, init);
-    if (!res.ok) return { ok: false };
-    const json: unknown = await res.json();
+    const json: unknown = JSON.parse(text);
     const metadata = parseMetadataJson(json);
     if (!metadata) return { ok: false };
     return { ok: true, metadata };

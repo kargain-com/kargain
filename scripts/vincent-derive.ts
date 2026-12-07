@@ -43,14 +43,6 @@ const DEFAULT_PONDER_URL = "https://ponder.kargain.com";
 const DEFAULT_OUT_DIR = ".vincent-commons";
 const PAGE_LIMIT = 100;
 
-async function fetchMetadataJson(url: string): Promise<unknown> {
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`GET ${url} failed: HTTP ${res.status}`);
-  }
-  return res.json();
-}
-
 function loadBaselineHashes(path: string): Set<string> {
   const hashes = new Set<string>();
   const lines = readFileSync(path, "utf8").split("\n");
@@ -203,7 +195,6 @@ async function main(): Promise<void> {
   console.log(`Fetching VERIFIED passports from ${ponderUrl} …`);
   const { observations, metadataFailures } = await fetchVerifiedObservations({
     ponderOrigin: ponderUrl,
-    fetchMetadataJson,
     pageLimit: PAGE_LIMIT,
   });
   // Every Ponder row yields exactly one observation or one metadata failure.

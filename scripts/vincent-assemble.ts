@@ -54,14 +54,6 @@ const DEFAULT_WINDOW_DAYS = 14;
 const PAGE_LIMIT = 100;
 const RELAY_QUERY_MAX_WAIT_MS = 5000;
 
-async function fetchMetadataJson(url: string): Promise<unknown> {
-  const res = await fetch(url);
-  if (!res.ok) {
-    throw new Error(`GET ${url} failed: HTTP ${res.status}`);
-  }
-  return res.json();
-}
-
 function loadBaselineHashes(path: string): Set<string> {
   const hashes = new Set<string>();
   const lines = readFileSync(path, "utf8").split("\n");
@@ -132,7 +124,6 @@ async function main(): Promise<void> {
   const { observations, verifierByTokenId, metadataFailures } =
     await fetchVerifiedObservations({
       ponderOrigin: ponderUrl,
-      fetchMetadataJson,
       pageLimit: PAGE_LIMIT,
     });
   console.log(

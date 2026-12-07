@@ -1,6 +1,6 @@
 import type { KarProVerifierProfile } from "@/lib/verifier/verifier-profile-types";
 import { parseKarProMetadataJson } from "@/lib/kar-pro/kar-pro-metadata";
-import { arUriToHttp } from "@/lib/storage/ar-gateway";
+import { readMetadataDocument } from "@/lib/storage/read-metadata-document";
 
 export const KAR_PRO_VERIFIER_POLL_INTERVAL_MS = 3_000;
 export const KAR_PRO_VERIFIER_POLL_MAX_ATTEMPTS = 30;
@@ -58,29 +58,14 @@ export function buildKarProProfileFromChain(
   };
 }
 
-function metadataUriToHttp(uri: string, namespace: number): string | null {
-  const trimmed = uri.trim();
-  if (trimmed.startsWith("ar://")) {
-    return arUriToHttp(trimmed, namespace);
-  }
-  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-    return trimmed;
-  }
-  return null;
-}
-
 export async function resolveKarProSlugFromMetadataUri(
   uri: string,
   namespace: number,
 ): Promise<string> {
   try {
-    const url = metadataUriToHttp(uri, namespace);
-    if (!url) return "";
+    const text = await readMetadataDocument(uri, namespace);
+    if (text == null) return "";
 
-    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-    if (!res.ok) return "";
-
-    const text = await res.text();
     const metadata = parseKarProMetadataJson(text);
     return metadata?.slug ?? "";
   } catch {

@@ -7,10 +7,12 @@
  * Commons queue).
  *
  * Default Ponder JSON uses uncached transport (CLI-safe). The Next product
- * path injects a tagged `"use cache"` reader.
+ * path injects a tagged `"use cache"` reader. Metadata documents go through
+ * the storage owner (`readMetadataDocument`).
  */
 import { parseMetadataJson } from "@/lib/passport/parse-metadata-json";
 import { arUriToHttp } from "@/lib/storage/ar-gateway";
+import { readMetadataDocument } from "@/lib/storage/read-metadata-document";
 import type { VincentObservation } from "@/lib/vincent-commons/derive-claims";
 import {
   buildPassportListPath,
@@ -19,6 +21,11 @@ import {
 import { ponderTransportFetch } from "@/lib/web3/ponder-fetch-transport";
 
 export type FetchJson = (url: string) => Promise<unknown>;
+
+export type ReadMetadataDocumentFn = (
+  uri: string,
+  namespace: number,
+) => Promise<string | null>;
 
 type PonderPassportRow = {
   id: string;
@@ -55,8 +62,8 @@ export type FetchVerifiedObservationsOptions = {
    * uncached transport. Next Commons action injects tagged `"use cache"`.
    */
   fetchPonderJson?: FetchJson;
-  /** Metadata HTTP (Arweave gateway). Defaults to `fetch`. Tests inject. */
-  fetchMetadataJson?: FetchJson;
+  /** Metadata document reader. Defaults to the storage owner. Tests inject. */
+  readMetadataDocument?: ReadMetadataDocumentFn;
   pageLimit?: number;
   maxPages?: number;
   concurrency?: number;
@@ -64,14 +71,6 @@ export type FetchVerifiedObservationsOptions = {
 
 async function defaultPonderJson(url: string): Promise<unknown> {
   const res = await ponderTransportFetch(url);
-  if (!res.ok) {
-    throw new Error(`GET ${url} failed: HTTP ${res.status}`);
-  }
-  return res.json();
-}
-
-async function defaultMetadataJson(url: string): Promise<unknown> {
-  const res = await fetch(url);
   if (!res.ok) {
     throw new Error(`GET ${url} failed: HTTP ${res.status}`);
   }
@@ -129,19 +128,30 @@ type ObservationOutcome =
 
 async function buildObservation(
   row: PonderPassportRow,
-  fetchMetadataJson: FetchJson,
+  readDocument: ReadMetadataDocumentFn,
 ): Promise<ObservationOutcome> {
-  const url = arUriToHttp(row.tokenUri, row.chainId);
-  if (!url) {
+  if (arUriToHttp(row.tokenUri, row.chainId) == null) {
     return { failure: { tokenId: row.id, reason: "unsupported-token-uri" } };
   }
 
-  let metadata: ReturnType<typeof parseMetadataJson>;
+  let text: string | null;
   try {
-    metadata = parseMetadataJson(await fetchMetadataJson(url));
+    text = await readDocument(row.tokenUri, row.chainId);
   } catch {
     return { failure: { tokenId: row.id, reason: "metadata-fetch-failed" } };
   }
+  if (text == null) {
+    return { failure: { tokenId: row.id, reason: "metadata-fetch-failed" } };
+  }
+
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return { failure: { tokenId: row.id, reason: "metadata-parse-failed" } };
+  }
+
+  const metadata = parseMetadataJson(json);
   if (!metadata) {
     return { failure: { tokenId: row.id, reason: "metadata-parse-failed" } };
   }
@@ -174,7 +184,7 @@ export async function fetchVerifiedObservations(
   const {
     ponderOrigin = ponderBaseUrl(),
     fetchPonderJson = defaultPonderJson,
-    fetchMetadataJson = defaultMetadataJson,
+    readMetadataDocument: readDocument = readMetadataDocument,
     pageLimit = 100,
     maxPages = Number.POSITIVE_INFINITY,
     concurrency = 1,
@@ -188,7 +198,7 @@ export async function fetchVerifiedObservations(
   );
 
   const outcomes = await mapWithConcurrency(rows, concurrency, (row) =>
-    buildObservation(row, fetchMetadataJson),
+    buildObservation(row, readDocument),
   );
 
   const observations: VincentObservation[] = [];
