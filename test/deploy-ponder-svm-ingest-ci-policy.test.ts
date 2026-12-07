@@ -3,7 +3,16 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -38,6 +47,9 @@ import {
   uncoveredWorkflowInputs,
   workflowPathsCover,
 } from "../scripts/lib/workflow-push-paths.ts";
+import {
+  excludeDocsAreaFromCheckout,
+} from "../scripts/ci-exclude-docs-area.ts";
 import {
   collectStaticImportClosure,
   resolveSvmIngestStartEntry,
@@ -1648,6 +1660,25 @@ concurrency:
       `expected missing_step; got ${JSON.stringify(missingHoles)}`,
     );
 
+    // Disabled step (script only in a comment) → missing_step red.
+    const disabledPlant = live.replace(
+      new RegExp(
+        String.raw`run: node --import tsx ${CI_EXCLUDE_DOCS_AREA_SCRIPT.replace(/\./g, "\\.")}`,
+        "g",
+      ),
+      `run: 'true' # node --import tsx ${CI_EXCLUDE_DOCS_AREA_SCRIPT}`,
+    );
+    assert.ok(
+      disabledPlant.includes(
+        `run: 'true' # node --import tsx ${CI_EXCLUDE_DOCS_AREA_SCRIPT}`,
+      ),
+    );
+    const disabledHoles = findToolchainDocsExcludeStepHoles(disabledPlant);
+    assert.ok(
+      disabledHoles.some((h) => h.kind === "missing_step"),
+      `expected missing_step for commented-only run; got ${JSON.stringify(disabledHoles)}`,
+    );
+
     // Exclude step after first gate → red (e2e: move past compile).
     const e2eBody = extractCiJobYaml(live, "e2e");
     assert.ok(e2eBody);
@@ -1667,7 +1698,12 @@ concurrency:
       `$1\n${excludeBlock}`,
     );
     assert.ok(
-      afterGateBody.indexOf(CI_EXCLUDE_DOCS_AREA_SCRIPT) >
+      afterGateBody.search(
+        new RegExp(
+          String.raw`^\s*run:\s*node\s+--import\s+tsx\s+${CI_EXCLUDE_DOCS_AREA_SCRIPT.replace(/\./g, "\\.")}\s*$`,
+          "m",
+        ),
+      ) >
         afterGateBody.search(/run:\s*pnpm\s+compile/),
       "plant must place exclude after compile",
     );
@@ -1679,6 +1715,66 @@ concurrency:
       ),
       `expected step_after_gate for e2e; got ${JSON.stringify(afterHoles)}`,
     );
+  });
+
+  it("ci-exclude-docs-area: temp repo clean drops docs; dirty refuses and keeps edit", () => {
+    const repo = mkdtempSync(join(tmpdir(), "kargain-docs-exclude-"));
+    const git = (args: string[]) => {
+      const r = spawnSync("git", args, {
+        cwd: repo,
+        encoding: "utf8",
+      });
+      assert.equal(
+        r.status,
+        0,
+        `git ${args.join(" ")}: ${r.stderr || r.stdout}`,
+      );
+      return r.stdout ?? "";
+    };
+    try {
+      git(["init"]);
+      git(["config", "user.email", "docs-exclude@test"]);
+      git(["config", "user.name", "docs-exclude"]);
+      mkdirSync(join(repo, "docs"), { recursive: true });
+      mkdirSync(join(repo, "svm"), { recursive: true });
+      writeFileSync(join(repo, "docs", "SPEC.md"), "spec\n");
+      writeFileSync(join(repo, "README.md"), "root readme\n");
+      writeFileSync(join(repo, "AGENTS.md"), "agents\n");
+      writeFileSync(join(repo, "svm", "README.md"), "nested readme\n");
+      writeFileSync(join(repo, "next.config.ts"), "export default {};\n");
+      git(["add", "-A"]);
+      git(["commit", "-m", "init"]);
+
+      // Dirty tree: refuse before touch; edit kept; sparse-checkout unchanged.
+      writeFileSync(join(repo, "next.config.ts"), "export default { dirty: true };\n");
+      const sparseBefore = existsSync(join(repo, ".git", "info", "sparse-checkout"));
+      assert.throws(
+        () => excludeDocsAreaFromCheckout(repo),
+        /docs-area exclude refuses a dirty tree/,
+      );
+      assert.equal(
+        readFileSync(join(repo, "next.config.ts"), "utf8"),
+        "export default { dirty: true };\n",
+      );
+      assert.equal(
+        existsSync(join(repo, ".git", "info", "sparse-checkout")),
+        sparseBefore,
+      );
+      assert.ok(existsSync(join(repo, "docs", "SPEC.md")));
+
+      // Clean tree: drop docs area; keep nested README; porcelain empty.
+      git(["checkout", "--", "next.config.ts"]);
+      assert.equal(git(["status", "--porcelain"]).trim(), "");
+      excludeDocsAreaFromCheckout(repo);
+      assert.equal(git(["status", "--porcelain"]).trim(), "");
+      assert.equal(existsSync(join(repo, "docs", "SPEC.md")), false);
+      assert.equal(existsSync(join(repo, "README.md")), false);
+      assert.equal(existsSync(join(repo, "AGENTS.md")), false);
+      assert.ok(existsSync(join(repo, "svm", "README.md")));
+      assert.ok(existsSync(join(repo, "next.config.ts")));
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 
   it("ci.yml matches CI_JOBS job-by-job; gates aggregator needs + if: always()", () => {

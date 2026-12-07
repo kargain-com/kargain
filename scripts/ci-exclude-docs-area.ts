@@ -3,14 +3,20 @@
  *
  * Patterns come only from `docsAreaSparseCheckoutPatterns()` (AREA_GATE_MAP.docs.paths).
  * Uses non-cone sparse-checkout so `git status --porcelain` stays empty.
+ * Refuses a dirty tree before touching anything; never force-checkouts.
  *
- * Usage (after actions/checkout, before Install / first gate):
+ * Usage (after Install, before the first gate):
  *   node --import tsx scripts/ci-exclude-docs-area.ts
  */
 import { existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 
-import { docsAreaSparseCheckoutPatterns } from "../lib/architecture/ci-verify-partition.ts";
+import {
+  AREA_GATE_MAP,
+  docsAreaSparseCheckoutPatterns,
+  pathMatchesAnyGlob,
+} from "../lib/architecture/ci-verify-partition.ts";
+import { dirtyWorkingTreePaths } from "./lib/run-gates.ts";
 
 function git(args: string[], cwd = process.cwd()): string {
   const result = spawnSync("git", args, {
@@ -25,15 +31,39 @@ function git(args: string[], cwd = process.cwd()): string {
   return result.stdout ?? "";
 }
 
-/** Sentinel paths that must be absent after exclusion (any one proves the area is gone). */
-const DOCS_ABSENCE_SENTINELS = ["docs", "AGENTS.md", "README.md"] as const;
+/** Tracked paths that belong to the docs area (index), derived from AREA_GATE_MAP.docs.paths. */
+export function trackedDocsAreaPaths(cwd = process.cwd()): string[] {
+  const listed = git(["ls-files", "-z"], cwd);
+  const out: string[] = [];
+  for (const raw of listed.split("\0")) {
+    if (raw === "") continue;
+    const file = raw.replace(/\\/g, "/");
+    if (pathMatchesAnyGlob(file, AREA_GATE_MAP.docs.paths)) out.push(file);
+  }
+  return out;
+}
 
 export function excludeDocsAreaFromCheckout(cwd = process.cwd()): void {
+  const dirty = dirtyWorkingTreePaths({
+    porcelainStdout: git(["status", "--porcelain"], cwd),
+  });
+  if (dirty.length > 0) {
+    throw new Error(
+      `docs-area exclude refuses a dirty tree:\n${dirty.join("\n")}`,
+    );
+  }
+
+  const docsTracked = trackedDocsAreaPaths(cwd);
+  if (docsTracked.length === 0) {
+    throw new Error(
+      "docs-area exclude: no tracked docs-area paths in the index (empty measurement)",
+    );
+  }
+
   const patterns = docsAreaSparseCheckoutPatterns();
   git(["sparse-checkout", "init", "--no-cone"], cwd);
+  // `set` updates the working tree; never `checkout -f`.
   git(["sparse-checkout", "set", "--no-cone", ...patterns], cwd);
-  // Re-materialize the working tree against the new patterns.
-  git(["checkout", "-f", "HEAD"], cwd);
 
   const porcelain = git(["status", "--porcelain"], cwd);
   if (porcelain.trim() !== "") {
@@ -42,10 +72,11 @@ export function excludeDocsAreaFromCheckout(cwd = process.cwd()): void {
     );
   }
 
-  for (const p of DOCS_ABSENCE_SENTINELS) {
-    if (existsSync(`${cwd}/${p}`)) {
-      throw new Error(`docs-area exclude left ${p} on disk`);
-    }
+  const stillOnDisk = docsTracked.filter((p) => existsSync(`${cwd}/${p}`));
+  if (stillOnDisk.length > 0) {
+    throw new Error(
+      `docs-area exclude left tracked docs paths on disk:\n${stillOnDisk.join("\n")}`,
+    );
   }
 }
 

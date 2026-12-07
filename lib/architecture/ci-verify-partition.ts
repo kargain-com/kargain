@@ -1374,8 +1374,8 @@ export type ToolchainDocsExcludeHole =
   | { kind: "step_after_gate"; jobId: CiJobId; gate: string };
 
 /**
- * Every path-filtered CI job must run CI_EXCLUDE_DOCS_AREA_SCRIPT after checkout
- * and before its first `run: pnpm <gate>` step.
+ * Every path-filtered CI job must run CI_EXCLUDE_DOCS_AREA_SCRIPT as the `run:`
+ * command (not a comment) after Install and before its first `run: pnpm <gate>`.
  */
 export function findToolchainDocsExcludeStepHoles(
   yaml: string,
@@ -1385,7 +1385,13 @@ export function findToolchainDocsExcludeStepHoles(
   > = GATE_PREREQUISITES,
 ): ToolchainDocsExcludeHole[] {
   const holes: ToolchainDocsExcludeHole[] = [];
-  const scriptNeedle = CI_EXCLUDE_DOCS_AREA_SCRIPT;
+  const runRe = new RegExp(
+    `^\\s*run:\\s*node\\s+--import\\s+tsx\\s+${CI_EXCLUDE_DOCS_AREA_SCRIPT.replace(
+      /\./g,
+      "\\.",
+    )}\\s*$`,
+    "m",
+  );
   for (const job of jobs) {
     if (job.area == null) continue;
     const body = extractCiJobYaml(yaml, job.id);
@@ -1393,11 +1399,12 @@ export function findToolchainDocsExcludeStepHoles(
       holes.push({ kind: "missing_step", jobId: job.id });
       continue;
     }
-    const scriptIdx = body.indexOf(scriptNeedle);
-    if (scriptIdx < 0) {
+    const runMatch = runRe.exec(body);
+    if (runMatch == null) {
       holes.push({ kind: "missing_step", jobId: job.id });
       continue;
     }
+    const scriptIdx = runMatch.index;
     const expected = expectedCiJobGateSteps(job, prereqs);
     const firstGate = expected[0];
     if (firstGate == null) continue;
