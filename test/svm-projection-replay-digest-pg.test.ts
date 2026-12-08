@@ -22,10 +22,6 @@ import {
 } from "../lib/svm/projection-replay-digest.ts";
 import { rebuildProjectionFromRaw } from "../svm-ingest/projection-rebuild.ts";
 import {
-  applySvmProjectionSchema,
-  dropSvmProjectionSchema,
-} from "../svm-ingest/svm-projection-writer.ts";
-import {
   applySvmRawSchema,
   createSvmRawWriter,
 } from "../svm-ingest/svm-raw-writer.ts";
@@ -185,9 +181,7 @@ describe("svm projection replay digest (real Postgres)", async () => {
         return true;
       },
     );
-    // Row replay truncates tables only; schema repair is an offline drop+apply.
-    await dropSvmProjectionSchema(pool);
-    await applySvmProjectionSchema(pool);
+    // Ops rebuild drops and recreates the schema, then fills from raw.
     await rebuildProjectionFromRaw(pool, FIXTURE_NAMESPACE);
     const ok = await projectionReplayDigestFromPool(pool, FIXTURE_NAMESPACE);
     assert.equal(ok.digest.length, 64);

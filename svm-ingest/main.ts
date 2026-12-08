@@ -41,7 +41,11 @@ async function main(): Promise<void> {
   const writer = createSvmRawWriter(pool);
   const projectionWriter = createSvmProjectionWriter(pool);
   const projector = createProjectionProjector(pool, projectionWriter, {
-    initialState: { replay: replayed.replay, entity: replayed.entity },
+    initialState: {
+      replay: replayed.replay,
+      entity: replayed.entity,
+      lastFoldedPayloadId: replayed.lastFoldedPayloadId,
+    },
     namespace: rt.namespace,
   });
   const rpc = createSolanaRpcClient(rt.rpcUrl, {

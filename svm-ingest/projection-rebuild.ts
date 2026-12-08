@@ -1,6 +1,6 @@
 /**
- * Replay kargain_svm_projection from kargain_svm_raw (no RPC).
- * Startup, ops digest, and failed-write recovery share this path.
+ * Replay / rebuild kargain_svm_projection from kargain_svm_raw (no RPC).
+ * Startup and recovery replace rows for one namespace; ops drops and recreates.
  */
 
 import type pg from "pg";
@@ -15,13 +15,14 @@ import {
   type ProjectionReplayState,
 } from "../lib/svm/project-raw-to-projection.js";
 import {
-  applySvmProjectionSchema,
-  replaceAllProjectionRows,
+  rebuildProjectionSchemaAndFill,
+  replaceProjectionRowsForNamespace,
 } from "./svm-projection-writer.js";
 
 export type ReplayedProjectionState = {
   replay: ProjectionReplayState;
   entity: EntityProjectionReplayState;
+  lastFoldedPayloadId: string | null;
 };
 
 export type ReplayProjectionResult = ReplayedProjectionState & {
@@ -31,37 +32,49 @@ export type ReplayProjectionResult = ReplayedProjectionState & {
   custodyCount: number;
 };
 
+function mapRawRows(
+  rawRows: Awaited<ReturnType<typeof fetchStructuredPayloadsOrdered>>,
+) {
+  return rawRows.map((row) => ({
+    id: row.id,
+    namespace: row.namespace,
+    slot: row.slot,
+    txIndexInBlock: row.tx_index_in_block,
+    logIndex: row.log_index,
+    contractName: row.contract_name,
+    eventName: row.event_name,
+    payloadBytes: row.payload_bytes,
+  }));
+}
+
 /**
- * One replay: fold ordered raw + metadata snapshots, replace projection rows in
- * one transaction, return the continuing projector state.
+ * Live path: fold ordered raw for one namespace, replace that namespace's rows
+ * only (DELETE + set-based insert), return continuing projector state.
  */
 export async function replayProjectionFromRaw(
   pool: pg.Pool,
-  namespace?: number,
+  namespace: number,
 ): Promise<ReplayProjectionResult> {
-  await applySvmProjectionSchema(pool);
+  if (!Number.isInteger(namespace)) {
+    throw new Error("replayProjectionFromRaw requires a commercial namespace");
+  }
+  // Schema is applied by the service boot (or the test harness). Live replay
+  // only replaces rows for this namespace.
 
   const rawRows = await fetchStructuredPayloadsOrdered(pool, namespace);
   const snapshotRows = await fetchMetadataSnapshotsOrdered(pool, namespace);
-  const { batch, replay, entity } = projectStructuredPayloadsOrderedWithState(
-    rawRows.map((row) => ({
-      id: row.id,
-      namespace: row.namespace,
-      slot: row.slot,
-      txIndexInBlock: row.tx_index_in_block,
-      logIndex: row.log_index,
-      contractName: row.contract_name,
-      eventName: row.event_name,
-      payloadBytes: row.payload_bytes,
-    })),
-    snapshotRows,
-  );
+  const { batch, replay, entity, lastFoldedPayloadId } =
+    projectStructuredPayloadsOrderedWithState(
+      mapRawRows(rawRows),
+      snapshotRows,
+    );
 
-  await replaceAllProjectionRows(pool, batch);
+  await replaceProjectionRowsForNamespace(pool, namespace, batch);
 
   return {
     replay,
     entity,
+    lastFoldedPayloadId,
     recordCount: batch.passportRecords.length,
     uriCount: batch.uriHistory.length,
     passportCount: batch.passports.length,
@@ -69,6 +82,10 @@ export async function replayProjectionFromRaw(
   };
 }
 
+/**
+ * Ops path (ADR 0005): drop projection schema, recreate, fill from raw in one
+ * transaction. Optional namespace filter on the fold only.
+ */
 export async function rebuildProjectionFromRaw(
   pool: pg.Pool,
   namespace?: number,
@@ -78,9 +95,19 @@ export async function rebuildProjectionFromRaw(
   passportCount: number;
   custodyCount: number;
 }> {
-  const { replay: _r, entity: _e, ...counts } = await replayProjectionFromRaw(
-    pool,
-    namespace,
+  const rawRows = await fetchStructuredPayloadsOrdered(pool, namespace);
+  const snapshotRows = await fetchMetadataSnapshotsOrdered(pool, namespace);
+  const { batch } = projectStructuredPayloadsOrderedWithState(
+    mapRawRows(rawRows),
+    snapshotRows,
   );
-  return counts;
+
+  await rebuildProjectionSchemaAndFill(pool, batch);
+
+  return {
+    recordCount: batch.passportRecords.length,
+    uriCount: batch.uriHistory.length,
+    passportCount: batch.passports.length,
+    custodyCount: batch.custodyEvents.length,
+  };
 }

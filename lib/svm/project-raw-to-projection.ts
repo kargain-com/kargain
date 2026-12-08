@@ -213,7 +213,15 @@ export function projectStructuredPayload(
       batch.passportRecords.push(projectRecordAppended(raw, decoded));
     } else if (raw.eventName === "PassportURIUpdated") {
       batch.uriHistory.push(projectPassportUriUpdated(raw, decoded, state));
-    } else if (CUSTODY_EVENTS.has(raw.eventName)) {
+    } else if (raw.eventName === "PassportMinted") {
+      // Provenance previousUri must see the mint URI (same map as URI updates).
+      const tokenId = tokenIdFromBytes32(fieldBytes32(decoded.fields, "tokenId"));
+      state.uriByToken.set(
+        uriStateKey(raw.namespace, tokenId),
+        fieldString(decoded.fields, "uri"),
+      );
+    }
+    if (CUSTODY_EVENTS.has(raw.eventName)) {
       const custody = projectCustodyEvent(raw, decoded);
       if (custody) batch.custodyEvents.push(custody);
     }
@@ -239,6 +247,8 @@ export type OrderedProjectionWithState = {
   batch: ProjectionBatch;
   replay: ProjectionReplayState;
   entity: ReturnType<typeof emptyEntityProjectionReplayState>;
+  /** Inclusive high-water of payloads folded into this state (raw order). */
+  lastFoldedPayloadId: string | null;
 };
 
 /**
@@ -257,7 +267,8 @@ export function projectStructuredPayloadsOrderedWithState(
   const uriHistory: PassportUriHistoryProjectionDraft[] = [];
   const custodyEvents: CustodyDeterminingProjectionDraft[] = [];
 
-  for (const raw of sortRawPayloadsOrdered(rows)) {
+  const ordered = sortRawPayloadsOrdered(rows);
+  for (const raw of ordered) {
     const batch = projectStructuredPayload(raw, replay, entity);
     if (!batch) continue;
     passportRecords.push(...batch.passportRecords);
@@ -266,11 +277,13 @@ export function projectStructuredPayloadsOrderedWithState(
   }
 
   const passports = finalizeEntityProjectionState(entity);
+  const last = ordered[ordered.length - 1];
 
   return {
     batch: { passportRecords, uriHistory, custodyEvents, passports },
     replay,
     entity,
+    lastFoldedPayloadId: last?.id ?? null,
   };
 }
 

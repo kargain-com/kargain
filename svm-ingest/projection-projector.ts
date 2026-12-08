@@ -8,9 +8,11 @@ import {
   emptyEntityProjectionReplayState,
   finalizeEntityProjectionState,
   loadMetadataSnapshotsIntoState,
+  type EntityProjectionReplayState,
 } from "../lib/svm/passport-entity-projection.js";
 import type { MetadataSnapshotDraft } from "../lib/svm/metadata-snapshot.js";
 import type { StructuredPayloadDraft } from "../lib/svm/parse-transaction-ingest.js";
+import { compareRawPayloadIds } from "../lib/svm/projection-common.js";
 import {
   projectStructuredPayload,
   type ProjectionReplayState,
@@ -21,13 +23,16 @@ import type { SvmProjectionWriter } from "./svm-projection-writer.js";
 
 export type InlineProjectionState = {
   replay: ProjectionReplayState;
-  entity: ReturnType<typeof emptyEntityProjectionReplayState>;
+  entity: EntityProjectionReplayState;
+  /** Inclusive high-water of payloads already folded into this state. */
+  lastFoldedPayloadId: string | null;
 };
 
 export function emptyInlineProjectionState(): InlineProjectionState {
   return {
     replay: emptyProjectionReplayState(),
     entity: emptyEntityProjectionReplayState(),
+    lastFoldedPayloadId: null,
   };
 }
 
@@ -54,16 +59,30 @@ export async function projectPayloadsIntoWriter(
     );
   }
 
+  let foldedAny = false;
   for (const raw of payloads) {
+    if (
+      inline.lastFoldedPayloadId != null &&
+      compareRawPayloadIds(raw.id, inline.lastFoldedPayloadId) <= 0
+    ) {
+      continue;
+    }
     const batch = projectStructuredPayload(raw, inline.replay, inline.entity);
-    if (!batch) continue;
-    await writer.insertPassportRecords(batch.passportRecords);
-    await writer.insertPassportUriHistoryRows(batch.uriHistory);
-    await writer.insertCustodyDeterminingEvents(batch.custodyEvents);
+    if (batch) {
+      await writer.insertPassportRecords(batch.passportRecords);
+      await writer.insertPassportUriHistoryRows(batch.uriHistory);
+      await writer.insertCustodyDeterminingEvents(batch.custodyEvents);
+      foldedAny = true;
+    }
+    // Watermark advances for every ordered payload past the prior high-water,
+    // including no-op folds, so the same raw id is never applied twice.
+    inline.lastFoldedPayloadId = raw.id;
   }
 
-  const finalized = finalizeEntityProjectionState(inline.entity);
-  await writer.upsertPassportEntities(finalized);
+  if (foldedAny) {
+    const finalized = finalizeEntityProjectionState(inline.entity);
+    await writer.upsertPassportEntities(finalized);
+  }
 
   return inline;
 }
@@ -79,15 +98,26 @@ export function createProjectionProjector(
   pool: pg.Pool,
   writer: SvmProjectionWriter,
   options: {
-    initialState?: InlineProjectionState;
-    namespace?: number;
-  } = {},
+    initialState?: InlineProjectionState | null;
+    namespace: number;
+  },
 ): ProjectionProjector {
-  let state = options.initialState ?? emptyInlineProjectionState();
+  let state: InlineProjectionState | null =
+    options.initialState === undefined
+      ? null
+      : options.initialState;
   const namespace = options.namespace;
 
   return {
     async projectPayloads(payloads, metadataSnapshots = []) {
+      if (state == null) {
+        const replayed = await replayProjectionFromRaw(pool, namespace);
+        state = {
+          replay: replayed.replay,
+          entity: replayed.entity,
+          lastFoldedPayloadId: replayed.lastFoldedPayloadId,
+        };
+      }
       try {
         state = await projectPayloadsIntoWriter(
           writer,
@@ -95,11 +125,13 @@ export function createProjectionProjector(
           state,
           metadataSnapshots,
         );
-      } catch {
-        // Discard advanced memory; raw already holds these payloads. Replay
-        // restores rows + state so the same events are not folded twice.
-        const replayed = await replayProjectionFromRaw(pool, namespace);
-        state = { replay: replayed.replay, entity: replayed.entity };
+      } catch (err) {
+        console.error(
+          "svm-ingest projection write failed:",
+          err instanceof Error ? err.message : err,
+        );
+        state = null;
+        throw err;
       }
     },
   };
