@@ -235,27 +235,48 @@ export function projectStructuredPayload(
   return batch;
 }
 
-export function projectStructuredPayloadsOrdered(
+export type OrderedProjectionWithState = {
+  batch: ProjectionBatch;
+  replay: ProjectionReplayState;
+  entity: ReturnType<typeof emptyEntityProjectionReplayState>;
+};
+
+/**
+ * Ordered fold from raw + metadata snapshots. Returns the projection batch and
+ * the continuing in-memory state (for seeding the live projector after replay).
+ */
+export function projectStructuredPayloadsOrderedWithState(
   rows: readonly RawPayloadForProjection[],
   metadataSnapshots: readonly MetadataSnapshotRow[] = [],
-): ProjectionBatch {
-  const state = emptyProjectionReplayState();
-  const entityState = emptyEntityProjectionReplayState();
-  loadMetadataSnapshotsIntoState(metadataSnapshots, entityState);
+): OrderedProjectionWithState {
+  const replay = emptyProjectionReplayState();
+  const entity = emptyEntityProjectionReplayState();
+  loadMetadataSnapshotsIntoState(metadataSnapshots, entity);
 
   const passportRecords: PassportRecordProjectionDraft[] = [];
   const uriHistory: PassportUriHistoryProjectionDraft[] = [];
   const custodyEvents: CustodyDeterminingProjectionDraft[] = [];
 
   for (const raw of sortRawPayloadsOrdered(rows)) {
-    const batch = projectStructuredPayload(raw, state, entityState);
+    const batch = projectStructuredPayload(raw, replay, entity);
     if (!batch) continue;
     passportRecords.push(...batch.passportRecords);
     uriHistory.push(...batch.uriHistory);
     custodyEvents.push(...batch.custodyEvents);
   }
 
-  const passports = finalizeEntityProjectionState(entityState);
+  const passports = finalizeEntityProjectionState(entity);
 
-  return { passportRecords, uriHistory, custodyEvents, passports };
+  return {
+    batch: { passportRecords, uriHistory, custodyEvents, passports },
+    replay,
+    entity,
+  };
+}
+
+export function projectStructuredPayloadsOrdered(
+  rows: readonly RawPayloadForProjection[],
+  metadataSnapshots: readonly MetadataSnapshotRow[] = [],
+): ProjectionBatch {
+  return projectStructuredPayloadsOrderedWithState(rows, metadataSnapshots).batch;
 }

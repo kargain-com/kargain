@@ -11,6 +11,7 @@ import {
   emptyProjectionReplayState,
   projectStructuredPayload,
   projectStructuredPayloadsOrdered,
+  projectStructuredPayloadsOrderedWithState,
   type PassportEntityProjectionDraft,
   type PassportRecordProjectionDraft,
   type PassportUriHistoryProjectionDraft,
@@ -18,8 +19,20 @@ import {
 } from "../lib/svm/project-raw-to-projection.js";
 import type { MetadataSnapshotRow } from "../lib/svm/raw-replay-digest.js";
 import { ingestBlockFromFixture } from "../svm-ingest/ingest-loop.js";
-import { rebuildProjectionFromRaw } from "../svm-ingest/projection-rebuild.js";
-import { projectPayloadsIntoWriter, emptyInlineProjectionState } from "../svm-ingest/projection-projector.js";
+import {
+  rebuildProjectionFromRaw,
+  replayProjectionFromRaw,
+} from "../svm-ingest/projection-rebuild.js";
+import {
+  projectPayloadsIntoWriter,
+  emptyInlineProjectionState,
+  type InlineProjectionState,
+} from "../svm-ingest/projection-projector.js";
+import {
+  buildRecordAppendedBody,
+  globalTokenId,
+  RECORD_APPENDED_DISC,
+} from "./fixtures/svm-ingest/borsh-fixtures.js";
 import {
   FIXTURE_BLOCK_ENTITY_MINT,
   FIXTURE_BLOCK_PROVENANCE,
@@ -148,9 +161,30 @@ function assertProjectionPathsEqual(
   assert.deepEqual(rebuild.passports, inline.passports);
 }
 
+async function replaceMemoryProjectionFromRaw(
+  projWriter: ReturnType<typeof createMemorySvmProjectionWriter>,
+  payloads: readonly RawPayloadForProjection[],
+  metadataSnapshots: readonly MetadataSnapshotRow[],
+): Promise<InlineProjectionState> {
+  const { batch, replay, entity } = projectStructuredPayloadsOrderedWithState(
+    payloads,
+    metadataSnapshots,
+  );
+  projWriter.passportRecords.length = 0;
+  projWriter.uriHistory.length = 0;
+  projWriter.custodyEvents.length = 0;
+  projWriter.passports.length = 0;
+  await projWriter.insertPassportRecords(batch.passportRecords);
+  await projWriter.insertPassportUriHistoryRows(batch.uriHistory);
+  await projWriter.insertCustodyDeterminingEvents(batch.custodyEvents);
+  await projWriter.upsertPassportEntities(batch.passports);
+  return { replay, entity };
+}
+
 async function ingestInlineProjection(
   blocks: Array<{ slot: number; transactions: typeof FIXTURE_BLOCK_PROVENANCE.transactions }>,
   metadataFetcher = fixtureMetadataFetcher(),
+  options: { restartBetweenBlocks?: boolean; emptyStateBetweenBlocks?: boolean } = {},
 ): Promise<{
   rawWriter: ReturnType<typeof createMemorySvmRawWriter>;
   inlineWriter: ReturnType<typeof createMemorySvmProjectionWriter>;
@@ -174,6 +208,17 @@ async function ingestInlineProjection(
 
   let lastSlot = blocks[0]!.slot - 1;
   for (const block of blocks) {
+    if (options.restartBetweenBlocks) {
+      // Product restart: rebuild rows + state from raw before ingesting further.
+      inlineState = await replaceMemoryProjectionFromRaw(
+        inlineWriter,
+        rawWriter.payloads,
+        metadataRowsFromRawWriter(rawWriter),
+      );
+    } else if (options.emptyStateBetweenBlocks) {
+      // Pre-fix restart defect: empty memory, existing DB rows left alone.
+      inlineState = emptyInlineProjectionState();
+    }
     await ingestBlockFromFixture({
       namespace: FIXTURE_NAMESPACE,
       block,
@@ -296,6 +341,104 @@ describe("svm projection replay", () => {
     assert.equal(inlineSnapshot.uriHistory[1]?.previousUri, "ar://svm-uri-v1");
   });
 
+  it("negative control: empty projector between blocks corrupts history and createdAt", async () => {
+    const unbroken = await ingestInlineProjection([
+      FIXTURE_BLOCK_PROVENANCE,
+      FIXTURE_BLOCK_URI_V2,
+    ]);
+    const broken = await ingestInlineProjection(
+      [FIXTURE_BLOCK_PROVENANCE, FIXTURE_BLOCK_URI_V2],
+      fixtureMetadataFetcher(),
+      { emptyStateBetweenBlocks: true },
+    );
+
+    assert.equal(
+      unbroken.inlineWriter.uriHistory[1]?.previousUri,
+      "ar://svm-uri-v1",
+    );
+    assert.equal(broken.inlineWriter.uriHistory[1]?.previousUri, "");
+    const unbrokenCreated = unbroken.inlineWriter.passports[0]?.createdAt.toString();
+    const brokenCreated = broken.inlineWriter.passports[0]?.createdAt.toString();
+    if (unbrokenCreated != null && brokenCreated != null) {
+      assert.notEqual(brokenCreated, unbrokenCreated);
+    }
+    assert.throws(
+      () =>
+        assertProjectionPathsEqual(
+          snapshotProjectionWriter(unbroken.inlineWriter),
+          snapshotProjectionWriter(broken.inlineWriter),
+        ),
+      assert.AssertionError,
+    );
+  });
+
+  it("restart between every two payloads matches full rebuild", async () => {
+    const { rawWriter, inlineWriter } = await ingestInlineProjection(
+      [FIXTURE_BLOCK_PROVENANCE, FIXTURE_BLOCK_URI_V2],
+      fixtureMetadataFetcher(),
+      { restartBetweenBlocks: true },
+    );
+
+    const rebuildWriter = createMemorySvmProjectionWriter();
+    await rebuildProjectionIntoWriter(
+      rebuildWriter,
+      rawWriter.payloads,
+      metadataRowsFromRawWriter(rawWriter),
+    );
+
+    assertProjectionPathsEqual(
+      snapshotProjectionWriter(inlineWriter),
+      snapshotProjectionWriter(rebuildWriter),
+    );
+    assert.equal(inlineWriter.uriHistory[1]?.previousUri, "ar://svm-uri-v1");
+    assert.equal(
+      inlineWriter.passports[0]?.createdAt.toString(),
+      rebuildWriter.passports[0]?.createdAt.toString(),
+    );
+  });
+
+  it("100k synthetic payloads: report replay time and memory", () => {
+    const disc = Buffer.from(RECORD_APPENDED_DISC, "hex");
+    const rows: RawPayloadForProjection[] = [];
+    for (let i = 0; i < 100_000; i++) {
+      const tokenId = globalTokenId(FIXTURE_NAMESPACE, i);
+      const body = buildRecordAppendedBody({
+        tokenId,
+        recordType: "service",
+        description: "perf",
+        evidenceCID: "ar://perf",
+      });
+      rows.push({
+        id: `${FIXTURE_NAMESPACE}:${500_000 + i}:0:0`,
+        namespace: FIXTURE_NAMESPACE,
+        slot: 500_000 + i,
+        txIndexInBlock: 0,
+        logIndex: 0,
+        contractName: "KarPassport",
+        eventName: "RecordAppended",
+        payloadBytes: Buffer.concat([disc, body]),
+      });
+    }
+
+    const before = process.memoryUsage().heapUsed;
+    const t0 = process.hrtime.bigint();
+    const { batch } = projectStructuredPayloadsOrderedWithState(rows);
+    const elapsedMs = Number(process.hrtime.bigint() - t0) / 1e6;
+    const after = process.memoryUsage().heapUsed;
+    const heapDeltaMb = (after - before) / (1024 * 1024);
+
+    assert.equal(batch.passportRecords.length, 100_000);
+    assert.ok(elapsedMs > 0);
+    process.stdout.write(
+      `${JSON.stringify({
+        replayPayloads: 100_000,
+        elapsedMs: Math.round(elapsedMs),
+        heapDeltaMb: Math.round(heapDeltaMb * 10) / 10,
+        recordCount: batch.passportRecords.length,
+      })}\n`,
+    );
+  });
+
   it("rebuild module does not import rpc client", () => {
     const src = fs.readFileSync(
       path.join(ROOT, "svm-ingest/projection-rebuild.ts"),
@@ -303,9 +446,12 @@ describe("svm projection replay", () => {
     );
     assert.ok(!src.includes("rpc-client"));
     assert.ok(!src.includes("SvmRpcClient"));
+    assert.ok(src.includes("replayProjectionFromRaw"));
+    assert.ok(src.includes("replaceAllProjectionRows"));
   });
 
-  it("rebuildProjectionFromRaw is exported for pg integration", () => {
+  it("rebuildProjectionFromRaw and replayProjectionFromRaw are exported", () => {
     assert.equal(typeof rebuildProjectionFromRaw, "function");
+    assert.equal(typeof replayProjectionFromRaw, "function");
   });
 });

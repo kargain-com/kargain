@@ -1,28 +1,49 @@
 /**
- * Drop + replay kargain_svm_projection from kargain_svm_raw (no RPC).
+ * Replay kargain_svm_projection from kargain_svm_raw (no RPC).
+ * Startup, ops digest, and failed-write recovery share this path.
  */
 
 import type pg from "pg";
 
-import { fetchMetadataSnapshotsOrdered } from "../lib/svm/raw-replay-digest.js";
-import { projectStructuredPayloadsOrdered } from "../lib/svm/project-raw-to-projection.js";
-import { fetchStructuredPayloadsOrdered } from "../lib/svm/raw-replay-digest.js";
+import type { EntityProjectionReplayState } from "../lib/svm/passport-entity-projection.js";
+import {
+  fetchMetadataSnapshotsOrdered,
+  fetchStructuredPayloadsOrdered,
+} from "../lib/svm/raw-replay-digest.js";
+import {
+  projectStructuredPayloadsOrderedWithState,
+  type ProjectionReplayState,
+} from "../lib/svm/project-raw-to-projection.js";
 import {
   applySvmProjectionSchema,
-  createSvmProjectionWriter,
-  dropSvmProjectionSchema,
+  replaceAllProjectionRows,
 } from "./svm-projection-writer.js";
 
-export async function rebuildProjectionFromRaw(
+export type ReplayedProjectionState = {
+  replay: ProjectionReplayState;
+  entity: EntityProjectionReplayState;
+};
+
+export type ReplayProjectionResult = ReplayedProjectionState & {
+  recordCount: number;
+  uriCount: number;
+  passportCount: number;
+  custodyCount: number;
+};
+
+/**
+ * One replay: fold ordered raw + metadata snapshots, replace projection rows in
+ * one transaction, return the continuing projector state.
+ */
+export async function replayProjectionFromRaw(
   pool: pg.Pool,
   namespace?: number,
-): Promise<{ recordCount: number; uriCount: number; passportCount: number; custodyCount: number }> {
-  await dropSvmProjectionSchema(pool);
+): Promise<ReplayProjectionResult> {
   await applySvmProjectionSchema(pool);
 
   const rawRows = await fetchStructuredPayloadsOrdered(pool, namespace);
   const snapshotRows = await fetchMetadataSnapshotsOrdered(pool, namespace);
-  const batch = projectStructuredPayloadsOrdered(
+  const { batch, replay, entity } = projectStructuredPayloadsOrderedWithState(
     rawRows.map((row) => ({
       id: row.id,
       namespace: row.namespace,
@@ -36,16 +57,30 @@ export async function rebuildProjectionFromRaw(
     snapshotRows,
   );
 
-  const writer = createSvmProjectionWriter(pool);
-  await writer.insertPassportRecords(batch.passportRecords);
-  await writer.insertPassportUriHistoryRows(batch.uriHistory);
-  await writer.insertCustodyDeterminingEvents(batch.custodyEvents);
-  await writer.upsertPassportEntities(batch.passports);
+  await replaceAllProjectionRows(pool, batch);
 
   return {
+    replay,
+    entity,
     recordCount: batch.passportRecords.length,
     uriCount: batch.uriHistory.length,
     passportCount: batch.passports.length,
     custodyCount: batch.custodyEvents.length,
   };
+}
+
+export async function rebuildProjectionFromRaw(
+  pool: pg.Pool,
+  namespace?: number,
+): Promise<{
+  recordCount: number;
+  uriCount: number;
+  passportCount: number;
+  custodyCount: number;
+}> {
+  const { replay: _r, entity: _e, ...counts } = await replayProjectionFromRaw(
+    pool,
+    namespace,
+  );
+  return counts;
 }

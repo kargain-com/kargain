@@ -9,7 +9,10 @@ import type {
   PassportEntityProjectionDraft,
   PassportRecordProjectionDraft,
   PassportUriHistoryProjectionDraft,
+  ProjectionBatch,
 } from "../lib/svm/project-raw-to-projection.js";
+
+type Queryable = Pick<pg.Pool, "query">;
 
 export type SvmProjectionWriter = {
   insertPassportRecord: (row: PassportRecordProjectionDraft) => Promise<boolean>;
@@ -30,10 +33,10 @@ export type SvmProjectionWriter = {
   upsertPassportEntities: (rows: PassportEntityProjectionDraft[]) => Promise<number>;
 };
 
-export function createSvmProjectionWriter(pool: pg.Pool): SvmProjectionWriter {
+function createWriterOps(db: Queryable): SvmProjectionWriter {
   return {
     async insertPassportRecord(row) {
-      const res = await pool.query(
+      const res = await db.query(
         `INSERT INTO kargain_svm_projection.passport_record (
           id, token_id, chain_id, author, record_type, description, evidence_cid, timestamp
         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
@@ -53,7 +56,7 @@ export function createSvmProjectionWriter(pool: pg.Pool): SvmProjectionWriter {
     },
 
     async insertPassportUriHistory(row) {
-      const res = await pool.query(
+      const res = await db.query(
         `INSERT INTO kargain_svm_projection.passport_uri_history (
           id, token_id, chain_id, previous_uri, new_uri, author, verification_reset, timestamp
         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
@@ -73,7 +76,7 @@ export function createSvmProjectionWriter(pool: pg.Pool): SvmProjectionWriter {
     },
 
     async insertCustodyDeterminingEvent(row) {
-      const res = await pool.query(
+      const res = await db.query(
         `INSERT INTO kargain_svm_projection.custody_determining_event (
           id, token_id, chain_id, kind, block_number, log_index
         ) VALUES ($1,$2,$3,$4,$5,$6)
@@ -91,7 +94,7 @@ export function createSvmProjectionWriter(pool: pg.Pool): SvmProjectionWriter {
     },
 
     async upsertPassportEntity(row) {
-      const res = await pool.query(
+      const res = await db.query(
         `INSERT INTO kargain_svm_projection.passport (
           id, chain_id, entity_origin, owner, status, verifier, verified_at, token_uri, cover_photo_uri,
           vin, make, model, year, mileage_km, last_disputer, dispute_reason,
@@ -217,6 +220,46 @@ export function createSvmProjectionWriter(pool: pg.Pool): SvmProjectionWriter {
   };
 }
 
+export function createSvmProjectionWriter(pool: pg.Pool): SvmProjectionWriter {
+  return createWriterOps(pool);
+}
+
+/**
+ * Replace every projection row in one transaction. Concurrent readers see the
+ * previous committed set or the new set — never an empty or partial projection.
+ */
+export async function replaceAllProjectionRows(
+  pool: pg.Pool,
+  batch: ProjectionBatch,
+): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(`
+      TRUNCATE TABLE
+        kargain_svm_projection.passport_record,
+        kargain_svm_projection.passport_uri_history,
+        kargain_svm_projection.custody_determining_event,
+        kargain_svm_projection.passport
+    `);
+    const ops = createWriterOps(client);
+    await ops.insertPassportRecords(batch.passportRecords);
+    await ops.insertPassportUriHistoryRows(batch.uriHistory);
+    await ops.insertCustodyDeterminingEvents(batch.custodyEvents);
+    await ops.upsertPassportEntities(batch.passports);
+    await client.query("COMMIT");
+  } catch (err) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      /* rollback best-effort */
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 export async function applySvmProjectionSchema(pool: pg.Pool): Promise<void> {
   const fs = await import("node:fs/promises");
   const path = await import("node:path");
@@ -229,6 +272,7 @@ export async function applySvmProjectionSchema(pool: pg.Pool): Promise<void> {
   await pool.query(sql);
 }
 
+/** Offline schema wipe only — live rebuild uses {@link replaceAllProjectionRows}. */
 export async function dropSvmProjectionSchema(pool: pg.Pool): Promise<void> {
   await pool.query("DROP SCHEMA IF EXISTS kargain_svm_projection CASCADE");
 }

@@ -16,6 +16,7 @@ import {
   type ProjectionReplayState,
   emptyProjectionReplayState,
 } from "../lib/svm/project-raw-to-projection.js";
+import { replayProjectionFromRaw } from "./projection-rebuild.js";
 import type { SvmProjectionWriter } from "./svm-projection-writer.js";
 
 export type InlineProjectionState = {
@@ -75,18 +76,31 @@ export type ProjectionProjector = {
 };
 
 export function createProjectionProjector(
-  _pool: pg.Pool,
+  pool: pg.Pool,
   writer: SvmProjectionWriter,
+  options: {
+    initialState?: InlineProjectionState;
+    namespace?: number;
+  } = {},
 ): ProjectionProjector {
-  let state = emptyInlineProjectionState();
+  let state = options.initialState ?? emptyInlineProjectionState();
+  const namespace = options.namespace;
+
   return {
     async projectPayloads(payloads, metadataSnapshots = []) {
-      state = await projectPayloadsIntoWriter(
-        writer,
-        payloads,
-        state,
-        metadataSnapshots,
-      );
+      try {
+        state = await projectPayloadsIntoWriter(
+          writer,
+          payloads,
+          state,
+          metadataSnapshots,
+        );
+      } catch {
+        // Discard advanced memory; raw already holds these payloads. Replay
+        // restores rows + state so the same events are not folded twice.
+        const replayed = await replayProjectionFromRaw(pool, namespace);
+        state = { replay: replayed.replay, entity: replayed.entity };
+      }
     },
   };
 }

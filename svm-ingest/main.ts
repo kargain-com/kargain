@@ -16,6 +16,7 @@ import {
 import { runFollowLoop } from "./follow-loop.js";
 import { createIngestLoop } from "./ingest-loop.js";
 import { createProjectionProjector } from "./projection-projector.js";
+import { replayProjectionFromRaw } from "./projection-rebuild.js";
 import { createSvmIngestHealthServer } from "./http-health.js";
 import { createSolanaRpcClient } from "./rpc-client.js";
 
@@ -32,9 +33,17 @@ async function main(): Promise<void> {
   const pool = new pg.Pool({ connectionString: rt.databaseUrl });
   await applySvmRawSchema(pool);
   await applySvmProjectionSchema(pool);
+
+  // Rebuild projection from raw before any new slot is ingested. Readiness is
+  // not reported until catch-up finishes, so replay always completes first.
+  const replayed = await replayProjectionFromRaw(pool, rt.namespace);
+
   const writer = createSvmRawWriter(pool);
   const projectionWriter = createSvmProjectionWriter(pool);
-  const projector = createProjectionProjector(pool, projectionWriter);
+  const projector = createProjectionProjector(pool, projectionWriter, {
+    initialState: { replay: replayed.replay, entity: replayed.entity },
+    namespace: rt.namespace,
+  });
   const rpc = createSolanaRpcClient(rt.rpcUrl, {
     maxRps: rt.maxRps,
   });
