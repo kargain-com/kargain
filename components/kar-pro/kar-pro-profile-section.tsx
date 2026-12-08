@@ -16,7 +16,7 @@ import { KarProPassAbi } from "@/lib/contracts/abis.generated";
 import { parseKarProMetadataJson } from "@/lib/kar-pro/kar-pro-metadata";
 import { proShowroomHref } from "@/lib/kar-pro/pro-showroom-href";
 import { uploadKarProMetadata } from "@/lib/kar-pro/upload-kar-pro-metadata";
-import { arUriToHttp } from "@/lib/storage/ar-gateway";
+import { readMetadataDocument } from "@/lib/storage/read-metadata-document";
 import { resolveEvmChain } from "@/lib/web3/commercial-active";
 import { karProPassAddress } from "@/lib/web3/deployment-addresses";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
@@ -37,15 +37,14 @@ async function fetchMetadataFields(
   metadataURI: string | undefined,
   namespace: number,
 ): Promise<Pick<KarProProfileFieldValues, "slug" | "description" | "website" | "location">> {
-  if (!metadataURI?.startsWith("ar://")) {
+  if (!metadataURI) {
     return { slug: "", description: "", website: "", location: null };
   }
   try {
-    const url = arUriToHttp(metadataURI, namespace);
-    if (!url) return { slug: "", description: "", website: "", location: null };
-    const res = await fetch(url);
-    if (!res.ok) return { slug: "", description: "", website: "", location: null };
-    const text = await res.text();
+    const text = await readMetadataDocument(metadataURI, namespace);
+    if (text == null) {
+      return { slug: "", description: "", website: "", location: null };
+    }
     const parsed = parseKarProMetadataJson(text);
     return {
       slug: parsed?.slug ?? "",

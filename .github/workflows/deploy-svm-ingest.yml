@@ -22,8 +22,11 @@ on:
       - "lib/passport/parse-metadata-json.ts"
       - "lib/passport/passport-entity-origin.ts"
       - "lib/passport/trust-fields.ts"
+      - "lib/http/read-body-with-cap.ts"
       - "lib/storage/ar-gateway.ts"
+      - "lib/storage/read-metadata-document.ts"
       - "lib/storage/storage-service-rows.ts"
+
       - "lib/web3/commercial-active.ts"
       - "lib/web3/commercial-native-unit.ts"
       - "lib/web3/explorer-origin.ts"

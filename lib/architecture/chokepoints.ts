@@ -615,6 +615,16 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     ],
   },
   {
+    id: "metadata-document-read",
+    owner: "lib/storage/read-metadata-document.ts",
+    rule: "Sole read of metadata documents from ar:// through the storage gateway; 5 s whole-read limit and 64 KiB streamed body cap; non-ar:// causes no request",
+    guardTests: [
+      "metadata-document-read-policy.test.ts",
+      "metadata-document-read.test.ts",
+    ],
+  },
+
+  {
     id: "product-policy-scan",
     owner: "test/policy-scan-helpers.ts",
     rule: "Sole product ownership-policy walk and static import reachability helper; policies supply predicate + owners only",

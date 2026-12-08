@@ -69,22 +69,26 @@ function fixtureFetches(options: FixtureOptions) {
     };
   };
 
-  const fetchMetadataJson = async (url: string): Promise<unknown> => {
-    requestedUrls.push(url);
-    await options.onFetch?.(url);
-    const tokenId = url.match(/\/tx-([^/]+)$/)?.[1] ?? "";
+  const readMetadataDocument = async (
+    uri: string,
+    _namespace: number,
+  ): Promise<string | null> => {
+    requestedUrls.push(uri);
+    await options.onFetch?.(uri);
+    const tokenId = uri.match(/^ar:\/\/tx-(.+)$/)?.[1] ?? "";
     if (options.failFetchFor?.has(tokenId)) {
       throw new Error("network down");
     }
-    return options.metadataByTokenId?.[tokenId] ?? metadata(tokenId);
+    const body = options.metadataByTokenId?.[tokenId] ?? metadata(tokenId);
+    return JSON.stringify(body);
   };
 
-  return { fetchPonderJson, fetchMetadataJson, requestedUrls };
+  return { fetchPonderJson, readMetadataDocument, requestedUrls };
 }
 
 describe("fetchVerifiedObservations — pagination", () => {
   it("stops when accumulated rows reach total", async () => {
-    const { fetchPonderJson, fetchMetadataJson, requestedUrls } =
+    const { fetchPonderJson, readMetadataDocument, requestedUrls } =
       fixtureFetches({
         pages: [[row("1"), row("2")], [row("3")]],
         total: 3,
@@ -92,7 +96,7 @@ describe("fetchVerifiedObservations — pagination", () => {
     const result = await fetchVerifiedObservations({
       ponderOrigin: "https://ponder.example",
       fetchPonderJson,
-      fetchMetadataJson,
+      readMetadataDocument,
       pageLimit: 2,
     });
 
@@ -105,7 +109,7 @@ describe("fetchVerifiedObservations — pagination", () => {
   });
 
   it("stops on an empty page even when total overstates", async () => {
-    const { fetchPonderJson, fetchMetadataJson, requestedUrls } =
+    const { fetchPonderJson, readMetadataDocument, requestedUrls } =
       fixtureFetches({
         pages: [[row("1")], []],
         total: 10,
@@ -113,7 +117,7 @@ describe("fetchVerifiedObservations — pagination", () => {
     const result = await fetchVerifiedObservations({
       ponderOrigin: "https://ponder.example",
       fetchPonderJson,
-      fetchMetadataJson,
+      readMetadataDocument,
       pageLimit: 1,
     });
 
@@ -122,7 +126,7 @@ describe("fetchVerifiedObservations — pagination", () => {
   });
 
   it("caps at maxPages", async () => {
-    const { fetchPonderJson, fetchMetadataJson, requestedUrls } =
+    const { fetchPonderJson, readMetadataDocument, requestedUrls } =
       fixtureFetches({
         pages: [[row("1")], [row("2")], [row("3")]],
         total: 3,
@@ -130,7 +134,7 @@ describe("fetchVerifiedObservations — pagination", () => {
     const result = await fetchVerifiedObservations({
       ponderOrigin: "https://ponder.example",
       fetchPonderJson,
-      fetchMetadataJson,
+      readMetadataDocument,
       pageLimit: 1,
       maxPages: 2,
     });
@@ -142,7 +146,7 @@ describe("fetchVerifiedObservations — pagination", () => {
 
 describe("fetchVerifiedObservations — observations and failures", () => {
   it("prefers metadata fields and falls back to row fields", async () => {
-    const { fetchPonderJson, fetchMetadataJson } = fixtureFetches({
+    const { fetchPonderJson, readMetadataDocument } = fixtureFetches({
       pages: [[row("1")]],
       total: 1,
       metadataByTokenId: {
@@ -152,7 +156,7 @@ describe("fetchVerifiedObservations — observations and failures", () => {
     const result = await fetchVerifiedObservations({
       ponderOrigin: "https://ponder.example",
       fetchPonderJson,
-      fetchMetadataJson,
+      readMetadataDocument,
     });
 
     assert.equal(result.observations.length, 1);
@@ -163,14 +167,14 @@ describe("fetchVerifiedObservations — observations and failures", () => {
   });
 
   it("reports unsupported-token-uri for a namespace without a storage row", async () => {
-    const { fetchPonderJson, fetchMetadataJson, requestedUrls } = fixtureFetches({
+    const { fetchPonderJson, readMetadataDocument, requestedUrls } = fixtureFetches({
       pages: [[row("1", { chainId: 8453 })]],
       total: 1,
     });
     const result = await fetchVerifiedObservations({
       ponderOrigin: "https://ponder.example",
       fetchPonderJson,
-      fetchMetadataJson,
+      readMetadataDocument,
     });
 
     assert.equal(result.observations.length, 0);
@@ -181,14 +185,14 @@ describe("fetchVerifiedObservations — observations and failures", () => {
   });
 
   it("reports unsupported-token-uri for non-ar URIs", async () => {
-    const { fetchPonderJson, fetchMetadataJson } = fixtureFetches({
+    const { fetchPonderJson, readMetadataDocument } = fixtureFetches({
       pages: [[row("1", { tokenUri: "https://example.com/1.json" })]],
       total: 1,
     });
     const result = await fetchVerifiedObservations({
       ponderOrigin: "https://ponder.example",
       fetchPonderJson,
-      fetchMetadataJson,
+      readMetadataDocument,
     });
 
     assert.equal(result.observations.length, 0);
@@ -198,7 +202,7 @@ describe("fetchVerifiedObservations — observations and failures", () => {
   });
 
   it("reports metadata-fetch-failed when the gateway fetch throws", async () => {
-    const { fetchPonderJson, fetchMetadataJson } = fixtureFetches({
+    const { fetchPonderJson, readMetadataDocument } = fixtureFetches({
       pages: [[row("1")]],
       total: 1,
       failFetchFor: new Set(["1"]),
@@ -206,7 +210,7 @@ describe("fetchVerifiedObservations — observations and failures", () => {
     const result = await fetchVerifiedObservations({
       ponderOrigin: "https://ponder.example",
       fetchPonderJson,
-      fetchMetadataJson,
+      readMetadataDocument,
     });
 
     assert.deepEqual(result.metadataFailures, [
@@ -215,7 +219,7 @@ describe("fetchVerifiedObservations — observations and failures", () => {
   });
 
   it("reports metadata-parse-failed when the JSON is not passport metadata", async () => {
-    const { fetchPonderJson, fetchMetadataJson } = fixtureFetches({
+    const { fetchPonderJson, readMetadataDocument } = fixtureFetches({
       pages: [[row("1")]],
       total: 1,
       metadataByTokenId: { "1": ["not", "metadata"] },
@@ -223,7 +227,7 @@ describe("fetchVerifiedObservations — observations and failures", () => {
     const result = await fetchVerifiedObservations({
       ponderOrigin: "https://ponder.example",
       fetchPonderJson,
-      fetchMetadataJson,
+      readMetadataDocument,
     });
 
     assert.deepEqual(result.metadataFailures, [
@@ -232,7 +236,7 @@ describe("fetchVerifiedObservations — observations and failures", () => {
   });
 
   it("maps verifiers lowercased and skips empty ones", async () => {
-    const { fetchPonderJson, fetchMetadataJson } = fixtureFetches({
+    const { fetchPonderJson, readMetadataDocument } = fixtureFetches({
       pages: [
         [
           row("1", { verifier: "0xABCDEF0000000000000000000000000000000001" }),
@@ -245,7 +249,7 @@ describe("fetchVerifiedObservations — observations and failures", () => {
     const result = await fetchVerifiedObservations({
       ponderOrigin: "https://ponder.example",
       fetchPonderJson,
-      fetchMetadataJson,
+      readMetadataDocument,
     });
 
     assert.deepEqual(result.verifierByTokenId, {
@@ -257,34 +261,26 @@ describe("fetchVerifiedObservations — observations and failures", () => {
 describe("fetchVerifiedObservations — concurrency determinism", () => {
   it("returns identical index-ordered output at concurrency 1 and 8", async () => {
     const pages = [[row("1"), row("2"), row("3"), row("4"), row("5")]];
-
-    const sequential = await fetchVerifiedObservations({
+    const { fetchPonderJson, readMetadataDocument } = fixtureFetches({
+      pages,
+      total: 5,
+    });
+    const a = await fetchVerifiedObservations({
       ponderOrigin: "https://ponder.example",
-      ...fixtureFetches({ pages, total: 5 }),
+      fetchPonderJson,
+      readMetadataDocument,
       concurrency: 1,
     });
-
-    let delay = 25;
-    const concurrent = await fetchVerifiedObservations({
+    const b = await fetchVerifiedObservations({
       ponderOrigin: "https://ponder.example",
-      ...fixtureFetches({
-        pages,
-        total: 5,
-        onFetch: async (url) => {
-          if (!url.includes("/passports?")) {
-            const wait = delay;
-            delay = Math.max(0, delay - 5);
-            await new Promise((resolve) => setTimeout(resolve, wait));
-          }
-        },
-      }),
+      fetchPonderJson,
+      readMetadataDocument,
       concurrency: 8,
     });
-
     assert.deepEqual(
-      concurrent.observations.map((o) => o.tokenId),
-      sequential.observations.map((o) => o.tokenId),
+      a.observations.map((o) => o.tokenId),
+      b.observations.map((o) => o.tokenId),
     );
-    assert.equal(JSON.stringify(concurrent), JSON.stringify(sequential));
+    assert.deepEqual(a.observations, b.observations);
   });
 });

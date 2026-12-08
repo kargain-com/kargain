@@ -1,6 +1,6 @@
 import type { PlaceSelection } from "@/lib/geo/place-selection";
 import { parseKarProMetadataJson } from "@/lib/kar-pro/kar-pro-metadata";
-import { arUriToHttp } from "@/lib/storage/ar-gateway";
+import { readMetadataDocument } from "@/lib/storage/read-metadata-document";
 
 export type KarProProfileMetadata = {
   slug?: string;
@@ -9,28 +9,16 @@ export type KarProProfileMetadata = {
   location?: PlaceSelection;
 };
 
-function metadataUriToHttp(uri: string, namespace: number): string | null {
-  const trimmed = uri.trim();
-  if (trimmed.startsWith("ar://")) {
-    return arUriToHttp(trimmed, namespace);
-  }
-  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-    return trimmed;
-  }
-  return null;
-}
-
 export async function fetchKarProMetadata(
   metadataURI: string,
   namespace: number,
 ): Promise<KarProProfileMetadata | null> {
-  const url = metadataUriToHttp(metadataURI, namespace);
-  if (!url) return null;
+  const text = await readMetadataDocument(metadataURI, namespace, {
+    next: { revalidate: 300 },
+  });
+  if (text == null) return null;
 
   try {
-    const res = await fetch(url, { next: { revalidate: 300 } });
-    if (!res.ok) return null;
-    const text = await res.text();
     const parsed = parseKarProMetadataJson(text);
     if (!parsed) return null;
     const result: KarProProfileMetadata = {};
