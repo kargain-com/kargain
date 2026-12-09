@@ -52,7 +52,7 @@ function draftEntity(
     lastMetadataChangeAt: 0n,
     hadDispute: false,
     lastDisputeResolvedAt: 0n,
-    lastDisputeTerminal: false,
+    lastDisputeTerminal: "",
     disputeOpenedAt: 0n,
     fuelType: "",
     bodyType: "",
