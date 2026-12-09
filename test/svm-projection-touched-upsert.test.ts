@@ -50,6 +50,7 @@ function draftEntity(
     lastVerificationResetAt: 0n,
     duplicateVin: false,
     lastMetadataChangeAt: 0n,
+    verificationResetCount: 0,
     hadDispute: false,
     lastDisputeResolvedAt: 0n,
     lastDisputeTerminal: "",
