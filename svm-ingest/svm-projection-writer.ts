@@ -414,8 +414,3 @@ export async function rebuildProjectionSchemaAndFill(
     client.release();
   }
 }
-
-/** Offline schema wipe — prefer {@link rebuildProjectionSchemaAndFill} for ops. */
-export async function dropSvmProjectionSchema(pool: pg.Pool): Promise<void> {
-  await pool.query("DROP SCHEMA IF EXISTS kargain_svm_projection CASCADE");
-}

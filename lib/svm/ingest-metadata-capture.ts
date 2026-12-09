@@ -1,6 +1,7 @@
 /**
- * Inline ingest hook — capture metadata snapshots after structured_payload write (S7c-4).
- * Not imported by projection rebuild.
+ * Inline ingest hook — capture metadata snapshots for payloads about to be
+ * written (S7c-4). Snapshots are persisted before structured_payload so a fold
+ * never sees a URI event without its denorm. Not imported by projection rebuild.
  */
 
 import {

@@ -6,7 +6,7 @@ import type pg from "pg";
 
 import {
   emptyEntityProjectionReplayState,
-  finalizeEntityProjectionState,
+  finalizeTouchedEntityProjectionState,
   loadMetadataSnapshotsIntoState,
   type EntityProjectionReplayState,
 } from "../lib/svm/passport-entity-projection.js";
@@ -59,6 +59,7 @@ export async function projectPayloadsIntoWriter(
     );
   }
 
+  const touchedIds = new Set<string>();
   let foldedAny = false;
   for (const raw of payloads) {
     if (
@@ -72,6 +73,9 @@ export async function projectPayloadsIntoWriter(
       await writer.insertPassportRecords(batch.passportRecords);
       await writer.insertPassportUriHistoryRows(batch.uriHistory);
       await writer.insertCustodyDeterminingEvents(batch.custodyEvents);
+      for (const passport of batch.passports) {
+        touchedIds.add(passport.id);
+      }
       foldedAny = true;
     }
     // Watermark advances for every ordered payload past the prior high-water,
@@ -79,8 +83,11 @@ export async function projectPayloadsIntoWriter(
     inline.lastFoldedPayloadId = raw.id;
   }
 
-  if (foldedAny) {
-    const finalized = finalizeEntityProjectionState(inline.entity);
+  if (foldedAny && touchedIds.size > 0) {
+    const finalized = finalizeTouchedEntityProjectionState(
+      inline.entity,
+      touchedIds,
+    );
     await writer.upsertPassportEntities(finalized);
   }
 

@@ -391,3 +391,35 @@ export function finalizeEntityProjectionState(
   recomputeSvmDuplicateVin(state.entities);
   return [...state.entities.values()];
 }
+
+/**
+ * Live incremental upsert set: payload-touched ids plus any passport whose
+ * `duplicateVin` flipped during the global recompute. Rebuild keeps
+ * {@link finalizeEntityProjectionState}.
+ */
+export function finalizeTouchedEntityProjectionState(
+  state: EntityProjectionReplayState,
+  touchedIds: ReadonlySet<string>,
+): PassportEntityProjectionDraft[] {
+  const before = new Map<string, boolean>();
+  for (const [id, row] of state.entities) {
+    before.set(id, row.duplicateVin);
+  }
+  recomputeSvmDuplicateVin(state.entities);
+
+  const out: PassportEntityProjectionDraft[] = [];
+  const seen = new Set<string>();
+  const push = (id: string) => {
+    if (seen.has(id)) return;
+    const row = state.entities.get(id);
+    if (!row) return;
+    seen.add(id);
+    out.push(row);
+  };
+
+  for (const id of touchedIds) push(id);
+  for (const [id, row] of state.entities) {
+    if (before.get(id) !== row.duplicateVin) push(id);
+  }
+  return out;
+}

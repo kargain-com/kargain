@@ -217,7 +217,7 @@ describe("svm projection restart recovery (real Postgres)", async () => {
     return last;
   }
 
-  it("stop after every database write then restart from cursor matches rebuild", async () => {
+  it("stop once at each write then resume to end matches rebuild with metadata", async () => {
     await resetSchemas();
     const controlRaw = createSvmRawWriter(pool);
     const controlProj = createSvmProjectionWriter(pool);
@@ -236,23 +236,47 @@ describe("svm projection restart recovery (real Postgres)", async () => {
       FIXTURE_NAMESPACE,
     );
     assert.equal(await passportField(pool, "verification_reset_count"), "1");
+    assert.equal(await passportField(pool, "vin"), "SVMFIXTUREVIN001");
+    assert.equal(await passportField(pool, "make"), "Fixture");
+    assert.equal(await passportField(pool, "model"), "SVM");
 
-    await resetSchemas();
-    let budget = 1;
-    let complete = false;
-    for (let attempt = 0; attempt < 500 && !complete; attempt++) {
+    let sawStop = false;
+    for (let W = 1; W <= 500; W++) {
+      await resetSchemas();
+      const remaining = { remaining: W };
       const rawInner = createSvmRawWriter(pool);
       const projInner = createSvmProjectionWriter(pool);
-      const remaining = { remaining: budget };
       const rawWriter = countingRawWriter(rawInner, remaining);
       const projWriter = countingProjectionWriter(projInner, remaining);
+      const projector = createProjectionProjector(pool, projWriter, {
+        namespace: FIXTURE_NAMESPACE,
+        initialState: null,
+      });
 
+      let stopped = false;
+      try {
+        await ingestLifecycle(
+          rawWriter,
+          projector,
+          FIXTURE_BLOCK_LIFECYCLE.slot - 1,
+        );
+      } catch (err) {
+        assert.match(
+          err instanceof Error ? err.message : String(err),
+          /injected stop after database write/,
+        );
+        stopped = true;
+        sawStop = true;
+      }
+
+      // One unlimited resume from stored cursor (startup replay path).
       const cursor = await rawInner.getCursor(FIXTURE_NAMESPACE);
       const fromSlot =
         cursor?.lastContiguousSlot ?? FIXTURE_BLOCK_LIFECYCLE.slot - 1;
-
+      const resumeRaw = createSvmRawWriter(pool);
+      const resumeProj = createSvmProjectionWriter(pool);
       const replayed = await replayProjectionFromRaw(pool, FIXTURE_NAMESPACE);
-      const projector = createProjectionProjector(pool, projWriter, {
+      const resumeProjector = createProjectionProjector(pool, resumeProj, {
         namespace: FIXTURE_NAMESPACE,
         initialState: {
           replay: replayed.replay,
@@ -260,30 +284,26 @@ describe("svm projection restart recovery (real Postgres)", async () => {
           lastFoldedPayloadId: replayed.lastFoldedPayloadId,
         },
       });
+      await ingestLifecycle(resumeRaw, resumeProjector, fromSlot);
 
-      try {
-        await ingestLifecycle(rawWriter, projector, fromSlot);
-        complete = true;
-      } catch (err) {
-        assert.match(
-          err instanceof Error ? err.message : String(err),
-          /injected stop after database write/,
-        );
-        budget += 1;
-      }
+      const digest = await projectionReplayDigestFromPool(
+        pool,
+        FIXTURE_NAMESPACE,
+      );
+      assert.equal(
+        digest.digest,
+        controlDigest.digest,
+        `digest mismatch after stop at write ${W}`,
+      );
+      assert.equal(await passportField(pool, "vin"), "SVMFIXTUREVIN001");
+      assert.equal(await passportField(pool, "make"), "Fixture");
+      assert.equal(await passportField(pool, "model"), "SVM");
+      assert.equal(await passportField(pool, "verification_reset_count"), "1");
+      assert.equal(await passportField(pool, "had_dispute"), "true");
+
+      if (!stopped) break;
     }
-    assert.ok(complete, "lifecycle ingest did not complete under write-budget restarts");
-
-    const digest = await projectionReplayDigestFromPool(pool, FIXTURE_NAMESPACE);
-    assert.equal(digest.digest, controlDigest.digest);
-    assert.equal(await passportField(pool, "verification_reset_count"), "1");
-    assert.equal(await passportField(pool, "had_dispute"), "true");
-    const uri = await pool.query<{ previous_uri: string }>(
-      `SELECT previous_uri FROM kargain_svm_projection.passport_uri_history
-       WHERE chain_id = $1 ORDER BY timestamp ASC, id ASC`,
-      [FIXTURE_NAMESPACE],
-    );
-    assert.equal(uri.rows.at(-1)?.previous_uri, "ar://svm-life-v1");
+    assert.ok(sawStop, "expected at least one injected stop across write indexes");
   });
 
   it("projection write fails and recovery fails once; next tick matches rebuild", async () => {
