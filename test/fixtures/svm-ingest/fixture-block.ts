@@ -1,12 +1,22 @@
 import {
+  buildChallengeJudgedBody,
+  buildChallengeOpenedBody,
+  buildPassportDisputedBody,
   buildPassportMintedBody,
   buildPassportUriUpdatedBody,
+  buildPassportVerifiedBody,
   buildProgramDataLine,
   buildRecordAppendedBody,
+  buildVerificationResetBody,
+  CHALLENGE_JUDGED_DISC,
+  CHALLENGE_OPENED_DISC,
   globalTokenId,
+  PASSPORT_DISPUTED_DISC,
   PASSPORT_MINTED_DISC,
   PASSPORT_URI_UPDATED_DISC,
+  PASSPORT_VERIFIED_DISC,
   RECORD_APPENDED_DISC,
+  VERIFICATION_RESET_DISC,
 } from "./borsh-fixtures.js";
 
 /** Test fixture program id — kar-passport stand-in for invoke-stack tests. */
@@ -60,6 +70,52 @@ export function passportUriUpdatedProgramDataLine(
       tokenId,
       newUri,
     }),
+  });
+}
+
+export function passportVerifiedProgramDataLine(
+  tokenId: bigint = FIXTURE_TOKEN_ID,
+): string {
+  return buildProgramDataLine({
+    discriminatorHex: PASSPORT_VERIFIED_DISC,
+    body: buildPassportVerifiedBody({ tokenId }),
+  });
+}
+
+export function passportDisputedProgramDataLine(
+  tokenId: bigint = FIXTURE_TOKEN_ID,
+): string {
+  return buildProgramDataLine({
+    discriminatorHex: PASSPORT_DISPUTED_DISC,
+    body: buildPassportDisputedBody({ tokenId }),
+  });
+}
+
+export function challengeOpenedProgramDataLine(
+  tokenId: bigint = FIXTURE_TOKEN_ID,
+): string {
+  return buildProgramDataLine({
+    discriminatorHex: CHALLENGE_OPENED_DISC,
+    body: buildChallengeOpenedBody({ subjectId: tokenId }),
+  });
+}
+
+export function challengeJudgedProgramDataLine(
+  tokenId: bigint = FIXTURE_TOKEN_ID,
+  outcome = 1,
+): string {
+  return buildProgramDataLine({
+    discriminatorHex: CHALLENGE_JUDGED_DISC,
+    body: buildChallengeJudgedBody({ subjectId: tokenId, outcome }),
+  });
+}
+
+export function verificationResetProgramDataLine(
+  tokenId: bigint = FIXTURE_TOKEN_ID,
+): string {
+  return buildProgramDataLine({
+    discriminatorHex: VERIFICATION_RESET_DISC,
+    body: buildVerificationResetBody({ tokenId }),
   });
 }
 
@@ -174,6 +230,72 @@ export const FIXTURE_BLOCK_UNKNOWN_DISC = {
       logMessages: [
         `Program ${FIXTURE_PASSPORT_PROGRAM} invoke [1]`,
         `Program data: ${Buffer.from("deadbeefdeadbeef0102030405060708", "hex").toString("base64")}`,
+        `Program ${FIXTURE_PASSPORT_PROGRAM} success`,
+      ],
+    },
+  ],
+};
+
+/**
+ * Mint + verify + dispute open in one transaction; judged + reset in a second
+ * transaction of the same block; URI update in a following block.
+ */
+export const FIXTURE_BLOCK_LIFECYCLE = {
+  slot: 500_100,
+  transactions: [
+    {
+      signature: "fixtureSigLifeA11111111111111111111111111111111111111111111111",
+      metaErr: null,
+      logMessages: [
+        `Program ${FIXTURE_PASSPORT_PROGRAM} invoke [1]`,
+        passportMintedProgramDataLine(FIXTURE_TOKEN_ID, "ar://svm-life-v1"),
+        passportVerifiedProgramDataLine(),
+        passportDisputedProgramDataLine(),
+        challengeOpenedProgramDataLine(),
+        `Program ${FIXTURE_PASSPORT_PROGRAM} success`,
+      ],
+    },
+    {
+      signature: "fixtureSigLifeB11111111111111111111111111111111111111111111111",
+      metaErr: null,
+      logMessages: [
+        `Program ${FIXTURE_PASSPORT_PROGRAM} invoke [1]`,
+        challengeJudgedProgramDataLine(FIXTURE_TOKEN_ID, 1),
+        verificationResetProgramDataLine(),
+        `Program ${FIXTURE_PASSPORT_PROGRAM} success`,
+      ],
+    },
+  ],
+};
+
+export const FIXTURE_BLOCK_LIFECYCLE_URI = {
+  slot: 500_101,
+  transactions: [
+    {
+      signature: "fixtureSigLifeUri11111111111111111111111111111111111111111111",
+      metaErr: null,
+      logMessages: [
+        `Program ${FIXTURE_PASSPORT_PROGRAM} invoke [1]`,
+        passportUriUpdatedProgramDataLine(FIXTURE_TOKEN_ID, "ar://svm-life-v2"),
+        `Program ${FIXTURE_PASSPORT_PROGRAM} success`,
+      ],
+    },
+  ],
+};
+
+/** Second namespace twin for scoped-replace isolation. */
+export const FIXTURE_NAMESPACE_B = 2_000_040_169;
+export const FIXTURE_TOKEN_ID_B = globalTokenId(FIXTURE_NAMESPACE_B, 7);
+
+export const FIXTURE_BLOCK_NAMESPACE_B_MINT = {
+  slot: 500_200,
+  transactions: [
+    {
+      signature: "fixtureSigNsB1111111111111111111111111111111111111111111111111",
+      metaErr: null,
+      logMessages: [
+        `Program ${FIXTURE_PASSPORT_PROGRAM} invoke [1]`,
+        passportMintedProgramDataLine(FIXTURE_TOKEN_ID_B, "ar://svm-ns-b"),
         `Program ${FIXTURE_PASSPORT_PROGRAM} success`,
       ],
     },

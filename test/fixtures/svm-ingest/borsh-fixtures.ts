@@ -76,9 +76,89 @@ export function buildPassportMintedBody(args: {
   ]);
 }
 
+function u64LE(value: bigint | number): Buffer {
+  const out = Buffer.alloc(8);
+  out.writeBigUInt64LE(BigInt(value), 0);
+  return out;
+}
+
+export function buildPassportVerifiedBody(args: {
+  tokenId: bigint;
+  verifierSeed?: number;
+}): Buffer {
+  return Buffer.concat([
+    tokenIdBytes32(args.tokenId),
+    pubkey32FromSeed(args.verifierSeed ?? 4),
+  ]);
+}
+
+export function buildPassportDisputedBody(args: {
+  tokenId: bigint;
+  disputerSeed?: number;
+}): Buffer {
+  return Buffer.concat([
+    tokenIdBytes32(args.tokenId),
+    pubkey32FromSeed(args.disputerSeed ?? 5),
+  ]);
+}
+
+export function buildChallengeOpenedBody(args: {
+  subjectId: bigint;
+  challengerSeed?: number;
+  bondAmount?: bigint;
+  windowDuration?: bigint;
+  openedAt?: bigint;
+}): Buffer {
+  return Buffer.concat([
+    tokenIdBytes32(args.subjectId),
+    pubkey32FromSeed(args.challengerSeed ?? 5),
+    u64LE(args.bondAmount ?? 1_000_000n),
+    u64LE(args.windowDuration ?? 86_400n),
+    u64LE(args.openedAt ?? 1n),
+  ]);
+}
+
+export function buildChallengeJudgedBody(args: {
+  subjectId: bigint;
+  challengerSeed?: number;
+  judgeSeed?: number;
+  /** 1 = RejectDispute (upholds verification); 0 = ConfirmDispute. */
+  outcome?: number;
+  bondRecipientSeed?: number;
+  bondAmount?: bigint;
+  windowDuration?: bigint;
+  openedAt?: bigint;
+}): Buffer {
+  return Buffer.concat([
+    tokenIdBytes32(args.subjectId),
+    pubkey32FromSeed(args.challengerSeed ?? 5),
+    pubkey32FromSeed(args.judgeSeed ?? 6),
+    Buffer.from([args.outcome ?? 1]),
+    pubkey32FromSeed(args.bondRecipientSeed ?? 4),
+    u64LE(args.bondAmount ?? 1_000_000n),
+    u64LE(args.windowDuration ?? 86_400n),
+    u64LE(args.openedAt ?? 1n),
+  ]);
+}
+
+export function buildVerificationResetBody(args: {
+  tokenId: bigint;
+  authorSeed?: number;
+}): Buffer {
+  return Buffer.concat([
+    tokenIdBytes32(args.tokenId),
+    pubkey32FromSeed(args.authorSeed ?? 2),
+  ]);
+}
+
 export const RECORD_APPENDED_DISC = "a4a50441bfe85272";
 export const PASSPORT_URI_UPDATED_DISC = "51eaab4a9af303ff";
 export const PASSPORT_MINTED_DISC = "c432456ccb330992";
+export const PASSPORT_VERIFIED_DISC = "9f9f32981e5b424f";
+export const PASSPORT_DISPUTED_DISC = "42e954d90b80c360";
+export const CHALLENGE_OPENED_DISC = "2a53a53e50113fb5";
+export const CHALLENGE_JUDGED_DISC = "414586645cb541ec";
+export const VERIFICATION_RESET_DISC = "e44e1273c64b0447";
 
 export function globalTokenId(namespace: number, localSeq: number): bigint {
   return (BigInt(namespace) << 128n) | BigInt(localSeq);

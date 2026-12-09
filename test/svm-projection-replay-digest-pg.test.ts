@@ -181,6 +181,7 @@ describe("svm projection replay digest (real Postgres)", async () => {
         return true;
       },
     );
+    // Ops rebuild drops and recreates the schema, then fills from raw.
     await rebuildProjectionFromRaw(pool, FIXTURE_NAMESPACE);
     const ok = await projectionReplayDigestFromPool(pool, FIXTURE_NAMESPACE);
     assert.equal(ok.digest.length, 64);

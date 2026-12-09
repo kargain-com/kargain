@@ -9,7 +9,13 @@ import type {
   PassportEntityProjectionDraft,
   PassportRecordProjectionDraft,
   PassportUriHistoryProjectionDraft,
+  ProjectionBatch,
 } from "../lib/svm/project-raw-to-projection.js";
+
+type Queryable = Pick<pg.Pool, "query">;
+
+/** Bound by Postgres max bind params (~65535) and widest upsert (37 cols). */
+const INSERT_CHUNK = 1500;
 
 export type SvmProjectionWriter = {
   insertPassportRecord: (row: PassportRecordProjectionDraft) => Promise<boolean>;
@@ -30,81 +36,163 @@ export type SvmProjectionWriter = {
   upsertPassportEntities: (rows: PassportEntityProjectionDraft[]) => Promise<number>;
 };
 
-export function createSvmProjectionWriter(pool: pg.Pool): SvmProjectionWriter {
+function createWriterOps(db: Queryable): SvmProjectionWriter {
   return {
     async insertPassportRecord(row) {
-      const res = await pool.query(
-        `INSERT INTO kargain_svm_projection.passport_record (
-          id, token_id, chain_id, author, record_type, description, evidence_cid, timestamp
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-        ON CONFLICT (id) DO NOTHING`,
-        [
-          row.id,
-          row.tokenId,
-          row.chainId,
-          row.author,
-          row.recordType,
-          row.description,
-          row.evidenceCID,
-          row.timestamp.toString(),
-        ],
-      );
-      return (res.rowCount ?? 0) > 0;
+      const n = await insertPassportRecordsSet(db, [row]);
+      return n > 0;
     },
 
     async insertPassportUriHistory(row) {
-      const res = await pool.query(
-        `INSERT INTO kargain_svm_projection.passport_uri_history (
-          id, token_id, chain_id, previous_uri, new_uri, author, verification_reset, timestamp
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-        ON CONFLICT (id) DO NOTHING`,
-        [
-          row.id,
-          row.tokenId,
-          row.chainId,
-          row.previousUri,
-          row.newUri,
-          row.author,
-          row.verificationReset,
-          row.timestamp.toString(),
-        ],
-      );
-      return (res.rowCount ?? 0) > 0;
+      const n = await insertPassportUriHistorySet(db, [row]);
+      return n > 0;
     },
 
     async insertCustodyDeterminingEvent(row) {
-      const res = await pool.query(
-        `INSERT INTO kargain_svm_projection.custody_determining_event (
-          id, token_id, chain_id, kind, block_number, log_index
-        ) VALUES ($1,$2,$3,$4,$5,$6)
-        ON CONFLICT (id) DO NOTHING`,
-        [
-          row.id,
-          row.tokenId,
-          row.chainId,
-          row.kind,
-          row.blockNumber,
-          row.logIndex,
-        ],
-      );
-      return (res.rowCount ?? 0) > 0;
+      const n = await insertCustodyDeterminingEventsSet(db, [row]);
+      return n > 0;
     },
 
     async upsertPassportEntity(row) {
-      const res = await pool.query(
-        `INSERT INTO kargain_svm_projection.passport (
-          id, chain_id, entity_origin, owner, status, verifier, verified_at, token_uri, cover_photo_uri,
-          vin, make, model, year, mileage_km, last_disputer, dispute_reason,
-          dispute_withdrawn_at, last_verification_reset_at, duplicate_vin,
-          last_metadata_change_at, verification_reset_count, had_dispute,
-          last_dispute_resolved_at, last_dispute_terminal, dispute_opened_at,
-          fuel_type, body_type, transmission, condition, vehicle_type, colour,
-          location_label, location_place_id, location_country_code, dispute_deposit,
-          created_at, updated_at
-        ) VALUES (
-          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,
-          $25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37
-        )
+      const n = await upsertPassportEntitiesSet(db, [row]);
+      return n > 0;
+    },
+
+    async insertPassportRecords(rows) {
+      return insertPassportRecordsSet(db, rows);
+    },
+
+    async insertPassportUriHistoryRows(rows) {
+      return insertPassportUriHistorySet(db, rows);
+    },
+    async insertCustodyDeterminingEvents(rows) {
+      return insertCustodyDeterminingEventsSet(db, rows);
+    },
+    async upsertPassportEntities(rows) {
+      return upsertPassportEntitiesSet(db, rows);
+    },
+  };
+}
+
+type InsertConflict = "ignore" | "update" | "none";
+
+async function insertPassportRecordsSet(
+  db: Queryable,
+  rows: readonly PassportRecordProjectionDraft[],
+  conflict: InsertConflict = "ignore",
+): Promise<number> {
+  if (rows.length === 0) return 0;
+  const conflictSql =
+    conflict === "none" ? "" : "\n        ON CONFLICT (id) DO NOTHING";
+  let total = 0;
+  for (let i = 0; i < rows.length; i += INSERT_CHUNK) {
+    const slice = rows.slice(i, i + INSERT_CHUNK);
+    const values: unknown[] = [];
+    const placeholders: string[] = [];
+    let p = 1;
+    for (const row of slice) {
+      placeholders.push(
+        `($${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++})`,
+      );
+      values.push(
+        row.id,
+        row.tokenId,
+        row.chainId,
+        row.author,
+        row.recordType,
+        row.description,
+        row.evidenceCID,
+        row.timestamp.toString(),
+      );
+    }
+    const res = await db.query(
+      `INSERT INTO kargain_svm_projection.passport_record (
+          id, token_id, chain_id, author, record_type, description, evidence_cid, timestamp
+        ) VALUES ${placeholders.join(",")}${conflictSql}`,
+      values,
+    );
+    total += res.rowCount ?? 0;
+  }
+  return total;
+}
+
+async function insertPassportUriHistorySet(
+  db: Queryable,
+  rows: readonly PassportUriHistoryProjectionDraft[],
+  conflict: InsertConflict = "ignore",
+): Promise<number> {
+  if (rows.length === 0) return 0;
+  const conflictSql =
+    conflict === "none" ? "" : "\n        ON CONFLICT (id) DO NOTHING";
+  let total = 0;
+  for (let i = 0; i < rows.length; i += INSERT_CHUNK) {
+    const slice = rows.slice(i, i + INSERT_CHUNK);
+    const values: unknown[] = [];
+    const placeholders: string[] = [];
+    let p = 1;
+    for (const row of slice) {
+      placeholders.push(
+        `($${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++})`,
+      );
+      values.push(
+        row.id,
+        row.tokenId,
+        row.chainId,
+        row.previousUri,
+        row.newUri,
+        row.author,
+        row.verificationReset,
+        row.timestamp.toString(),
+      );
+    }
+    const res = await db.query(
+      `INSERT INTO kargain_svm_projection.passport_uri_history (
+          id, token_id, chain_id, previous_uri, new_uri, author, verification_reset, timestamp
+        ) VALUES ${placeholders.join(",")}${conflictSql}`,
+      values,
+    );
+    total += res.rowCount ?? 0;
+  }
+  return total;
+}
+
+async function insertCustodyDeterminingEventsSet(
+  db: Queryable,
+  rows: readonly CustodyDeterminingProjectionDraft[],
+  conflict: InsertConflict = "ignore",
+): Promise<number> {
+  if (rows.length === 0) return 0;
+  const conflictSql =
+    conflict === "none" ? "" : "\n        ON CONFLICT (id) DO NOTHING";
+  let total = 0;
+  for (let i = 0; i < rows.length; i += INSERT_CHUNK) {
+    const slice = rows.slice(i, i + INSERT_CHUNK);
+    const values: unknown[] = [];
+    const placeholders: string[] = [];
+    let p = 1;
+    for (const row of slice) {
+      placeholders.push(`($${p++},$${p++},$${p++},$${p++},$${p++},$${p++})`);
+      values.push(
+        row.id,
+        row.tokenId,
+        row.chainId,
+        row.kind,
+        row.blockNumber,
+        row.logIndex,
+      );
+    }
+    const res = await db.query(
+      `INSERT INTO kargain_svm_projection.custody_determining_event (
+          id, token_id, chain_id, kind, block_number, log_index
+        ) VALUES ${placeholders.join(",")}${conflictSql}`,
+      values,
+    );
+    total += res.rowCount ?? 0;
+  }
+  return total;
+}
+
+const PASSPORT_UPSERT_CONFLICT = `
         ON CONFLICT (id) DO UPDATE SET
           chain_id = EXCLUDED.chain_id,
           entity_origin = EXCLUDED.entity_origin,
@@ -141,83 +229,148 @@ export function createSvmProjectionWriter(pool: pg.Pool): SvmProjectionWriter {
           location_country_code = EXCLUDED.location_country_code,
           dispute_deposit = EXCLUDED.dispute_deposit,
           created_at = EXCLUDED.created_at,
-          updated_at = EXCLUDED.updated_at`,
-        [
-          row.id,
-          row.chainId,
-          row.entityOrigin,
-          row.owner,
-          row.status,
-          row.verifier,
-          row.verifiedAt.toString(),
-          row.tokenUri,
-          row.coverPhotoUri,
-          row.vin,
-          row.make,
-          row.model,
-          row.year,
-          row.mileageKm,
-          row.lastDisputer,
-          row.disputeReason,
-          row.disputeWithdrawnAt.toString(),
-          row.lastVerificationResetAt.toString(),
-          row.duplicateVin,
-          row.lastMetadataChangeAt.toString(),
-          row.verificationResetCount,
-          row.hadDispute,
-          row.lastDisputeResolvedAt.toString(),
-          row.lastDisputeTerminal,
-          row.disputeOpenedAt.toString(),
-          row.fuelType,
-          row.bodyType,
-          row.transmission,
-          row.condition,
-          row.vehicleType,
-          row.colour,
-          row.locationLabel,
-          row.locationPlaceId,
-          row.locationCountryCode,
-          row.disputeDeposit?.toString() ?? null,
-          row.createdAt.toString(),
-          row.updatedAt.toString(),
-        ],
+          updated_at = EXCLUDED.updated_at`;
+
+async function upsertPassportEntitiesSet(
+  db: Queryable,
+  rows: readonly PassportEntityProjectionDraft[],
+  conflict: InsertConflict = "update",
+): Promise<number> {
+  if (rows.length === 0) return 0;
+  const conflictSql = conflict === "none" ? "" : PASSPORT_UPSERT_CONFLICT;
+  let total = 0;
+  for (let i = 0; i < rows.length; i += INSERT_CHUNK) {
+    const slice = rows.slice(i, i + INSERT_CHUNK);
+    const values: unknown[] = [];
+    const placeholders: string[] = [];
+    let p = 1;
+    for (const row of slice) {
+      placeholders.push(
+        `($${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++},$${p++})`,
       );
-      return (res.rowCount ?? 0) > 0;
-    },
-
-    async insertPassportRecords(rows) {
-      let inserted = 0;
-      for (const row of rows) {
-        if (await this.insertPassportRecord(row)) inserted += 1;
-      }
-      return inserted;
-    },
-
-    async insertPassportUriHistoryRows(rows) {
-      let inserted = 0;
-      for (const row of rows) {
-        if (await this.insertPassportUriHistory(row)) inserted += 1;
-      }
-      return inserted;
-    },
-    async insertCustodyDeterminingEvents(rows) {
-      let inserted = 0;
-      for (const row of rows) {
-        if (await this.insertCustodyDeterminingEvent(row)) inserted += 1;
-      }
-      return inserted;
-    },
-    async upsertPassportEntities(rows) {
-      let upserted = 0;
-      for (const row of rows) {
-        if (await this.upsertPassportEntity(row)) upserted += 1;
-      }
-      return upserted;
-    },
-  };
+      values.push(
+        row.id,
+        row.chainId,
+        row.entityOrigin,
+        row.owner,
+        row.status,
+        row.verifier,
+        row.verifiedAt.toString(),
+        row.tokenUri,
+        row.coverPhotoUri,
+        row.vin,
+        row.make,
+        row.model,
+        row.year,
+        row.mileageKm,
+        row.lastDisputer,
+        row.disputeReason,
+        row.disputeWithdrawnAt.toString(),
+        row.lastVerificationResetAt.toString(),
+        row.duplicateVin,
+        row.lastMetadataChangeAt.toString(),
+        row.verificationResetCount,
+        row.hadDispute,
+        row.lastDisputeResolvedAt.toString(),
+        row.lastDisputeTerminal,
+        row.disputeOpenedAt.toString(),
+        row.fuelType,
+        row.bodyType,
+        row.transmission,
+        row.condition,
+        row.vehicleType,
+        row.colour,
+        row.locationLabel,
+        row.locationPlaceId,
+        row.locationCountryCode,
+        row.disputeDeposit?.toString() ?? null,
+        row.createdAt.toString(),
+        row.updatedAt.toString(),
+      );
+    }
+    const res = await db.query(
+      `INSERT INTO kargain_svm_projection.passport (
+          id, chain_id, entity_origin, owner, status, verifier, verified_at, token_uri, cover_photo_uri,
+          vin, make, model, year, mileage_km, last_disputer, dispute_reason,
+          dispute_withdrawn_at, last_verification_reset_at, duplicate_vin,
+          last_metadata_change_at, verification_reset_count, had_dispute,
+          last_dispute_resolved_at, last_dispute_terminal, dispute_opened_at,
+          fuel_type, body_type, transmission, condition, vehicle_type, colour,
+          location_label, location_place_id, location_country_code, dispute_deposit,
+          created_at, updated_at
+        ) VALUES ${placeholders.join(",")}${conflictSql}`,
+      values,
+    );
+    total += res.rowCount ?? 0;
+  }
+  return total;
 }
 
-export async function applySvmProjectionSchema(pool: pg.Pool): Promise<void> {
+/**
+ * Shared set-based fill used by namespace replace and ops schema rebuild.
+ * Callers that already cleared the target rows pass conflict "none".
+ */
+export async function insertProjectionBatch(
+  db: Queryable,
+  batch: ProjectionBatch,
+  conflict: InsertConflict = "none",
+): Promise<void> {
+  await insertPassportRecordsSet(db, batch.passportRecords, conflict);
+  await insertPassportUriHistorySet(db, batch.uriHistory, conflict);
+  await insertCustodyDeterminingEventsSet(db, batch.custodyEvents, conflict);
+  await upsertPassportEntitiesSet(db, batch.passports, conflict);
+}
+
+export function createSvmProjectionWriter(pool: pg.Pool): SvmProjectionWriter {
+  return createWriterOps(pool);
+}
+
+/**
+ * Replace one namespace's projection rows in one transaction (DELETE + set-based
+ * insert). Concurrent readers are not blocked and keep the prior committed set
+ * until commit; then they see the new set. Never TRUNCATE.
+ */
+export async function replaceProjectionRowsForNamespace(
+  pool: pg.Pool,
+  namespace: number,
+  batch: ProjectionBatch,
+): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    // Bulk replace is rebuilt from raw on the next boot if WAL is lost.
+    await client.query("SET LOCAL synchronous_commit = off");
+    await client.query(
+      `DELETE FROM kargain_svm_projection.passport_record WHERE chain_id = $1`,
+      [namespace],
+    );
+    await client.query(
+      `DELETE FROM kargain_svm_projection.passport_uri_history WHERE chain_id = $1`,
+      [namespace],
+    );
+    await client.query(
+      `DELETE FROM kargain_svm_projection.custody_determining_event WHERE chain_id = $1`,
+      [namespace],
+    );
+    await client.query(
+      `DELETE FROM kargain_svm_projection.passport WHERE chain_id = $1`,
+      [namespace],
+    );
+    await insertProjectionBatch(client, batch);
+    await client.query("COMMIT");
+  } catch (err) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      /* rollback best-effort */
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function readProjectionSchemaSql(): Promise<string> {
   const fs = await import("node:fs/promises");
   const path = await import("node:path");
   const { fileURLToPath } = await import("node:url");
@@ -225,10 +378,39 @@ export async function applySvmProjectionSchema(pool: pg.Pool): Promise<void> {
     path.dirname(fileURLToPath(import.meta.url)),
     "./db/projection-schema.sql",
   );
-  const sql = await fs.readFile(schemaPath, "utf8");
+  return fs.readFile(schemaPath, "utf8");
+}
+
+export async function applySvmProjectionSchema(pool: pg.Pool): Promise<void> {
+  const sql = await readProjectionSchemaSql();
   await pool.query(sql);
 }
 
-export async function dropSvmProjectionSchema(pool: pg.Pool): Promise<void> {
-  await pool.query("DROP SCHEMA IF EXISTS kargain_svm_projection CASCADE");
+/**
+ * Ops path: drop projection schema, recreate, and fill from a batch in one
+ * transaction (ADR 0005). Startup/recovery must not call this.
+ */
+export async function rebuildProjectionSchemaAndFill(
+  pool: pg.Pool,
+  batch: ProjectionBatch,
+): Promise<void> {
+  const client = await pool.connect();
+  const schemaSql = await readProjectionSchemaSql();
+  try {
+    await client.query("BEGIN");
+    await client.query("SET LOCAL synchronous_commit = off");
+    await client.query("DROP SCHEMA IF EXISTS kargain_svm_projection CASCADE");
+    await client.query(schemaSql);
+    await insertProjectionBatch(client, batch);
+    await client.query("COMMIT");
+  } catch (err) {
+    try {
+      await client.query("ROLLBACK");
+    } catch {
+      /* rollback best-effort */
+    }
+    throw err;
+  } finally {
+    client.release();
+  }
 }

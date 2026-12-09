@@ -176,12 +176,18 @@ describe("ponder-deploy-retention-policy", () => {
     }
   });
 
-  it("projection rebuild drops its own schema only", () => {
+  it("ops rebuild drops projection schema; live replay replaces by chain_id", () => {
     const rebuildSrc = fs.readFileSync(PROJECTION_REBUILD, "utf8");
     const writerSrc = fs.readFileSync(PROJECTION_WRITER, "utf8");
-    assert.ok(rebuildSrc.includes("dropSvmProjectionSchema"));
+    assert.ok(rebuildSrc.includes("replayProjectionFromRaw"));
     assert.ok(rebuildSrc.includes("rebuildProjectionFromRaw"));
+    assert.ok(rebuildSrc.includes("replaceProjectionRowsForNamespace"));
+    assert.ok(rebuildSrc.includes("rebuildProjectionSchemaAndFill"));
     assert.ok(!rebuildSrc.includes("rpc-client"));
+    assert.ok(writerSrc.includes("replaceProjectionRowsForNamespace"));
+    assert.ok(writerSrc.includes("DELETE FROM kargain_svm_projection.passport"));
+    assert.ok(writerSrc.includes("chain_id = $1"));
+    assert.ok(!writerSrc.includes("TRUNCATE TABLE"));
     assert.ok(writerSrc.includes("DROP SCHEMA IF EXISTS kargain_svm_projection"));
     assert.ok(!writerSrc.includes("DROP SCHEMA IF EXISTS kargain CASCADE"));
     assert.ok(!writerSrc.includes("ponder_sync"));

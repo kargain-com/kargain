@@ -213,7 +213,15 @@ export function projectStructuredPayload(
       batch.passportRecords.push(projectRecordAppended(raw, decoded));
     } else if (raw.eventName === "PassportURIUpdated") {
       batch.uriHistory.push(projectPassportUriUpdated(raw, decoded, state));
-    } else if (CUSTODY_EVENTS.has(raw.eventName)) {
+    } else if (raw.eventName === "PassportMinted") {
+      // Provenance previousUri must see the mint URI (same map as URI updates).
+      const tokenId = tokenIdFromBytes32(fieldBytes32(decoded.fields, "tokenId"));
+      state.uriByToken.set(
+        uriStateKey(raw.namespace, tokenId),
+        fieldString(decoded.fields, "uri"),
+      );
+    }
+    if (CUSTODY_EVENTS.has(raw.eventName)) {
       const custody = projectCustodyEvent(raw, decoded);
       if (custody) batch.custodyEvents.push(custody);
     }
@@ -235,27 +243,53 @@ export function projectStructuredPayload(
   return batch;
 }
 
-export function projectStructuredPayloadsOrdered(
+export type OrderedProjectionWithState = {
+  batch: ProjectionBatch;
+  replay: ProjectionReplayState;
+  entity: ReturnType<typeof emptyEntityProjectionReplayState>;
+  /** Inclusive high-water of payloads folded into this state (raw order). */
+  lastFoldedPayloadId: string | null;
+};
+
+/**
+ * Ordered fold from raw + metadata snapshots. Returns the projection batch and
+ * the continuing in-memory state (for seeding the live projector after replay).
+ */
+export function projectStructuredPayloadsOrderedWithState(
   rows: readonly RawPayloadForProjection[],
   metadataSnapshots: readonly MetadataSnapshotRow[] = [],
-): ProjectionBatch {
-  const state = emptyProjectionReplayState();
-  const entityState = emptyEntityProjectionReplayState();
-  loadMetadataSnapshotsIntoState(metadataSnapshots, entityState);
+): OrderedProjectionWithState {
+  const replay = emptyProjectionReplayState();
+  const entity = emptyEntityProjectionReplayState();
+  loadMetadataSnapshotsIntoState(metadataSnapshots, entity);
 
   const passportRecords: PassportRecordProjectionDraft[] = [];
   const uriHistory: PassportUriHistoryProjectionDraft[] = [];
   const custodyEvents: CustodyDeterminingProjectionDraft[] = [];
 
-  for (const raw of sortRawPayloadsOrdered(rows)) {
-    const batch = projectStructuredPayload(raw, state, entityState);
+  const ordered = sortRawPayloadsOrdered(rows);
+  for (const raw of ordered) {
+    const batch = projectStructuredPayload(raw, replay, entity);
     if (!batch) continue;
     passportRecords.push(...batch.passportRecords);
     uriHistory.push(...batch.uriHistory);
     custodyEvents.push(...batch.custodyEvents);
   }
 
-  const passports = finalizeEntityProjectionState(entityState);
+  const passports = finalizeEntityProjectionState(entity);
+  const last = ordered[ordered.length - 1];
 
-  return { passportRecords, uriHistory, custodyEvents, passports };
+  return {
+    batch: { passportRecords, uriHistory, custodyEvents, passports },
+    replay,
+    entity,
+    lastFoldedPayloadId: last?.id ?? null,
+  };
+}
+
+export function projectStructuredPayloadsOrdered(
+  rows: readonly RawPayloadForProjection[],
+  metadataSnapshots: readonly MetadataSnapshotRow[] = [],
+): ProjectionBatch {
+  return projectStructuredPayloadsOrderedWithState(rows, metadataSnapshots).batch;
 }

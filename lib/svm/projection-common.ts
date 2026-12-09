@@ -33,3 +33,18 @@ export function sortRawPayloadsOrdered(
     return a.logIndex - b.logIndex;
   });
 }
+
+/** Compare structured_payload ids (`namespace:slot:tx:log`) in raw order. */
+export function compareRawPayloadIds(a: string, b: string): number {
+  const pa = a.split(":").map((p) => Number(p));
+  const pb = b.split(":").map((p) => Number(p));
+  if (pa.length !== 4 || pb.length !== 4) {
+    throw new Error(`invalid raw payload id for order compare: ${a} / ${b}`);
+  }
+  for (let i = 0; i < 4; i++) {
+    const av = pa[i]!;
+    const bv = pb[i]!;
+    if (av !== bv) return av < bv ? -1 : 1;
+  }
+  return 0;
+}

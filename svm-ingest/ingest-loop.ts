@@ -170,16 +170,12 @@ export function createIngestLoop(opts: IngestLoopOptions) {
         metaErr: tx.metaErr,
         followedPrograms: opts.followedPrograms,
       });
-      await opts.writer.insertStructuredPayloads(parsed.payloads);
-      const snapshots = await metadataSnapshotsForPayloads({
-        payloads: parsed.payloads,
-        fetcher: opts.metadataFetcher,
+      await persistParsedForIngest({
+        writer: opts.writer,
+        parsed,
+        projector: opts.projector,
+        metadataFetcher: opts.metadataFetcher,
       });
-      await opts.writer.insertMetadataSnapshots(snapshots);
-      await opts.writer.insertIngestRefusals(parsed.refusals);
-      if (opts.projector && parsed.payloads.length > 0) {
-        await opts.projector.projectPayloads(parsed.payloads, snapshots);
-      }
     }
   }
 
@@ -515,6 +511,29 @@ export function createIngestLoop(opts: IngestLoopOptions) {
   };
 }
 
+/**
+ * Sole write-order owner for one parsed tx: snapshots before payloads so a
+ * mid-fetch stop never leaves foldable raw without its denorm.
+ */
+export async function persistParsedForIngest(args: {
+  writer: SvmRawWriter;
+  parsed: ReturnType<typeof parseTransactionForIngest>;
+  projector?: ProjectionProjector;
+  metadataFetcher?: MetadataFetcher;
+}): Promise<void> {
+  const { writer, parsed, projector } = args;
+  const snapshots = await metadataSnapshotsForPayloads({
+    payloads: parsed.payloads,
+    fetcher: args.metadataFetcher,
+  });
+  await writer.insertMetadataSnapshots(snapshots);
+  await writer.insertStructuredPayloads(parsed.payloads);
+  await writer.insertIngestRefusals(parsed.refusals);
+  if (projector && parsed.payloads.length > 0) {
+    await projector.projectPayloads(parsed.payloads, snapshots);
+  }
+}
+
 /** Process a prefetched block without RPC — for replay tests. */
 export async function ingestBlockFromFixture(args: {
   namespace: number;
@@ -544,16 +563,12 @@ export async function ingestBlockFromFixture(args: {
       metaErr: tx.metaErr,
       followedPrograms,
     });
-    await writer.insertStructuredPayloads(parsed.payloads);
-    const snapshots = await metadataSnapshotsForPayloads({
-      payloads: parsed.payloads,
-      fetcher: args.metadataFetcher,
+    await persistParsedForIngest({
+      writer,
+      parsed,
+      projector: args.projector,
+      metadataFetcher: args.metadataFetcher,
     });
-    await writer.insertMetadataSnapshots(snapshots);
-    await writer.insertIngestRefusals(parsed.refusals);
-    if (args.projector && parsed.payloads.length > 0) {
-      await args.projector.projectPayloads(parsed.payloads, snapshots);
-    }
   }
   await writer.upsertCursor({
     namespace,
