@@ -36,6 +36,8 @@ export type ReplayAnswers = {
 };
 
 const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
+const PONDER_PORT = 42069;
+const FETCH_BUDGET_MS = 2_000;
 
 export function requireReplayEnv(): {
   ponderUrl: string;
@@ -57,7 +59,7 @@ export function requireReplayEnv(): {
   }
   const ids = JSON.parse(readFileSync(idsPath, "utf8")) as ReplayIds;
   return {
-    ponderUrl: process.env.PONDER_SQL_API_URL ?? "http://127.0.0.1:42069",
+    ponderUrl: process.env.PONDER_SQL_API_URL ?? `http://127.0.0.1:${PONDER_PORT}`,
     databaseUrl,
     gatewayBase,
     ids,
@@ -77,10 +79,12 @@ export async function waitReady(
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
-      const res = await fetch(`${ponderUrl}/ready`);
+      const res = await fetch(`${ponderUrl}/ready`, {
+        signal: AbortSignal.timeout(FETCH_BUDGET_MS),
+      });
       if (res.ok) return;
     } catch {
-      // not up
+      // not up / aborted
     }
     await delay(500);
   }
@@ -96,7 +100,9 @@ export async function pollJson(
   let lastStatus = 0;
   while (Date.now() < deadline) {
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, {
+        signal: AbortSignal.timeout(FETCH_BUDGET_MS),
+      });
       lastStatus = res.status;
       if (res.ok) {
         const body = (await res.json()) as Record<string, unknown>;
@@ -117,20 +123,61 @@ export type PonderHandle = {
   stop: () => Promise<void>;
 };
 
-export function startPonder(args: {
+function killProcessTree(child: ChildProcess, signal: NodeJS.Signals): void {
+  const pid = child.pid;
+  if (pid == null) return;
+  try {
+    // Negative PID: signal the process group started with detached: true.
+    process.kill(-pid, signal);
+  } catch {
+    try {
+      child.kill(signal);
+    } catch {
+      // already gone
+    }
+  }
+}
+
+async function waitPortFree(port: number, timeoutMs = 15_000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      await fetch(`http://127.0.0.1:${port}/ready`, {
+        signal: AbortSignal.timeout(500),
+      });
+      // Any HTTP answer means something still owns the port.
+    } catch (err) {
+      const name =
+        err instanceof Error ? err.name : typeof err === "string" ? err : "";
+      // Timeout / abort: peer may still be bound. Connection refused: free.
+      if (name === "TimeoutError" || name === "AbortError") {
+        await delay(200);
+        continue;
+      }
+      return;
+    }
+    await delay(200);
+  }
+  throw new Error(`port ${port} still occupied after ${timeoutMs}ms`);
+}
+
+export async function startPonder(args: {
   root: string;
   schema: string;
   databaseUrl: string;
   arweaveGateway: string;
   logPath: string;
   cwd?: string;
-}): PonderHandle {
+}): Promise<PonderHandle> {
+  await waitPortFree(PONDER_PORT);
+
   const log = createWriteStream(args.logPath, { flags: "w" });
   const child = spawn(
     "pnpm",
-    ["ponder:dev", "--schema", args.schema, "-p", "42069", "--disable-ui"],
+    ["ponder:start", "--schema", args.schema, "-p", String(PONDER_PORT)],
     {
       cwd: args.cwd ?? args.root,
+      detached: true,
       env: {
         ...process.env,
         DATABASE_URL: args.databaseUrl,
@@ -141,7 +188,7 @@ export function startPonder(args: {
         PONDER_RPC_URL_31337: "http://127.0.0.1:8545",
         PONDER_START_BLOCK_31337: "0",
         PONDER_SQL_API_URL:
-          process.env.PONDER_SQL_API_URL ?? "http://127.0.0.1:42069",
+          process.env.PONDER_SQL_API_URL ?? `http://127.0.0.1:${PONDER_PORT}`,
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
@@ -156,16 +203,18 @@ export function startPonder(args: {
     stop: async () => {
       if (child.exitCode != null) {
         log.end();
+        await waitPortFree(PONDER_PORT).catch(() => undefined);
         return;
       }
-      child.kill("SIGTERM");
+      killProcessTree(child, "SIGTERM");
       const deadline = Date.now() + 15_000;
       while (child.exitCode == null && Date.now() < deadline) {
         await delay(200);
       }
-      if (child.exitCode == null) child.kill("SIGKILL");
+      if (child.exitCode == null) killProcessTree(child, "SIGKILL");
       await delay(500);
       log.end();
+      await waitPortFree(PONDER_PORT).catch(() => undefined);
     },
   };
 }

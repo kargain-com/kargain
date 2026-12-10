@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   HARDHAT_E2E_SUITE,
+  HARDHAT_METADATA_REPLAY_SUITE,
   HARDHAT_NATIVE_SUITES,
   findHardhatSuiteHoles,
   isHardhatTestScriptPartitioned,
@@ -34,7 +35,7 @@ describe("hardhat test suites partition (Unit G)", () => {
     );
   });
 
-  it("live tree: declared ≡ Hardhat-importing ∖ e2e; every suite reachable", () => {
+  it("live tree: declared ≡ Hardhat-importing ∖ harness gates; every suite reachable", () => {
     const holes = findHardhatSuiteHoles({
       testDirAbs: TEST_DIR,
       scripts: PKG.scripts,
@@ -61,6 +62,23 @@ describe("hardhat test suites partition (Unit G)", () => {
     assert.ok(e2eSuiteBody);
     assert.ok(
       parseTestFilesFromScriptBody(e2eSuiteBody).includes(HARDHAT_E2E_SUITE),
+    );
+  });
+
+  it("metadata-capture replay stays on its harness gate — never in HARDHAT_NATIVE_SUITES", () => {
+    assert.equal(
+      (HARDHAT_NATIVE_SUITES as readonly string[]).includes(
+        HARDHAT_METADATA_REPLAY_SUITE,
+      ),
+      false,
+    );
+    assert.ok(PKG.scripts["test:metadata-capture:replay"]);
+    const replaySuiteBody = PKG.scripts["test:metadata-capture:replay:suite"];
+    assert.ok(replaySuiteBody);
+    assert.ok(
+      parseTestFilesFromScriptBody(replaySuiteBody).includes(
+        HARDHAT_METADATA_REPLAY_SUITE,
+      ),
     );
   });
 

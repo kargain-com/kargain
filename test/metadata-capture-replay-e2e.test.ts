@@ -140,7 +140,7 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
     const logA = join(env.workdir, `ponder-a-${schemaA}.log`);
     const logB = join(env.workdir, `ponder-b-${schemaB}.log`);
 
-    const ponderA = startPonder({
+    const ponderA = await startPonder({
       root: env.root,
       schema: schemaA,
       databaseUrl: env.databaseUrl,
@@ -173,7 +173,7 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
       }
       await new Promise((r) => setTimeout(r, 500));
 
-      const ponderB = startPonder({
+      const ponderB = await startPonder({
         root: env.root,
         schema: schemaB,
         databaseUrl: env.databaseUrl,
@@ -276,7 +276,7 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
       );
 
       // Gateway already stopped after residual; keep the same unreachable URL.
-      const withStore = startPonder({
+      const withStore = await startPonder({
         root: env.root,
         cwd: overlayDir,
         schema: schemaWith,
@@ -302,7 +302,7 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
       await pool.query(`TRUNCATE kargain_metadata.passport_document`);
       await pool.query(`TRUNCATE kargain_metadata.kar_pro_document`);
 
-      const withoutStore = startPonder({
+      const withoutStore = await startPonder({
         root: env.root,
         cwd: overlayDir,
         schema: schemaWithout,

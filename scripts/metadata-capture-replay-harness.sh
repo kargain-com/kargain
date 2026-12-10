@@ -26,6 +26,16 @@ print_harness_logs() {
   tail -n 80 "${REPLAY_NODE_LOG}" 2>/dev/null >&2 || true
   echo "---- Fixture gateway log (tail) ----" >&2
   tail -n 40 "${REPLAY_GATEWAY_LOG}" 2>/dev/null >&2 || true
+  echo "---- Ponder logs (tail) ----" >&2
+  if [[ -d "${REPLAY_WORKDIR}" ]]; then
+    # shellcheck disable=SC2012
+    for f in "${REPLAY_WORKDIR}"/ponder-*.log; do
+      if [[ -f "${f}" ]]; then
+        echo "==== ${f} ====" >&2
+        tail -n 80 "${f}" 2>/dev/null >&2 || true
+      fi
+    done
+  fi
 }
 
 cleanup() {
@@ -36,6 +46,12 @@ cleanup() {
   if [[ -n "${NODE_PID}" ]] && kill -0 "${NODE_PID}" 2>/dev/null; then
     kill "${NODE_PID}" 2>/dev/null || true
     wait "${NODE_PID}" 2>/dev/null || true
+  fi
+  # Detached ponder start trees can outlive the suite on a crash.
+  if command -v lsof >/dev/null 2>&1; then
+    for pid in $(lsof -t -iTCP:42069 -sTCP:LISTEN 2>/dev/null || true); do
+      kill -TERM "${pid}" 2>/dev/null || true
+    done
   fi
   if [[ -n "${OVERLAY_DIR}" && -d "${OVERLAY_DIR}" ]]; then
     rm -rf "${OVERLAY_DIR}"
@@ -61,7 +77,7 @@ NODE_PID=$!
 
 HARDHAT_READY=0
 for _ in $(seq 1 30); do
-  if curl -sf -X POST -H "Content-Type: application/json" \
+  if curl -sf --max-time 2 -X POST -H "Content-Type: application/json" \
     --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' \
     http://127.0.0.1:8545 >/dev/null 2>&1; then
     HARDHAT_READY=1

@@ -105,7 +105,7 @@
     "test:metadata-capture": "./scripts/metadata-capture-harness.sh",
     "test:metadata-capture:suite": "node --import tsx --test --test-concurrency=1 test/metadata-capture-port.test.ts",
     "test:metadata-capture:replay": "./scripts/metadata-capture-replay-harness.sh",
-    "test:metadata-capture:replay:suite": "node --import tsx --test --test-concurrency=1 test/metadata-capture-replay-e2e.test.ts"
+    "test:metadata-capture:replay:suite": "node --import tsx --test --test-concurrency=1 --test-timeout=300000 test/metadata-capture-replay-e2e.test.ts"
   },
   "dependencies": {
     "@dha-team/arbundles": "1.2.0",

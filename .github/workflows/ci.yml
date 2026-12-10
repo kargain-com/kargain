@@ -343,6 +343,7 @@ jobs:
         run: pnpm test:metadata-capture
 
       - name: test:metadata-capture:replay
+        timeout-minutes: 10
         run: pnpm test:metadata-capture:replay
 
   gates:
