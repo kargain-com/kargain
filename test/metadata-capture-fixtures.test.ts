@@ -7,7 +7,7 @@ import { describe, it } from "node:test";
 
 import {
   GATEWAY_BASES,
-  readBrokenArioType3Header,
+  readConstructedBrokenHeader,
   readCatalog,
   readGraphql,
   readHarnessPassport,
@@ -76,7 +76,7 @@ describe("metadata capture fixtures: recorded answers", () => {
   });
 
   it("broken ar-io header: sha256(signature) is not the id (expected red idOk)", async () => {
-    const broken = readBrokenArioType3Header();
+    const broken = readConstructedBrokenHeader();
     const tx = broken.body.data?.transaction;
     assert.ok(tx);
     assert.equal(signatureIdMatches(tx.signature, tx.id), false);

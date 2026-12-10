@@ -245,6 +245,13 @@
         "status": 400,
         "hasTx": false
       }
+    },
+    {
+      "kind": "constructed",
+      "label": "ario_type3_broken_header",
+      "id": "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw",
+      "file": "constructed__ario-type3-broken-header.json",
+      "note": "Not a live gateway recording. Preserves the measured defect class (sha256(signature) !== id) after ar-io GraphQL 504."
     }
   ]
 }

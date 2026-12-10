@@ -245,7 +245,7 @@ describe("local-docker policy", () => {
     );
   });
 
-  it("5 live: e2e + svm-ingest + metadata-capture source harness-postgres; readiness is TCP", () => {
+  it("5 live: e2e + svm-ingest + metadata-capture(+replay) source harness-postgres; readiness is TCP", () => {
     assert.deepEqual(harnessSourcedScriptsDefects(trackedShellScripts()), []);
     const pg = readFileSync(path.join(ROOT, HARNESS_POSTGRES_SCRIPT), "utf8");
     assert.equal(harnessPostgresTcpReadinessDefect(pg), null);
@@ -259,24 +259,25 @@ describe("local-docker policy", () => {
         "scripts/e2e-local.sh",
         "scripts/svm-ingest-local.sh",
         "scripts/metadata-capture-harness.sh",
+        "scripts/metadata-capture-replay-harness.sh",
       ]);
     }
-    assert.ok(
-      DOCKER_OWNED_SCRIPTS.some(
-        (s) =>
-          s.class === "harness" &&
-          s.script === "scripts/e2e-local.sh" &&
-          (s.sourcedScripts ?? []).includes(HARNESS_POSTGRES_SCRIPT),
-      ),
-    );
-    assert.ok(
-      DOCKER_OWNED_SCRIPTS.some(
-        (s) =>
-          s.class === "harness" &&
-          s.script === "scripts/svm-ingest-local.sh" &&
-          (s.sourcedScripts ?? []).includes(HARNESS_POSTGRES_SCRIPT),
-      ),
-    );
+    for (const script of [
+      "scripts/e2e-local.sh",
+      "scripts/svm-ingest-local.sh",
+      "scripts/metadata-capture-harness.sh",
+      "scripts/metadata-capture-replay-harness.sh",
+    ]) {
+      assert.ok(
+        DOCKER_OWNED_SCRIPTS.some(
+          (s) =>
+            s.class === "harness" &&
+            s.script === script &&
+            (s.sourcedScripts ?? []).includes(HARNESS_POSTGRES_SCRIPT),
+        ),
+        `${script} must source harness-postgres`,
+      );
+    }
   });
 
   it("5 constructed: missing source and Unix-socket-only probe are red then green", () => {

@@ -342,6 +342,9 @@ jobs:
       - name: test:metadata-capture
         run: pnpm test:metadata-capture
 
+      - name: test:metadata-capture:replay
+        run: pnpm test:metadata-capture:replay
+
   gates:
     needs: [affected-areas, always-on, e2e, svm, svm-ingest]
     if: always()

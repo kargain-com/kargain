@@ -9,7 +9,7 @@ import { after, before, describe, it } from "node:test";
 import pg from "pg";
 
 import {
-  readBrokenArioType3Header,
+  readConstructedBrokenHeader,
   readHarnessPassport,
   type SignatureHeader,
 } from "./fixtures/ar-gateway-metadata/index.ts";
@@ -284,7 +284,7 @@ describe("metadata capture port", async () => {
         const header = type3.header.body.data!.transaction as SignatureHeader;
         const brokenHdr = {
           ...header,
-          signature: readBrokenArioType3Header().body.data!.transaction!
+          signature: readConstructedBrokenHeader().body.data!.transaction!
             .signature,
         };
 

@@ -3,7 +3,7 @@
  */
 
 import {
-  readBrokenArioType3Header,
+  readConstructedBrokenHeader,
   readGraphql,
   readHarnessPassport,
   readRawBytes,
@@ -30,7 +30,7 @@ export function worldWithHarnessPassport(args?: {
 }): MetadataCaptureWorld {
   const type3 = readHarnessPassport("type3");
   const header = type3.header.body.data!.transaction as SignatureHeader;
-  const broken = readBrokenArioType3Header().body.data!
+  const broken = readConstructedBrokenHeader().body.data!
     .transaction as SignatureHeader;
   // Broken fixture is for the recorded type3Both id; for harness passport we
   // synthesize a broken header with the harness id but garbage signature.
@@ -84,7 +84,7 @@ export function worldType3BothBrokenThenGood(): MetadataCaptureWorld {
   const raw = readRawBytes("https://turbo-gateway.com", id);
   const good = readGraphql("https://turbo-gateway.com", id).body.data!
     .transaction as SignatureHeader;
-  const broken = readBrokenArioType3Header().body.data!
+  const broken = readConstructedBrokenHeader().body.data!
     .transaction as SignatureHeader;
 
   return {

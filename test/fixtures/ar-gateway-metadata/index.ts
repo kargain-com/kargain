@@ -8,10 +8,10 @@
  * - Gateways: ar-io.dev, turbo-gateway.com, arweave.net.
  * - Ids from #101 measurements: type-3 `2Z3INhBsgBNz-…`, product type-3
  *   `7ASSbbwfn_…`, type-4 `71FhXqg7Rjcs…` / `zxCpqypXXE9p…`, plus a never-existed id.
- * - `ar-io_dev__2Z3INhBsgBNz__graphql.broken.json`: measured defect class from
- *   #101 (signature UTF-8 is header-fragment text; sha256(signature) !== id).
- *   Live ar-io GraphQL returned HTTP 504 during this recording; owner/tags taken
- *   from the turbo capture of the same id.
+ * - `constructed__ario-type3-broken-header.json`: constructed (not recorded)
+ *   defect class from #101 (signature UTF-8 is header-fragment text;
+ *   sha256(signature) !== id). Live ar-io GraphQL returned HTTP 504 during
+ *   recording; owner/tags taken from the turbo capture of the same id.
  * - `harness-passport-type{3,4}.*` / `harness-passport-novin.*`: deterministic
  *   ANS-104 items minted in-repo for capture/product checks (passport JSON the
  *   product parser accepts). Not live gateway captures.
@@ -118,10 +118,11 @@ export function readGraphql(gateway: GatewayBase, id: string): GraphQlFixture {
   );
 }
 
-export function readBrokenArioType3Header(): GraphQlFixture {
+/** Constructed broken header — never a live gateway recording. */
+export function readConstructedBrokenHeader(): GraphQlFixture {
   return JSON.parse(
     readFileSync(
-      join(DIR, "ar-io_dev__2Z3INhBsgBNz__graphql.broken.json"),
+      join(DIR, "constructed__ario-type3-broken-header.json"),
       "utf8",
     ),
   );
