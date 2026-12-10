@@ -106,6 +106,28 @@ services:
     networks:
       - kargain
 
+  # ADR 0020: same image as svm-ingest, own command. No new env vars
+  # (ARWEAVE_GATEWAY is the existing gateway override, already used by the app).
+  metadata-capture:
+    <<: *default-logging
+    build:
+      context: .
+      dockerfile: Dockerfile.svm-ingest
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://ponder:${POSTGRES_PASSWORD}@postgres:5432/kargain_ponder}
+      ARWEAVE_GATEWAY: ${ARWEAVE_GATEWAY:-}
+    command: ["pnpm", "metadata-capture:start"]
+    ports:
+      - "127.0.0.1:42101:42101"
+    networks:
+      - kargain
+
 volumes:
   postgres_data:
   strfry_data:

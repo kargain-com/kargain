@@ -4,7 +4,7 @@ import {
   resolveStorageUploadSession,
   runStorageUploadJob,
   storageItemFromFile,
-  storageItemFromJson,
+  storageMetadataItemFromJson,
   type StorageTag,
   type StorageUploadJobPorts,
   type StorageUploadProgress,
@@ -59,7 +59,7 @@ export async function uploadPassportToStorage(params: {
     session,
     photos,
     buildItems: (photoUris) => [
-      storageItemFromJson(params.buildMetadata(photoUris), METADATA_TAGS),
+      storageMetadataItemFromJson(params.buildMetadata(photoUris), METADATA_TAGS),
     ],
     onProgress: params.onProgress,
     signal: params.signal,

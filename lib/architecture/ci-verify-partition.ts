@@ -324,7 +324,7 @@ export const TOOLCHAIN_PROCESS_ENTRY_ROOTS: Readonly<
     dirRoots: ["svm/stand/"],
   },
   indexer: {
-    tsEntries: ["svm-ingest/main.ts"],
+    tsEntries: ["svm-ingest/main.ts", "metadata-capture/main.ts"],
     dirRoots: [],
   },
 };
@@ -459,6 +459,8 @@ export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
       "ponder.config.ts",
       "ponder.schema.ts",
       "svm-ingest/**",
+      "metadata-capture/**",
+      "lib/metadata-capture/**",
       "svm/crates/**/*.manifest.json",
       "lib/svm/**",
       "lib/custody/**",
@@ -475,6 +477,8 @@ export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
       "Dockerfile.ponder",
       "scripts/svm-ingest*.ts",
       "scripts/lib/svm-ingest*.ts",
+      "scripts/metadata-capture-ready-probe.ts",
+      "scripts/lib/metadata-capture-readiness-probe.ts",
       "scripts/lib/load-deployment.ts",
       "scripts/lib/svm-deploy-artifact.ts",
       "test/svm-*.test.ts",

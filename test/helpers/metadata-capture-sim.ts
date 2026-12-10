@@ -53,6 +53,37 @@ export type MetadataCaptureWorld = {
   timeoutMs: number;
 };
 
+/** Adapt the sim world to the product CaptureWorld transport. */
+export function asCaptureWorld(
+  world: MetadataCaptureWorld,
+): import("@/lib/metadata-capture/world").CaptureWorld {
+  return {
+    gateways: world.gateways.map((g) => ({ base: g.base })),
+    clock: world.clock,
+    maxBytes: world.maxBytes,
+    timeoutMs: world.timeoutMs,
+    fetchHeader: (base, id) => simFetchHeader(world, base, id),
+    fetchRaw: (base, id) => simFetchRaw(world, base, id),
+  };
+}
+
+/** Bind a product/reference port so harness suites can pass MetadataCaptureWorld. */
+export function bindSimCapturePort(
+  port: import("@/lib/metadata-capture/port").MetadataCapturePort,
+): {
+  runPass: (
+    pool: import("pg").Pool,
+    world: MetadataCaptureWorld,
+    pending: readonly import("@/lib/metadata-capture/port").PendingUri[],
+    opts?: { crashAfter?: number },
+  ) => Promise<import("@/lib/metadata-capture/port").CapturePassResult>;
+} {
+  return {
+    runPass: (pool, world, pending, opts) =>
+      port.runPass(pool, asCaptureWorld(world), pending, opts),
+  };
+}
+
 export function createGatewaySim(
   base: string,
   entries: Array<{ id: string; answer: GatewayAnswer }>,

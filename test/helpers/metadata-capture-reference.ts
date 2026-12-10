@@ -1,31 +1,30 @@
 /**
  * Reference capture implementation (test code only). Passes every ADR 0020 §b/§c
- * check. #101 binds the real service to the same port; this file is never product.
+ * check. Product binds via productMetadataCapture; this file remains the
+ * planted-defect baseline and is never product.
  */
 
 import type pg from "pg";
 
-import { parseMetadataJson } from "@/lib/passport/parse-metadata-json";
-import { storageNamespaceRow } from "@/lib/storage/storage-service-rows";
-
-import type { SignatureHeader } from "../fixtures/ar-gateway-metadata/index.ts";
 import {
   proveMetadataDocument,
   signatureIdMatches,
-} from "./metadata-ans104-proof.ts";
+} from "@/lib/metadata-capture/ans104-proof";
+import {
+  parseKarProFields as productParseKarProFields,
+  parsePassportFields,
+} from "@/lib/metadata-capture/parse-fields";
 import {
   AR_ID_RE,
   arIdFromUri,
   type CapturePassResult,
   type MetadataCapturePort,
   type PendingUri,
-} from "./metadata-capture-port.ts";
-import { METADATA_SCHEMA } from "./metadata-capture-schema.ts";
-import {
-  simFetchHeader,
-  simFetchRaw,
-  type MetadataCaptureWorld,
-} from "./metadata-capture-sim.ts";
+} from "@/lib/metadata-capture/port";
+import { METADATA_SCHEMA } from "@/lib/metadata-capture/schema";
+import type { SignatureHeader } from "@/lib/metadata-capture/signature-header";
+import type { CaptureWorld } from "@/lib/metadata-capture/world";
+import { storageNamespaceRow } from "@/lib/storage/storage-service-rows";
 
 export class CaptureCrash extends Error {
   constructor(readonly mutationIndex: number) {
@@ -72,13 +71,13 @@ type ProvenDoc = {
  * the first gateway whose bytes complete the proof (ADR §c). Gateways may differ.
  */
 export async function fetchProvenDocument(
-  world: MetadataCaptureWorld,
+  world: CaptureWorld,
   id: string,
   gatewayBases: readonly string[],
 ): Promise<ProvenDoc | null> {
   let header: SignatureHeader | null = null;
   for (const base of gatewayBases) {
-    const h = await simFetchHeader(world, base, id);
+    const h = await world.fetchHeader(base, id);
     if (h.kind !== "header") continue;
     if (!signatureIdMatches(h.header.signature, h.header.id)) continue;
     if (h.header.id !== id) continue;
@@ -88,7 +87,7 @@ export async function fetchProvenDocument(
   if (header == null) return null;
 
   for (const base of gatewayBases) {
-    const r = await simFetchRaw(world, base, id);
+    const r = await world.fetchRaw(base, id);
     if (r.kind !== "raw") continue;
     if (r.bytes.byteLength > world.maxBytes) continue;
     const proof = await proveMetadataDocument(r.bytes, header);
@@ -99,60 +98,18 @@ export async function fetchProvenDocument(
   return null;
 }
 
-export function parsePassportFields(bytes: Uint8Array): {
-  vin: string | null;
-  make: string | null;
-  model: string | null;
-  year: number | null;
-} | null {
-  let text: string;
-  try {
-    text = new TextDecoder().decode(bytes);
-  } catch {
-    return null;
-  }
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  const parsed = parseMetadataJson(json);
-  if (parsed == null) return null;
-  return {
-    vin: parsed.vin || null,
-    make: parsed.make || null,
-    model: parsed.model || null,
-    year: parsed.year ?? null,
-  };
-}
+export { parsePassportFields };
 
 /**
  * Harness-local KarPro accept check — does not import lib/kar-pro (that module
- * pulls lib/geo, which is outside the indexer path closure). Product #101 uses
- * parseKarProMetadataJson; the harness only needs "parser accepts" for P3.
+ * pulls lib/geo). Uses the same empty-slug refusal as product parseKarProFields.
  */
 export function parseKarProFields(
   bytes: Uint8Array,
 ): { slug: string | null } | null {
-  let text: string;
-  try {
-    text = new TextDecoder().decode(bytes);
-  } catch {
-    return null;
-  }
-  let json: unknown;
-  try {
-    json = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (json == null || typeof json !== "object" || Array.isArray(json)) {
-    return null;
-  }
-  const slug = (json as { slug?: unknown }).slug;
-  if (typeof slug !== "string" || !slug.trim()) return null;
-  return { slug: slug.trim() };
+  // Prefer product parser when available without geo side-effects in suite —
+  // product parseKarProFields already owns the rule for the real service.
+  return productParseKarProFields(bytes);
 }
 
 type MutCounter = { n: number; crashAfter: number };
@@ -224,7 +181,7 @@ async function insertDocument(
 
 async function markPassComplete(
   client: pg.PoolClient,
-  world: MetadataCaptureWorld,
+  world: CaptureWorld,
   mut: MutCounter,
 ): Promise<void> {
   bump(mut);

@@ -445,6 +445,19 @@ export function deployScriptEvidenceDefect(
   if (!/deploy_evidence preflight=ok/.test(script)) {
     return "deploy script lacks deploy_evidence preflight=ok";
   }
+  // ADR 0020: same deploy recreates metadata-capture and records its ready line.
+  if (opts.service === "svm-ingest") {
+    if (!/deploy_evidence ready=metadata-capture status=/.test(script)) {
+      return "deploy script lacks deploy_evidence ready=metadata-capture status=";
+    }
+    if (
+      !/^docker compose up -d --force-recreate svm-ingest metadata-capture\b/m.test(
+        script,
+      )
+    ) {
+      return "deploy script must recreate svm-ingest and metadata-capture together";
+    }
+  }
   return null;
 }
 
@@ -463,6 +476,7 @@ export function deployScriptPreflightAdjacencyDefect(
   const preflightRe = new RegExp(
     String.raw`docker compose run --rm --no-deps --entrypoint node ${service} --import tsx scripts/${service}-deploy-preflight\.ts`,
   );
+  // svm-ingest deploy also recreates metadata-capture (ADR 0020); allow trailing services.
   const upRe = new RegExp(
     String.raw`^docker compose up -d --force-recreate ${service}\b`,
   );
@@ -1300,7 +1314,7 @@ jobs:
     assert.match(yamlText, /docker compose build svm-ingest/);
     assert.match(
       yamlText,
-      /docker compose up -d --force-recreate svm-ingest/,
+      /docker compose up -d --force-recreate svm-ingest metadata-capture/,
     );
     assert.doesNotMatch(yamlText, /build ponder/);
     assert.doesNotMatch(yamlText, /up -d ponder/);

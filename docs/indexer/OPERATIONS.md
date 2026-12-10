@@ -62,6 +62,26 @@ Drizzle browse on production maps JS `chainId` → physical `chain_id` automatic
 
 ---
 
+## Metadata capture (ADR 0020)
+
+Standalone Compose service **`metadata-capture`** (same image as `svm-ingest`, own command) writes schema **`kargain_metadata`** only. Indexers keep the URI; readers join later (switch PR). Deployed by the svm-ingest deploy: one image build, then `docker compose up -d --force-recreate svm-ingest metadata-capture`.
+
+### Health (port 42101)
+
+| Route | Meaning |
+|-------|---------|
+| `GET /live` | Process up |
+| `GET /ready` | Schema applied; JSON carries `schemaApplied`, `lastPassCompletedAt`, `pendingUriCount` |
+| `GET /metadata-status` | Last completed pass time and count of URIs still without a document |
+
+Smoke (local): `curl -sf http://127.0.0.1:42101/live` · `curl -sf http://127.0.0.1:42101/ready` · `curl -sf http://127.0.0.1:42101/metadata-status`
+
+No new environment variables. Uses `DATABASE_URL` (same Postgres as Ponder / svm-ingest). Ponder retention never selects `kargain_metadata` (owned names are only `k_<40 hex>` and `kargain`).
+
+On start the service applies the schema, re-derives denormalised fields from stored bytes in one transaction, then loops capture passes: pending `ar://` URIs from ADR 0016 Ponder writer schemas and `kargain_svm_projection`, proven against the id via gateway `/raw/{id}` + GraphQL header, 64 KiB body cap, in-memory backoff 1m→6h.
+
+Enable: `docker compose up -d --force-recreate metadata-capture`. Stop: `docker compose stop metadata-capture` (svm-ingest can stay down; capture keeps running).
+
 ## SVM ingest (S7c-1)
 
 **September 2026:** standalone **`svm-ingest`** Docker service append-only writes structured Solana `Program data:` payloads into Postgres schema **`kargain_svm_raw`**. Run it via `docker compose up -d --force-recreate svm-ingest`.
@@ -515,6 +535,9 @@ Local agent auction lifecycle (chain + Ponder phase polls) is covered by `./scri
 | `scripts/lib/ponder-rpc-probe.ts` | Sole owner of RPC capability verdicts |
 | `scripts/lib/resolve-sepolia-stack.ts` | `resolveCommercialStack`: `COMMERCIAL_ACTIVE` only |
 | `Dockerfile.ponder` | Copy `patches/` before `pnpm install` (Docker build on VPS) |
+| `Dockerfile.svm-ingest` | Image for `svm-ingest` and `metadata-capture` |
+| `metadata-capture/main.ts` | Capture service entry (ADR 0020) |
+| `lib/metadata-capture/` | Schema, proof, pending URIs, pass writer, HTTP status |
 | `scripts/lib/ponder-env.ts` | Dual-chain RPC lists, getLogs windows, registry start blocks, local mode |
 | `scripts/verify.ts` | Basescan verify active Sepolia stack |
 | `scripts/deploy.ts` | Nuclear commercial deploy (84532 / 11155111) |

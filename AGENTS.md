@@ -60,6 +60,7 @@ Executable registry: [`lib/architecture/chokepoints.ts`](lib/architecture/chokep
 | Passport presence / origin | [`lib/passport/presence.ts`](lib/passport/presence.ts) · [`lib/passport/passport-holder.ts`](lib/passport/passport-holder.ts) |
 | Ponder reads | [`lib/web3/ponder-tagged-read.ts`](lib/web3/ponder-tagged-read.ts) |
 | SVM ingest | [`svm-ingest/svm-raw-writer.ts`](svm-ingest/svm-raw-writer.ts) |
+| Metadata capture | [`lib/metadata-capture/run-pass.ts`](lib/metadata-capture/run-pass.ts) · [`metadata-capture/`](metadata-capture/) |
 | Custody fold | [`lib/custody/fold.ts`](lib/custody/fold.ts) |
 | Storage | [`lib/storage/storage-deposit.ts`](lib/storage/storage-deposit.ts) |
 | Messaging | [`lib/messaging/session-registry.ts`](lib/messaging/session-registry.ts) |
