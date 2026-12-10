@@ -1,5 +1,6 @@
 /**
- * /live, /ready, and /metadata-status for the metadata-capture process.
+ * /live and /ready for the metadata-capture process.
+ * GET /metadata-status belongs on the indexer API in PR 3 (ADR 0020 §d).
  */
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -27,29 +28,12 @@ export type MetadataCaptureReadyPayload = {
   pendingUriCount: number;
 };
 
-export type MetadataStatusPayload = {
-  lastPassCompletedAt: string | null;
-  pendingUriCount: number;
-};
-
 export function buildMetadataCaptureReadyPayload(
   snap: MetadataCaptureReadySnapshot,
 ): MetadataCaptureReadyPayload {
   return {
     status: snap.ready ? "ready" : "not_ready",
     schemaApplied: snap.schemaApplied,
-    lastPassCompletedAt: snap.lastPassCompletedAt,
-    pendingUriCount: snap.pendingUriCount,
-  };
-}
-
-export function buildMetadataStatusPayload(
-  snap: Pick<
-    MetadataCaptureReadySnapshot,
-    "lastPassCompletedAt" | "pendingUriCount"
-  >,
-): MetadataStatusPayload {
-  return {
     lastPassCompletedAt: snap.lastPassCompletedAt,
     pendingUriCount: snap.pendingUriCount,
   };
@@ -76,7 +60,9 @@ export function assertMetadataCaptureReadyServedFacts(
 
 export function createMetadataCaptureHttpServer(args: {
   port?: number;
-  getSnapshot: () => MetadataCaptureReadySnapshot | Promise<MetadataCaptureReadySnapshot>;
+  getSnapshot: () =>
+    | MetadataCaptureReadySnapshot
+    | Promise<MetadataCaptureReadySnapshot>;
 }): { close: () => Promise<void>; whenListening: Promise<number> } {
   const port = args.port ?? METADATA_CAPTURE_PORT;
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
@@ -93,13 +79,6 @@ export function createMetadataCaptureHttpServer(args: {
         assertMetadataCaptureReadyServedFacts(payload);
         const code = snap.ready ? 200 : 503;
         res.writeHead(code, { "content-type": "application/json" });
-        res.end(JSON.stringify(payload));
-        return;
-      }
-      if (url === "/metadata-status") {
-        const snap = await args.getSnapshot();
-        const payload = buildMetadataStatusPayload(snap);
-        res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(payload));
         return;
       }

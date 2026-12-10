@@ -64,7 +64,7 @@ Drizzle browse on production maps JS `chainId` → physical `chain_id` automatic
 
 ## Metadata capture (ADR 0020)
 
-Standalone Compose service **`metadata-capture`** (same image as `svm-ingest`, own command) writes schema **`kargain_metadata`** only. Indexers keep the URI; readers join later (switch PR). Deployed by the svm-ingest deploy: one image build, then `docker compose up -d --force-recreate svm-ingest metadata-capture`.
+Standalone Compose service **`metadata-capture`** (same image as `svm-ingest`, own command) writes schema **`kargain_metadata`** only. Indexers keep the URI; readers join later (switch PR). Deployed by the svm-ingest deploy: one `docker compose build svm-ingest` (shared `image:`), then `docker compose up -d --force-recreate svm-ingest metadata-capture`. Deploy evidence names the image id of both containers.
 
 ### Health (port 42101)
 
@@ -72,13 +72,14 @@ Standalone Compose service **`metadata-capture`** (same image as `svm-ingest`, o
 |-------|---------|
 | `GET /live` | Process up |
 | `GET /ready` | Schema applied; JSON carries `schemaApplied`, `lastPassCompletedAt`, `pendingUriCount` |
-| `GET /metadata-status` | Last completed pass time and count of URIs still without a document |
 
-Smoke (local): `curl -sf http://127.0.0.1:42101/live` · `curl -sf http://127.0.0.1:42101/ready` · `curl -sf http://127.0.0.1:42101/metadata-status`
+`GET /metadata-status` lands on the indexer API in the switch PR (ADR 0020 §d); the capture process does not serve it.
 
-No new environment variables. Uses `DATABASE_URL` (same Postgres as Ponder / svm-ingest). Ponder retention never selects `kargain_metadata` (owned names are only `k_<40 hex>` and `kargain`).
+Smoke (local): `curl -sf http://127.0.0.1:42101/live` · `curl -sf http://127.0.0.1:42101/ready`
 
-On start the service applies the schema, re-derives denormalised fields from stored bytes in one transaction, then loops capture passes: pending `ar://` URIs from ADR 0016 Ponder writer schemas and `kargain_svm_projection`, proven against the id via gateway `/raw/{id}` + GraphQL header, 64 KiB body cap, in-memory backoff 1m→6h.
+No new environment variables. Uses `DATABASE_URL` (same Postgres as Ponder / svm-ingest). Gateways come from the storage row for each namespace (never `ARWEAVE_GATEWAY`). Ponder retention never selects `kargain_metadata` (owned names are only `k_<40 hex>` and `kargain`).
+
+On start the service applies the schema, re-derives denormalised fields from stored bytes in one transaction, then loops capture passes: pending `ar://` URIs from the live ADR 0016 writer schema (`.ponder-deploy/state.json` current) and `kargain_svm_projection`, proven against the id via gateway `/raw/{id}` + GraphQL header, 64 KiB body cap, in-memory backoff 1m→6h. Fields are the output of `parseMetadataJson` / `parseKarProMetadataJson`.
 
 Enable: `docker compose up -d --force-recreate metadata-capture`. Stop: `docker compose stop metadata-capture` (svm-ingest can stay down; capture keeps running).
 

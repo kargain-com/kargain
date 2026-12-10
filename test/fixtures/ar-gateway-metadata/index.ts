@@ -27,10 +27,6 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { SignatureHeader } from "@/lib/metadata-capture/signature-header";
-
-export type { SignatureHeader } from "@/lib/metadata-capture/signature-header";
-
 const DIR = dirname(fileURLToPath(import.meta.url));
 
 export const AR_GATEWAY_FIXTURE_DIR = DIR;
@@ -62,6 +58,17 @@ export type GraphQlFixture = {
     errors?: unknown;
   };
   provenance?: Record<string, unknown>;
+};
+
+export type SignatureHeader = {
+  id: string;
+  signature: string;
+  signatureType: number;
+  anchor: string | null;
+  recipient: string;
+  tags: Array<{ name: string; value: string }>;
+  owner: { key: string };
+  data: { size: number };
 };
 
 export type HopsFixture = {

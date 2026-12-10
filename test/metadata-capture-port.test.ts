@@ -20,6 +20,8 @@ import {
   productMetadataCapture,
   resetCaptureAttempts,
 } from "@/lib/metadata-capture/run-pass";
+import { applyMetadataCaptureSchema as applyProductSchema } from "@/lib/metadata-capture/schema";
+import type { CaptureWorld } from "@/lib/metadata-capture/world";
 import {
   referenceMetadataCapture,
   resetCaptureAttempts as resetReferenceCaptureAttempts,
@@ -31,10 +33,11 @@ import {
   METADATA_SCHEMA,
 } from "./helpers/metadata-capture-schema.ts";
 import {
-  bindSimCapturePort,
   createGatewaySim,
   createSimClock,
   enqueueGatewayFailure,
+  simFetchHeader,
+  simFetchRaw,
   type MetadataCaptureWorld,
 } from "./helpers/metadata-capture-sim.ts";
 import {
@@ -73,8 +76,36 @@ function pendingType3(): PendingUri[] {
   ];
 }
 
+/**
+ * Bind only: adapt the harness sim world to the product CaptureWorld transport.
+ * Harness helpers stay independent of product modules (#123 / review point 1).
+ */
+function asProductWorld(world: MetadataCaptureWorld): CaptureWorld {
+  return {
+    gateways: world.gateways.map((g) => ({ base: g.base })),
+    clock: world.clock,
+    maxBytes: world.maxBytes,
+    timeoutMs: world.timeoutMs,
+    fetchHeader: (base, id) => simFetchHeader(world, base, id),
+    fetchRaw: (base, id) => simFetchRaw(world, base, id),
+  };
+}
+
 /** Real service under test (Acceptance: capture checks green on the real service). */
-const realCapture = bindSimCapturePort(productMetadataCapture);
+const realCapture = {
+  runPass: (
+    pool: pg.Pool,
+    world: MetadataCaptureWorld,
+    pending: readonly PendingUri[],
+    opts?: { crashAfter?: number },
+  ) =>
+    productMetadataCapture.runPass(
+      pool,
+      asProductWorld(world),
+      pending,
+      opts,
+    ),
+};
 /** Keep the reference module linked for planted defects that wrap it. */
 void referenceMetadataCapture;
 
@@ -95,6 +126,8 @@ describe("metadata capture port", async () => {
     pool = new pg.Pool({ connectionString: DATABASE_URL });
     await dropMetadataCaptureSchema(pool);
     await applyMetadataCaptureSchema(pool);
+    // Additive product columns (fields / cover / location) after harness DDL.
+    await applyProductSchema(pool);
   });
 
   after(async () => {

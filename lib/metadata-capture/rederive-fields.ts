@@ -5,11 +5,9 @@
 
 import type pg from "pg";
 
-import {
-  parseKarProFields,
-  parsePassportFields,
-} from "@/lib/metadata-capture/parse-fields";
+import { parseKarProMetadataJson } from "@/lib/kar-pro/kar-pro-metadata";
 import { METADATA_SCHEMA } from "@/lib/metadata-capture/schema";
+import { parseMetadataJson } from "@/lib/passport/parse-metadata-json";
 
 export type RederiveResult = {
   passportUpdated: number;
@@ -33,25 +31,34 @@ export async function rederiveStoredFields(
       `SELECT namespace, uri, bytes FROM ${METADATA_SCHEMA}.passport_document`,
     );
     for (const row of passports.rows) {
-      const fields = parsePassportFields(row.bytes);
-      if (fields == null) continue;
+      let json: unknown;
+      try {
+        json = JSON.parse(new TextDecoder().decode(row.bytes));
+      } catch {
+        continue;
+      }
+      const parsed = parseMetadataJson(json);
+      if (parsed == null) continue;
+      const cover =
+        parsed.photos.length > 0 && parsed.photos[0]!.trim()
+          ? parsed.photos[0]!.trim()
+          : null;
+      const locationLabel = parsed.location?.label?.trim() || null;
       const r = await client.query(
         `UPDATE ${METADATA_SCHEMA}.passport_document
-         SET vin = $3, make = $4, model = $5, year = $6
-         WHERE namespace = $1 AND uri = $2
-           AND (
-             vin IS DISTINCT FROM $3
-             OR make IS DISTINCT FROM $4
-             OR model IS DISTINCT FROM $5
-             OR year IS DISTINCT FROM $6
-           )`,
+         SET vin = $3, make = $4, model = $5, year = $6,
+             fields = $7::jsonb, cover_photo_uri = $8, location_label = $9
+         WHERE namespace = $1 AND uri = $2`,
         [
           row.namespace,
           row.uri,
-          fields.vin,
-          fields.make,
-          fields.model,
-          fields.year,
+          parsed.vin || null,
+          parsed.make || null,
+          parsed.model || null,
+          parsed.year ?? null,
+          JSON.stringify(parsed),
+          cover,
+          locationLabel,
         ],
       );
       passportUpdated += r.rowCount ?? 0;
@@ -65,14 +72,21 @@ export async function rederiveStoredFields(
       `SELECT namespace, uri, bytes FROM ${METADATA_SCHEMA}.kar_pro_document`,
     );
     for (const row of karPros.rows) {
-      const fields = parseKarProFields(row.bytes);
-      if (fields == null) continue;
+      let text: string;
+      try {
+        text = new TextDecoder().decode(row.bytes);
+      } catch {
+        continue;
+      }
+      const parsed = parseKarProMetadataJson(text);
+      if (parsed == null) continue;
+      const slug = parsed.slug.trim();
+      if (!slug) continue;
       const r = await client.query(
         `UPDATE ${METADATA_SCHEMA}.kar_pro_document
-         SET slug = $3
-         WHERE namespace = $1 AND uri = $2
-           AND slug IS DISTINCT FROM $3`,
-        [row.namespace, row.uri, fields.slug],
+         SET slug = $3, fields = $4::jsonb
+         WHERE namespace = $1 AND uri = $2`,
+        [row.namespace, row.uri, slug, JSON.stringify(parsed)],
       );
       karProUpdated += r.rowCount ?? 0;
     }

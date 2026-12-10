@@ -1,28 +1,27 @@
 /**
  * Sole writer of `kargain_metadata` document rows (ADR 0020 §b / §c).
  * One insert per document; in-memory backoff; no queue or stored attempts.
+ * Fields come from the existing parsers only — no second parser.
  */
 
 import type pg from "pg";
 
+import { parseKarProMetadataJson } from "@/lib/kar-pro/kar-pro-metadata";
 import {
   proveMetadataDocument,
   signatureIdMatches,
 } from "@/lib/metadata-capture/ans104-proof";
 import {
-  parseKarProFields,
-  parsePassportFields,
-} from "@/lib/metadata-capture/parse-fields";
-import {
   AR_ID_RE,
   arIdFromUri,
   type CapturePassResult,
-  type MetadataCapturePort,
   type PendingUri,
+  type ProductMetadataCapture,
 } from "@/lib/metadata-capture/port";
 import { METADATA_SCHEMA } from "@/lib/metadata-capture/schema";
 import type { SignatureHeader } from "@/lib/metadata-capture/signature-header";
 import type { CaptureWorld } from "@/lib/metadata-capture/world";
+import { parseMetadataJson } from "@/lib/passport/parse-metadata-json";
 import { storageNamespaceRow } from "@/lib/storage/storage-service-rows";
 
 export class CaptureCrash extends Error {
@@ -65,10 +64,6 @@ type ProvenDoc = {
   header: SignatureHeader;
 };
 
-/**
- * Header from the first gateway whose signature hashes to the id; bytes from
- * the first gateway whose bytes complete the proof (ADR §c). Gateways may differ.
- */
 export async function fetchProvenDocument(
   world: CaptureWorld,
   id: string,
@@ -97,6 +92,72 @@ export async function fetchProvenDocument(
   return null;
 }
 
+function decodeJson(bytes: Uint8Array): unknown | null {
+  let text: string;
+  try {
+    text = new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+type PassportRowFields = {
+  vin: string | null;
+  make: string | null;
+  model: string | null;
+  year: number | null;
+  coverPhotoUri: string | null;
+  locationLabel: string | null;
+  fields: Record<string, unknown>;
+};
+
+type KarProRowFields = {
+  slug: string | null;
+  fields: Record<string, unknown>;
+};
+
+function passportFieldsFromBytes(bytes: Uint8Array): PassportRowFields | null {
+  const json = decodeJson(bytes);
+  if (json == null) return null;
+  const parsed = parseMetadataJson(json);
+  if (parsed == null) return null;
+  const cover =
+    parsed.photos.length > 0 && parsed.photos[0]!.trim()
+      ? parsed.photos[0]!.trim()
+      : null;
+  return {
+    vin: parsed.vin || null,
+    make: parsed.make || null,
+    model: parsed.model || null,
+    year: parsed.year ?? null,
+    coverPhotoUri: cover,
+    locationLabel: parsed.location?.label?.trim() || null,
+    fields: parsed as unknown as Record<string, unknown>,
+  };
+}
+
+function karProFieldsFromBytes(bytes: Uint8Array): KarProRowFields | null {
+  let text: string;
+  try {
+    text = new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+  const parsed = parseKarProMetadataJson(text);
+  if (parsed == null) return null;
+  const slug = parsed.slug.trim();
+  if (!slug) return null;
+  return {
+    slug,
+    fields: parsed as unknown as Record<string, unknown>,
+  };
+}
+
 type MutCounter = { n: number; crashAfter: number };
 
 function bump(mut: MutCounter): void {
@@ -106,47 +167,21 @@ function bump(mut: MutCounter): void {
   }
 }
 
-async function insertDocument(
+async function insertPassport(
   client: pg.PoolClient,
   pending: PendingUri,
   doc: ProvenDoc,
-  fields: Record<string, unknown>,
+  fields: PassportRowFields,
   mut: MutCounter,
 ): Promise<"stored" | "exists"> {
   bump(mut);
-
   const target = doc.header.recipient ?? "";
   const anchor = doc.header.anchor ?? "";
-
-  if (pending.kind === "passport") {
-    const r = await client.query(
-      `INSERT INTO ${METADATA_SCHEMA}.passport_document
-        (namespace, uri, bytes, signature, owner, target, anchor, tags, vin, make, model, year)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-       ON CONFLICT (namespace, uri) DO NOTHING
-       RETURNING uri`,
-      [
-        pending.namespace,
-        pending.uri,
-        Buffer.from(doc.bytes),
-        doc.header.signature,
-        doc.header.owner.key,
-        target,
-        anchor,
-        JSON.stringify(doc.header.tags),
-        fields.vin ?? null,
-        fields.make ?? null,
-        fields.model ?? null,
-        fields.year ?? null,
-      ],
-    );
-    return r.rowCount === 1 ? "stored" : "exists";
-  }
-
   const r = await client.query(
-    `INSERT INTO ${METADATA_SCHEMA}.kar_pro_document
-      (namespace, uri, bytes, signature, owner, target, anchor, tags, slug)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+    `INSERT INTO ${METADATA_SCHEMA}.passport_document
+      (namespace, uri, bytes, signature, owner, target, anchor, tags,
+       vin, make, model, year, fields, cover_photo_uri, location_label)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
      ON CONFLICT (namespace, uri) DO NOTHING
      RETURNING uri`,
     [
@@ -158,7 +193,45 @@ async function insertDocument(
       target,
       anchor,
       JSON.stringify(doc.header.tags),
-      fields.slug ?? null,
+      fields.vin,
+      fields.make,
+      fields.model,
+      fields.year,
+      JSON.stringify(fields.fields),
+      fields.coverPhotoUri,
+      fields.locationLabel,
+    ],
+  );
+  return r.rowCount === 1 ? "stored" : "exists";
+}
+
+async function insertKarPro(
+  client: pg.PoolClient,
+  pending: PendingUri,
+  doc: ProvenDoc,
+  fields: KarProRowFields,
+  mut: MutCounter,
+): Promise<"stored" | "exists"> {
+  bump(mut);
+  const target = doc.header.recipient ?? "";
+  const anchor = doc.header.anchor ?? "";
+  const r = await client.query(
+    `INSERT INTO ${METADATA_SCHEMA}.kar_pro_document
+      (namespace, uri, bytes, signature, owner, target, anchor, tags, slug, fields)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+     ON CONFLICT (namespace, uri) DO NOTHING
+     RETURNING uri`,
+    [
+      pending.namespace,
+      pending.uri,
+      Buffer.from(doc.bytes),
+      doc.header.signature,
+      doc.header.owner.key,
+      target,
+      anchor,
+      JSON.stringify(doc.header.tags),
+      fields.slug,
+      JSON.stringify(fields.fields),
     ],
   );
   return r.rowCount === 1 ? "stored" : "exists";
@@ -178,7 +251,7 @@ async function markPassComplete(
   );
 }
 
-export const productMetadataCapture: MetadataCapturePort = {
+export const productMetadataCapture: ProductMetadataCapture = {
   async runPass(pool, world, pending, opts): Promise<CapturePassResult> {
     const crashAfter = opts?.crashAfter ?? -1;
     const mut: MutCounter = { n: 0, crashAfter };
@@ -223,33 +296,56 @@ export const productMetadataCapture: MetadataCapturePort = {
           continue;
         }
 
-        const fields =
-          p.kind === "passport"
-            ? parsePassportFields(doc.bytes)
-            : parseKarProFields(doc.bytes);
-        if (fields == null) {
-          const key = attemptKey(p);
-          const prev = attemptByKey.get(key)?.attempts ?? 0;
-          const attempts = prev + 1;
-          attemptByKey.set(key, {
-            attempts,
-            nextAtMs: now + nextBackoffMs(attempts),
-          });
-          deferred.push(p.uri);
-          continue;
-        }
-
-        await client.query("BEGIN");
-        try {
-          const outcome = await insertDocument(client, p, doc, fields, mut);
-          await client.query("COMMIT");
-          if (outcome === "stored" || outcome === "exists") {
-            stored.push(p.uri);
-            attemptByKey.delete(attemptKey(p));
+        if (p.kind === "passport") {
+          const fields = passportFieldsFromBytes(doc.bytes);
+          if (fields == null) {
+            const key = attemptKey(p);
+            const prev = attemptByKey.get(key)?.attempts ?? 0;
+            const attempts = prev + 1;
+            attemptByKey.set(key, {
+              attempts,
+              nextAtMs: now + nextBackoffMs(attempts),
+            });
+            deferred.push(p.uri);
+            continue;
           }
-        } catch (err) {
-          await client.query("ROLLBACK");
-          throw err;
+          await client.query("BEGIN");
+          try {
+            const outcome = await insertPassport(client, p, doc, fields, mut);
+            await client.query("COMMIT");
+            if (outcome === "stored" || outcome === "exists") {
+              stored.push(p.uri);
+              attemptByKey.delete(attemptKey(p));
+            }
+          } catch (err) {
+            await client.query("ROLLBACK");
+            throw err;
+          }
+        } else {
+          const fields = karProFieldsFromBytes(doc.bytes);
+          if (fields == null) {
+            const key = attemptKey(p);
+            const prev = attemptByKey.get(key)?.attempts ?? 0;
+            const attempts = prev + 1;
+            attemptByKey.set(key, {
+              attempts,
+              nextAtMs: now + nextBackoffMs(attempts),
+            });
+            deferred.push(p.uri);
+            continue;
+          }
+          await client.query("BEGIN");
+          try {
+            const outcome = await insertKarPro(client, p, doc, fields, mut);
+            await client.query("COMMIT");
+            if (outcome === "stored" || outcome === "exists") {
+              stored.push(p.uri);
+              attemptByKey.delete(attemptKey(p));
+            }
+          } catch (err) {
+            await client.query("ROLLBACK");
+            throw err;
+          }
         }
       }
 

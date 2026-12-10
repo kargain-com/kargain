@@ -24,6 +24,8 @@ on:
       - "lib/passport/parse-metadata-json.ts"
       - "lib/passport/passport-entity-origin.ts"
       - "lib/passport/trust-fields.ts"
+      - "lib/kar-pro/**"
+      - "lib/geo/**"
       - "lib/http/read-body-with-cap.ts"
       - "lib/storage/ar-gateway.ts"
       - "lib/storage/read-metadata-document.ts"
@@ -94,7 +96,9 @@ jobs:
 
             # Probe via the image's node (host may lack tsx). --network host → published ports.
             # Host scripts mount: keeps probe version aligned with the checked-out commit.
-            IMAGE_ID=$(docker compose images -q svm-ingest)
+            # One build tags both services; evidence names each container's image id.
+            IMAGE_ID=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q svm-ingest)")
+            CAPTURE_IMAGE_ID=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q metadata-capture)")
             NODE_VER=$(docker compose exec -T svm-ingest node --version)
             READY_STATUS=$(docker run --rm --network host \
               -v /opt/kargain/scripts:/app/scripts:ro \
@@ -102,7 +106,7 @@ jobs:
               --import tsx /app/scripts/svm-ingest-ready-probe.ts)
             METADATA_READY_STATUS=$(docker run --rm --network host \
               -v /opt/kargain/scripts:/app/scripts:ro \
-              --entrypoint node "$IMAGE_ID" \
+              --entrypoint node "$CAPTURE_IMAGE_ID" \
               --import tsx /app/scripts/metadata-capture-ready-probe.ts)
 
             docker image prune -f
@@ -111,6 +115,8 @@ jobs:
             echo "deploy_evidence outcome=recreated"
             echo "deploy_evidence commit=$DEPLOYED_COMMIT"
             echo "deploy_evidence node=$NODE_VER"
+            echo "deploy_evidence image=svm-ingest id=$IMAGE_ID"
+            echo "deploy_evidence image=metadata-capture id=$CAPTURE_IMAGE_ID"
             echo "deploy_evidence ready=svm-ingest status=$READY_STATUS"
             echo "deploy_evidence ready=metadata-capture status=$METADATA_READY_STATUS"
             echo "deploy_evidence preflight=ok"

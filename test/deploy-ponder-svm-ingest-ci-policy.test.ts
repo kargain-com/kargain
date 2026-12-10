@@ -457,6 +457,12 @@ export function deployScriptEvidenceDefect(
     ) {
       return "deploy script must recreate svm-ingest and metadata-capture together";
     }
+    if (!/deploy_evidence image=svm-ingest id=/.test(script)) {
+      return "deploy script lacks deploy_evidence image=svm-ingest id=";
+    }
+    if (!/deploy_evidence image=metadata-capture id=/.test(script)) {
+      return "deploy script lacks deploy_evidence image=metadata-capture id=";
+    }
   }
   return null;
 }

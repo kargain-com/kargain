@@ -11,6 +11,10 @@ export { METADATA_DOCUMENT_MAX_BYTES };
 
 export const METADATA_SCHEMA = "kargain_metadata";
 
+/**
+ * Apply the capture store. Base columns match the harness; additive columns
+ * hold the full existing-parser output (ADR 0020 §b).
+ */
 export async function applyMetadataCaptureSchema(
   client: pg.Pool | pg.PoolClient,
 ): Promise<void> {
@@ -52,11 +56,22 @@ export async function applyMetadataCaptureSchema(
       completed_at timestamptz NOT NULL
     )
   `);
-}
 
-/** Test / harness only — product never drops this schema. */
-export async function dropMetadataCaptureSchema(
-  client: pg.Pool | pg.PoolClient,
-): Promise<void> {
-  await client.query(`DROP SCHEMA IF EXISTS ${METADATA_SCHEMA} CASCADE`);
+  // Additive: full parser JSON (deployed before readers that use it).
+  await client.query(`
+    ALTER TABLE ${METADATA_SCHEMA}.passport_document
+      ADD COLUMN IF NOT EXISTS fields jsonb
+  `);
+  await client.query(`
+    ALTER TABLE ${METADATA_SCHEMA}.passport_document
+      ADD COLUMN IF NOT EXISTS cover_photo_uri text
+  `);
+  await client.query(`
+    ALTER TABLE ${METADATA_SCHEMA}.passport_document
+      ADD COLUMN IF NOT EXISTS location_label text
+  `);
+  await client.query(`
+    ALTER TABLE ${METADATA_SCHEMA}.kar_pro_document
+      ADD COLUMN IF NOT EXISTS fields jsonb
+  `);
 }

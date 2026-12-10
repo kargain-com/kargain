@@ -10,8 +10,8 @@ import {
   type CaptureFetchResult,
   type CaptureWorld,
 } from "@/lib/metadata-capture/world";
+import { captureReadGatewaysForNamespace } from "@/lib/metadata-capture/storage-gateways";
 import { METADATA_DOCUMENT_MAX_BYTES } from "@/lib/storage/read-metadata-document";
-import { readGatewaysForNamespace } from "@/lib/storage/ar-gateway";
 
 export const METADATA_CAPTURE_TIMEOUT_MS = 5_000;
 export const METADATA_CAPTURE_MAX_REDIRECTS = 8;
@@ -171,14 +171,14 @@ export async function httpFetchHeader(
 
 /**
  * Build a capture world for one pass over the given namespaces' gateway unions.
- * Gateways are taken from storage rows (ADR 0017); no new env.
+ * Gateways come only from storage rows (ADR 0020 §c) — never the env override.
  */
 export function createHttpCaptureWorld(
   namespaces: readonly number[],
 ): CaptureWorld {
   const bases = new Set<string>();
   for (const ns of namespaces) {
-    for (const g of readGatewaysForNamespace(ns)) {
+    for (const g of captureReadGatewaysForNamespace(ns)) {
       bases.add(normalizeBase(g));
     }
   }

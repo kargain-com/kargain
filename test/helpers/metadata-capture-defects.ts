@@ -13,6 +13,7 @@ import {
 import {
   arIdFromUri,
   type CapturePassResult,
+  type MetadataCapturePort,
   type PendingUri,
   type PropertyId,
 } from "./metadata-capture-port.ts";
@@ -24,27 +25,16 @@ import {
 } from "./metadata-capture-reference.ts";
 import { METADATA_SCHEMA } from "./metadata-capture-schema.ts";
 import {
-  asCaptureWorld,
   simFetchHeader,
   simFetchRaw,
   type MetadataCaptureWorld,
 } from "./metadata-capture-sim.ts";
 
-/** Harness-facing port: sim world in, product CaptureWorld at the bind edge. */
-export type HarnessCapturePort = {
-  runPass: (
-    pool: pg.Pool,
-    world: MetadataCaptureWorld,
-    pending: readonly PendingUri[],
-    opts?: { crashAfter?: number },
-  ) => Promise<CapturePassResult>;
-};
-
 export type PlantedCaptureDefect = {
   key: string;
   property: PropertyId;
   doc: string;
-  port: HarnessCapturePort;
+  port: MetadataCapturePort;
 };
 
 async function storeWithoutProof(
@@ -116,22 +106,22 @@ async function storeWithoutProof(
 }
 
 /** Only the first gateway is consulted for header and bytes. */
-const onlyFirstGateway: HarnessCapturePort = {
+const onlyFirstGateway: MetadataCapturePort = {
   async runPass(pool, world, pending, opts) {
     const first = world.gateways[0];
     if (first == null) {
-      return referenceMetadataCapture.runPass(pool, asCaptureWorld(world), pending, opts);
+      return referenceMetadataCapture.runPass(pool, world, pending, opts);
     }
     const narrowed: MetadataCaptureWorld = {
       ...world,
       gateways: [first],
     };
-    return referenceMetadataCapture.runPass(pool, asCaptureWorld(narrowed), pending, opts);
+    return referenceMetadataCapture.runPass(pool, narrowed, pending, opts);
   },
 };
 
 /** Trust GraphQL header when signature hashes to id is skipped. */
-const trustHeaderWithoutIdHash: HarnessCapturePort = {
+const trustHeaderWithoutIdHash: MetadataCapturePort = {
   async runPass(pool, world, pending, opts) {
     const stored: string[] = [];
     const deferred: string[] = [];
@@ -210,7 +200,7 @@ const trustHeaderWithoutIdHash: HarnessCapturePort = {
 };
 
 /** Accept a signature that verifies under a wrong id hash (idOk false). */
-const acceptSigNotId: HarnessCapturePort = {
+const acceptSigNotId: MetadataCapturePort = {
   async runPass(pool, world, pending, opts) {
     const stored: string[] = [];
     const deferred: string[] = [];
@@ -283,21 +273,23 @@ const acceptSigNotId: HarnessCapturePort = {
 };
 
 /** Read body past the limit (no early abandon). */
-const readOversizedToEnd: HarnessCapturePort = {
+const readOversizedToEnd: MetadataCapturePort = {
   async runPass(pool, world, pending, opts) {
     const lifted: MetadataCaptureWorld = {
       ...world,
       maxBytes: Number.MAX_SAFE_INTEGER,
     };
-    return referenceMetadataCapture.runPass(pool, asCaptureWorld(lifted), pending, opts);
+    return referenceMetadataCapture.runPass(pool, lifted, pending, opts);
   },
 };
 
 /** Outage is final — never retry (no backoff bookkeeping). */
-const outageIsFinal: HarnessCapturePort = {
+const outageIsFinal: MetadataCapturePort = {
   async runPass(pool, world, pending, opts) {
     resetCaptureAttempts();
-    const first = await referenceMetadataCapture.runPass(pool, asCaptureWorld(world),
+    const first = await referenceMetadataCapture.runPass(
+      pool,
+      world,
       pending,
       opts,
     );
@@ -318,7 +310,7 @@ const outageIsFinal: HarnessCapturePort = {
 };
 
 /** Store unreadable / non-JSON body without parser accept. */
-const storeUnreadable: HarnessCapturePort = {
+const storeUnreadable: MetadataCapturePort = {
   async runPass(pool, world, pending, opts) {
     const stored: string[] = [];
     const deferred: string[] = [];
@@ -390,9 +382,11 @@ const storeUnreadable: HarnessCapturePort = {
 };
 
 /** Two-step write: insert bytes, then update fields (not one insert). */
-const twoStepWrite: HarnessCapturePort = {
+const twoStepWrite: MetadataCapturePort = {
   async runPass(pool, world, pending, opts) {
-    const result = await referenceMetadataCapture.runPass(pool, asCaptureWorld(world),
+    const result = await referenceMetadataCapture.runPass(
+      pool,
+      world,
       pending,
       opts,
     );
@@ -412,7 +406,7 @@ const twoStepWrite: HarnessCapturePort = {
 };
 
 /** Accept URI forms outside ar:// + 43-char id (causes a request). */
-const acceptBadUri: HarnessCapturePort = {
+const acceptBadUri: MetadataCapturePort = {
   async runPass(pool, world, pending, opts) {
     const rewritten = pending.map((p) => {
       if (p.uri.startsWith("http://") || p.uri.startsWith("https://")) {
@@ -437,7 +431,7 @@ const acceptBadUri: HarnessCapturePort = {
     (world as { acceptedBadUri?: boolean }).acceptedBadUri = pending.some(
       (p) => arIdFromUri(p.uri) == null,
     );
-    return referenceMetadataCapture.runPass(pool, asCaptureWorld(world), forced, opts);
+    return referenceMetadataCapture.runPass(pool, world, forced, opts);
   },
 };
 
