@@ -125,4 +125,4 @@ Also considered:
 
 ## Status
 
-Proposed. The maintainer's merge of the PR that adds this file is the acceptance.
+Accepted. The maintainer's merge of this ADR PR is the acceptance.

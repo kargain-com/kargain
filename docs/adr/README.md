@@ -32,4 +32,4 @@ Short, numbered, immutable records of decisions that shape the codebase.
 | [0016](./0016-one-writer-schema-per-indexing-identity.md) | One Ponder writer, one schema per indexing identity, automatic switch | Accepted |
 | [0017](./0017-storage-arweave-turbo.md) | Permanent storage stays on Arweave; uploads go through Turbo; the user pays in ETH or SOL from the gas wallet | Accepted |
 | [0018](./0018-app-runs-on-registry-networks-only.md) | The app runs on registry networks only; the local Hardhat chain is tooling | Accepted |
-| [0020](./0020-metadata-captured-outside-indexers.md) | Metadata is captured once, outside the indexers, and joined at read | Proposed |
+| [0020](./0020-metadata-captured-outside-indexers.md) | Metadata is captured once, outside the indexers, and joined at read | Accepted |
