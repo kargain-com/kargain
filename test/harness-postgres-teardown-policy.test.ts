@@ -72,8 +72,12 @@ esac
     fs.rmSync(work, { recursive: true, force: true });
   });
 
-  it("e2e and svm-ingest set STARTED before harness_postgres_start", () => {
-    for (const rel of ["scripts/e2e-local.sh", "scripts/svm-ingest-local.sh"]) {
+  it("e2e, svm-ingest and metadata-capture set STARTED before harness_postgres_start", () => {
+    for (const rel of [
+      "scripts/e2e-local.sh",
+      "scripts/svm-ingest-local.sh",
+      "scripts/metadata-capture-harness.sh",
+    ]) {
       const src = fs.readFileSync(path.join(ROOT, rel), "utf8");
       const started =
         rel.includes("e2e") ? /STARTED_E2E_PG=1/ : /STARTED_PG=1/;

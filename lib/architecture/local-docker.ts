@@ -90,9 +90,30 @@ export const DOCKER_OWNED_SCRIPTS: readonly DockerOwnedScript[] = [
     sourcedScripts: [HARNESS_POSTGRES_SCRIPT],
   },
   {
+    script: "scripts/metadata-capture-harness.sh",
+    class: "harness",
+    composeProject: null,
+    containerNames: ["kargain-metadata-capture-pg"],
+    imageRepositories: [],
+    sourcedScripts: [HARNESS_POSTGRES_SCRIPT],
+  },
+  {
+    script: "scripts/metadata-capture-replay-harness.sh",
+    class: "harness",
+    composeProject: null,
+    containerNames: ["kargain-metadata-replay-pg"],
+    imageRepositories: [],
+    sourcedScripts: [HARNESS_POSTGRES_SCRIPT],
+  },
+  {
     script: HARNESS_POSTGRES_SCRIPT,
     class: "sourced_helper",
-    sourcedBy: ["scripts/e2e-local.sh", "scripts/svm-ingest-local.sh"],
+    sourcedBy: [
+      "scripts/e2e-local.sh",
+      "scripts/svm-ingest-local.sh",
+      "scripts/metadata-capture-harness.sh",
+      "scripts/metadata-capture-replay-harness.sh",
+    ],
   },
   {
     script: "scripts/ponder-deploy-rehearsal.sh",

@@ -1,0 +1,26 @@
+{
+  "hops": [
+    {
+      "url": "https://turbo-gateway.com/raw/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "status": 404,
+      "location": null
+    }
+  ],
+  "finalUrl": "https://turbo-gateway.com/raw/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "status": 404,
+  "headers": {
+    "access-control-allow-origin": "*",
+    "access-control-expose-headers": "*",
+    "cache-control": "public, max-age=60, must-revalidate",
+    "content-length": "9",
+    "content-type": "text/html; charset=utf-8",
+    "date": "Thu, 10 Dec 2026 09:49:19 GMT",
+    "etag": "W/\"9-R1yEhnOj95+nePAcK9WnIdTEFwc\"",
+    "server": "nginx",
+    "x-ar-io-negative-cache": "hit",
+    "x-cache-status": "HIT",
+    "x-envoy-upstream-service-time": "0",
+    "x-powered-by": "Express",
+    "x-request-id": "5d31dcad-64d3-42e1-80b0-0425a1bc944c"
+  }
+}

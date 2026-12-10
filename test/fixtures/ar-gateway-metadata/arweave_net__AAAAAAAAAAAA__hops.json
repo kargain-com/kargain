@@ -1,0 +1,27 @@
+{
+  "hops": [
+    {
+      "url": "https://arweave.net/raw/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "status": 404,
+      "location": null
+    }
+  ],
+  "finalUrl": "https://arweave.net/raw/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "status": 404,
+  "headers": {
+    "access-control-allow-headers": "*",
+    "access-control-allow-methods": "GET, POST, HEAD, OPTIONS",
+    "access-control-allow-origin": "*",
+    "access-control-expose-headers": "*",
+    "connection": "keep-alive",
+    "content-length": "2014",
+    "content-type": "text/html",
+    "date": "Thu, 10 Dec 2026 09:49:24 GMT",
+    "server": "CDN77-Turbo",
+    "vary": "Accept-Encoding",
+    "x-77-cache": "MISS",
+    "x-77-nzt": "k+MpZjuJnw+e5qntbyakFRkF/Lzd/3a01CUWo1Omr6x2fgMD+g3H9JU",
+    "x-77-nzt-ray": "c7d12f2235ce9a49c9751a6b00ce190e",
+    "x-77-pop": "parisFR"
+  }
+}

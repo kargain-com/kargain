@@ -7,8 +7,8 @@
  * run; the runner passes the list as explicit `testFiles`.
  *
  * Commerce contract suites may also appear in `test:verify` (docs/engineering/gates.md
- * fold). Local E2E (`test/e2e-local.test.ts`) imports Hardhat but is owned by
- * `test:e2e` only — never by this list.
+ * fold). Harness-gated Hardhat importers (e2e, metadata-capture replay) need a
+ * live stack and are owned by their toolchain gates — never by this list.
  */
 
 import fs from "node:fs";
@@ -35,6 +35,19 @@ export type HardhatNativeSuite = (typeof HARDHAT_NATIVE_SUITES)[number];
 
 /** E2E imports Hardhat but is gated by `test:e2e` (needs a live node). */
 export const HARDHAT_E2E_SUITE = "test/e2e-local.test.ts" as const;
+
+/** Metadata-capture replay imports Hardhat; gated by `test:metadata-capture:replay`. */
+export const HARDHAT_METADATA_REPLAY_SUITE =
+  "test/metadata-capture-replay-e2e.test.ts" as const;
+
+/**
+ * Hardhat importers owned by toolchain harness gates — never in
+ * HARDHAT_NATIVE_SUITES / `pnpm test`.
+ */
+export const HARDHAT_HARNESS_SUITES = [
+  HARDHAT_E2E_SUITE,
+  HARDHAT_METADATA_REPLAY_SUITE,
+] as const;
 
 const TEST_FILE_RE = /test\/[^\s]+\.test\.ts/g;
 
@@ -96,8 +109,8 @@ export type HardhatSuiteHole =
 
 /**
  * Bidirectional:
- * - Declared HARDHAT_NATIVE_SUITES ≡ Hardhat-importing suites ∖ e2e
- * - Every suite file is in the Hardhat set, e2e, or some `test:*` script list
+ * - Declared HARDHAT_NATIVE_SUITES ≡ Hardhat-importing suites ∖ harness gates
+ * - Every suite file is in the Hardhat set, a harness suite, or some `test:*` list
  */
 export function findHardhatSuiteHoles(args: {
   testDirAbs: string;
@@ -105,6 +118,7 @@ export function findHardhatSuiteHoles(args: {
 }): HardhatSuiteHole[] {
   const scanned = new Set(scanHardhatImportingSuites(args.testDirAbs));
   const declared = new Set<string>(HARDHAT_NATIVE_SUITES);
+  const harness = new Set<string>(HARDHAT_HARNESS_SUITES);
   const holes: HardhatSuiteHole[] = [];
 
   for (const file of HARDHAT_NATIVE_SUITES) {
@@ -113,7 +127,7 @@ export function findHardhatSuiteHoles(args: {
     }
   }
   for (const file of scanned) {
-    if (file === HARDHAT_E2E_SUITE) continue;
+    if (harness.has(file)) continue;
     if (!declared.has(file)) {
       holes.push({ kind: "hardhat_import_undeclared", file });
     }
@@ -126,7 +140,7 @@ export function findHardhatSuiteHoles(args: {
       gated.add(f);
     }
   }
-  gated.add(HARDHAT_E2E_SUITE);
+  for (const f of HARDHAT_HARNESS_SUITES) gated.add(f);
 
   for (const file of listTestSuiteFiles(args.testDirAbs)) {
     if (declared.has(file) || gated.has(file)) continue;

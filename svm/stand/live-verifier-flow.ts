@@ -520,6 +520,31 @@ export async function runLiveVerifierFlow(opts?: {
     "post-Leave",
   ).active;
 
+  // Negative control must run before ClosePass: STAND_UNBONDING_SECS is 2, and
+  // ClosePass under load can burn that window (ClaimStake would then succeed).
+  const claimIx = new TransactionInstruction({
+    programId: stakingProgram,
+    keys: [
+      { pubkey: stakingConfig, isSigner: false, isWritable: false },
+      { pubkey: stakePda, isSigner: false, isWritable: true },
+      { pubkey: payer.publicKey, isSigner: true, isWritable: true },
+    ],
+    data: Buffer.from([3]), // ClaimStake
+  });
+
+  try {
+    await sendIx(connection, payer, [claimIx], "staking.ClaimStake-early");
+    throw new Error("early ClaimStake: expected UnbondNotReady, tx succeeded");
+  } catch (err) {
+    if (
+      err instanceof Error &&
+      err.message.includes("expected UnbondNotReady, tx succeeded")
+    ) {
+      throw err;
+    }
+    assertUnbondNotReady(err, "stand early ClaimStake");
+  }
+
   await sendIx(
     connection,
     payer,
@@ -556,29 +581,6 @@ export async function runLiveVerifierFlow(opts?: {
     : null;
   assertPassClosed(passAccount, Buffer.from(stakeAfterClose.data), "post-ClosePass");
   const passClosed = !isLiveCoreAsset(passAccount);
-
-  const claimIx = new TransactionInstruction({
-    programId: stakingProgram,
-    keys: [
-      { pubkey: stakingConfig, isSigner: false, isWritable: false },
-      { pubkey: stakePda, isSigner: false, isWritable: true },
-      { pubkey: payer.publicKey, isSigner: true, isWritable: true },
-    ],
-    data: Buffer.from([3]), // ClaimStake
-  });
-
-  try {
-    await sendIx(connection, payer, [claimIx], "staking.ClaimStake-early");
-    throw new Error("early ClaimStake: expected UnbondNotReady, tx succeeded");
-  } catch (err) {
-    if (
-      err instanceof Error &&
-      err.message.includes("expected UnbondNotReady, tx succeeded")
-    ) {
-      throw err;
-    }
-    assertUnbondNotReady(err, "stand early ClaimStake");
-  }
 
   await sleep((STAND_UNBONDING_SECS + 1) * 1000);
 

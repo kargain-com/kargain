@@ -1,0 +1,42 @@
+{
+  "hops": [
+    {
+      "url": "https://ar-io.dev/raw/7ASSbbwfn_gftcCWEaaIxSjh7Xd_yT63ZA7nWBE_Xjc",
+      "status": 200,
+      "location": null
+    }
+  ],
+  "finalUrl": "https://ar-io.dev/raw/7ASSbbwfn_gftcCWEaaIxSjh7Xd_yT63ZA7nWBE_Xjc",
+  "status": 200,
+  "headers": {
+    "accept-ranges": "bytes",
+    "access-control-allow-origin": "*",
+    "access-control-expose-headers": "*",
+    "cache-control": "public, max-age=30",
+    "content-digest": "sha-256=:wypX0IxcnX4toBHHR7ZJHN7MP35xMKOJl8emAj6oaE8=:",
+    "content-length": "670",
+    "content-type": "application/json",
+    "date": "Thu, 10 Dec 2026 09:45:51 GMT",
+    "etag": "\"wypX0IxcnX4toBHHR7ZJHN7MP35xMKOJl8emAj6oaE8\"",
+    "server": "envoy",
+    "signature": "sig1=:mgIs8Gdro7XwAuwyj8Gtp30l9VDIXzzKpoTTSmgoYXCbmS2vJMxySq4uG7a6rOPpWA2Nw4n55ECmB5V6yeQEDg==:",
+    "signature-input": "sig1=(\"@status\" \"x-ar-io-data-id\" \"content-type\" \"x-arweave-owner-address\" \"x-arweave-tag-count\" \"x-arweave-tag-content-type\" \"x-arweave-tag-app\" \"x-arweave-tag-type\" \"x-arweave-tag-version\" \"x-ar-io-stable\" \"x-ar-io-verified\" \"content-digest\" \"x-ar-io-trusted\" \"@method\";req \"@path\";req);created=1796895951;keyid=\"ed25519:iEdSVLtfA4oBmENQpOQiXw4udCpr7rrWwk_Fwt-8mL8\";alg=\"ed25519\"",
+    "x-ar-io-data-id": "7ASSbbwfn_gftcCWEaaIxSjh7Xd_yT63ZA7nWBE_Xjc",
+    "x-ar-io-digest": "wypX0IxcnX4toBHHR7ZJHN7MP35xMKOJl8emAj6oaE8",
+    "x-ar-io-hops": "1",
+    "x-ar-io-stable": "false",
+    "x-ar-io-trusted": "true",
+    "x-ar-io-verified": "false",
+    "x-arweave-owner": "BJZe-rdvQWWrJ6U_ZgAxfn4LEvD1iJm6QyXhFCP13D7nNOku4JtEAR_YO8Yv6bNVqgTjDFFQoUHRktYSA39u7RQ",
+    "x-arweave-owner-address": "lF_GaXoVK5qu89ZPSCrEuODMDMaj2EECBZBv5_4QRL4",
+    "x-arweave-tag-app": "kargain",
+    "x-arweave-tag-content-type": "application/json",
+    "x-arweave-tag-count": "4",
+    "x-arweave-tag-type": "passport-metadata",
+    "x-arweave-tag-version": "1.1",
+    "x-cache": "HIT",
+    "x-envoy-upstream-service-time": "11",
+    "x-powered-by": "Express",
+    "x-request-id": "26e2b546-09af-4365-a672-e96748d91cb5"
+  }
+}

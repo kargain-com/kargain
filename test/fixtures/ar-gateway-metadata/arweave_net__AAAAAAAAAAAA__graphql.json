@@ -1,0 +1,18 @@
+{
+  "status": 400,
+  "body": {
+    "errors": [
+      {
+        "message": "The query refers to a field which is not known",
+        "path": [
+          "ROOT",
+          "transaction",
+          "signatureType"
+        ],
+        "extensions": {
+          "code": "unknown_field"
+        }
+      }
+    ]
+  }
+}

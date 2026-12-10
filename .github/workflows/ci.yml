@@ -339,6 +339,13 @@ jobs:
       - name: test:svm-ingest
         run: pnpm test:svm-ingest
 
+      - name: test:metadata-capture
+        run: pnpm test:metadata-capture
+
+      - name: test:metadata-capture:replay
+        timeout-minutes: 10
+        run: pnpm test:metadata-capture:replay
+
   gates:
     needs: [affected-areas, always-on, e2e, svm, svm-ingest]
     if: always()

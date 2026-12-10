@@ -1,0 +1,7 @@
+{
+  "status": 504,
+  "body": {
+    "parseError": true,
+    "text": "upstream request timeout"
+  }
+}

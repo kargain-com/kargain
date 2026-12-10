@@ -1,0 +1,328 @@
+/**
+ * Reference capture implementation (test code only). Passes every ADR 0020 §b/§c
+ * check. #101 binds the real service to the same port; this file is never product.
+ */
+
+import type pg from "pg";
+
+import { parseMetadataJson } from "@/lib/passport/parse-metadata-json";
+import { storageNamespaceRow } from "@/lib/storage/storage-service-rows";
+
+import type { SignatureHeader } from "../fixtures/ar-gateway-metadata/index.ts";
+import {
+  proveMetadataDocument,
+  signatureIdMatches,
+} from "./metadata-ans104-proof.ts";
+import {
+  AR_ID_RE,
+  arIdFromUri,
+  type CapturePassResult,
+  type MetadataCapturePort,
+  type PendingUri,
+} from "./metadata-capture-port.ts";
+import { METADATA_SCHEMA } from "./metadata-capture-schema.ts";
+import {
+  simFetchHeader,
+  simFetchRaw,
+  type MetadataCaptureWorld,
+} from "./metadata-capture-sim.ts";
+
+export class CaptureCrash extends Error {
+  constructor(readonly mutationIndex: number) {
+    super(`capture crash after mutation ${mutationIndex}`);
+    this.name = "CaptureCrash";
+  }
+}
+
+type AttemptState = {
+  attempts: number;
+  nextAtMs: number;
+};
+
+const BACKOFF_START_MS = 60_000;
+const BACKOFF_MAX_MS = 6 * 60 * 60 * 1000;
+
+function nextBackoffMs(attemptsAfterFail: number): number {
+  const ms = BACKOFF_START_MS * 2 ** Math.max(0, attemptsAfterFail - 1);
+  return Math.min(ms, BACKOFF_MAX_MS);
+}
+
+/** In-memory retry delays — no stored attempts (ADR §c). */
+const attemptByKey = new Map<string, AttemptState>();
+
+export function resetCaptureAttempts(): void {
+  attemptByKey.clear();
+}
+
+function attemptKey(p: PendingUri): string {
+  return `${p.kind}:${p.namespace}:${p.uri}`;
+}
+
+function namespaceHasStorage(namespace: number): boolean {
+  return storageNamespaceRow(namespace) != null;
+}
+
+type ProvenDoc = {
+  bytes: Uint8Array;
+  header: SignatureHeader;
+};
+
+/**
+ * Header from the first gateway whose signature hashes to the id; bytes from
+ * the first gateway whose bytes complete the proof (ADR §c). Gateways may differ.
+ */
+export async function fetchProvenDocument(
+  world: MetadataCaptureWorld,
+  id: string,
+  gatewayBases: readonly string[],
+): Promise<ProvenDoc | null> {
+  let header: SignatureHeader | null = null;
+  for (const base of gatewayBases) {
+    const h = await simFetchHeader(world, base, id);
+    if (h.kind !== "header") continue;
+    if (!signatureIdMatches(h.header.signature, h.header.id)) continue;
+    if (h.header.id !== id) continue;
+    header = h.header;
+    break;
+  }
+  if (header == null) return null;
+
+  for (const base of gatewayBases) {
+    const r = await simFetchRaw(world, base, id);
+    if (r.kind !== "raw") continue;
+    if (r.bytes.byteLength > world.maxBytes) continue;
+    const proof = await proveMetadataDocument(r.bytes, header);
+    if (!proof.ok) continue;
+    if (proof.signatureType !== 3 && proof.signatureType !== 4) continue;
+    return { bytes: r.bytes, header };
+  }
+  return null;
+}
+
+export function parsePassportFields(bytes: Uint8Array): {
+  vin: string | null;
+  make: string | null;
+  model: string | null;
+  year: number | null;
+} | null {
+  let text: string;
+  try {
+    text = new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  const parsed = parseMetadataJson(json);
+  if (parsed == null) return null;
+  return {
+    vin: parsed.vin || null,
+    make: parsed.make || null,
+    model: parsed.model || null,
+    year: parsed.year ?? null,
+  };
+}
+
+/**
+ * Harness-local KarPro accept check — does not import lib/kar-pro (that module
+ * pulls lib/geo, which is outside the indexer path closure). Product #101 uses
+ * parseKarProMetadataJson; the harness only needs "parser accepts" for P3.
+ */
+export function parseKarProFields(
+  bytes: Uint8Array,
+): { slug: string | null } | null {
+  let text: string;
+  try {
+    text = new TextDecoder().decode(bytes);
+  } catch {
+    return null;
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (json == null || typeof json !== "object" || Array.isArray(json)) {
+    return null;
+  }
+  const slug = (json as { slug?: unknown }).slug;
+  if (typeof slug !== "string" || !slug.trim()) return null;
+  return { slug: slug.trim() };
+}
+
+type MutCounter = { n: number; crashAfter: number };
+
+function bump(mut: MutCounter): void {
+  mut.n += 1;
+  if (mut.crashAfter >= 0 && mut.n > mut.crashAfter) {
+    throw new CaptureCrash(mut.n);
+  }
+}
+
+async function insertDocument(
+  client: pg.PoolClient,
+  pending: PendingUri,
+  doc: ProvenDoc,
+  fields: Record<string, unknown>,
+  mut: MutCounter,
+): Promise<"stored" | "exists"> {
+  bump(mut);
+
+  const target = doc.header.recipient ?? "";
+  const anchor = doc.header.anchor ?? "";
+
+  if (pending.kind === "passport") {
+    const r = await client.query(
+      `INSERT INTO ${METADATA_SCHEMA}.passport_document
+        (namespace, uri, bytes, signature, owner, target, anchor, tags, vin, make, model, year)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+       ON CONFLICT (namespace, uri) DO NOTHING
+       RETURNING uri`,
+      [
+        pending.namespace,
+        pending.uri,
+        Buffer.from(doc.bytes),
+        doc.header.signature,
+        doc.header.owner.key,
+        target,
+        anchor,
+        JSON.stringify(doc.header.tags),
+        fields.vin ?? null,
+        fields.make ?? null,
+        fields.model ?? null,
+        fields.year ?? null,
+      ],
+    );
+    return r.rowCount === 1 ? "stored" : "exists";
+  }
+
+  const r = await client.query(
+    `INSERT INTO ${METADATA_SCHEMA}.kar_pro_document
+      (namespace, uri, bytes, signature, owner, target, anchor, tags, slug)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+     ON CONFLICT (namespace, uri) DO NOTHING
+     RETURNING uri`,
+    [
+      pending.namespace,
+      pending.uri,
+      Buffer.from(doc.bytes),
+      doc.header.signature,
+      doc.header.owner.key,
+      target,
+      anchor,
+      JSON.stringify(doc.header.tags),
+      fields.slug ?? null,
+    ],
+  );
+  return r.rowCount === 1 ? "stored" : "exists";
+}
+
+async function markPassComplete(
+  client: pg.PoolClient,
+  world: MetadataCaptureWorld,
+  mut: MutCounter,
+): Promise<void> {
+  bump(mut);
+  await client.query(
+    `INSERT INTO ${METADATA_SCHEMA}.capture_pass (id, completed_at)
+     VALUES (1, to_timestamp($1 / 1000.0))
+     ON CONFLICT (id) DO UPDATE SET completed_at = EXCLUDED.completed_at`,
+    [world.clock.nowMs()],
+  );
+}
+
+export const referenceMetadataCapture: MetadataCapturePort = {
+  async runPass(pool, world, pending, opts): Promise<CapturePassResult> {
+    const crashAfter = opts?.crashAfter ?? -1;
+    const mut: MutCounter = { n: 0, crashAfter };
+    const stored: string[] = [];
+    const deferred: string[] = [];
+    const now = world.clock.nowMs();
+
+    const eligible = pending
+      .filter((p) => {
+        if (!AR_ID_RE.test(p.uri.trim())) return false;
+        if (!namespaceHasStorage(p.namespace)) return false;
+        const st = attemptByKey.get(attemptKey(p));
+        if (st != null && st.nextAtMs > now) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        const aa = attemptByKey.get(attemptKey(a))?.attempts ?? 0;
+        const ba = attemptByKey.get(attemptKey(b))?.attempts ?? 0;
+        return aa - ba;
+      });
+
+    const client = await pool.connect();
+    try {
+      for (const p of eligible) {
+        const id = arIdFromUri(p.uri);
+        if (id == null) {
+          deferred.push(p.uri);
+          continue;
+        }
+
+        const bases = world.gateways.map((g) => g.base);
+        const doc = await fetchProvenDocument(world, id, bases);
+        if (doc == null) {
+          const key = attemptKey(p);
+          const prev = attemptByKey.get(key)?.attempts ?? 0;
+          const attempts = prev + 1;
+          attemptByKey.set(key, {
+            attempts,
+            nextAtMs: now + nextBackoffMs(attempts),
+          });
+          deferred.push(p.uri);
+          continue;
+        }
+
+        const fields =
+          p.kind === "passport"
+            ? parsePassportFields(doc.bytes)
+            : parseKarProFields(doc.bytes);
+        if (fields == null) {
+          const key = attemptKey(p);
+          const prev = attemptByKey.get(key)?.attempts ?? 0;
+          const attempts = prev + 1;
+          attemptByKey.set(key, {
+            attempts,
+            nextAtMs: now + nextBackoffMs(attempts),
+          });
+          deferred.push(p.uri);
+          continue;
+        }
+
+        await client.query("BEGIN");
+        try {
+          const outcome = await insertDocument(client, p, doc, fields, mut);
+          await client.query("COMMIT");
+          if (outcome === "stored" || outcome === "exists") {
+            stored.push(p.uri);
+            attemptByKey.delete(attemptKey(p));
+          }
+        } catch (err) {
+          await client.query("ROLLBACK");
+          throw err;
+        }
+      }
+
+      await client.query("BEGIN");
+      try {
+        await markPassComplete(client, world, mut);
+        await client.query("COMMIT");
+      } catch (err) {
+        await client.query("ROLLBACK");
+        throw err;
+      }
+    } finally {
+      client.release();
+    }
+
+    return { stored, deferred, mutations: mut.n };
+  },
+};
