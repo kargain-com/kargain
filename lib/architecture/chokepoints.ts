@@ -626,15 +626,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "metadata-capture",
     owner:
-      "Metadata capture store and service: proven documents outside the indexers",
-    ownerFiles: [
-      "lib/metadata-capture/run-pass.ts",
-      "lib/metadata-capture/schema.ts",
-      "lib/metadata-capture/ans104-proof.ts",
-      "lib/metadata-capture/pending-uris.ts",
-      "lib/metadata-capture/http-gateway.ts",
-      "metadata-capture/main.ts",
-    ],
+      "lib/metadata-capture/run-pass.ts · lib/metadata-capture/ · metadata-capture/",
     rule: "Sole writer of kargain_metadata; ANS-104 proof (types 3/4) before one insert; in-memory backoff; pending URIs from ADR 0016 Ponder schemas and SVM projection; Compose service metadata-capture on the svm-ingest image; same 64 KiB ceiling as metadata-document-read",
     guardTests: [
       "metadata-capture-port.test.ts",
