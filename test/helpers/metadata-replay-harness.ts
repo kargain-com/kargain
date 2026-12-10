@@ -4,7 +4,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
-import { createWriteStream, readFileSync } from "node:fs";
+import { appendFileSync, createWriteStream, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -36,11 +36,25 @@ export type ReplayAnswers = {
 };
 
 const ROOT = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
-const PONDER_PORT = 42069;
+/** Default dedicated port — never 42069 (developer / e2e Ponder). */
+const DEFAULT_REPLAY_PONDER_PORT = 42135;
 const FETCH_BUDGET_MS = 2_000;
+
+function replayPonderPort(): number {
+  const raw = process.env.KARGAIN_METADATA_REPLAY_PONDER_PORT;
+  if (raw == null || raw.trim() === "") return DEFAULT_REPLAY_PONDER_PORT;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n <= 0 || n === 42069) {
+    throw new Error(
+      `KARGAIN_METADATA_REPLAY_PONDER_PORT must be a positive port ≠ 42069; got ${JSON.stringify(raw)}`,
+    );
+  }
+  return n;
+}
 
 export function requireReplayEnv(): {
   ponderUrl: string;
+  ponderPort: number;
   databaseUrl: string;
   gatewayBase: string;
   ids: ReplayIds;
@@ -57,9 +71,12 @@ export function requireReplayEnv(): {
   if (!idsPath || !workdir || !databaseUrl || !gatewayBase) {
     throw new Error("replay harness env incomplete");
   }
+  const ponderPort = replayPonderPort();
   const ids = JSON.parse(readFileSync(idsPath, "utf8")) as ReplayIds;
   return {
-    ponderUrl: process.env.PONDER_SQL_API_URL ?? `http://127.0.0.1:${PONDER_PORT}`,
+    ponderUrl:
+      process.env.PONDER_SQL_API_URL ?? `http://127.0.0.1:${ponderPort}`,
+    ponderPort,
     databaseUrl,
     gatewayBase,
     ids,
@@ -120,6 +137,7 @@ export type PonderHandle = {
   child: ChildProcess;
   schema: string;
   logPath: string;
+  port: number;
   stop: () => Promise<void>;
 };
 
@@ -161,6 +179,10 @@ async function waitPortFree(port: number, timeoutMs = 15_000): Promise<void> {
   throw new Error(`port ${port} still occupied after ${timeoutMs}ms`);
 }
 
+function recordOwnedPonderPid(workdir: string, pid: number): void {
+  appendFileSync(join(workdir, "ponder.pids"), `${pid}\n`, "utf8");
+}
+
 export async function startPonder(args: {
   root: string;
   schema: string;
@@ -168,13 +190,19 @@ export async function startPonder(args: {
   arweaveGateway: string;
   logPath: string;
   cwd?: string;
+  workdir: string;
+  port?: number;
 }): Promise<PonderHandle> {
-  await waitPortFree(PONDER_PORT);
+  const port = args.port ?? replayPonderPort();
+  if (port === 42069) {
+    throw new Error("replay Ponder must not bind 42069 (developer / e2e default)");
+  }
+  await waitPortFree(port);
 
   const log = createWriteStream(args.logPath, { flags: "w" });
   const child = spawn(
     "pnpm",
-    ["ponder:start", "--schema", args.schema, "-p", String(PONDER_PORT)],
+    ["ponder:start", "--schema", args.schema, "-p", String(port)],
     {
       cwd: args.cwd ?? args.root,
       detached: true,
@@ -187,12 +215,15 @@ export async function startPonder(args: {
         PONDER_LOCAL_ONLY: "1",
         PONDER_RPC_URL_31337: "http://127.0.0.1:8545",
         PONDER_START_BLOCK_31337: "0",
-        PONDER_SQL_API_URL:
-          process.env.PONDER_SQL_API_URL ?? `http://127.0.0.1:${PONDER_PORT}`,
+        PONDER_SQL_API_URL: `http://127.0.0.1:${port}`,
+        KARGAIN_METADATA_REPLAY_PONDER_PORT: String(port),
       },
       stdio: ["ignore", "pipe", "pipe"],
     },
   );
+  if (child.pid != null) {
+    recordOwnedPonderPid(args.workdir, child.pid);
+  }
   child.stdout?.pipe(log);
   child.stderr?.pipe(log);
 
@@ -200,10 +231,11 @@ export async function startPonder(args: {
     child,
     schema: args.schema,
     logPath: args.logPath,
+    port,
     stop: async () => {
       if (child.exitCode != null) {
         log.end();
-        await waitPortFree(PONDER_PORT).catch(() => undefined);
+        await waitPortFree(port).catch(() => undefined);
         return;
       }
       killProcessTree(child, "SIGTERM");
@@ -214,7 +246,7 @@ export async function startPonder(args: {
       if (child.exitCode == null) killProcessTree(child, "SIGKILL");
       await delay(500);
       log.end();
-      await waitPortFree(PONDER_PORT).catch(() => undefined);
+      await waitPortFree(port).catch(() => undefined);
     },
   };
 }

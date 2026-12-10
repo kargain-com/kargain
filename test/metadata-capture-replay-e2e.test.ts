@@ -146,6 +146,8 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
       databaseUrl: env.databaseUrl,
       arweaveGateway: env.gatewayBase,
       logPath: logA,
+      workdir: env.workdir,
+      port: env.ponderPort,
     });
     try {
       await waitReady(env.ponderUrl);
@@ -179,6 +181,8 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
         databaseUrl: env.databaseUrl,
         arweaveGateway: env.gatewayBase,
         logPath: logB,
+        workdir: env.workdir,
+        port: env.ponderPort,
       });
       try {
         await waitReady(env.ponderUrl);
@@ -283,6 +287,8 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
         databaseUrl: env.databaseUrl,
         arweaveGateway: env.gatewayBase,
         logPath: logWith,
+        workdir: env.workdir,
+        port: env.ponderPort,
       });
       let present: ReplayAnswers;
       try {
@@ -309,6 +315,8 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
         databaseUrl: env.databaseUrl,
         arweaveGateway: env.gatewayBase,
         logPath: logWithout,
+        workdir: env.workdir,
+        port: env.ponderPort,
       });
       try {
         await waitReady(env.ponderUrl);
