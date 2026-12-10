@@ -139,11 +139,13 @@ describe("content image policy", () => {
     assert.match(config, /minimumCacheTTL/);
   });
 
-  it("contentImageRemotePatterns admits every service-row gateway and refuses others", () => {
+  it("contentImageRemotePatterns admits every https service-row gateway and refuses others", () => {
     const patterns = contentImageRemotePatterns({});
     const admitted = new Set(patterns.map((p) => p.hostname));
     for (const row of Object.values(STORAGE_SERVICES)) {
       for (const base of row.readGateways) {
+        // Local-evidence http rows are capture-only (not next/image hosts).
+        if (base.startsWith("http://")) continue;
         const hostname = new URL(base).hostname;
         assert.ok(
           admitted.has(hostname),
@@ -155,6 +157,11 @@ describe("content image policy", () => {
       admitted.has("unconfigured.example"),
       false,
       "unconfigured.example must not be in contentImageRemotePatterns()",
+    );
+    assert.equal(
+      admitted.has("host.docker.internal"),
+      false,
+      "local-evidence host must not be in contentImageRemotePatterns()",
     );
   });
 });
