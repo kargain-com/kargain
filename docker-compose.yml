@@ -124,10 +124,6 @@ services:
       - .env
     environment:
       DATABASE_URL: ${DATABASE_URL:-postgresql://ponder:${POSTGRES_PASSWORD}@postgres:5432/kargain_ponder}
-    volumes:
-      - ./.ponder-deploy:/app/.ponder-deploy:ro
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
     command: ["pnpm", "metadata-capture:start"]
     ports:
       - "127.0.0.1:42101:42101"

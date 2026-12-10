@@ -10,11 +10,7 @@
 
 export type StoragePaymentToken = "base-eth" | "ethereum" | "solana";
 
-export type StorageServiceId =
-  | "turbo-ardrive"
-  | "turbo-ario-sandbox"
-  /** Local Docker evidence / Hardhat stack only — never a commercial mint target. */
-  | "local-metadata-fixture";
+export type StorageServiceId = "turbo-ardrive" | "turbo-ario-sandbox";
 
 /**
  * Every payment token a service accepts has a pinned deposit address —
@@ -78,34 +74,11 @@ const TURBO_ARIO_SANDBOX: StorageServiceRow = {
   },
 };
 
-/**
- * Local Docker evidence only (namespace 31337). Capture reads this row's
- * gateways — never an env override (ADR 0020 §c / #101 review). Fixture process
- * listens on the host; Compose maps host.docker.internal via extra_hosts.
- */
-const LOCAL_METADATA_FIXTURE: StorageServiceRow = {
-  id: "local-metadata-fixture",
-  creditHolderName: "Local fixture",
-  uploadBase: "http://host.docker.internal:18787",
-  paymentBase: "http://host.docker.internal:18787",
-  readGateways: ["http://host.docker.internal:18787"],
-  maxSingleRequestBytes: STORAGE_MAX_SINGLE_REQUEST_BYTES,
-  pinnedDepositAddresses: {
-    ethereum: "0x0000000000000000000000000000000000000001",
-    "base-eth": "0x0000000000000000000000000000000000000001",
-    solana: "11111111111111111111111111111111",
-  },
-};
-
-/** Hardhat / local evidence namespace — not a commercial registry network. */
-export const STORAGE_LOCAL_FIXTURE_NAMESPACE = 31337;
-
 export const STORAGE_SERVICES: Readonly<
   Record<StorageServiceId, StorageServiceRow>
 > = {
   "turbo-ardrive": TURBO_ARDRIVE,
   "turbo-ario-sandbox": TURBO_ARIO_SANDBOX,
-  "local-metadata-fixture": LOCAL_METADATA_FIXTURE,
 };
 
 export const STORAGE_BY_NAMESPACE: Readonly<
@@ -116,10 +89,6 @@ export const STORAGE_BY_NAMESPACE: Readonly<
   [STORAGE_SOLANA_DEVNET_NAMESPACE]: {
     serviceId: "turbo-ario-sandbox",
     paymentToken: "solana",
-  },
-  [STORAGE_LOCAL_FIXTURE_NAMESPACE]: {
-    serviceId: "local-metadata-fixture",
-    paymentToken: "base-eth",
   },
 };
 
@@ -140,10 +109,7 @@ export function allStorageReadGatewayBases(): string[] {
   const bases = new Set<string>();
   for (const row of Object.values(STORAGE_SERVICES)) {
     for (const g of row.readGateways) {
-      const base = g.replace(/\/$/, "");
-      // Local-evidence http rows stay out of next/image remotePatterns.
-      if (base.startsWith("http://")) continue;
-      bases.add(base);
+      bases.add(g.replace(/\/$/, ""));
     }
   }
   return [...bases].sort();

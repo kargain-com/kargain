@@ -1,13 +1,28 @@
 /**
- * Pending URI discovery: the live Ponder writer schema (ADR 0016 current) and
- * the SVM projection, anti-joined against stored documents (ADR 0020 §c).
+ * Pending URI discovery: Ponder writer schemas (ADR 0016 owned names) and the
+ * SVM projection, anti-joined against stored documents (ADR 0020 §c).
  */
 
 import type pg from "pg";
 
-import { readCurrentPonderWriterSchema } from "@/lib/metadata-capture/current-ponder-schema";
 import { AR_ID_RE, type PendingUri } from "@/lib/metadata-capture/port";
 import { METADATA_SCHEMA } from "@/lib/metadata-capture/schema";
+
+/** ADR 0016 owned writer schema names — never invent a schema. */
+const OWNED_SCHEMA_RE = /^(?:kargain|k_[0-9a-f]{40})$/;
+
+export async function listOwnedPonderSchemas(
+  client: pg.Pool | pg.PoolClient,
+): Promise<string[]> {
+  const res = await client.query<{ nspname: string }>(
+    `SELECT nspname FROM pg_namespace
+     WHERE nspname = 'kargain' OR nspname ~ '^k_[0-9a-f]{40}$'
+     ORDER BY nspname`,
+  );
+  return res.rows
+    .map((r) => r.nspname)
+    .filter((name) => OWNED_SCHEMA_RE.test(name));
+}
 
 async function schemaHasRelation(
   client: pg.Pool | pg.PoolClient,
@@ -108,25 +123,22 @@ function dedupePending(rows: PendingUri[]): PendingUri[] {
 
 /**
  * Current passport and verifier URIs with no stored document.
- * Ponder source is the live writer schema only (ADR 0016 current).
+ * Only `ar://` + 43-char ids cause later gateway requests (ADR §c).
  */
 export async function listPendingUris(
   client: pg.Pool | pg.PoolClient,
 ): Promise<PendingUri[]> {
+  const schemas = await listOwnedPonderSchemas(client);
   const collected: PendingUri[] = [];
-  const current = readCurrentPonderWriterSchema();
-  if (current != null) {
-    collected.push(
-      ...(await listPassportUrisFromSchema(client, current.schema)),
-    );
-    collected.push(
-      ...(await listVerifierUrisFromSchema(client, current.schema)),
-    );
+  for (const schema of schemas) {
+    collected.push(...(await listPassportUrisFromSchema(client, schema)));
+    collected.push(...(await listVerifierUrisFromSchema(client, schema)));
   }
   collected.push(...(await listSvmProjectionPassportUris(client)));
   return dedupePending(collected).filter((p) => AR_ID_RE.test(p.uri.trim()));
 }
 
+/** Count of URIs still without a document (served on /ready). */
 export async function countPendingUris(
   client: pg.Pool | pg.PoolClient,
 ): Promise<number> {
