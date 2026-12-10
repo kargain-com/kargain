@@ -245,7 +245,7 @@ describe("local-docker policy", () => {
     );
   });
 
-  it("5 live: e2e + svm-ingest source harness-postgres; readiness is TCP", () => {
+  it("5 live: e2e + svm-ingest + metadata-capture source harness-postgres; readiness is TCP", () => {
     assert.deepEqual(harnessSourcedScriptsDefects(trackedShellScripts()), []);
     const pg = readFileSync(path.join(ROOT, HARNESS_POSTGRES_SCRIPT), "utf8");
     assert.equal(harnessPostgresTcpReadinessDefect(pg), null);
@@ -258,6 +258,7 @@ describe("local-docker policy", () => {
       assert.deepEqual(helper.sourcedBy, [
         "scripts/e2e-local.sh",
         "scripts/svm-ingest-local.sh",
+        "scripts/metadata-capture-harness.sh",
       ]);
     }
     assert.ok(

@@ -85,6 +85,7 @@ export const TOOLCHAIN_JOB_GATES = [
   "test:svm",
   "test:svm-stand",
   "test:svm-ingest",
+  "test:metadata-capture",
 ] as const;
 
 export type ToolchainJobGateScript = (typeof TOOLCHAIN_JOB_GATES)[number];
@@ -153,7 +154,7 @@ export const CI_JOBS: readonly CiJobEntry[] = [
     id: "svm-ingest",
     area: "indexer",
     runFlag: "run_svm_ingest",
-    gates: ["test:svm-ingest"],
+    gates: ["test:svm-ingest", "test:metadata-capture"],
   },
 ];
 
@@ -286,6 +287,7 @@ export const HARNESS_INNER_SUITE_SCRIPT: Readonly<
   "test:e2e": "test:e2e:suite",
   "test:svm-ingest": "test:svm-ingest:suite",
   "test:svm-stand": "test:svm-stand:suite",
+  "test:metadata-capture": "test:metadata-capture:suite",
 };
 
 /**
@@ -475,8 +477,13 @@ export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
       "scripts/lib/svm-deploy-artifact.ts",
       "test/svm-*.test.ts",
       "test/solana-rpc-timeout-bounds.test.ts",
+      "test/metadata-capture*.test.ts",
+      "test/helpers/metadata-capture*.ts",
+      "test/helpers/metadata-ans104-proof.ts",
+      "test/fixtures/ar-gateway-metadata/**",
       "lib/architecture/postgres-pin.ts",
       "scripts/svm-ingest-local.sh",
+      "scripts/metadata-capture-harness.sh",
     ],
     gates: [
       "typecheck",
@@ -486,6 +493,7 @@ export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
       "test:unit",
       "test:ponder",
       "test:svm-ingest",
+      "test:metadata-capture",
     ],
   },
   docs: {
@@ -1312,6 +1320,7 @@ export const TOOLCHAIN_GATE_HOST_COMMANDS: Readonly<
   "test:svm": ["cargo"],
   "test:svm-stand": ["cargo", "solana-keygen"],
   "test:svm-ingest": ["docker"],
+  "test:metadata-capture": ["docker"],
 };
 
 export type MissingGateToolchain = {

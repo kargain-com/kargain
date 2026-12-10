@@ -1,0 +1,32 @@
+{
+  "status": 200,
+  "body": {
+    "data": {
+      "transaction": {
+        "id": "6pxXycA9ILg9Tj8vjDe-7khFcuPZ69GKHfyAw0URiRM",
+        "signature": "l45msNjzsADHaCCtAa-04BpfMwlTbzAtjWnp4KQ__u1bJvSUp0zTBWO7cjtW0qUV65bvAvWfrCgERkGu1Gw4DA",
+        "signatureType": 4,
+        "anchor": null,
+        "recipient": "",
+        "tags": [
+          {
+            "name": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "owner": {
+          "key": "YAiNaRsCuN__qNoYtycwzoYJ-7BAaaUtboZXg3V8QgE"
+        },
+        "data": {
+          "size": 302
+        }
+      }
+    }
+  },
+  "provenance": {
+    "kind": "harness-minted",
+    "signatureType": 4,
+    "date": "2026-12-10",
+    "seed": "kargain-harness-type4"
+  }
+}

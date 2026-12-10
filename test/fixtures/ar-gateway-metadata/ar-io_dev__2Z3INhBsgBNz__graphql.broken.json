@@ -1,0 +1,72 @@
+{
+  "status": 200,
+  "body": {
+    "data": {
+      "transaction": {
+        "id": "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw",
+        "signature": "YWNjZXB0LXJhbmdlcyI6ImJ5dGVzIiwiYW8tdHlwZXMiOiJpbnRlZ2VyIiwiY29udGVudC10eXBlIjoiYXBwbGljYXRpb24vanNvbiI",
+        "signatureType": 3,
+        "anchor": null,
+        "recipient": "",
+        "tags": [
+          {
+            "name": "Sequence-Sessions-Type",
+            "value": "payload"
+          },
+          {
+            "name": "Sequence-Sessions-Major-Version",
+            "value": "1"
+          },
+          {
+            "name": "Sequence-Sessions-Minor-Version",
+            "value": "2"
+          },
+          {
+            "name": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "name": "Sequence-Sessions-Payload",
+            "value": "0x5b2e557dedc6cebda50cb2ed7ea46fc96a0b0ce572ff74ba7871729b65af1e30"
+          },
+          {
+            "name": "Sequence-Sessions-Address",
+            "value": "0x0000000000000000000000000000000000000000"
+          },
+          {
+            "name": "Sequence-Sessions-Chain-ID",
+            "value": "8453"
+          },
+          {
+            "name": "Sequence-Sessions-Payload-Type",
+            "value": "calls"
+          },
+          {
+            "name": "Sequence-Sessions-Space",
+            "value": "0"
+          },
+          {
+            "name": "Sequence-Sessions-Nonce",
+            "value": "0"
+          }
+        ],
+        "owner": {
+          "key": "BCwPuj81bBSAUGJtslnOolGAOVnjkrC-I2cb6NcN_LafVFnmIz_BbUxSWkYflq6AyqWMD2xcLZkWrgMij33mDD0"
+        },
+        "data": {
+          "size": "1271"
+        }
+      }
+    }
+  },
+  "provenance": {
+    "note": "Broken ar-io.dev GraphQL signature header for 2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw (ADR 0020 Context 10 / #101). Live ar-io.dev GraphQL returned HTTP 504 on 2026-12-10; this fixture preserves the measured defect class (signature UTF-8 is header-fragment text; sha256(signature) !== id) using the same owner/tags as the turbo capture of the same id.",
+    "recordedLiveGqlStatus": 504,
+    "expected": {
+      "idOk": false,
+      "sigOk": false
+    },
+    "idFromBrokenSignature": "s0XG1SfjyaHusqKP7otHf6mcSORTJo02C6hknznpgtQ",
+    "id": "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw"
+  }
+}

@@ -339,6 +339,9 @@ jobs:
       - name: test:svm-ingest
         run: pnpm test:svm-ingest
 
+      - name: test:metadata-capture
+        run: pnpm test:metadata-capture
+
   gates:
     needs: [affected-areas, always-on, e2e, svm, svm-ingest]
     if: always()

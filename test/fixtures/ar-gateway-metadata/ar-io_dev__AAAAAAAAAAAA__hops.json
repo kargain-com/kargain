@@ -1,0 +1,17 @@
+{
+  "hops": [
+    {
+      "url": "https://ar-io.dev/raw/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "status": 504,
+      "location": null
+    }
+  ],
+  "finalUrl": "https://ar-io.dev/raw/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+  "status": 504,
+  "headers": {
+    "content-length": "24",
+    "content-type": "text/plain",
+    "date": "Thu, 10 Dec 2026 09:49:03 GMT",
+    "server": "envoy"
+  }
+}

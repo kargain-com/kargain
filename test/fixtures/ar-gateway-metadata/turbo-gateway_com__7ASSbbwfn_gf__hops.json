@@ -1,0 +1,16 @@
+{
+  "hops": [
+    {
+      "url": "https://turbo-gateway.com/raw/7ASSbbwfn_gftcCWEaaIxSjh7Xd_yT63ZA7nWBE_Xjc",
+      "status": 504,
+      "location": null
+    }
+  ],
+  "finalUrl": "https://turbo-gateway.com/raw/7ASSbbwfn_gftcCWEaaIxSjh7Xd_yT63ZA7nWBE_Xjc",
+  "status": 504,
+  "headers": {
+    "cache-control": "no-cache",
+    "content-length": "92",
+    "content-type": "text/html"
+  }
+}

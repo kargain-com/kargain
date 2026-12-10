@@ -1,0 +1,250 @@
+{
+  "recordedAt": "2026-12-10",
+  "gateways": [
+    "https://ar-io.dev",
+    "https://turbo-gateway.com",
+    "https://arweave.net"
+  ],
+  "items": [
+    {
+      "label": "type3_both",
+      "id": "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw",
+      "gateway": "https://ar-io.dev",
+      "raw": {
+        "file": "ar-io_dev__2Z3INhBsgBNz__raw.bin",
+        "status": 200,
+        "bytes": 1271,
+        "hops": 1
+      },
+      "graphql": {
+        "file": "ar-io_dev__2Z3INhBsgBNz__graphql.json",
+        "status": 504,
+        "hasTx": false
+      }
+    },
+    {
+      "label": "type3_both",
+      "id": "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw",
+      "gateway": "https://turbo-gateway.com",
+      "raw": {
+        "file": "turbo-gateway_com__2Z3INhBsgBNz__raw.bin",
+        "status": 200,
+        "bytes": 1271,
+        "hops": 1
+      },
+      "graphql": {
+        "file": "turbo-gateway_com__2Z3INhBsgBNz__graphql.json",
+        "status": 200,
+        "hasTx": true
+      }
+    },
+    {
+      "label": "type3_both",
+      "id": "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw",
+      "gateway": "https://arweave.net",
+      "raw": {
+        "file": "arweave_net__2Z3INhBsgBNz__raw.bin",
+        "status": 200,
+        "bytes": 1271,
+        "hops": 1
+      },
+      "graphql": {
+        "file": "arweave_net__2Z3INhBsgBNz__graphql.json",
+        "status": 400,
+        "hasTx": false
+      }
+    },
+    {
+      "label": "type3_product",
+      "id": "7ASSbbwfn_gftcCWEaaIxSjh7Xd_yT63ZA7nWBE_Xjc",
+      "gateway": "https://ar-io.dev",
+      "raw": {
+        "file": "ar-io_dev__7ASSbbwfn_gf__raw.bin",
+        "status": 200,
+        "bytes": 670,
+        "hops": 1
+      },
+      "graphql": {
+        "file": "ar-io_dev__7ASSbbwfn_gf__graphql.json",
+        "status": 504,
+        "hasTx": false
+      }
+    },
+    {
+      "label": "type3_product",
+      "id": "7ASSbbwfn_gftcCWEaaIxSjh7Xd_yT63ZA7nWBE_Xjc",
+      "gateway": "https://turbo-gateway.com",
+      "raw": {
+        "file": "turbo-gateway_com__7ASSbbwfn_gf__raw.bin",
+        "status": 504,
+        "bytes": 92,
+        "hops": 1
+      },
+      "graphql": {
+        "file": "turbo-gateway_com__7ASSbbwfn_gf__graphql.json",
+        "status": 200,
+        "hasTx": false
+      }
+    },
+    {
+      "label": "type3_product",
+      "id": "7ASSbbwfn_gftcCWEaaIxSjh7Xd_yT63ZA7nWBE_Xjc",
+      "gateway": "https://arweave.net",
+      "raw": {
+        "file": "arweave_net__7ASSbbwfn_gf__raw.bin",
+        "status": 404,
+        "bytes": 2014,
+        "hops": 1
+      },
+      "graphql": {
+        "file": "arweave_net__7ASSbbwfn_gf__graphql.json",
+        "status": 400,
+        "hasTx": false
+      }
+    },
+    {
+      "label": "type4_ario",
+      "id": "71FhXqg7RjcsMtrSZhq7IRCMgA4P7Bvu-c2RuH6wOFk",
+      "gateway": "https://ar-io.dev",
+      "raw": {
+        "file": "ar-io_dev__71FhXqg7Rjcs__raw.bin",
+        "status": 200,
+        "bytes": 591,
+        "hops": 1
+      },
+      "graphql": {
+        "file": "ar-io_dev__71FhXqg7Rjcs__graphql.json",
+        "status": 504,
+        "hasTx": false
+      }
+    },
+    {
+      "label": "type4_ario",
+      "id": "71FhXqg7RjcsMtrSZhq7IRCMgA4P7Bvu-c2RuH6wOFk",
+      "gateway": "https://turbo-gateway.com",
+      "raw": {
+        "file": "turbo-gateway_com__71FhXqg7Rjcs__raw.bin",
+        "status": 504,
+        "bytes": 92,
+        "hops": 1
+      },
+      "graphql": {
+        "file": "turbo-gateway_com__71FhXqg7Rjcs__graphql.json",
+        "status": 200,
+        "hasTx": false
+      }
+    },
+    {
+      "label": "type4_ario",
+      "id": "71FhXqg7RjcsMtrSZhq7IRCMgA4P7Bvu-c2RuH6wOFk",
+      "gateway": "https://arweave.net",
+      "raw": {
+        "file": "arweave_net__71FhXqg7Rjcs__raw.bin",
+        "status": 404,
+        "bytes": 2014,
+        "hops": 1
+      },
+      "graphql": {
+        "file": "arweave_net__71FhXqg7Rjcs__graphql.json",
+        "status": 400,
+        "hasTx": false
+      }
+    },
+    {
+      "label": "type4_turbo",
+      "id": "zxCpqypXXE9peuHUkOSvhO_w8DpK0TugL5OqHuemhjM",
+      "gateway": "https://ar-io.dev",
+      "raw": {
+        "file": "ar-io_dev__zxCpqypXXE9p__raw.bin",
+        "status": 504,
+        "bytes": 24,
+        "hops": 1
+      },
+      "graphql": {
+        "file": "ar-io_dev__zxCpqypXXE9p__graphql.json",
+        "status": 504,
+        "hasTx": false
+      }
+    },
+    {
+      "label": "type4_turbo",
+      "id": "zxCpqypXXE9peuHUkOSvhO_w8DpK0TugL5OqHuemhjM",
+      "gateway": "https://turbo-gateway.com",
+      "raw": {
+        "file": "turbo-gateway_com__zxCpqypXXE9p__raw.bin",
+        "status": 200,
+        "bytes": 622,
+        "hops": 1
+      },
+      "graphql": {
+        "file": "turbo-gateway_com__zxCpqypXXE9p__graphql.json",
+        "status": 200,
+        "hasTx": true
+      }
+    },
+    {
+      "label": "type4_turbo",
+      "id": "zxCpqypXXE9peuHUkOSvhO_w8DpK0TugL5OqHuemhjM",
+      "gateway": "https://arweave.net",
+      "raw": {
+        "file": "arweave_net__zxCpqypXXE9p__raw.bin",
+        "status": 200,
+        "bytes": 622,
+        "hops": 1
+      },
+      "graphql": {
+        "file": "arweave_net__zxCpqypXXE9p__graphql.json",
+        "status": 400,
+        "hasTx": false
+      }
+    },
+    {
+      "label": "nonexistent",
+      "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "gateway": "https://ar-io.dev",
+      "raw": {
+        "file": "ar-io_dev__AAAAAAAAAAAA__raw.bin",
+        "status": 504,
+        "bytes": 24,
+        "hops": 1
+      },
+      "graphql": {
+        "file": "ar-io_dev__AAAAAAAAAAAA__graphql.json",
+        "status": 504,
+        "hasTx": false
+      }
+    },
+    {
+      "label": "nonexistent",
+      "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "gateway": "https://turbo-gateway.com",
+      "raw": {
+        "file": "turbo-gateway_com__AAAAAAAAAAAA__raw.bin",
+        "status": 404,
+        "bytes": 9,
+        "hops": 1
+      },
+      "graphql": {
+        "file": "turbo-gateway_com__AAAAAAAAAAAA__graphql.json",
+        "status": 200,
+        "hasTx": false
+      }
+    },
+    {
+      "label": "nonexistent",
+      "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "gateway": "https://arweave.net",
+      "raw": {
+        "file": "arweave_net__AAAAAAAAAAAA__raw.bin",
+        "status": 404,
+        "bytes": 2014,
+        "hops": 1
+      },
+      "graphql": {
+        "file": "arweave_net__AAAAAAAAAAAA__graphql.json",
+        "status": 400,
+        "hasTx": false
+      }
+    }
+  ]
+}

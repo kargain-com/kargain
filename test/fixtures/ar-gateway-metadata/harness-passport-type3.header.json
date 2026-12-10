@@ -1,0 +1,32 @@
+{
+  "status": 200,
+  "body": {
+    "data": {
+      "transaction": {
+        "id": "gJn5Ff2r3dzt9pHvCFsIZ-X0AwuRcl8i4YG0pJnyaoE",
+        "signature": "q3bvj1HE02hnk6-BRCzJQ-7-oM2DXxEqCiIm4x11i6Ml9Wi8ngfu04mhOHgtvVW44y1SwRi2dsaxcMgDVh1cgxs",
+        "signatureType": 3,
+        "anchor": null,
+        "recipient": "",
+        "tags": [
+          {
+            "name": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "owner": {
+          "key": "BE81W9y3zAr3KO88zrlhXZBoS7Wyyl-FmrDwtwQHWHGqOFtrG46tgJymdFTZaD_PK6A0Vtb-LEq-Kwfw-9uy8cE"
+        },
+        "data": {
+          "size": 302
+        }
+      }
+    }
+  },
+  "provenance": {
+    "kind": "harness-minted",
+    "signatureType": 3,
+    "date": "2026-12-10",
+    "key": "1111111111111111111111111111111111111111111111111111111111111111"
+  }
+}
