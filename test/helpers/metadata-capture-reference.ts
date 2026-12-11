@@ -1,18 +1,24 @@
 /**
  * Reference capture implementation (test code only). Passes every ADR 0020 §b/§c
- * check. #101 binds the real service to the same port; this file is never product.
+ * check. Uses the product HTTP transport and per-namespace storage gateways.
  */
 
 import type pg from "pg";
 
-import { parseMetadataJson } from "@/lib/passport/parse-metadata-json";
-import { storageNamespaceRow } from "@/lib/storage/storage-service-rows";
-
-import type { SignatureHeader } from "../fixtures/ar-gateway-metadata/index.ts";
 import {
   proveMetadataDocument,
   signatureIdMatches,
-} from "./metadata-ans104-proof.ts";
+} from "@/lib/metadata-capture/ans104-proof";
+import {
+  httpFetchHeader,
+  httpFetchRaw,
+} from "@/lib/metadata-capture/http-gateway";
+import type { SignatureHeader } from "@/lib/metadata-capture/signature-header";
+import { captureReadGatewaysForNamespace } from "@/lib/metadata-capture/storage-gateways";
+import type { CaptureWorld } from "@/lib/metadata-capture/world";
+import { parseMetadataJson } from "@/lib/passport/parse-metadata-json";
+import { storageNamespaceRow } from "@/lib/storage/storage-service-rows";
+
 import {
   AR_ID_RE,
   arIdFromUri,
@@ -21,11 +27,6 @@ import {
   type PendingUri,
 } from "./metadata-capture-port.ts";
 import { METADATA_SCHEMA } from "./metadata-capture-schema.ts";
-import {
-  simFetchHeader,
-  simFetchRaw,
-  type MetadataCaptureWorld,
-} from "./metadata-capture-sim.ts";
 
 export class CaptureCrash extends Error {
   constructor(readonly mutationIndex: number) {
@@ -47,7 +48,6 @@ function nextBackoffMs(attemptsAfterFail: number): number {
   return Math.min(ms, BACKOFF_MAX_MS);
 }
 
-/** In-memory retry delays — no stored attempts (ADR §c). */
 const attemptByKey = new Map<string, AttemptState>();
 
 export function resetCaptureAttempts(): void {
@@ -67,18 +67,17 @@ type ProvenDoc = {
   header: SignatureHeader;
 };
 
-/**
- * Header from the first gateway whose signature hashes to the id; bytes from
- * the first gateway whose bytes complete the proof (ADR §c). Gateways may differ.
- */
 export async function fetchProvenDocument(
-  world: MetadataCaptureWorld,
+  world: CaptureWorld,
   id: string,
   gatewayBases: readonly string[],
 ): Promise<ProvenDoc | null> {
   let header: SignatureHeader | null = null;
   for (const base of gatewayBases) {
-    const h = await simFetchHeader(world, base, id);
+    const h = await httpFetchHeader(base, id, {
+      timeoutMs: world.timeoutMs,
+      fetch: world.fetch,
+    });
     if (h.kind !== "header") continue;
     if (!signatureIdMatches(h.header.signature, h.header.id)) continue;
     if (h.header.id !== id) continue;
@@ -88,7 +87,11 @@ export async function fetchProvenDocument(
   if (header == null) return null;
 
   for (const base of gatewayBases) {
-    const r = await simFetchRaw(world, base, id);
+    const r = await httpFetchRaw(base, id, {
+      maxBytes: world.maxBytes,
+      timeoutMs: world.timeoutMs,
+      fetch: world.fetch,
+    });
     if (r.kind !== "raw") continue;
     if (r.bytes.byteLength > world.maxBytes) continue;
     const proof = await proveMetadataDocument(r.bytes, header);
@@ -127,11 +130,6 @@ export function parsePassportFields(bytes: Uint8Array): {
   };
 }
 
-/**
- * Harness-local KarPro accept check — does not import lib/kar-pro (that module
- * pulls lib/geo, which is outside the indexer path closure). Product #101 uses
- * parseKarProMetadataJson; the harness only needs "parser accepts" for P3.
- */
 export function parseKarProFields(
   bytes: Uint8Array,
 ): { slug: string | null } | null {
@@ -224,7 +222,7 @@ async function insertDocument(
 
 async function markPassComplete(
   client: pg.PoolClient,
-  world: MetadataCaptureWorld,
+  world: CaptureWorld,
   mut: MutCounter,
 ): Promise<void> {
   bump(mut);
@@ -267,7 +265,7 @@ export const referenceMetadataCapture: MetadataCapturePort = {
           continue;
         }
 
-        const bases = world.gateways.map((g) => g.base);
+        const bases = captureReadGatewaysForNamespace(p.namespace);
         const doc = await fetchProvenDocument(world, id, bases);
         if (doc == null) {
           const key = attemptKey(p);

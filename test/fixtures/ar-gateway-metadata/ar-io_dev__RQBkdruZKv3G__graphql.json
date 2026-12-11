@@ -1,0 +1,45 @@
+{
+  "status": 200,
+  "body": {
+    "data": {
+      "transaction": {
+        "id": "RQBkdruZKv3GeCq9h9F9Xhn_u-hdYbgtlYk-nfzOtmc",
+        "signature": "HGNeJw55t42v__Lf82Kng3kAYOvQAV1tgy4eG55qy51tpl4R0GIol_pAw9n_yWvpj-u0mW6xCUAfXTzqXiJwOBs",
+        "signatureType": null,
+        "anchor": "",
+        "recipient": "",
+        "tags": [
+          {
+            "name": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "name": "app",
+            "value": "kargain"
+          },
+          {
+            "name": "type",
+            "value": "passport-metadata"
+          },
+          {
+            "name": "version",
+            "value": "1.1"
+          }
+        ],
+        "owner": {
+          "key": "BJZe-rdvQWWrJ6U_ZgAxfn4LEvD1iJm6QyXhFCP13D7nNOku4JtEAR_YO8Yv6bNVqgTjDFFQoUHRktYSA39u7RQ"
+        },
+        "data": {
+          "size": "1007"
+        }
+      }
+    }
+  },
+  "provenance": {
+    "kind": "live-gateway",
+    "gateway": "https://ar-io.dev",
+    "id": "RQBkdruZKv3GeCq9h9F9Xhn_u-hdYbgtlYk-nfzOtmc",
+    "recordedAt": "2026-12-11",
+    "note": "sandbox passport #13 on 84532; signatureType null; data.size string"
+  }
+}

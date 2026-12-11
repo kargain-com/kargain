@@ -69,10 +69,8 @@ async function main(): Promise<void> {
     while (!followAbort.signal.aborted) {
       try {
         const pending = await listPendingUris(pool);
-        const namespaces = [...new Set(pending.map((p) => p.namespace))];
-        const world = createHttpCaptureWorld(
-          namespaces.length > 0 ? namespaces : [],
-        );
+        // Gateways are resolved per URI from the storage row (ADR §c) — no union.
+        const world = createHttpCaptureWorld();
         // Always complete a pass (marks capture_pass) even with an empty list.
         await productMetadataCapture.runPass(pool, world, pending);
       } catch (err) {

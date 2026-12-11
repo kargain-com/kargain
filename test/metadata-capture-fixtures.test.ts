@@ -1,9 +1,17 @@
 /**
  * Offline proof on recorded gateway fixtures (ADR 0020 Context 10).
- * No test reaches a live gateway.
+ * Product transport parser + proof; no test reaches a live gateway.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+
+import {
+  parseSignatureHeader,
+} from "@/lib/metadata-capture/http-gateway";
+import {
+  proveMetadataDocument,
+  signatureIdMatches,
+} from "@/lib/metadata-capture/ans104-proof";
 
 import {
   GATEWAY_BASES,
@@ -14,19 +22,16 @@ import {
   readHops,
   readRawBytes,
   RECORDED_IDS,
+  signatureHeaderFromGraphqlTx,
 } from "./fixtures/ar-gateway-metadata/index.ts";
-import {
-  proveMetadataDocument,
-  signatureIdMatches,
-} from "./helpers/metadata-ans104-proof.ts";
 import { redirectHopsAllowed } from "./helpers/metadata-capture-sim.ts";
 
 describe("metadata capture fixtures: recorded answers", () => {
   it("catalog records commands date and three gateways", () => {
     const catalog = readCatalog();
-    assert.equal(catalog.recordedAt, "2026-12-10");
+    assert.equal(catalog.recordedAt, "2026-12-11");
     assert.deepEqual(catalog.gateways, [...GATEWAY_BASES]);
-    assert.ok(catalog.items.length >= 15);
+    assert.ok(catalog.items.length >= 16);
   });
 
   it("redirect hops stay on the gateway host or its subdomains", () => {
@@ -48,13 +53,19 @@ describe("metadata capture fixtures: recorded answers", () => {
     }
   });
 
-  it("turbo type-3 proves offline (expected green)", async () => {
+  it("turbo type-3 proves offline via product header parse (expected green)", async () => {
     const id = RECORDED_IDS.type3Both;
     const raw = readRawBytes("https://turbo-gateway.com", id);
     const gql = readGraphql("https://turbo-gateway.com", id);
     const tx = gql.body.data?.transaction;
     assert.ok(tx);
-    const proof = await proveMetadataDocument(raw, tx);
+    // Fixture still carries signatureType / string size; product parser drops them.
+    assert.equal(typeof (tx as { data?: { size?: unknown } }).data?.size, "string");
+    const header = parseSignatureHeader(tx);
+    assert.ok(header);
+    assert.equal("signatureType" in header, false);
+    assert.equal("data" in header, false);
+    const proof = await proveMetadataDocument(raw, header);
     assert.equal(proof.idOk, true);
     assert.equal(proof.sigOk, true);
     assert.equal(proof.ok, true);
@@ -69,19 +80,39 @@ describe("metadata capture fixtures: recorded answers", () => {
     const gql = readGraphql("https://turbo-gateway.com", id);
     const tx = gql.body.data?.transaction;
     assert.ok(tx);
-    const proof = await proveMetadataDocument(raw, tx);
+    const header = parseSignatureHeader(tx);
+    assert.ok(header);
+    const proof = await proveMetadataDocument(raw, header);
     assert.equal(proof.ok, true);
     assert.equal(proof.signatureType, 4);
     assert.equal(proof.ownerLen, 32);
   });
 
+  it("ar-io.dev RQBk: signatureType null and string size still parse and prove", async () => {
+    const id = RECORDED_IDS.type3Sandbox84532;
+    const raw = readRawBytes("https://ar-io.dev", id);
+    const gql = readGraphql("https://ar-io.dev", id);
+    const tx = gql.body.data?.transaction as Record<string, unknown>;
+    assert.ok(tx);
+    assert.equal(tx.signatureType, null);
+    assert.equal(typeof (tx.data as { size?: unknown }).size, "string");
+    const header = parseSignatureHeader(tx);
+    assert.ok(header, "product parser must accept null signatureType");
+    const proof = await proveMetadataDocument(raw, header);
+    assert.equal(proof.ok, true);
+    assert.equal(proof.signatureType, 3);
+    assert.equal(JSON.parse(raw.toString("utf8")).vin, "12345678909876655");
+  });
+
   it("broken ar-io header: sha256(signature) is not the id (expected red idOk)", async () => {
     const broken = readConstructedBrokenHeader();
-    const tx = broken.body.data?.transaction;
+    const tx = broken.body.data?.transaction as Record<string, unknown>;
     assert.ok(tx);
-    assert.equal(signatureIdMatches(tx.signature, tx.id), false);
+    const header = signatureHeaderFromGraphqlTx(tx);
+    assert.ok(header);
+    assert.equal(signatureIdMatches(header.signature, header.id), false);
     const raw = readRawBytes("https://turbo-gateway.com", RECORDED_IDS.type3Both);
-    const proof = await proveMetadataDocument(raw, tx);
+    const proof = await proveMetadataDocument(raw, header);
     assert.equal(proof.idOk, false);
     assert.equal(proof.ok, false);
   });
@@ -91,7 +122,9 @@ describe("metadata capture fixtures: recorded answers", () => {
       const { payload, header } = readHarnessPassport(kind);
       const tx = header.body.data?.transaction;
       assert.ok(tx);
-      const proof = await proveMetadataDocument(payload, tx);
+      const parsed = parseSignatureHeader(tx);
+      assert.ok(parsed);
+      const proof = await proveMetadataDocument(payload, parsed);
       assert.equal(proof.ok, true, kind);
     }
   });

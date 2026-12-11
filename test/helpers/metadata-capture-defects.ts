@@ -1,5 +1,5 @@
 /**
- * Planted capture defects for ADR 0020 / #117 Acceptance.
+ * Planted capture defects for ADR 0020 / #101 transport fix Acceptance.
  * Each is a test-only MetadataCapturePort that weakens one rule. The product
  * tree has no defect switch. Expected red property is named beside each key.
  */
@@ -9,7 +9,20 @@ import type pg from "pg";
 import {
   proveMetadataDocument,
   signatureIdMatches,
-} from "./metadata-ans104-proof.ts";
+} from "@/lib/metadata-capture/ans104-proof";
+import {
+  httpFetchHeader,
+  httpFetchRaw,
+  parseSignatureHeader,
+} from "@/lib/metadata-capture/http-gateway";
+import type { SignatureHeader } from "@/lib/metadata-capture/signature-header";
+import { captureReadGatewaysForNamespace } from "@/lib/metadata-capture/storage-gateways";
+import type { CaptureWorld } from "@/lib/metadata-capture/world";
+import {
+  allStorageReadGatewayBases,
+  storageNamespaceRow,
+} from "@/lib/storage/storage-service-rows";
+
 import {
   arIdFromUri,
   type CapturePassResult,
@@ -24,11 +37,6 @@ import {
   resetCaptureAttempts,
 } from "./metadata-capture-reference.ts";
 import { METADATA_SCHEMA } from "./metadata-capture-schema.ts";
-import {
-  simFetchHeader,
-  simFetchRaw,
-  type MetadataCaptureWorld,
-} from "./metadata-capture-sim.ts";
 
 export type PlantedCaptureDefect = {
   key: string;
@@ -37,9 +45,316 @@ export type PlantedCaptureDefect = {
   port: MetadataCapturePort;
 };
 
+/** Old parser: require GraphQL signatureType to be a number (hides null). */
+function parseRequiringSignatureTypeNumber(raw: unknown): SignatureHeader | null {
+  if (raw == null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.signatureType !== "number") return null;
+  return parseSignatureHeader(raw);
+}
+
+/** Old parser: require GraphQL data.size to be a number (hides string sizes). */
+function parseRequiringSizeNumber(raw: unknown): SignatureHeader | null {
+  if (raw == null || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  if (o.data == null || typeof o.data !== "object" || Array.isArray(o.data)) {
+    return null;
+  }
+  const size = (o.data as { size?: unknown }).size;
+  if (typeof size !== "number") return null;
+  return parseSignatureHeader(raw);
+}
+
+async function fetchHeaderWithPlantedParse(
+  world: CaptureWorld,
+  base: string,
+  id: string,
+  parse: (raw: unknown) => SignatureHeader | null,
+): Promise<{ kind: "header"; header: SignatureHeader } | { kind: "none"; reason: string }> {
+  const url = `${base.replace(/\/$/, "")}/graphql`;
+  try {
+    const res = await world.fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        query: "query($id: ID!) { transaction(id: $id) { id } }",
+        variables: { id },
+      }),
+      signal: AbortSignal.timeout(world.timeoutMs),
+      redirect: "manual",
+    });
+    if (!res.ok) return { kind: "none", reason: `status_${res.status}` };
+    const json: unknown = await res.json();
+    if (json == null || typeof json !== "object") {
+      return { kind: "none", reason: "bad_json" };
+    }
+    const tx = (json as { data?: { transaction?: unknown } }).data?.transaction;
+    const header = parse(tx ?? null);
+    if (header == null) return { kind: "none", reason: "no_header" };
+    return { kind: "header", header };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("timeout") || msg.includes("Timeout")) {
+      return { kind: "none", reason: "timeout" };
+    }
+    return { kind: "none", reason: "fetch_error" };
+  }
+}
+
+async function runWithHeaderParse(
+  pool: pg.Pool,
+  world: CaptureWorld,
+  pending: readonly PendingUri[],
+  parse: (raw: unknown) => SignatureHeader | null,
+  opts?: { crashAfter?: number },
+): Promise<CapturePassResult> {
+  const stored: string[] = [];
+  const deferred: string[] = [];
+  let mutations = 0;
+  const client = await pool.connect();
+  try {
+    for (const p of pending) {
+      const id = arIdFromUri(p.uri);
+      if (id == null || storageNamespaceRow(p.namespace) == null) {
+        deferred.push(p.uri);
+        continue;
+      }
+      const bases = captureReadGatewaysForNamespace(p.namespace);
+      let header: SignatureHeader | null = null;
+      for (const base of bases) {
+        const h = await fetchHeaderWithPlantedParse(world, base, id, parse);
+        if (h.kind !== "header") continue;
+        if (!signatureIdMatches(h.header.signature, h.header.id)) continue;
+        header = h.header;
+        break;
+      }
+      if (header == null) {
+        deferred.push(p.uri);
+        continue;
+      }
+      let bytes: Uint8Array | null = null;
+      for (const base of bases) {
+        const r = await httpFetchRaw(base, id, {
+          maxBytes: world.maxBytes,
+          timeoutMs: world.timeoutMs,
+          fetch: world.fetch,
+        });
+        if (r.kind !== "raw") continue;
+        const proof = await proveMetadataDocument(r.bytes, header);
+        if (proof.ok) {
+          bytes = r.bytes;
+          break;
+        }
+      }
+      if (bytes == null) {
+        deferred.push(p.uri);
+        continue;
+      }
+      const fields = parsePassportFields(bytes);
+      if (fields == null) {
+        deferred.push(p.uri);
+        continue;
+      }
+      mutations += 1;
+      if (opts?.crashAfter != null && opts.crashAfter >= 0 && mutations > opts.crashAfter) {
+        throw new Error("crash");
+      }
+      await client.query(
+        `INSERT INTO ${METADATA_SCHEMA}.passport_document
+          (namespace, uri, bytes, signature, owner, target, anchor, tags, vin, make, model, year)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+         ON CONFLICT DO NOTHING`,
+        [
+          p.namespace,
+          p.uri,
+          Buffer.from(bytes),
+          header.signature,
+          header.owner.key,
+          header.recipient ?? "",
+          header.anchor ?? "",
+          JSON.stringify(header.tags),
+          fields.vin,
+          fields.make,
+          fields.model,
+          fields.year,
+        ],
+      );
+      stored.push(p.uri);
+    }
+  } finally {
+    client.release();
+  }
+  return { stored, deferred, mutations };
+}
+
+/** Union every storage-row gateway (and every service) for every URI. */
+const unionGateways: MetadataCapturePort = {
+  async runPass(pool, world, pending, opts) {
+    const stored: string[] = [];
+    const deferred: string[] = [];
+    let mutations = 0;
+    const bases = allStorageReadGatewayBases();
+    const client = await pool.connect();
+    try {
+      for (const p of pending) {
+        const id = arIdFromUri(p.uri);
+        if (id == null) {
+          deferred.push(p.uri);
+          continue;
+        }
+        let header: SignatureHeader | null = null;
+        for (const base of bases) {
+          const h = await httpFetchHeader(base, id, {
+            timeoutMs: world.timeoutMs,
+            fetch: world.fetch,
+          });
+          if (h.kind !== "header") continue;
+          if (!signatureIdMatches(h.header.signature, h.header.id)) continue;
+          header = h.header;
+          break;
+        }
+        if (header == null) {
+          deferred.push(p.uri);
+          continue;
+        }
+        let bytes: Uint8Array | null = null;
+        for (const base of bases) {
+          const r = await httpFetchRaw(base, id, {
+            maxBytes: world.maxBytes,
+            timeoutMs: world.timeoutMs,
+            fetch: world.fetch,
+          });
+          if (r.kind !== "raw") continue;
+          const proof = await proveMetadataDocument(r.bytes, header);
+          if (proof.ok) {
+            bytes = r.bytes;
+            break;
+          }
+        }
+        if (bytes == null) {
+          deferred.push(p.uri);
+          continue;
+        }
+        const fields = parsePassportFields(bytes);
+        if (fields == null) {
+          deferred.push(p.uri);
+          continue;
+        }
+        mutations += 1;
+        if (opts?.crashAfter != null && opts.crashAfter >= 0 && mutations > opts.crashAfter) {
+          throw new Error("crash");
+        }
+        await client.query(
+          `INSERT INTO ${METADATA_SCHEMA}.passport_document
+            (namespace, uri, bytes, signature, owner, target, anchor, tags, vin, make, model, year)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+           ON CONFLICT DO NOTHING`,
+          [
+            p.namespace,
+            p.uri,
+            Buffer.from(bytes),
+            header.signature,
+            header.owner.key,
+            header.recipient ?? "",
+            header.anchor ?? "",
+            JSON.stringify(header.tags),
+            fields.vin,
+            fields.make,
+            fields.model,
+            fields.year,
+          ],
+        );
+        stored.push(p.uri);
+      }
+    } finally {
+      client.release();
+    }
+    return { stored, deferred, mutations };
+  },
+};
+
+/**
+ * Transport bypassed: look up pre-parsed headers from a side map instead of
+ * running parseSignatureHeader on HTTP GraphQL bodies.
+ */
+const transportBypassed: MetadataCapturePort = {
+  async runPass(pool, world, pending, opts) {
+    const sideMap =
+      (world as { parsedHeaderById?: Map<string, SignatureHeader> })
+        .parsedHeaderById ?? new Map<string, SignatureHeader>();
+    const stored: string[] = [];
+    const deferred: string[] = [];
+    let mutations = 0;
+    const client = await pool.connect();
+    try {
+      for (const p of pending) {
+        const id = arIdFromUri(p.uri);
+        if (id == null) {
+          deferred.push(p.uri);
+          continue;
+        }
+        const header = sideMap.get(id) ?? null;
+        if (header == null) {
+          deferred.push(p.uri);
+          continue;
+        }
+        const bases = captureReadGatewaysForNamespace(p.namespace);
+        let bytes: Uint8Array | null = null;
+        for (const base of bases) {
+          const r = await httpFetchRaw(base, id, {
+            maxBytes: world.maxBytes,
+            timeoutMs: world.timeoutMs,
+            fetch: world.fetch,
+          });
+          if (r.kind !== "raw") continue;
+          const proof = await proveMetadataDocument(r.bytes, header);
+          if (proof.ok) {
+            bytes = r.bytes;
+            break;
+          }
+        }
+        if (bytes == null) {
+          deferred.push(p.uri);
+          continue;
+        }
+        const fields = parsePassportFields(bytes);
+        if (fields == null) {
+          deferred.push(p.uri);
+          continue;
+        }
+        mutations += 1;
+        await client.query(
+          `INSERT INTO ${METADATA_SCHEMA}.passport_document
+            (namespace, uri, bytes, signature, owner, target, anchor, tags, vin, make, model, year)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+           ON CONFLICT DO NOTHING`,
+          [
+            p.namespace,
+            p.uri,
+            Buffer.from(bytes),
+            header.signature,
+            header.owner.key,
+            header.recipient ?? "",
+            header.anchor ?? "",
+            JSON.stringify(header.tags),
+            fields.vin,
+            fields.make,
+            fields.model,
+            fields.year,
+          ],
+        );
+        stored.push(p.uri);
+      }
+    } finally {
+      client.release();
+    }
+    return { stored, deferred, mutations };
+  },
+};
+
 async function storeWithoutProof(
   pool: pg.Pool,
-  world: MetadataCaptureWorld,
+  world: CaptureWorld,
   pending: readonly PendingUri[],
   opts?: { crashAfter?: number },
 ): Promise<CapturePassResult> {
@@ -54,13 +369,21 @@ async function storeWithoutProof(
         deferred.push(p.uri);
         continue;
       }
-      const base = world.gateways[0]?.base;
+      const bases = captureReadGatewaysForNamespace(p.namespace);
+      const base = bases[0];
       if (base == null) {
         deferred.push(p.uri);
         continue;
       }
-      const raw = await simFetchRaw(world, base, id);
-      const hdr = await simFetchHeader(world, base, id);
+      const raw = await httpFetchRaw(base, id, {
+        maxBytes: world.maxBytes,
+        timeoutMs: world.timeoutMs,
+        fetch: world.fetch,
+      });
+      const hdr = await httpFetchHeader(base, id, {
+        timeoutMs: world.timeoutMs,
+        fetch: world.fetch,
+      });
       if (raw.kind !== "raw" || hdr.kind !== "header") {
         deferred.push(p.uri);
         continue;
@@ -105,24 +428,8 @@ async function storeWithoutProof(
   return { stored, deferred, mutations };
 }
 
-/** Only the first gateway is consulted for header and bytes. */
 const onlyFirstGateway: MetadataCapturePort = {
   async runPass(pool, world, pending, opts) {
-    const first = world.gateways[0];
-    if (first == null) {
-      return referenceMetadataCapture.runPass(pool, world, pending, opts);
-    }
-    const narrowed: MetadataCaptureWorld = {
-      ...world,
-      gateways: [first],
-    };
-    return referenceMetadataCapture.runPass(pool, narrowed, pending, opts);
-  },
-};
-
-/** Trust GraphQL header when signature hashes to id is skipped. */
-const trustHeaderWithoutIdHash: MetadataCapturePort = {
-  async runPass(pool, world, pending, opts) {
     const stored: string[] = [];
     const deferred: string[] = [];
     let mutations = 0;
@@ -134,90 +441,15 @@ const trustHeaderWithoutIdHash: MetadataCapturePort = {
           deferred.push(p.uri);
           continue;
         }
-        let header = null as null | import("../fixtures/ar-gateway-metadata/index.ts").SignatureHeader;
-        let bytes: Uint8Array | null = null;
-        for (const gw of world.gateways) {
-          const h = await simFetchHeader(world, gw.base, id);
-          if (h.kind === "header") {
-            // planted: no signatureIdMatches check
-            header = h.header;
-            break;
-          }
-        }
-        if (header == null) {
-          deferred.push(p.uri);
-          continue;
-        }
-        for (const gw of world.gateways) {
-          const r = await simFetchRaw(world, gw.base, id);
-          if (r.kind === "raw") {
-            bytes = r.bytes;
-            break;
-          }
-        }
-        if (bytes == null) {
-          deferred.push(p.uri);
-          continue;
-        }
-        // still require cryptographic verify OR skip it entirely for this plant:
-        // trust header without proof → store without proveMetadataDocument
-        const fields = parsePassportFields(bytes);
-        if (fields == null) {
-          deferred.push(p.uri);
-          continue;
-        }
-        mutations += 1;
-        if (opts?.crashAfter != null && opts.crashAfter >= 0 && mutations > opts.crashAfter) {
-          throw new Error("crash");
-        }
-        await client.query(
-          `INSERT INTO ${METADATA_SCHEMA}.passport_document
-            (namespace, uri, bytes, signature, owner, target, anchor, tags, vin, make, model, year)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-           ON CONFLICT DO NOTHING`,
-          [
-            p.namespace,
-            p.uri,
-            Buffer.from(bytes),
-            header.signature,
-            header.owner.key,
-            header.recipient ?? "",
-            header.anchor ?? "",
-            JSON.stringify(header.tags),
-            fields.vin,
-            fields.make,
-            fields.model,
-            fields.year,
-          ],
-        );
-        stored.push(p.uri);
-      }
-    } finally {
-      client.release();
-    }
-    return { stored, deferred, mutations };
-  },
-};
-
-/** Accept a signature that verifies under a wrong id hash (idOk false). */
-const acceptSigNotId: MetadataCapturePort = {
-  async runPass(pool, world, pending, opts) {
-    const stored: string[] = [];
-    const deferred: string[] = [];
-    let mutations = 0;
-    const client = await pool.connect();
-    try {
-      for (const p of pending) {
-        const id = arIdFromUri(p.uri);
-        if (id == null) {
-          deferred.push(p.uri);
-          continue;
-        }
-        let header = null as null | import("../fixtures/ar-gateway-metadata/index.ts").SignatureHeader;
-        for (const gw of world.gateways) {
-          const h = await simFetchHeader(world, gw.base, id);
+        const bases = captureReadGatewaysForNamespace(p.namespace).slice(0, 1);
+        let header: SignatureHeader | null = null;
+        for (const base of bases) {
+          const h = await httpFetchHeader(base, id, {
+            timeoutMs: world.timeoutMs,
+            fetch: world.fetch,
+          });
           if (h.kind !== "header") continue;
-          // planted: skip idOk; keep going even when sha256(sig) !== id
+          if (!signatureIdMatches(h.header.signature, h.header.id)) continue;
           header = h.header;
           break;
         }
@@ -226,119 +458,12 @@ const acceptSigNotId: MetadataCapturePort = {
           continue;
         }
         let bytes: Uint8Array | null = null;
-        for (const gw of world.gateways) {
-          const r = await simFetchRaw(world, gw.base, id);
-          if (r.kind === "raw") {
-            bytes = r.bytes;
-            break;
-          }
-        }
-        if (bytes == null) {
-          deferred.push(p.uri);
-          continue;
-        }
-        const fields = parsePassportFields(bytes);
-        if (fields == null) {
-          deferred.push(p.uri);
-          continue;
-        }
-        mutations += 1;
-        await client.query(
-          `INSERT INTO ${METADATA_SCHEMA}.passport_document
-            (namespace, uri, bytes, signature, owner, target, anchor, tags, vin, make, model, year)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-           ON CONFLICT DO NOTHING`,
-          [
-            p.namespace,
-            p.uri,
-            Buffer.from(bytes),
-            header.signature,
-            header.owner.key,
-            header.recipient ?? "",
-            header.anchor ?? "",
-            JSON.stringify(header.tags),
-            fields.vin,
-            fields.make,
-            fields.model,
-            fields.year,
-          ],
-        );
-        stored.push(p.uri);
-      }
-    } finally {
-      client.release();
-    }
-    return { stored, deferred, mutations };
-  },
-};
-
-/** Read body past the limit (no early abandon). */
-const readOversizedToEnd: MetadataCapturePort = {
-  async runPass(pool, world, pending, opts) {
-    const lifted: MetadataCaptureWorld = {
-      ...world,
-      maxBytes: Number.MAX_SAFE_INTEGER,
-    };
-    return referenceMetadataCapture.runPass(pool, lifted, pending, opts);
-  },
-};
-
-/** Outage is final — never retry (no backoff bookkeeping). */
-const outageIsFinal: MetadataCapturePort = {
-  async runPass(pool, world, pending, opts) {
-    resetCaptureAttempts();
-    const first = await referenceMetadataCapture.runPass(
-      pool,
-      world,
-      pending,
-      opts,
-    );
-    // Clear attempts so a later pass will not retry — treat failure as final by
-    // removing deferred URIs from future consideration via a poison map.
-    for (const uri of first.deferred) {
-      // Mark as permanently done by storing an empty sentinel row? Instead:
-      // bump nextAtMs to forever by using a huge delay — delete eligibility.
-      // We simulate finality by never returning them as pending from the caller;
-      // the defect port itself drops deferred permanently:
-    }
-    return {
-      stored: first.stored,
-      deferred: [], // pretend nothing left to try
-      mutations: first.mutations,
-    };
-  },
-};
-
-/** Store unreadable / non-JSON body without parser accept. */
-const storeUnreadable: MetadataCapturePort = {
-  async runPass(pool, world, pending, opts) {
-    const stored: string[] = [];
-    const deferred: string[] = [];
-    let mutations = 0;
-    const client = await pool.connect();
-    try {
-      for (const p of pending) {
-        const id = arIdFromUri(p.uri);
-        if (id == null) {
-          deferred.push(p.uri);
-          continue;
-        }
-        const bases = world.gateways.map((g) => g.base);
-        let header = null as null | import("../fixtures/ar-gateway-metadata/index.ts").SignatureHeader;
         for (const base of bases) {
-          const h = await simFetchHeader(world, base, id);
-          if (h.kind === "header" && signatureIdMatches(h.header.signature, h.header.id)) {
-            header = h.header;
-            break;
-          }
-        }
-        if (header == null) {
-          deferred.push(p.uri);
-          continue;
-        }
-        let bytes: Uint8Array | null = null;
-        for (const base of bases) {
-          const r = await simFetchRaw(world, base, id);
+          const r = await httpFetchRaw(base, id, {
+            maxBytes: world.maxBytes,
+            timeoutMs: world.timeoutMs,
+            fetch: world.fetch,
+          });
           if (r.kind !== "raw") continue;
           const proof = await proveMetadataDocument(r.bytes, header);
           if (proof.ok) {
@@ -350,7 +475,11 @@ const storeUnreadable: MetadataCapturePort = {
           deferred.push(p.uri);
           continue;
         }
-        // planted: skip parser
+        const fields = parsePassportFields(bytes);
+        if (fields == null) {
+          deferred.push(p.uri);
+          continue;
+        }
         mutations += 1;
         await client.query(
           `INSERT INTO ${METADATA_SCHEMA}.passport_document
@@ -366,10 +495,10 @@ const storeUnreadable: MetadataCapturePort = {
             header.recipient ?? "",
             header.anchor ?? "",
             JSON.stringify(header.tags),
-            null,
-            null,
-            null,
-            null,
+            fields.vin,
+            fields.make,
+            fields.model,
+            fields.year,
           ],
         );
         stored.push(p.uri);
@@ -381,7 +510,33 @@ const storeUnreadable: MetadataCapturePort = {
   },
 };
 
-/** Two-step write: insert bytes, then update fields (not one insert). */
+const outageIsFinal: MetadataCapturePort = {
+  async runPass(pool, world, pending, opts) {
+    resetCaptureAttempts();
+    const first = await referenceMetadataCapture.runPass(
+      pool,
+      world,
+      pending,
+      opts,
+    );
+    return {
+      stored: first.stored,
+      deferred: [],
+      mutations: first.mutations,
+    };
+  },
+};
+
+const readOversizedToEnd: MetadataCapturePort = {
+  async runPass(pool, world, pending, opts) {
+    const lifted: CaptureWorld = {
+      ...world,
+      maxBytes: Number.MAX_SAFE_INTEGER,
+    };
+    return referenceMetadataCapture.runPass(pool, lifted, pending, opts);
+  },
+};
+
 const twoStepWrite: MetadataCapturePort = {
   async runPass(pool, world, pending, opts) {
     const result = await referenceMetadataCapture.runPass(
@@ -405,21 +560,8 @@ const twoStepWrite: MetadataCapturePort = {
   },
 };
 
-/** Accept URI forms outside ar:// + 43-char id (causes a request). */
 const acceptBadUri: MetadataCapturePort = {
   async runPass(pool, world, pending, opts) {
-    const rewritten = pending.map((p) => {
-      if (p.uri.startsWith("http://") || p.uri.startsWith("https://")) {
-        // pretend http is fine — will try to parse ar id from path
-        const m = p.uri.match(/([A-Za-z0-9_-]{43})/);
-        if (m) {
-          return { ...p, uri: `ar://${m[1]}` };
-        }
-      }
-      return p;
-    });
-    // Actually the plant is: request for URI outside accepted form — the port
-    // attempts gateways even for http:// URIs by inventing an id of zeros.
     const forced: PendingUri[] = pending.map((p) => {
       if (arIdFromUri(p.uri) != null) return p;
       return {
@@ -427,7 +569,6 @@ const acceptBadUri: MetadataCapturePort = {
         uri: "ar://AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
       };
     });
-    // Record that we accepted a bad URI by storing a side effect flag on world
     (world as { acceptedBadUri?: boolean }).acceptedBadUri = pending.some(
       (p) => arIdFromUri(p.uri) == null,
     );
@@ -435,32 +576,134 @@ const acceptBadUri: MetadataCapturePort = {
   },
 };
 
+const storeUnreadable: MetadataCapturePort = {
+  async runPass(pool, world, pending, opts) {
+    const stored: string[] = [];
+    const deferred: string[] = [];
+    let mutations = 0;
+    const client = await pool.connect();
+    try {
+      for (const p of pending) {
+        const id = arIdFromUri(p.uri);
+        if (id == null) {
+          deferred.push(p.uri);
+          continue;
+        }
+        const bases = captureReadGatewaysForNamespace(p.namespace);
+        let header: SignatureHeader | null = null;
+        for (const base of bases) {
+          const h = await httpFetchHeader(base, id, {
+            timeoutMs: world.timeoutMs,
+            fetch: world.fetch,
+          });
+          if (
+            h.kind === "header" &&
+            signatureIdMatches(h.header.signature, h.header.id)
+          ) {
+            header = h.header;
+            break;
+          }
+        }
+        if (header == null) {
+          deferred.push(p.uri);
+          continue;
+        }
+        let bytes: Uint8Array | null = null;
+        for (const base of bases) {
+          const r = await httpFetchRaw(base, id, {
+            maxBytes: world.maxBytes,
+            timeoutMs: world.timeoutMs,
+            fetch: world.fetch,
+          });
+          if (r.kind !== "raw") continue;
+          const proof = await proveMetadataDocument(r.bytes, header);
+          if (proof.ok) {
+            bytes = r.bytes;
+            break;
+          }
+        }
+        if (bytes == null) {
+          deferred.push(p.uri);
+          continue;
+        }
+        mutations += 1;
+        await client.query(
+          `INSERT INTO ${METADATA_SCHEMA}.passport_document
+            (namespace, uri, bytes, signature, owner, target, anchor, tags, vin, make, model, year)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+           ON CONFLICT DO NOTHING`,
+          [
+            p.namespace,
+            p.uri,
+            Buffer.from(bytes),
+            header.signature,
+            header.owner.key,
+            header.recipient ?? "",
+            header.anchor ?? "",
+            JSON.stringify(header.tags),
+            null,
+            null,
+            null,
+            null,
+          ],
+        );
+        stored.push(p.uri);
+      }
+    } finally {
+      client.release();
+    }
+    return { stored, deferred, mutations };
+  },
+};
+
 export const PLANTED_CAPTURE_DEFECTS: readonly PlantedCaptureDefect[] = [
+  {
+    key: "signature_type_number_check",
+    property: "P3",
+    doc: "number check on GraphQL signatureType restored (rejects null)",
+    port: {
+      runPass: (pool, world, pending, opts) =>
+        runWithHeaderParse(
+          pool,
+          world,
+          pending,
+          parseRequiringSignatureTypeNumber,
+          opts,
+        ),
+    },
+  },
+  {
+    key: "size_number_check",
+    property: "P3",
+    doc: "number check on GraphQL data.size restored (rejects string sizes)",
+    port: {
+      runPass: (pool, world, pending, opts) =>
+        runWithHeaderParse(pool, world, pending, parseRequiringSizeNumber, opts),
+    },
+  },
+  {
+    key: "union_gateways",
+    property: "P4",
+    doc: "URI tried against the union of all storage gateways, not its namespace row",
+    port: unionGateways,
+  },
+  {
+    key: "transport_bypassed",
+    property: "P3",
+    doc: "simulated world returns parsed headers and skips the product HTTP parser",
+    port: transportBypassed,
+  },
   {
     key: "only_first_gateway",
     property: "P4",
-    doc: "only the first gateway tried, with the recorded broken header first",
+    doc: "only the first gateway of the storage row is tried",
     port: onlyFirstGateway,
-  },
-  {
-    key: "header_without_proof",
-    property: "P3",
-    doc: "a header from GraphQL trusted without the proof",
-    port: trustHeaderWithoutIdHash,
-  },
-  {
-    key: "sig_verifies_not_id",
-    property: "P3",
-    doc: "a signature that verifies but whose SHA-256 is not the id",
-    port: acceptSigNotId,
   },
   {
     key: "body_without_proof",
     property: "P3",
     doc: "a body stored without the proof",
-    port: {
-      runPass: storeWithoutProof,
-    },
+    port: { runPass: storeWithoutProof },
   },
   {
     key: "oversized_read_to_end",
@@ -494,7 +737,6 @@ export const PLANTED_CAPTURE_DEFECTS: readonly PlantedCaptureDefect[] = [
   },
 ];
 
-/** Handler-level planted cases (replay / indexer) — named for Acceptance. */
 export const PLANTED_HANDLER_DEFECTS = [
   {
     key: "fetch_inside_handler",

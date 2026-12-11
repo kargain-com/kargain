@@ -2,6 +2,7 @@
  * Sole writer of `kargain_metadata` document rows (ADR 0020 §b / §c).
  * One insert per document; in-memory backoff; no queue or stored attempts.
  * Fields come from the existing parsers only — no second parser.
+ * Each URI uses only the read gateways of its namespace's storage row.
  */
 
 import type pg from "pg";
@@ -12,6 +13,10 @@ import {
   signatureIdMatches,
 } from "@/lib/metadata-capture/ans104-proof";
 import {
+  httpFetchHeader,
+  httpFetchRaw,
+} from "@/lib/metadata-capture/http-gateway";
+import {
   AR_ID_RE,
   arIdFromUri,
   type CapturePassResult,
@@ -20,6 +25,7 @@ import {
 } from "@/lib/metadata-capture/port";
 import { METADATA_SCHEMA } from "@/lib/metadata-capture/schema";
 import type { SignatureHeader } from "@/lib/metadata-capture/signature-header";
+import { captureReadGatewaysForNamespace } from "@/lib/metadata-capture/storage-gateways";
 import type { CaptureWorld } from "@/lib/metadata-capture/world";
 import { parseMetadataJson } from "@/lib/passport/parse-metadata-json";
 import { storageNamespaceRow } from "@/lib/storage/storage-service-rows";
@@ -64,32 +70,96 @@ type ProvenDoc = {
   header: SignatureHeader;
 };
 
+export type GatewayAttemptReason = {
+  base: string;
+  header: string;
+  raw: string;
+};
+
+export type FetchProvenResult = {
+  doc: ProvenDoc | null;
+  reasons: GatewayAttemptReason[];
+};
+
 export async function fetchProvenDocument(
   world: CaptureWorld,
   id: string,
   gatewayBases: readonly string[],
-): Promise<ProvenDoc | null> {
+): Promise<FetchProvenResult> {
+  const reasons: GatewayAttemptReason[] = gatewayBases.map((base) => ({
+    base,
+    header: "not_tried",
+    raw: "not_tried",
+  }));
+
   let header: SignatureHeader | null = null;
-  for (const base of gatewayBases) {
-    const h = await world.fetchHeader(base, id);
-    if (h.kind !== "header") continue;
-    if (!signatureIdMatches(h.header.signature, h.header.id)) continue;
-    if (h.header.id !== id) continue;
+  for (let i = 0; i < gatewayBases.length; i++) {
+    const base = gatewayBases[i]!;
+    const h = await httpFetchHeader(base, id, {
+      timeoutMs: world.timeoutMs,
+      fetch: world.fetch,
+    });
+    if (h.kind !== "header") {
+      reasons[i]!.header = h.reason;
+      continue;
+    }
+    if (!signatureIdMatches(h.header.signature, h.header.id) || h.header.id !== id) {
+      reasons[i]!.header = "broken_header";
+      continue;
+    }
+    reasons[i]!.header = "ok";
     header = h.header;
     break;
   }
-  if (header == null) return null;
-
-  for (const base of gatewayBases) {
-    const r = await world.fetchRaw(base, id);
-    if (r.kind !== "raw") continue;
-    if (r.bytes.byteLength > world.maxBytes) continue;
-    const proof = await proveMetadataDocument(r.bytes, header);
-    if (!proof.ok) continue;
-    if (proof.signatureType !== 3 && proof.signatureType !== 4) continue;
-    return { bytes: r.bytes, header };
+  if (header == null) {
+    return { doc: null, reasons };
   }
-  return null;
+
+  for (let i = 0; i < gatewayBases.length; i++) {
+    const base = gatewayBases[i]!;
+    const r = await httpFetchRaw(base, id, {
+      maxBytes: world.maxBytes,
+      timeoutMs: world.timeoutMs,
+      fetch: world.fetch,
+    });
+    if (r.kind !== "raw") {
+      reasons[i]!.raw = r.reason;
+      continue;
+    }
+    if (r.bytes.byteLength > world.maxBytes) {
+      reasons[i]!.raw = "oversized";
+      continue;
+    }
+    const proof = await proveMetadataDocument(r.bytes, header);
+    if (!proof.ok) {
+      reasons[i]!.raw = proof.reason ?? "proof_failed";
+      continue;
+    }
+    if (proof.signatureType !== 3 && proof.signatureType !== 4) {
+      reasons[i]!.raw = "unsupported_signature_type";
+      continue;
+    }
+    reasons[i]!.raw = "ok";
+    return { doc: { bytes: r.bytes, header }, reasons };
+  }
+  return { doc: null, reasons };
+}
+
+function logDeferred(
+  pending: PendingUri,
+  reasons: GatewayAttemptReason[],
+  cause: string,
+): void {
+  console.error(
+    JSON.stringify({
+      event: "metadata_capture_deferred",
+      kind: pending.kind,
+      namespace: pending.namespace,
+      uri: pending.uri,
+      cause,
+      gateways: reasons,
+    }),
+  );
 }
 
 function decodeJson(bytes: Uint8Array): unknown | null {
@@ -251,6 +321,24 @@ async function markPassComplete(
   );
 }
 
+function deferUri(
+  pending: PendingUri,
+  deferred: string[],
+  now: number,
+  reasons: GatewayAttemptReason[],
+  cause: string,
+): void {
+  const key = attemptKey(pending);
+  const prev = attemptByKey.get(key)?.attempts ?? 0;
+  const attempts = prev + 1;
+  attemptByKey.set(key, {
+    attempts,
+    nextAtMs: now + nextBackoffMs(attempts),
+  });
+  deferred.push(pending.uri);
+  logDeferred(pending, reasons, cause);
+}
+
 export const productMetadataCapture: ProductMetadataCapture = {
   async runPass(pool, world, pending, opts): Promise<CapturePassResult> {
     const crashAfter = opts?.crashAfter ?? -1;
@@ -282,31 +370,17 @@ export const productMetadataCapture: ProductMetadataCapture = {
           continue;
         }
 
-        const bases = world.gateways.map((g) => g.base);
-        const doc = await fetchProvenDocument(world, id, bases);
+        const bases = captureReadGatewaysForNamespace(p.namespace);
+        const { doc, reasons } = await fetchProvenDocument(world, id, bases);
         if (doc == null) {
-          const key = attemptKey(p);
-          const prev = attemptByKey.get(key)?.attempts ?? 0;
-          const attempts = prev + 1;
-          attemptByKey.set(key, {
-            attempts,
-            nextAtMs: now + nextBackoffMs(attempts),
-          });
-          deferred.push(p.uri);
+          deferUri(p, deferred, now, reasons, "no_proven_document");
           continue;
         }
 
         if (p.kind === "passport") {
           const fields = passportFieldsFromBytes(doc.bytes);
           if (fields == null) {
-            const key = attemptKey(p);
-            const prev = attemptByKey.get(key)?.attempts ?? 0;
-            const attempts = prev + 1;
-            attemptByKey.set(key, {
-              attempts,
-              nextAtMs: now + nextBackoffMs(attempts),
-            });
-            deferred.push(p.uri);
+            deferUri(p, deferred, now, reasons, "parser_rejected");
             continue;
           }
           await client.query("BEGIN");
@@ -324,14 +398,7 @@ export const productMetadataCapture: ProductMetadataCapture = {
         } else {
           const fields = karProFieldsFromBytes(doc.bytes);
           if (fields == null) {
-            const key = attemptKey(p);
-            const prev = attemptByKey.get(key)?.attempts ?? 0;
-            const attempts = prev + 1;
-            attemptByKey.set(key, {
-              attempts,
-              nextAtMs: now + nextBackoffMs(attempts),
-            });
-            deferred.push(p.uri);
+            deferUri(p, deferred, now, reasons, "parser_rejected");
             continue;
           }
           await client.query("BEGIN");

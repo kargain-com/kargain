@@ -1,25 +1,10 @@
 /**
- * Simulated storage gateways + controlled clock for the metadata-capture harness.
- * Replays recorded / harness-minted fixtures and injects failures. No live network.
+ * Recorded HTTP fetch for the metadata-capture harness (ADR 0020 §c).
+ * Serves status / headers / body / redirect hops. Product parser, redirect
+ * policy and body limit run against these answers — no parsed SignatureHeader.
  */
 
-import type { SignatureHeader } from "../fixtures/ar-gateway-metadata/index.ts";
-
-export type GatewayFailure =
-  | { kind: "timeout" }
-  | { kind: "status"; status: number }
-  | { kind: "oversized"; bytes: number }
-  | { kind: "unreadable" }
-  | { kind: "wrong_bytes"; bytes: Uint8Array }
-  | { kind: "wrong_header"; header: SignatureHeader };
-
-export type GatewayAnswer = {
-  raw?: Uint8Array;
-  header?: SignatureHeader | null;
-  rawStatus?: number;
-  headerStatus?: number;
-  failure?: GatewayFailure;
-};
+import type { CaptureFetch, CaptureWorld } from "@/lib/metadata-capture/world";
 
 export type SimClock = {
   nowMs: () => number;
@@ -36,61 +21,144 @@ export function createSimClock(startMs = 0): SimClock {
   };
 }
 
-export type MetadataGatewaySim = {
-  base: string;
-  /** id → answer */
-  byId: Map<string, GatewayAnswer>;
-  /** Override next N calls for an id. */
-  failQueue: Map<string, GatewayFailure[]>;
+export type RecordedHttpResponse = {
+  status: number;
+  headers?: Record<string, string>;
+  /** Body bytes; ignored when status is a redirect with location. */
+  body?: Uint8Array | string;
+  location?: string | null;
 };
 
-export type MetadataCaptureWorld = {
-  gateways: MetadataGatewaySim[];
-  clock: SimClock;
-  /** Body size limit (ADR §c / product 64 KiB). */
-  maxBytes: number;
-  /** Request timeout (ms); used by the reference when failure is timeout. */
-  timeoutMs: number;
+export type RecordedHttpRoute = {
+  method: string;
+  /** Full URL matched exactly (after URL normalisation). */
+  url: string;
+  /** Sequential answers for repeated calls (redirects, then failures). */
+  responses: RecordedHttpResponse[];
 };
 
-export function createGatewaySim(
-  base: string,
-  entries: Array<{ id: string; answer: GatewayAnswer }>,
-): MetadataGatewaySim {
-  return {
-    base,
-    byId: new Map(entries.map((e) => [e.id, e.answer])),
-    failQueue: new Map(),
+export type FailKind =
+  | { kind: "timeout" }
+  | { kind: "status"; status: number }
+  | { kind: "throw"; message: string };
+
+export type RecordedFetchControl = {
+  fetch: CaptureFetch;
+  /** Push a one-shot failure for the next matching method+url call. */
+  enqueueFailure: (method: string, url: string, failure: FailKind) => void;
+  /** Remaining response counts per route key (for assertions). */
+  remaining: (method: string, url: string) => number;
+};
+
+function routeKey(method: string, url: string): string {
+  return `${method.toUpperCase()} ${url}`;
+}
+
+function normalizeUrl(input: string | URL | Request): string {
+  if (typeof input === "string") return new URL(input).href;
+  if (input instanceof URL) return input.href;
+  return new URL(input.url).href;
+}
+
+function normalizeMethod(
+  input: string | URL | Request,
+  init?: RequestInit,
+): string {
+  if (init?.method) return init.method.toUpperCase();
+  if (typeof input !== "string" && !(input instanceof URL) && input.method) {
+    return input.method.toUpperCase();
+  }
+  return "GET";
+}
+
+/**
+ * Build an injectable fetch from recorded HTTP routes.
+ * Each route's `responses` are consumed in order; the last is reused if
+ * exhausted (stable success answers). Failures via enqueueFailure take
+ * precedence for one call.
+ */
+export function createRecordedFetch(
+  routes: readonly RecordedHttpRoute[],
+): RecordedFetchControl {
+  const queues = new Map<string, RecordedHttpResponse[]>();
+  const last = new Map<string, RecordedHttpResponse>();
+  const failQueues = new Map<string, FailKind[]>();
+
+  for (const route of routes) {
+    const key = routeKey(route.method, route.url);
+    const copy = route.responses.map((r) => ({ ...r }));
+    queues.set(key, copy);
+    if (copy.length > 0) last.set(key, copy[copy.length - 1]!);
+  }
+
+  const enqueueFailure = (method: string, url: string, failure: FailKind) => {
+    const key = routeKey(method, url);
+    const q = failQueues.get(key) ?? [];
+    q.push(failure);
+    failQueues.set(key, q);
   };
-}
 
-export function enqueueGatewayFailure(
-  gw: MetadataGatewaySim,
-  id: string,
-  failure: GatewayFailure,
-): void {
-  const q = gw.failQueue.get(id) ?? [];
-  q.push(failure);
-  gw.failQueue.set(id, q);
-}
+  const remaining = (method: string, url: string): number => {
+    return queues.get(routeKey(method, url))?.length ?? 0;
+  };
 
-export type GatewayFetchResult =
-  | { kind: "raw"; bytes: Uint8Array }
-  | { kind: "header"; header: SignatureHeader }
-  | { kind: "none"; reason: string };
+  const fetchImpl: CaptureFetch = async (input, init) => {
+    const method = normalizeMethod(input, init);
+    const url = normalizeUrl(input);
+    const key = routeKey(method, url);
 
-function takeFailure(
-  gw: MetadataGatewaySim,
-  id: string,
-): GatewayFailure | null {
-  const q = gw.failQueue.get(id);
-  if (q == null || q.length === 0) return null;
-  return q.shift() ?? null;
+    const failQ = failQueues.get(key);
+    if (failQ != null && failQ.length > 0) {
+      const failure = failQ.shift()!;
+      if (failure.kind === "timeout") {
+        const err = new Error("TimeoutError");
+        err.name = "TimeoutError";
+        throw err;
+      }
+      if (failure.kind === "throw") {
+        throw new Error(failure.message);
+      }
+      return new Response(null, { status: failure.status });
+    }
+
+    const q = queues.get(key);
+    let answer: RecordedHttpResponse | undefined;
+    if (q != null && q.length > 0) {
+      answer = q.shift();
+    } else {
+      answer = last.get(key);
+    }
+    if (answer == null) {
+      return new Response("not found", { status: 404 });
+    }
+
+    const headers = new Headers(answer.headers ?? {});
+    if (answer.location != null && answer.location !== "") {
+      headers.set("location", answer.location);
+    }
+    let body: BodyInit | null = null;
+    if (answer.body != null) {
+      body =
+        typeof answer.body === "string"
+          ? answer.body
+          : Buffer.from(answer.body);
+      if (!headers.has("content-length")) {
+        const len =
+          typeof answer.body === "string"
+            ? Buffer.byteLength(answer.body)
+            : answer.body.byteLength;
+        headers.set("content-length", String(len));
+      }
+    }
+    return new Response(body, { status: answer.status, headers });
+  };
+
+  return { fetch: fetchImpl, enqueueFailure, remaining };
 }
 
 /**
  * Follow https redirects only to the same host or its subdomains (ADR §c).
- * Simulated answers have no redirects; this validates a hop list from fixtures.
+ * Validates a hop list from fixtures (no network).
  */
 export function redirectHopsAllowed(
   startUrl: string,
@@ -116,75 +184,21 @@ export function redirectHopsAllowed(
   return { ok: true };
 }
 
-export async function simFetchRaw(
-  world: MetadataCaptureWorld,
-  gatewayBase: string,
-  id: string,
-): Promise<GatewayFetchResult> {
-  const gw = world.gateways.find((g) => g.base === gatewayBase);
-  if (gw == null) return { kind: "none", reason: "unknown_gateway" };
-  const failure = takeFailure(gw, id) ?? gw.byId.get(id)?.failure ?? null;
-  if (failure != null) {
-    if (failure.kind === "timeout") {
-      return { kind: "none", reason: "timeout" };
-    }
-    if (failure.kind === "status") {
-      return { kind: "none", reason: `status_${failure.status}` };
-    }
-    if (failure.kind === "oversized") {
-      // Cap abandons without reading to the end when Content-Length exceeds.
-      if (failure.bytes > world.maxBytes) {
-        return { kind: "none", reason: "oversized" };
-      }
-      return { kind: "raw", bytes: new Uint8Array(failure.bytes) };
-    }
-    if (failure.kind === "unreadable") {
-      return { kind: "none", reason: "unreadable" };
-    }
-    if (failure.kind === "wrong_bytes") {
-      return { kind: "raw", bytes: failure.bytes };
-    }
-    // wrong_header applies to GraphQL path
-  }
-  const answer = gw.byId.get(id);
-  if (answer == null) return { kind: "none", reason: "missing" };
-  if (answer.rawStatus != null && answer.rawStatus >= 400) {
-    return { kind: "none", reason: `status_${answer.rawStatus}` };
-  }
-  if (answer.raw == null) return { kind: "none", reason: "no_body" };
-  if (answer.raw.byteLength > world.maxBytes) {
-    return { kind: "none", reason: "oversized" };
-  }
-  return { kind: "raw", bytes: answer.raw };
-}
+export type MetadataCaptureWorld = CaptureWorld & {
+  clock: SimClock;
+  /** Test control for enqueueing failures (optional). */
+  recorded?: RecordedFetchControl;
+};
 
-export async function simFetchHeader(
-  world: MetadataCaptureWorld,
-  gatewayBase: string,
-  id: string,
-): Promise<GatewayFetchResult> {
-  const gw = world.gateways.find((g) => g.base === gatewayBase);
-  if (gw == null) return { kind: "none", reason: "unknown_gateway" };
-  const failure = takeFailure(gw, id) ?? gw.byId.get(id)?.failure ?? null;
-  if (failure != null) {
-    if (failure.kind === "timeout") {
-      return { kind: "none", reason: "timeout" };
-    }
-    if (failure.kind === "status") {
-      return { kind: "none", reason: `status_${failure.status}` };
-    }
-    if (failure.kind === "wrong_header") {
-      return { kind: "header", header: failure.header };
-    }
-    if (failure.kind === "unreadable") {
-      return { kind: "none", reason: "unreadable" };
-    }
-  }
-  const answer = gw.byId.get(id);
-  if (answer == null) return { kind: "none", reason: "missing" };
-  if (answer.headerStatus != null && answer.headerStatus >= 400) {
-    return { kind: "none", reason: `status_${answer.headerStatus}` };
-  }
-  if (answer.header == null) return { kind: "none", reason: "no_header" };
-  return { kind: "header", header: answer.header };
+export function worldFromRecorded(
+  recorded: RecordedFetchControl,
+  opts?: { maxBytes?: number; timeoutMs?: number; startMs?: number },
+): MetadataCaptureWorld {
+  return {
+    clock: createSimClock(opts?.startMs ?? 0),
+    maxBytes: opts?.maxBytes ?? 64 * 1024,
+    timeoutMs: opts?.timeoutMs ?? 5_000,
+    fetch: recorded.fetch,
+    recorded,
+  };
 }

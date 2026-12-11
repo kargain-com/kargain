@@ -1,6 +1,7 @@
 /**
  * Offline ANS-104 proof for metadata documents (ADR 0020 Context 10 / §c).
  * Bytes from `/raw/{id}` + signature header from GraphQL; no network.
+ * Signature type is derived from owner / signature lengths (not GraphQL).
  */
 
 import { createHash } from "node:crypto";
@@ -13,7 +14,10 @@ import {
   stringToBuffer,
 } from "@dha-team/arbundles";
 
-import type { SignatureHeader } from "@/lib/metadata-capture/signature-header";
+import {
+  signatureTypeFromLengths,
+  type SignatureHeader,
+} from "@/lib/metadata-capture/signature-header";
 
 export type ProofResult = {
   idOk: boolean;
@@ -57,16 +61,16 @@ export async function proveMetadataDocument(
   bytes: Uint8Array,
   header: SignatureHeader,
 ): Promise<ProofResult> {
-  const signatureType = header.signatureType;
   const signature = b64urlToBuf(header.signature);
   const owner = b64urlToBuf(header.owner.key);
   const idOk = signatureIdMatches(header.signature, header.id);
-  if (signatureType !== 3 && signatureType !== 4) {
+  const signatureType = signatureTypeFromLengths(owner.length, signature.length);
+  if (signatureType == null) {
     return {
       idOk,
       sigOk: false,
       ok: false,
-      signatureType,
+      signatureType: -1,
       ownerLen: owner.length,
       dataLen: bytes.byteLength,
       reason: "unsupported_signature_type",

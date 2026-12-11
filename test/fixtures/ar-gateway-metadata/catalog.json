@@ -1,11 +1,28 @@
 {
-  "recordedAt": "2026-12-10",
+  "recordedAt": "2026-12-11",
   "gateways": [
     "https://ar-io.dev",
     "https://turbo-gateway.com",
     "https://arweave.net"
   ],
   "items": [
+    {
+      "label": "type3_sandbox_84532",
+      "id": "RQBkdruZKv3GeCq9h9F9Xhn_u-hdYbgtlYk-nfzOtmc",
+      "gateway": "https://ar-io.dev",
+      "raw": {
+        "file": "ar-io_dev__RQBkdruZKv3G__raw.bin",
+        "status": 200,
+        "bytes": 1007,
+        "hops": 1
+      },
+      "graphql": {
+        "file": "ar-io_dev__RQBkdruZKv3G__graphql.json",
+        "status": 200,
+        "hasTx": true,
+        "note": "signatureType null; data.size string 1007; recorded 2026-12-11 before sandbox purge"
+      }
+    },
     {
       "label": "type3_both",
       "id": "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw",
