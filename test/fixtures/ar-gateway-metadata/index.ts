@@ -26,13 +26,19 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { SignatureHeader } from "@/lib/metadata-capture/signature-header";
-
 const DIR = dirname(fileURLToPath(import.meta.url));
 
 export const AR_GATEWAY_FIXTURE_DIR = DIR;
 
-export type { SignatureHeader };
+/** ADR §c header fields — stand-local; no signatureType / data.size. */
+export type SignatureHeader = {
+  id: string;
+  signature: string;
+  anchor: string | null;
+  recipient: string;
+  tags: Array<{ name: string; value: string }>;
+  owner: { key: string };
+};
 
 export const RECORDED_IDS = {
   type3Both: "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw",

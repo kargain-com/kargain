@@ -23,7 +23,7 @@ export type ProofResult = {
   idOk: boolean;
   sigOk: boolean;
   ok: boolean;
-  signatureType: number;
+  signatureType: 3 | 4 | null;
   ownerLen: number;
   dataLen: number;
   reason?: string;
@@ -70,7 +70,7 @@ export async function proveMetadataDocument(
       idOk,
       sigOk: false,
       ok: false,
-      signatureType: -1,
+      signatureType: null,
       ownerLen: owner.length,
       dataLen: bytes.byteLength,
       reason: "unsupported_signature_type",

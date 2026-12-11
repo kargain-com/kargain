@@ -25,7 +25,6 @@ import {
 } from "@/lib/metadata-capture/port";
 import { METADATA_SCHEMA } from "@/lib/metadata-capture/schema";
 import type { SignatureHeader } from "@/lib/metadata-capture/signature-header";
-import { captureReadGatewaysForNamespace } from "@/lib/metadata-capture/storage-gateways";
 import type { CaptureWorld } from "@/lib/metadata-capture/world";
 import { parseMetadataJson } from "@/lib/passport/parse-metadata-json";
 import { storageNamespaceRow } from "@/lib/storage/storage-service-rows";
@@ -133,10 +132,6 @@ export async function fetchProvenDocument(
     const proof = await proveMetadataDocument(r.bytes, header);
     if (!proof.ok) {
       reasons[i]!.raw = proof.reason ?? "proof_failed";
-      continue;
-    }
-    if (proof.signatureType !== 3 && proof.signatureType !== 4) {
-      reasons[i]!.raw = "unsupported_signature_type";
       continue;
     }
     reasons[i]!.raw = "ok";
@@ -370,7 +365,7 @@ export const productMetadataCapture: ProductMetadataCapture = {
           continue;
         }
 
-        const bases = captureReadGatewaysForNamespace(p.namespace);
+        const bases = world.gatewaysForNamespace(p.namespace);
         const { doc, reasons } = await fetchProvenDocument(world, id, bases);
         if (doc == null) {
           deferUri(p, deferred, now, reasons, "no_proven_document");

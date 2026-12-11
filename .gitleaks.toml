@@ -121,3 +121,11 @@ targetRules = ["generic-api-key"]
 regexTarget = "secret"
 paths = ['''(^|/)test/fixtures/ar-gateway-metadata/harness-passport-novin\.header\.json$''']
 regexes = ['''^BE81W9y3zAr3KO88zrlhXZBoS7Wyyl-FmrDwtwQHWHGqOFtrG46tgJymdFTZaD_PK6A0Vtb-LEq-Kwfw-9uy8cE$''']
+
+[[allowlists]]
+description = "Recorded ar-io.dev RQBk GraphQL owner.key (ANS-104 type-3 public key; sandbox passport #13)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+paths = ['''(^|/)test/fixtures/ar-gateway-metadata/ar-io_dev__RQBkdruZKv3G__graphql\.json$''']
+regexes = ['''^BJZe-rdvQWWrJ6U_ZgAxfn4LEvD1iJm6QyXhFCP13D7nNOku4JtEAR_YO8Yv6bNVqgTjDFFQoUHRktYSA39u7RQ$''']

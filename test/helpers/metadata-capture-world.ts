@@ -1,8 +1,11 @@
 /**
  * Build capture worlds from recorded / harness-minted HTTP fixtures.
  * Answers are status / headers / body / hops — product transport parses them.
+ * Per-namespace gateways are an input (not the product registry), so tests can
+ * give a namespace two gateways without a fixture storage row.
  */
 
+import { captureReadGatewaysForNamespace } from "@/lib/metadata-capture/storage-gateways";
 import { METADATA_DOCUMENT_MAX_BYTES } from "@/lib/storage/read-metadata-document";
 
 import {
@@ -25,12 +28,35 @@ import {
 } from "./metadata-capture-sim.ts";
 
 export const HARNESS_NAMESPACE = 84532;
-/** Gateway bases for 84532 (turbo-ario-sandbox storage row). */
-export const HARNESS_GATEWAY = "https://ar-io.dev" as const;
+/** First gateway used in multi-gateway harness worlds. */
+export const HARNESS_GATEWAY_A = "https://ar-io.dev" as const;
+/** Second gateway for mixed-source / only-first plants (not a product registry row). */
+export const HARNESS_GATEWAY_B = "https://turbo-gateway.com" as const;
+export const HARNESS_GATEWAY = HARNESS_GATEWAY_A;
 
 export function harnessPassportUri(kind: "type3" | "type4" | "novin"): string {
   const { id } = readHarnessPassport(kind);
   return `ar://${id}`;
+}
+
+/** Two gateways for HARNESS_NAMESPACE; storage-row binding for every other ns. */
+export function twoGatewayMap(
+  bases: readonly string[] = [HARNESS_GATEWAY_A, HARNESS_GATEWAY_B],
+): (namespace: number) => readonly string[] {
+  return (namespace: number) => {
+    if (namespace === HARNESS_NAMESPACE) return bases;
+    return captureReadGatewaysForNamespace(namespace);
+  };
+}
+
+/** Single gateway for HARNESS_NAMESPACE (matches production 84532 row). */
+export function singleGatewayMap(
+  base: string = HARNESS_GATEWAY_A,
+): (namespace: number) => readonly string[] {
+  return (namespace: number) => {
+    if (namespace === HARNESS_NAMESPACE) return [base];
+    return captureReadGatewaysForNamespace(namespace);
+  };
 }
 
 function hopsToRawRoutes(
@@ -85,13 +111,13 @@ function graphqlRoute(
   };
 }
 
-/** HTTP routes for a harness-minted passport on the namespace's storage gateway. */
+/** HTTP routes for a harness-minted passport on one gateway. */
 export function harnessPassportRoutes(
   kind: "type3" | "type4" | "novin",
   opts?: { brokenGraphql?: GraphQlFixture; gateway?: string },
 ): RecordedHttpRoute[] {
   const { id, payload, header } = readHarnessPassport(kind);
-  const gateway = opts?.gateway ?? HARNESS_GATEWAY;
+  const gateway = opts?.gateway ?? HARNESS_GATEWAY_A;
   const gql = opts?.brokenGraphql ?? header;
   return [
     graphqlRoute(gateway, id, gql),
@@ -112,6 +138,67 @@ export function harnessPassportRoutes(
   ];
 }
 
+function brokenHarnessGraphql(): GraphQlFixture {
+  const type3 = readHarnessPassport("type3");
+  const brokenTx = {
+    ...(type3.header.body.data!.transaction as Record<string, unknown>),
+    signature: (readConstructedBrokenHeader().body.data!.transaction as {
+      signature: string;
+    }).signature,
+  };
+  return {
+    status: 200,
+    body: { data: { transaction: brokenTx } },
+  };
+}
+
+/** Broken GraphQL on A, good header+bytes on B (mixed / only-first plants). */
+export function brokenFirstGoodSecondRoutes(): RecordedHttpRoute[] {
+  const broken = brokenHarnessGraphql();
+  return [
+    ...harnessPassportRoutes("type3", { brokenGraphql: broken, gateway: HARNESS_GATEWAY_A }),
+    ...harnessPassportRoutes("type3", { gateway: HARNESS_GATEWAY_B }),
+  ];
+}
+
+/**
+ * Mixed source: good header only on A (raw missing/wrong), good bytes only on B
+ * (header broken). Product must take header from A and bytes from B.
+ */
+export function mixedSourceRoutes(): RecordedHttpRoute[] {
+  const type3 = readHarnessPassport("type3");
+  const broken = brokenHarnessGraphql();
+  return [
+    graphqlRoute(HARNESS_GATEWAY_A, type3.id, type3.header),
+    {
+      method: "GET",
+      url: `${HARNESS_GATEWAY_A}/raw/${type3.id}`,
+      responses: [
+        {
+          status: 200,
+          headers: { "content-type": "application/json" },
+          body: Buffer.from("not-the-proven-bytes"),
+        },
+      ],
+    },
+    graphqlRoute(HARNESS_GATEWAY_B, type3.id, broken),
+    {
+      method: "GET",
+      url: `${HARNESS_GATEWAY_B}/raw/${type3.id}`,
+      responses: [
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "content-length": String(type3.payload.byteLength),
+          },
+          body: type3.payload,
+        },
+      ],
+    },
+  ];
+}
+
 /** Recorded ar-io.dev answers for the 84532 sandbox passport RQBk… */
 export function rqbkArioRoutes(): RecordedHttpRoute[] {
   const id = RECORDED_IDS.type3Sandbox84532;
@@ -122,61 +209,33 @@ export function rqbkArioRoutes(): RecordedHttpRoute[] {
   return [graphqlRoute(gateway, id, gql), hopsToRawRoutes(gateway, id, hops, raw)];
 }
 
-/** Turbo type-4 recorded answers, remapped onto ar-io.dev for 84532 storage row. */
-export function type4HarnessViaArioRoutes(): RecordedHttpRoute[] {
-  return harnessPassportRoutes("type4");
-}
-
-/**
- * Broken GraphQL on ar-io for harness type3; good answers on turbo-gateway.com.
- * Product (per-namespace) only asks ar-io for 84532; union plant also asks turbo.
- */
-export function brokenArioGoodTurboRoutes(): {
-  routes: RecordedHttpRoute[];
-  id: string;
-} {
-  const type3 = readHarnessPassport("type3");
-  const brokenTx = {
-    ...(type3.header.body.data!.transaction as Record<string, unknown>),
-    signature: (readConstructedBrokenHeader().body.data!.transaction as {
-      signature: string;
-    }).signature,
-  };
-  const brokenGql: GraphQlFixture = {
-    status: 200,
-    body: { data: { transaction: brokenTx } },
-  };
-  const ario = harnessPassportRoutes("type3", { brokenGraphql: brokenGql });
-  const turbo = harnessPassportRoutes("type3", {
-    gateway: "https://turbo-gateway.com",
-  });
-  return { routes: [...ario, ...turbo], id: type3.id };
-}
-
 export function worldWithHarnessPassport(args?: {
+  brokenHeaderFirst?: boolean;
   brokenHeaderOnly?: boolean;
 }): MetadataCaptureWorld {
-  const routes = args?.brokenHeaderOnly
-    ? (() => {
-        const type3 = readHarnessPassport("type3");
-        const brokenTx = {
-          ...(type3.header.body.data!.transaction as Record<string, unknown>),
-          signature: (readConstructedBrokenHeader().body.data!.transaction as {
-            signature: string;
-          }).signature,
-        };
-        return harnessPassportRoutes("type3", {
-          brokenGraphql: {
-            status: 200,
-            body: { data: { transaction: brokenTx } },
-          },
-        });
-      })()
-    : harnessPassportRoutes("type3");
-  const recorded = createRecordedFetch(routes);
+  if (args?.brokenHeaderOnly) {
+    const recorded = createRecordedFetch(
+      harnessPassportRoutes("type3", { brokenGraphql: brokenHarnessGraphql() }),
+    );
+    return worldFromRecorded(recorded, {
+      maxBytes: METADATA_DOCUMENT_MAX_BYTES,
+      startMs: 1_000_000,
+      gatewaysForNamespace: singleGatewayMap(HARNESS_GATEWAY_A),
+    });
+  }
+  if (args?.brokenHeaderFirst) {
+    const recorded = createRecordedFetch(brokenFirstGoodSecondRoutes());
+    return worldFromRecorded(recorded, {
+      maxBytes: METADATA_DOCUMENT_MAX_BYTES,
+      startMs: 1_000_000,
+      gatewaysForNamespace: twoGatewayMap(),
+    });
+  }
+  const recorded = createRecordedFetch(harnessPassportRoutes("type3"));
   return worldFromRecorded(recorded, {
     maxBytes: METADATA_DOCUMENT_MAX_BYTES,
     startMs: 1_000_000,
+    gatewaysForNamespace: singleGatewayMap(HARNESS_GATEWAY_A),
   });
 }
 
@@ -184,13 +243,23 @@ export function worldWithRqbk(): MetadataCaptureWorld {
   const recorded = createRecordedFetch(rqbkArioRoutes());
   return worldFromRecorded(recorded, {
     maxBytes: METADATA_DOCUMENT_MAX_BYTES,
+    gatewaysForNamespace: singleGatewayMap(HARNESS_GATEWAY_A),
   });
 }
 
 export function worldWithHarnessType4(): MetadataCaptureWorld {
-  const recorded = createRecordedFetch(type4HarnessViaArioRoutes());
+  const recorded = createRecordedFetch(harnessPassportRoutes("type4"));
   return worldFromRecorded(recorded, {
     maxBytes: METADATA_DOCUMENT_MAX_BYTES,
+    gatewaysForNamespace: singleGatewayMap(HARNESS_GATEWAY_A),
+  });
+}
+
+export function worldMixedSource(): MetadataCaptureWorld {
+  const recorded = createRecordedFetch(mixedSourceRoutes());
+  return worldFromRecorded(recorded, {
+    maxBytes: METADATA_DOCUMENT_MAX_BYTES,
+    gatewaysForNamespace: twoGatewayMap(),
   });
 }
 
@@ -198,5 +267,6 @@ export function emptyWorld(): MetadataCaptureWorld {
   const recorded = createRecordedFetch([]);
   return worldFromRecorded(recorded, {
     maxBytes: METADATA_DOCUMENT_MAX_BYTES,
+    gatewaysForNamespace: singleGatewayMap(),
   });
 }

@@ -7,6 +7,7 @@
 
 import { readBodyBytesWithCap } from "@/lib/http/read-body-with-cap";
 import type { SignatureHeader } from "@/lib/metadata-capture/signature-header";
+import { captureReadGatewaysForNamespace } from "@/lib/metadata-capture/storage-gateways";
 import {
   createWallClock,
   type CaptureFetch,
@@ -37,6 +38,22 @@ export type CaptureHeaderResult =
   | { kind: "header"; header: SignatureHeader }
   | { kind: "none"; reason: string };
 
+export type RedirectRefusalKind =
+  | "bad_redirect"
+  | "redirect_not_https"
+  | "redirect_host"
+  | "too_many_redirects";
+
+export class MetadataCaptureRedirectError extends Error {
+  readonly kind: RedirectRefusalKind;
+
+  constructor(kind: RedirectRefusalKind, detail: string) {
+    super(`metadata_capture_${kind}: ${detail}`);
+    this.name = "MetadataCaptureRedirectError";
+    this.kind = kind;
+  }
+}
+
 function normalizeBase(base: string): string {
   return base.replace(/\/$/, "");
 }
@@ -66,17 +83,20 @@ export async function fetchWithRedirectPolicy(
     try {
       next = new URL(location, url);
     } catch {
-      throw new Error(`metadata_capture_bad_redirect: ${location}`);
+      throw new MetadataCaptureRedirectError("bad_redirect", location);
     }
     if (next.protocol !== "https:") {
-      throw new Error(`metadata_capture_redirect_not_https: ${next.href}`);
+      throw new MetadataCaptureRedirectError("redirect_not_https", next.href);
     }
     if (!hostAllowed(startHost, next.hostname)) {
-      throw new Error(`metadata_capture_redirect_host: ${next.href}`);
+      throw new MetadataCaptureRedirectError("redirect_host", next.href);
     }
     url = next.href;
   }
-  throw new Error("metadata_capture_too_many_redirects");
+  throw new MetadataCaptureRedirectError(
+    "too_many_redirects",
+    startUrl,
+  );
 }
 
 /**
@@ -114,6 +134,17 @@ export function parseSignatureHeader(raw: unknown): SignatureHeader | null {
   };
 }
 
+function classifyFetchError(err: unknown): string {
+  if (err instanceof MetadataCaptureRedirectError) {
+    return "redirect_refused";
+  }
+  const msg = err instanceof Error ? err.message : String(err);
+  if (msg.includes("timeout") || msg.includes("Timeout")) {
+    return "timeout";
+  }
+  return "fetch_error";
+}
+
 export async function httpFetchRaw(
   gatewayBase: string,
   id: string,
@@ -135,14 +166,7 @@ export async function httpFetchRaw(
     if (bytes == null) return { kind: "none", reason: "oversized" };
     return { kind: "raw", bytes };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes("timeout") || msg.includes("Timeout")) {
-      return { kind: "none", reason: "timeout" };
-    }
-    if (msg.includes("metadata_capture_redirect")) {
-      return { kind: "none", reason: "redirect_refused" };
-    }
-    return { kind: "none", reason: "fetch_error" };
+    return { kind: "none", reason: classifyFetchError(err) };
   }
 }
 
@@ -177,20 +201,13 @@ export async function httpFetchHeader(
     if (header == null) return { kind: "none", reason: "no_header" };
     return { kind: "header", header };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes("timeout") || msg.includes("Timeout")) {
-      return { kind: "none", reason: "timeout" };
-    }
-    if (msg.includes("metadata_capture_redirect")) {
-      return { kind: "none", reason: "redirect_refused" };
-    }
-    return { kind: "none", reason: "fetch_error" };
+    return { kind: "none", reason: classifyFetchError(err) };
   }
 }
 
 /**
- * Production capture world. Gateways are resolved per URI from the storage row
- * (ADR 0020 §c) — never unioned into this world.
+ * Production capture world. Gateways bound to the storage row per namespace
+ * (ADR 0020 §c) — never unioned across pending namespaces.
  */
 export function createHttpCaptureWorld(
   fetchImpl: CaptureFetch = globalThis.fetch.bind(globalThis),
@@ -200,5 +217,6 @@ export function createHttpCaptureWorld(
     maxBytes: METADATA_DOCUMENT_MAX_BYTES,
     timeoutMs: METADATA_CAPTURE_TIMEOUT_MS,
     fetch: fetchImpl,
+    gatewaysForNamespace: captureReadGatewaysForNamespace,
   };
 }

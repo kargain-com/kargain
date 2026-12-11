@@ -192,13 +192,19 @@ export type MetadataCaptureWorld = CaptureWorld & {
 
 export function worldFromRecorded(
   recorded: RecordedFetchControl,
-  opts?: { maxBytes?: number; timeoutMs?: number; startMs?: number },
+  opts: {
+    maxBytes?: number;
+    timeoutMs?: number;
+    startMs?: number;
+    gatewaysForNamespace: (namespace: number) => readonly string[];
+  },
 ): MetadataCaptureWorld {
   return {
-    clock: createSimClock(opts?.startMs ?? 0),
-    maxBytes: opts?.maxBytes ?? 64 * 1024,
-    timeoutMs: opts?.timeoutMs ?? 5_000,
+    clock: createSimClock(opts.startMs ?? 0),
+    maxBytes: opts.maxBytes ?? 64 * 1024,
+    timeoutMs: opts.timeoutMs ?? 5_000,
     fetch: recorded.fetch,
+    gatewaysForNamespace: opts.gatewaysForNamespace,
     recorded,
   };
 }

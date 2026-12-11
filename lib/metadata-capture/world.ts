@@ -1,7 +1,7 @@
 /**
- * Capture world: clock, limits, and injectable fetch (ADR 0020 §c).
- * Production passes globalThis.fetch; tests serve recorded HTTP answers.
- * Gateways come from the URI's storage row — not from this world.
+ * Capture world: clock, limits, injectable fetch, and per-namespace gateways
+ * (ADR 0020 §c). Production binds gateways to the storage row; tests inject
+ * a map so a namespace can have two gateways without a product registry row.
  */
 
 export type CaptureClock = {
@@ -21,6 +21,11 @@ export type CaptureWorld = {
   /** Request timeout (ms). */
   timeoutMs: number;
   fetch: CaptureFetch;
+  /**
+   * Read gateways for one namespace. Production: storage row only.
+   * Never a union of pending namespaces.
+   */
+  gatewaysForNamespace: (namespace: number) => readonly string[];
 };
 
 export function createWallClock(): CaptureClock {

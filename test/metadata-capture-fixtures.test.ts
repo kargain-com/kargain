@@ -1,17 +1,9 @@
 /**
  * Offline proof on recorded gateway fixtures (ADR 0020 Context 10).
- * Product transport parser + proof; no test reaches a live gateway.
+ * Stand-local parse + proof; no product import; no live gateway.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-
-import {
-  parseSignatureHeader,
-} from "@/lib/metadata-capture/http-gateway";
-import {
-  proveMetadataDocument,
-  signatureIdMatches,
-} from "@/lib/metadata-capture/ans104-proof";
 
 import {
   GATEWAY_BASES,
@@ -24,6 +16,11 @@ import {
   RECORDED_IDS,
   signatureHeaderFromGraphqlTx,
 } from "./fixtures/ar-gateway-metadata/index.ts";
+import {
+  proveMetadataDocument,
+  signatureIdMatches,
+} from "./helpers/metadata-ans104-proof.ts";
+import { parseStandSignatureHeader } from "./helpers/metadata-capture-header-parse.ts";
 import { redirectHopsAllowed } from "./helpers/metadata-capture-sim.ts";
 
 describe("metadata capture fixtures: recorded answers", () => {
@@ -53,15 +50,14 @@ describe("metadata capture fixtures: recorded answers", () => {
     }
   });
 
-  it("turbo type-3 proves offline via product header parse (expected green)", async () => {
+  it("turbo type-3 proves offline via stand header parse (expected green)", async () => {
     const id = RECORDED_IDS.type3Both;
     const raw = readRawBytes("https://turbo-gateway.com", id);
     const gql = readGraphql("https://turbo-gateway.com", id);
     const tx = gql.body.data?.transaction;
     assert.ok(tx);
-    // Fixture still carries signatureType / string size; product parser drops them.
     assert.equal(typeof (tx as { data?: { size?: unknown } }).data?.size, "string");
-    const header = parseSignatureHeader(tx);
+    const header = parseStandSignatureHeader(tx);
     assert.ok(header);
     assert.equal("signatureType" in header, false);
     assert.equal("data" in header, false);
@@ -80,7 +76,7 @@ describe("metadata capture fixtures: recorded answers", () => {
     const gql = readGraphql("https://turbo-gateway.com", id);
     const tx = gql.body.data?.transaction;
     assert.ok(tx);
-    const header = parseSignatureHeader(tx);
+    const header = parseStandSignatureHeader(tx);
     assert.ok(header);
     const proof = await proveMetadataDocument(raw, header);
     assert.equal(proof.ok, true);
@@ -96,8 +92,8 @@ describe("metadata capture fixtures: recorded answers", () => {
     assert.ok(tx);
     assert.equal(tx.signatureType, null);
     assert.equal(typeof (tx.data as { size?: unknown }).size, "string");
-    const header = parseSignatureHeader(tx);
-    assert.ok(header, "product parser must accept null signatureType");
+    const header = parseStandSignatureHeader(tx);
+    assert.ok(header, "stand parser must accept null signatureType");
     const proof = await proveMetadataDocument(raw, header);
     assert.equal(proof.ok, true);
     assert.equal(proof.signatureType, 3);
@@ -122,7 +118,7 @@ describe("metadata capture fixtures: recorded answers", () => {
       const { payload, header } = readHarnessPassport(kind);
       const tx = header.body.data?.transaction;
       assert.ok(tx);
-      const parsed = parseSignatureHeader(tx);
+      const parsed = parseStandSignatureHeader(tx);
       assert.ok(parsed);
       const proof = await proveMetadataDocument(payload, parsed);
       assert.equal(proof.ok, true, kind);

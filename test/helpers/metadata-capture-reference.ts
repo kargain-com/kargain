@@ -1,24 +1,21 @@
 /**
  * Reference capture implementation (test code only). Passes every ADR 0020 §b/§c
- * check. Uses the product HTTP transport and per-namespace storage gateways.
+ * check. Independent of lib/metadata-capture proof and GraphQL parse so a product
+ * defect cannot green the stand.
  */
 
 import type pg from "pg";
 
-import {
-  proveMetadataDocument,
-  signatureIdMatches,
-} from "@/lib/metadata-capture/ans104-proof";
-import {
-  httpFetchHeader,
-  httpFetchRaw,
-} from "@/lib/metadata-capture/http-gateway";
-import type { SignatureHeader } from "@/lib/metadata-capture/signature-header";
-import { captureReadGatewaysForNamespace } from "@/lib/metadata-capture/storage-gateways";
 import type { CaptureWorld } from "@/lib/metadata-capture/world";
 import { parseMetadataJson } from "@/lib/passport/parse-metadata-json";
 import { storageNamespaceRow } from "@/lib/storage/storage-service-rows";
 
+import type { SignatureHeader } from "../fixtures/ar-gateway-metadata/index.ts";
+import {
+  proveMetadataDocument,
+  signatureIdMatches,
+} from "./metadata-ans104-proof.ts";
+import { parseStandSignatureHeader } from "./metadata-capture-header-parse.ts";
 import {
   AR_ID_RE,
   arIdFromUri,
@@ -67,6 +64,86 @@ type ProvenDoc = {
   header: SignatureHeader;
 };
 
+type StandFetchResult =
+  | { kind: "raw"; bytes: Uint8Array }
+  | { kind: "header"; header: SignatureHeader }
+  | { kind: "none"; reason: string };
+
+async function standFetchHeader(
+  world: CaptureWorld,
+  gatewayBase: string,
+  id: string,
+): Promise<StandFetchResult> {
+  const base = gatewayBase.replace(/\/$/, "");
+  const url = `${base}/graphql`;
+  try {
+    const res = await world.fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        query: "query($id: ID!) { transaction(id: $id) { id } }",
+        variables: { id },
+      }),
+      signal: AbortSignal.timeout(world.timeoutMs),
+      redirect: "manual",
+    });
+    if (!res.ok) return { kind: "none", reason: `status_${res.status}` };
+    const json: unknown = await res.json();
+    if (json == null || typeof json !== "object") {
+      return { kind: "none", reason: "bad_json" };
+    }
+    const tx = (json as { data?: { transaction?: unknown } }).data?.transaction;
+    const header = parseStandSignatureHeader(tx ?? null);
+    if (header == null) return { kind: "none", reason: "no_header" };
+    return { kind: "header", header };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("timeout") || msg.includes("Timeout")) {
+      return { kind: "none", reason: "timeout" };
+    }
+    return { kind: "none", reason: "fetch_error" };
+  }
+}
+
+async function standFetchRaw(
+  world: CaptureWorld,
+  gatewayBase: string,
+  id: string,
+): Promise<StandFetchResult> {
+  const base = gatewayBase.replace(/\/$/, "");
+  const url = `${base}/raw/${id}`;
+  try {
+    const res = await world.fetch(url, {
+      method: "GET",
+      signal: AbortSignal.timeout(world.timeoutMs),
+      redirect: "manual",
+    });
+    if (!res.ok) return { kind: "none", reason: `status_${res.status}` };
+    const lengthHeader = res.headers.get("content-length");
+    if (lengthHeader != null) {
+      const length = Number(lengthHeader);
+      if (Number.isFinite(length) && length > world.maxBytes) {
+        return { kind: "none", reason: "oversized" };
+      }
+    }
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.byteLength > world.maxBytes) {
+      return { kind: "none", reason: "oversized" };
+    }
+    return { kind: "raw", bytes: buf };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("timeout") || msg.includes("Timeout")) {
+      return { kind: "none", reason: "timeout" };
+    }
+    return { kind: "none", reason: "fetch_error" };
+  }
+}
+
+/**
+ * Header from the first gateway whose signature hashes to the id; bytes from
+ * the first gateway whose bytes complete the proof (ADR §c). Gateways may differ.
+ */
 export async function fetchProvenDocument(
   world: CaptureWorld,
   id: string,
@@ -74,10 +151,7 @@ export async function fetchProvenDocument(
 ): Promise<ProvenDoc | null> {
   let header: SignatureHeader | null = null;
   for (const base of gatewayBases) {
-    const h = await httpFetchHeader(base, id, {
-      timeoutMs: world.timeoutMs,
-      fetch: world.fetch,
-    });
+    const h = await standFetchHeader(world, base, id);
     if (h.kind !== "header") continue;
     if (!signatureIdMatches(h.header.signature, h.header.id)) continue;
     if (h.header.id !== id) continue;
@@ -87,16 +161,11 @@ export async function fetchProvenDocument(
   if (header == null) return null;
 
   for (const base of gatewayBases) {
-    const r = await httpFetchRaw(base, id, {
-      maxBytes: world.maxBytes,
-      timeoutMs: world.timeoutMs,
-      fetch: world.fetch,
-    });
+    const r = await standFetchRaw(world, base, id);
     if (r.kind !== "raw") continue;
     if (r.bytes.byteLength > world.maxBytes) continue;
     const proof = await proveMetadataDocument(r.bytes, header);
     if (!proof.ok) continue;
-    if (proof.signatureType !== 3 && proof.signatureType !== 4) continue;
     return { bytes: r.bytes, header };
   }
   return null;
@@ -265,7 +334,7 @@ export const referenceMetadataCapture: MetadataCapturePort = {
           continue;
         }
 
-        const bases = captureReadGatewaysForNamespace(p.namespace);
+        const bases = world.gatewaysForNamespace(p.namespace);
         const doc = await fetchProvenDocument(world, id, bases);
         if (doc == null) {
           const key = attemptKey(p);
