@@ -5,6 +5,14 @@ x-default-logging: &default-logging
       max-size: "20m"
       max-file: "5"
 
+# One image for svm-ingest and metadata-capture (ADR 0020 §c).
+# `docker compose build svm-ingest` tags both; metadata-capture has no build:.
+x-svm-ingest-image: &svm-ingest-image
+  image: ${SVM_INGEST_IMAGE:-kargain-svm-ingest:local}
+  build:
+    context: .
+    dockerfile: Dockerfile.svm-ingest
+
 services:
   postgres:
     <<: *default-logging
@@ -82,10 +90,7 @@ services:
       - kargain
 
   svm-ingest:
-    <<: *default-logging
-    build:
-      context: .
-      dockerfile: Dockerfile.svm-ingest
+    <<: [*default-logging, *svm-ingest-image]
     restart: always
     depends_on:
       postgres:
@@ -103,6 +108,25 @@ services:
       SVM_INGEST_PORT: "42100"
     ports:
       - "127.0.0.1:42100:42100"
+    networks:
+      - kargain
+
+  # ADR 0020: same image as svm-ingest (shared image:), own command. No build:.
+  # Gateways come from storage rows only — never ARWEAVE_GATEWAY.
+  metadata-capture:
+    <<: *default-logging
+    image: ${SVM_INGEST_IMAGE:-kargain-svm-ingest:local}
+    restart: always
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql://ponder:${POSTGRES_PASSWORD}@postgres:5432/kargain_ponder}
+    command: ["pnpm", "metadata-capture:start"]
+    ports:
+      - "127.0.0.1:42101:42101"
     networks:
       - kargain
 

@@ -40,6 +40,7 @@ import {
   type EvmRawSignMessage,
   type StorageDataItemSigner,
 } from "@/lib/storage/data-item-signers";
+import { METADATA_DOCUMENT_MAX_BYTES } from "@/lib/storage/read-metadata-document";
 import { createSvmSignMessagePort } from "@/lib/web3/svm-sign-and-send-port";
 import {
   ensureStorageCredit,
@@ -267,6 +268,21 @@ export function storageItemFromJson(
     contentType: "application/json",
     ...(tags != null ? { tags } : {}),
   };
+}
+
+/**
+ * Passport / KarPro metadata JSON item — same 64 KiB ceiling the capture
+ * service enforces on stored documents (ADR 0020 §c).
+ */
+export function storageMetadataItemFromJson(
+  value: unknown,
+  tags?: readonly StorageTag[],
+): StorageUploadItem {
+  const item = storageItemFromJson(value, tags);
+  if (item.data.byteLength > METADATA_DOCUMENT_MAX_BYTES) {
+    throw new StorageUploadRefusal("item_too_large");
+  }
+  return item;
 }
 
 export function storageArUri(id: string): string {

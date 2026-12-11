@@ -46,6 +46,7 @@
     "generate:svm-event-manifest": "node --import tsx scripts/generate-svm-event-manifest.ts",
     "generate:svm-event-discriminators": "node --import tsx scripts/generate-svm-event-discriminators.ts",
     "svm-ingest:start": "node --import tsx svm-ingest/main.ts",
+    "metadata-capture:start": "node --import tsx metadata-capture/main.ts",
     "svm-raw:replay-digest": "node --import tsx scripts/svm-raw-replay-digest.ts",
     "svm-projection:replay-digest": "node --import tsx scripts/svm-projection-replay-digest.ts",
     "postcompile": "pnpm abis:export",

@@ -5,5 +5,5 @@ COPY package.json pnpm-lock.yaml ./
 COPY patches ./patches
 RUN pnpm install --frozen-lockfile
 COPY . .
-EXPOSE 42100
+EXPOSE 42100 42101
 CMD ["pnpm", "svm-ingest:start"]

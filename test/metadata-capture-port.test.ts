@@ -17,8 +17,14 @@ import { PLANTED_CAPTURE_DEFECTS } from "./helpers/metadata-capture-defects.ts";
 import type { PendingUri } from "./helpers/metadata-capture-port.ts";
 import {
   CaptureCrash,
-  referenceMetadataCapture,
+  productMetadataCapture,
   resetCaptureAttempts,
+} from "@/lib/metadata-capture/run-pass";
+import { applyMetadataCaptureSchema as applyProductSchema } from "@/lib/metadata-capture/schema";
+import type { CaptureWorld } from "@/lib/metadata-capture/world";
+import {
+  referenceMetadataCapture,
+  resetCaptureAttempts as resetReferenceCaptureAttempts,
 } from "./helpers/metadata-capture-reference.ts";
 import {
   applyMetadataCaptureSchema,
@@ -30,6 +36,8 @@ import {
   createGatewaySim,
   createSimClock,
   enqueueGatewayFailure,
+  simFetchHeader,
+  simFetchRaw,
   type MetadataCaptureWorld,
 } from "./helpers/metadata-capture-sim.ts";
 import {
@@ -68,6 +76,39 @@ function pendingType3(): PendingUri[] {
   ];
 }
 
+/**
+ * Bind only: adapt the harness sim world to the product CaptureWorld transport.
+ * Harness helpers stay independent of product modules (#123 / review point 1).
+ */
+function asProductWorld(world: MetadataCaptureWorld): CaptureWorld {
+  return {
+    gateways: world.gateways.map((g) => ({ base: g.base })),
+    clock: world.clock,
+    maxBytes: world.maxBytes,
+    timeoutMs: world.timeoutMs,
+    fetchHeader: (base, id) => simFetchHeader(world, base, id),
+    fetchRaw: (base, id) => simFetchRaw(world, base, id),
+  };
+}
+
+/** Real service under test (Acceptance: capture checks green on the real service). */
+const realCapture = {
+  runPass: (
+    pool: pg.Pool,
+    world: MetadataCaptureWorld,
+    pending: readonly PendingUri[],
+    opts?: { crashAfter?: number },
+  ) =>
+    productMetadataCapture.runPass(
+      pool,
+      asProductWorld(world),
+      pending,
+      opts,
+    ),
+};
+/** Keep the reference module linked for planted defects that wrap it. */
+void referenceMetadataCapture;
+
 describe("metadata capture port", async () => {
   const reachable = await canConnect(DATABASE_URL);
   if (!reachable) {
@@ -85,6 +126,8 @@ describe("metadata capture port", async () => {
     pool = new pg.Pool({ connectionString: DATABASE_URL });
     await dropMetadataCaptureSchema(pool);
     await applyMetadataCaptureSchema(pool);
+    // Additive product columns (fields / cover / location) after harness DDL.
+    await applyProductSchema(pool);
   });
 
   after(async () => {
@@ -94,6 +137,7 @@ describe("metadata capture port", async () => {
 
   async function wipe(): Promise<void> {
     resetCaptureAttempts();
+    resetReferenceCaptureAttempts();
     await pool.query(`TRUNCATE ${METADATA_SCHEMA}.passport_document`);
     await pool.query(`TRUNCATE ${METADATA_SCHEMA}.kar_pro_document`);
     await pool.query(`TRUNCATE ${METADATA_SCHEMA}.capture_pass`);
@@ -102,7 +146,7 @@ describe("metadata capture port", async () => {
   it("design green: stores a proven passport document in one insert", async () => {
     await wipe();
     const world = worldWithHarnessPassport();
-    const result = await referenceMetadataCapture.runPass(
+    const result = await realCapture.runPass(
       pool,
       world,
       pendingType3(),
@@ -127,7 +171,7 @@ describe("metadata capture port", async () => {
     let crashAt = 0;
     for (;;) {
       try {
-        await referenceMetadataCapture.runPass(pool, world, pending, {
+        await realCapture.runPass(pool, world, pending, {
           crashAfter: crashAt,
         });
         break;
@@ -164,7 +208,7 @@ describe("metadata capture port", async () => {
       maxBytes: METADATA_DOCUMENT_MAX_BYTES,
       timeoutMs: 5_000,
     };
-    const result = await referenceMetadataCapture.runPass(pool, world, [
+    const result = await realCapture.runPass(pool, world, [
       {
         kind: "passport",
         namespace: HARNESS_NAMESPACE,
@@ -201,7 +245,7 @@ describe("metadata capture port", async () => {
       kind: "oversized",
       bytes: METADATA_DOCUMENT_MAX_BYTES + 1,
     });
-    const result = await referenceMetadataCapture.runPass(
+    const result = await realCapture.runPass(
       pool,
       world,
       pendingType3(),
@@ -224,21 +268,21 @@ describe("metadata capture port", async () => {
       maxBytes: METADATA_DOCUMENT_MAX_BYTES,
       timeoutMs: 5_000,
     };
-    const first = await referenceMetadataCapture.runPass(
+    const first = await realCapture.runPass(
       pool,
       world,
       pendingType3(),
     );
     assert.deepEqual(first.stored, []);
     world.clock.advanceMs(60_000);
-    const second = await referenceMetadataCapture.runPass(
+    const second = await realCapture.runPass(
       pool,
       world,
       pendingType3(),
     );
     // Still failing header path maybe — clear and succeed
     world.clock.advanceMs(120_000);
-    const third = await referenceMetadataCapture.runPass(
+    const third = await realCapture.runPass(
       pool,
       world,
       pendingType3(),
@@ -252,7 +296,7 @@ describe("metadata capture port", async () => {
   it("broken header first, good second gateway: reference captures (P4)", async () => {
     await wipe();
     const world = worldWithHarnessPassport({ brokenHeaderFirst: true });
-    const result = await referenceMetadataCapture.runPass(
+    const result = await realCapture.runPass(
       pool,
       world,
       pendingType3(),
@@ -263,8 +307,8 @@ describe("metadata capture port", async () => {
   it("second insert of the same key is a no-op", async () => {
     await wipe();
     const world = worldWithHarnessPassport();
-    await referenceMetadataCapture.runPass(pool, world, pendingType3());
-    const second = await referenceMetadataCapture.runPass(
+    await realCapture.runPass(pool, world, pendingType3());
+    const second = await realCapture.runPass(
       pool,
       world,
       pendingType3(),
@@ -356,7 +400,7 @@ describe("metadata capture port", async () => {
             "only-first-gateway with broken header must not capture",
           );
           await wipe();
-          const good = await referenceMetadataCapture.runPass(
+          const good = await realCapture.runPass(
             pool,
             world,
             pending,
@@ -386,7 +430,7 @@ describe("metadata capture port", async () => {
           await wipe();
           resetCaptureAttempts();
           enqueueGatewayFailure(gw, type3.id, { kind: "timeout" });
-          const ref1 = await referenceMetadataCapture.runPass(
+          const ref1 = await realCapture.runPass(
             pool,
             world,
             pending,
@@ -403,7 +447,7 @@ describe("metadata capture port", async () => {
           );
           // Reference ignores bad URI:
           await wipe();
-          const ref = await referenceMetadataCapture.runPass(
+          const ref = await realCapture.runPass(
             pool,
             world,
             pending,
@@ -418,7 +462,7 @@ describe("metadata capture port", async () => {
           assert.ok(planted.mutations > pending.length);
           // Reference: mutations == stored inserts + pass mark (2 for one doc)
           await wipe();
-          const ref = await referenceMetadataCapture.runPass(
+          const ref = await realCapture.runPass(
             pool,
             world,
             pending,
@@ -431,7 +475,7 @@ describe("metadata capture port", async () => {
           const planted = await defect.port.runPass(pool, world, pending);
           // Planted lifts the cap and may attempt to store oversized — reference refuses
           await wipe();
-          const ref = await referenceMetadataCapture.runPass(
+          const ref = await realCapture.runPass(
             pool,
             {
               ...world,
@@ -461,7 +505,7 @@ describe("metadata capture port", async () => {
             `${defect.key} must store a bad document to turn P3 red`,
           );
           await wipe();
-          const ref = await referenceMetadataCapture.runPass(
+          const ref = await realCapture.runPass(
             pool,
             world,
             pending,

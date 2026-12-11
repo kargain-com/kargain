@@ -7,7 +7,7 @@ import {
   kargainStorageTags,
   resolveStorageUploadSession,
   runStorageUploadJob,
-  storageItemFromJson,
+  storageMetadataItemFromJson,
   type StorageUploadWalletArgs,
 } from "@/lib/storage/storage-upload";
 
@@ -26,7 +26,9 @@ export async function uploadKarProMetadata(
   const session = resolveStorageUploadSession(args);
   const result = await runStorageUploadJob({
     session,
-    buildItems: () => [storageItemFromJson(metadata, KAR_PRO_METADATA_TAGS)],
+    buildItems: () => [
+      storageMetadataItemFromJson(metadata, KAR_PRO_METADATA_TAGS),
+    ],
   });
   const uri = result.uris[0];
   if (uri == null) throw new Error("Upload failed.");
