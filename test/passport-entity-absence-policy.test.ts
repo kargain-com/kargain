@@ -15,9 +15,8 @@ import { parsePassportEntityOrigin } from "../lib/passport/passport-entity-origi
 import {
   classifyPassportEntityRow,
   resolvePassportEntityById,
-  type PassportChainFactsRow,
 } from "../src/lib/ponder-passport-entity.js";
-import { createEntityPgPoolForTests } from "./fixtures/entity-pg-pool.js";
+import { createEntityPgPoolForTests, entityRow } from "./fixtures/entity-pg-pool.js";
 import {
   buildPassportMintedBody,
   buildPassportUriUpdatedBody,
@@ -33,32 +32,6 @@ import {
 const HUB = 84532;
 const OWNER = "0xowner0000000000000000000000000000000001";
 const tokenId = FIXTURE_TOKEN_ID.toString();
-
-function entityRow(
-  args: Partial<PassportChainFactsRow> &
-    Pick<PassportChainFactsRow, "id" | "chainId" | "entityOrigin" | "status">,
-): PassportChainFactsRow {
-  return {
-    owner: OWNER,
-    verifier: "",
-    verifiedAt: 0n,
-    tokenUri: "",
-    lastDisputer: "",
-    disputeReason: "",
-    disputeWithdrawnAt: 0n,
-    lastVerificationResetAt: 0n,
-    lastMetadataChangeAt: 0n,
-    verificationResetCount: 0,
-    hadDispute: false,
-    lastDisputeResolvedAt: 0n,
-    lastDisputeTerminal: "",
-    disputeOpenedAt: 0n,
-    disputeDeposit: null,
-    createdAt: 1000n,
-    updatedAt: 1000n,
-    ...args,
-  };
-}
 
 function rawBase(eventName: string, logIndex: number, payloadBytes: Buffer): RawPayloadForProjection {
   return {

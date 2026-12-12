@@ -59,7 +59,7 @@ export type PonderAuctionRaw = {
   transmission?: string;
   tokenUri?: string;
   coverPhotoUri?: string;
-  vinCheck?: VinCheck;
+  vinCheck: VinCheck;
   settlement?: PonderSettlementRaw | null;
 };
 
@@ -291,7 +291,7 @@ export function mapPonderAuctionRow(raw: PonderAuctionRaw): AuctionRow {
     model: raw.model ?? null,
     year: raw.year ?? null,
     mileageKm: raw.mileageKm ?? null,
-    vinCheck: raw.vinCheck ?? "unknown",
+    vinCheck: raw.vinCheck,
     settlement: mapSettlement(raw.settlement),
   };
 }

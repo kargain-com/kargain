@@ -4,10 +4,11 @@ import {
   mapConsignmentBidRows,
   mapConsignmentRow,
   mapConsignmentRows,
+  parseConsignmentWireRows,
   type ConsignmentBidRecord,
   type ConsignmentRecord,
   type PonderConsignmentBidRow,
-  type PonderConsignmentRow,
+  type PonderConsignmentWireRow,
 } from "@/lib/commerce/ponder-consignment";
 import type { CommerceMode } from "@/lib/commerce/mode";
 import {
@@ -43,7 +44,7 @@ export type ConsignmentBidsResult = {
 };
 
 type ConsignmentsResponse = {
-  consignments?: PonderConsignmentRow[];
+  consignments?: PonderConsignmentWireRow[];
   total?: number;
   page?: number;
   limit?: number;
@@ -107,7 +108,7 @@ export async function getConsignments(
     if (!res.ok) return emptyPage(page);
 
     const data = res.body as ConsignmentsResponse;
-    const rows = mapConsignmentRows(data.consignments);
+    const rows = mapConsignmentRows(parseConsignmentWireRows(data.consignments));
     const total = data.total ?? rows.length;
 
     return {

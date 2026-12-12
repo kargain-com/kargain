@@ -30,7 +30,7 @@ export type PonderListingInput = {
   transmission?: string;
   tokenUri?: string;
   coverPhotoUri?: string;
-  vinCheck?: VinCheck;
+  vinCheck: VinCheck;
   verifier?: string;
   agent?: string;
   lastDisputer?: string;
@@ -129,7 +129,7 @@ export function mapPonderListingToRow(listing: PonderListingInput): MarketplaceL
     transmission: listing.transmission || null,
     lat: null,
     lng: null,
-    vinCheck: listing.vinCheck ?? "unknown",
+    vinCheck: listing.vinCheck,
     verifier: listing.verifier ?? "",
     lastDisputer: listing.lastDisputer ?? "",
     karPro: false,

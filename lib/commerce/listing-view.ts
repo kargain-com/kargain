@@ -29,7 +29,7 @@ function consignmentFieldsToListingInput(
     year?: number | null;
     mileageKm?: number | null;
     coverPhotoUri?: string | null;
-    vinCheck?: VinCheck | null;
+    vinCheck: VinCheck;
     verifier?: string | null;
     agent?: string | null;
     recallRequestedAt?: string | bigint | null;
@@ -60,7 +60,7 @@ function consignmentFieldsToListingInput(
     year: row.year ?? undefined,
     mileageKm: row.mileageKm ?? undefined,
     coverPhotoUri: row.coverPhotoUri ?? undefined,
-    vinCheck: row.vinCheck ?? undefined,
+    vinCheck: row.vinCheck,
     verifier: row.verifier ?? undefined,
     agent: row.agent ?? undefined,
     returnRequestedAt:

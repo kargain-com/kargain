@@ -5,7 +5,6 @@
  */
 
 import { METADATA_SCHEMA } from "../../lib/metadata-capture/schema-name.js";
-import { NON_EVM_NAMESPACE_MIN } from "../../lib/web3/kargain-namespace.js";
 
 export const PASSPORT_DOCUMENT_TABLE = `${METADATA_SCHEMA}.passport_document`;
 export const KAR_PRO_DOCUMENT_TABLE = `${METADATA_SCHEMA}.kar_pro_document`;
@@ -103,41 +102,4 @@ export function karProDocumentSelectSql(
   ${textField(d, "location", "label")} AS location_label,
   ${textField(d, "location", "placeId")} AS location_place_id,
   ${textField(d, "location", "countryCode")} AS location_country_code`;
-}
-
-/** True when both namespaces are on the same VM: EVM among EVM, SVM among SVM. */
-export function sameVmScopeSql(chainIdA: string, chainIdB: string): string {
-  return `((${chainIdA} >= ${NON_EVM_NAMESPACE_MIN}) = (${chainIdB} >= ${NON_EVM_NAMESPACE_MIN}))`;
-}
-
-/**
- * vinCheck expression: 'duplicate' | 'no_duplicate_found' | 'unknown'.
- * unknown without a document or without a VIN; duplicate when another passport
- * in the same VM scope has the same VIN and a document.
- *
- * `otherPassportsSql` is a FROM-able, already parameter-bound relation of the
- * candidate passports exposing `id`, `chain_id`, `token_uri` (the caller owns
- * which rows count as passports). Scalar COUNT keeps a LIMIT page on the vin
- * index (ADR 0020 Context 8) and is accepted by pg-mem.
- */
-export function vinCheckSql(args: {
-  passportAlias: string;
-  otherPassportsSql: string;
-  documentAlias?: string;
-}): string {
-  const p = ident(args.passportAlias);
-  const d = ident(args.documentAlias ?? DEFAULT_PASSPORT_DOCUMENT_ALIAS);
-  return `CASE
-    WHEN ${d}.namespace IS NULL OR ${d}.vin IS NULL OR btrim(${d}.vin) = '' THEN 'unknown'
-    WHEN (
-      SELECT COUNT(*)::int
-      FROM ${args.otherPassportsSql} AS vin_other
-      JOIN ${PASSPORT_DOCUMENT_TABLE} AS vin_other_doc
-        ON (vin_other_doc.namespace, vin_other_doc.uri) = (vin_other.chain_id, vin_other.token_uri)
-      WHERE vin_other_doc.vin = ${d}.vin
-        AND vin_other.id <> ${p}.id
-        AND ${sameVmScopeSql("vin_other.chain_id", `${p}.chain_id`)}
-    ) > 0 THEN 'duplicate'
-    ELSE 'no_duplicate_found'
-  END`;
 }

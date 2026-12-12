@@ -13,10 +13,10 @@ import {
   loadPassportEntityById,
   loadPassportEntityStatusCounts,
   resolveIncludeSvmProjection,
-  type PassportChainFactsRow,
 } from "../src/lib/ponder-passport-entity.js";
 import {
   createEntityPgPoolForTests,
+  entityRow,
   type PassportDocumentFixture,
 } from "./fixtures/entity-pg-pool.js";
 import {
@@ -29,6 +29,7 @@ import {
 } from "./fixtures/svm-ingest/fixture-block.js";
 
 const HUB = 84532;
+const SPOKE = 11155111;
 const tokenId = FIXTURE_TOKEN_ID.toString();
 const NS = [HUB, FIXTURE_NAMESPACE];
 const OWNER = "0xowner0000000000000000000000000000000001";
@@ -43,33 +44,6 @@ const documents: PassportDocumentFixture[] = [
     vin: "SVMFIXTUREVIN001",
   },
 ];
-
-function entityRow(
-  args: Partial<PassportChainFactsRow> &
-    Pick<PassportChainFactsRow, "id" | "chainId" | "status">,
-): PassportChainFactsRow {
-  return {
-    entityOrigin: "minted",
-    owner: OWNER,
-    verifier: "",
-    verifiedAt: 0n,
-    tokenUri: "",
-    lastDisputer: "",
-    disputeReason: "",
-    disputeWithdrawnAt: 0n,
-    lastVerificationResetAt: 0n,
-    lastMetadataChangeAt: 0n,
-    verificationResetCount: 0,
-    hadDispute: false,
-    lastDisputeResolvedAt: 0n,
-    lastDisputeTerminal: "",
-    disputeOpenedAt: 0n,
-    disputeDeposit: null,
-    createdAt: 1000n,
-    updatedAt: 1000n,
-    ...args,
-  };
-}
 
 function jsonBody<T>(value: T): T {
   return replaceBigInts(value, (v) => String(v)) as T;
@@ -262,6 +236,7 @@ describe("ponder passport entity document join", () => {
     entityRow({ id: "single", chainId: HUB, status: "UNVERIFIED", tokenUri: uri("c") }),
     entityRow({ id: "no-doc", chainId: HUB, status: "UNVERIFIED", tokenUri: uri("d") }),
     entityRow({ id: "no-vin", chainId: HUB, status: "UNVERIFIED", tokenUri: uri("e") }),
+    entityRow({ id: "hub-x", chainId: HUB, status: "UNVERIFIED", tokenUri: uri("i") }),
     entityRow({
       id: "pre",
       chainId: HUB,
@@ -278,6 +253,9 @@ describe("ponder passport entity document join", () => {
       tokenUri: uri("g"),
     }),
   ];
+  const spokePassports = [
+    entityRow({ id: "spoke-x", chainId: SPOKE, status: "UNVERIFIED", tokenUri: uri("h") }),
+  ];
   const docs: PassportDocumentFixture[] = [
     { namespace: HUB, uri: uri("a"), vin: "VINDUP", make: "Audi", model: "A4", year: 2019, coverPhotoUri: "ar://cover", locationLabel: "Lyon",
       fields: { mileageKm: 12000, fuelType: "petrol", colour: "red", location: { placeId: "p1", countryCode: "FR" } } },
@@ -286,14 +264,16 @@ describe("ponder passport entity document join", () => {
     { namespace: HUB, uri: uri("e"), vin: null },
     { namespace: HUB, uri: uri("f"), vin: "VINSINGLE" },
     { namespace: FIXTURE_NAMESPACE, uri: uri("g"), vin: "VINDUP" },
+    { namespace: HUB, uri: uri("i"), vin: "VINCROSS" },
+    { namespace: SPOKE, uri: uri("h"), vin: "VINCROSS" },
   ];
-  const ns = { namespaces: NS };
+  const ns = { namespaces: [...NS, SPOKE] };
 
   let pool: Awaited<ReturnType<typeof createEntityPgPoolForTests>>["pool"];
 
   before(async () => {
     ({ pool } = await createEntityPgPoolForTests({
-      evmPassports,
+      evmPassports: [...evmPassports, ...spokePassports],
       svmPassports,
       documents: docs,
     }));
@@ -328,6 +308,11 @@ describe("ponder passport entity document join", () => {
   it("vinCheck: duplicate within one VM scope", async () => {
     assert.equal(await vinCheckOf("dup-a"), "duplicate");
     assert.equal(await vinCheckOf("dup-b"), "duplicate");
+  });
+
+  it("vinCheck: same VIN in two EVM namespaces is a duplicate", async () => {
+    assert.equal(await vinCheckOf("hub-x"), "duplicate");
+    assert.equal(await vinCheckOf("spoke-x"), "duplicate");
   });
 
   it("vinCheck: same VIN across VMs is not a duplicate", async () => {

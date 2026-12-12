@@ -265,7 +265,7 @@ export type PonderAgentListingRaw = {
   transmission?: string;
   tokenUri?: string;
   coverPhotoUri?: string;
-  vinCheck?: VinCheck;
+  vinCheck: VinCheck;
   verifier?: string;
   agent?: string;
   lastDisputer?: string;

@@ -35,6 +35,7 @@ function raw(overrides: Partial<PonderAuctionRaw> = {}): PonderAuctionRaw {
     createdAt: "1000",
     updatedAt: "1000",
     passportStatus: "VERIFIED",
+    vinCheck: "unknown",
     ...overrides,
   };
 }

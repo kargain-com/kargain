@@ -124,6 +124,36 @@ const SVM_INSERT = `INSERT INTO kargain_svm_projection.passport (
   ${ENTITY_INSERT_VALS}
 )`;
 
+const FIXTURE_OWNER = "0xowner0000000000000000000000000000000001";
+
+/** One passport chain-facts row with neutral defaults; minted unless overridden. */
+export function entityRow(
+  args: Partial<PassportChainFactsRow> &
+    Pick<PassportChainFactsRow, "id" | "chainId" | "status">,
+): PassportChainFactsRow {
+  return {
+    entityOrigin: "minted",
+    owner: FIXTURE_OWNER,
+    verifier: "",
+    verifiedAt: 0n,
+    tokenUri: "",
+    lastDisputer: "",
+    disputeReason: "",
+    disputeWithdrawnAt: 0n,
+    lastVerificationResetAt: 0n,
+    lastMetadataChangeAt: 0n,
+    verificationResetCount: 0,
+    hadDispute: false,
+    lastDisputeResolvedAt: 0n,
+    lastDisputeTerminal: "",
+    disputeOpenedAt: 0n,
+    disputeDeposit: null,
+    createdAt: 1000n,
+    updatedAt: 1000n,
+    ...args,
+  };
+}
+
 /** A stored passport document as the capture service writes it. */
 export type PassportDocumentFixture = {
   namespace: number;

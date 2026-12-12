@@ -82,7 +82,10 @@ export type PonderConsignmentHoldRow = {
   reversalStartedAt?: string | null;
 };
 
-/** Wire row from `GET /consignments`. */
+/**
+ * `GET /consignments` row after the boundary parse: `vinCheck` is a required
+ * VinCheck. Never cast JSON to this type — go through parseConsignmentWireRow.
+ */
 export type PonderConsignmentRow = {
   id: string;
   chainId: number;
@@ -121,7 +124,7 @@ export type PonderConsignmentRow = {
   /** Immutable passport origin when denormed by API. */
   originChainId?: number | null;
   mileageKm?: number | null;
-  vinCheck?: VinCheck | null;
+  vinCheck: VinCheck;
   fuelType?: string | null;
   bodyType?: string | null;
   transmission?: string | null;
@@ -132,6 +135,24 @@ export type PonderConsignmentRow = {
   terms?: PonderAscendingTermsRow | null;
   hold?: PonderConsignmentHoldRow | null;
 };
+
+/** `GET /consignments` row as it arrives: `vinCheck` is not yet trusted. */
+export type PonderConsignmentWireRow = Omit<PonderConsignmentRow, "vinCheck"> & {
+  vinCheck?: unknown;
+};
+
+/** The one place a missing or unrecognised wire `vinCheck` becomes `unknown`. */
+export function parseConsignmentWireRow(
+  row: PonderConsignmentWireRow,
+): PonderConsignmentRow {
+  return { ...row, vinCheck: parseVinCheck(row.vinCheck) };
+}
+
+export function parseConsignmentWireRows(
+  rows: readonly PonderConsignmentWireRow[] | null | undefined,
+): PonderConsignmentRow[] {
+  return (rows ?? []).map(parseConsignmentWireRow);
+}
 
 export type ConsignmentRecord = {
   readonly id: string;
@@ -236,7 +257,7 @@ export function mapConsignmentRow(
     coverPhotoUri: row.coverPhotoUri ?? null,
     status: row.status ?? null,
     verifier: row.verifier ?? null,
-    vinCheck: parseVinCheck(row.vinCheck),
+    vinCheck: row.vinCheck,
     mileageKm: row.mileageKm ?? null,
     custodyChain:
       typeof row.custodyChain === "number" && Number.isFinite(row.custodyChain)

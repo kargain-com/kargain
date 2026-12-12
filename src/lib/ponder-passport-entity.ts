@@ -69,8 +69,12 @@ export type PassportDocumentFields = {
   locationCountryCode: string;
 };
 
-export type PassportEntityRow = PassportChainFactsRow &
-  PassportDocumentFields & { vinCheck: VinCheck };
+/** Chain facts and document fields: what one row maps to before vinCheck. */
+export type PassportEntityFields = PassportChainFactsRow &
+  PassportDocumentFields;
+
+/** Full entity row; `vinCheck` is set only by attachVinChecks. */
+export type PassportEntityRow = PassportEntityFields & { vinCheck: VinCheck };
 
 export type PassportEntityClassification<R> =
   | { kind: "found"; row: R }
@@ -223,7 +227,7 @@ export type PassportEntityPgRow = {
   updated_at: string;
 };
 
-export function mapPassportEntityRow(row: PassportEntityPgRow): PassportEntityRow {
+export function mapPassportEntityRow(row: PassportEntityPgRow): PassportEntityFields {
   return {
     id: row.id,
     chainId: row.chain_id,
@@ -243,7 +247,6 @@ export function mapPassportEntityRow(row: PassportEntityPgRow): PassportEntityRo
     disputeReason: row.dispute_reason,
     disputeWithdrawnAt: BigInt(row.dispute_withdrawn_at),
     lastVerificationResetAt: BigInt(row.last_verification_reset_at),
-    vinCheck: "unknown", // overwritten by attachVinChecks
     lastMetadataChangeAt: BigInt(row.last_metadata_change_at),
     verificationResetCount: row.verification_reset_count,
     hadDispute: row.had_dispute,
@@ -311,16 +314,17 @@ function buildPassportEntityUnionSubqueryWithParam(
   ${passportDocumentJoinSql({ passportAlias: "passport_chain" })})`;
 }
 
-type VinCheckAttachArgs = {
+export type VinCheckAttachArgs = {
   namespaces: readonly number[];
   includeSvm: boolean;
   pool: pg.Pool;
 };
 
 /**
- * Map raw rows and set `vinCheck`. One COUNT query for the page: minted
- * passports of the same namespaces with a document whose VIN is in the page's
- * VIN set, grouped by (vin, VM scope). A minted row subtracts itself.
+ * Sole owner of `vinCheck`: maps raw rows and builds the full entity row.
+ * One COUNT query for the page: minted passports of the same namespaces with
+ * a document whose VIN is in the page's VIN set, grouped by (vin, VM scope).
+ * A minted row subtracts itself.
  *
  *   SELECT d.vin, (m.chain_id >= NON_EVM_MIN) AS is_svm, COUNT(*)::int AS total
  *   FROM <minted chain UNION> m
@@ -333,21 +337,20 @@ export async function attachVinChecks(
   raws: readonly PassportEntityPgRow[],
   args: VinCheckAttachArgs,
 ): Promise<PassportEntityRow[]> {
-  const rows = raws.map(mapPassportEntityRow);
   const vins = new Set<string>();
   for (const raw of raws) {
     if (raw.has_document && raw.vin.trim() !== "") vins.add(raw.vin);
   }
-  if (vins.size === 0) return rows;
-
-  const chain = buildPassportChainUnionSubquery(args.includeSvm, "$1");
-  const vmScope = `(m.chain_id >= ${NON_EVM_NAMESPACE_MIN})`;
-  const res = await args.pool.query<{
-    vin: string;
-    is_svm: boolean;
-    total: number;
-  }>(
-    `SELECT d.vin AS vin, ${vmScope} AS is_svm, COUNT(*)::int AS total
+  const totals = new Map<string, number>();
+  if (vins.size > 0) {
+    const chain = buildPassportChainUnionSubquery(args.includeSvm, "$1");
+    const vmScope = `(m.chain_id >= ${NON_EVM_NAMESPACE_MIN})`;
+    const res = await args.pool.query<{
+      vin: string;
+      is_svm: boolean;
+      total: number;
+    }>(
+      `SELECT d.vin AS vin, ${vmScope} AS is_svm, COUNT(*)::int AS total
     FROM (SELECT id, chain_id, token_uri
       FROM ${chain} AS minted_chain
       WHERE entity_origin = 'minted') AS m
@@ -355,18 +358,20 @@ export async function attachVinChecks(
       ON (d.namespace, d.uri) = (m.chain_id, m.token_uri)
     WHERE d.vin = ANY($2::text[])
     GROUP BY d.vin, ${vmScope}`,
-    [[...args.namespaces], [...vins]],
-  );
-  const totals = new Map<string, number>();
-  for (const r of res.rows) totals.set(`${r.is_svm}:${r.vin}`, Number(r.total));
+      [[...args.namespaces], [...vins]],
+    );
+    for (const r of res.rows) {
+      totals.set(`${r.is_svm}:${r.vin}`, Number(r.total));
+    }
+  }
 
-  return rows.map((row, i) => {
-    const raw = raws[i]!;
+  return raws.map((raw) => {
+    const fields = mapPassportEntityRow(raw);
     const isSvm = raw.chain_id >= NON_EVM_NAMESPACE_MIN;
     const total = totals.get(`${isSvm}:${raw.vin}`) ?? 0;
-    const self = row.entityOrigin === "minted" ? 1 : 0;
+    const self = fields.entityOrigin === "minted" ? 1 : 0;
     return {
-      ...row,
+      ...fields,
       vinCheck: vinCheckFromDocument({
         hasDocument: raw.has_document,
         vin: raw.vin,

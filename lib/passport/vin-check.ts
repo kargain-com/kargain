@@ -1,8 +1,8 @@
 /**
  * Owner of the product vinCheck vocabulary (ADR 0020 §d).
- * The entity reader attaches it after the SQL load (attachVinChecks in
- * src/lib/ponder-passport-entity.ts); vinCheckSql in
- * src/lib/ponder-metadata-join.ts is the reference expression and must agree.
+ * The only place a vinCheck is computed is attachVinChecks in
+ * src/lib/ponder-passport-entity.ts, through vinCheckFromDocument below.
+ * Everything downstream reads the wire value through parseVinCheck once.
  */
 
 export type VinCheck = "duplicate" | "no_duplicate_found" | "unknown";
