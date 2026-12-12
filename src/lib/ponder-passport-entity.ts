@@ -1,6 +1,7 @@
 /**
  * Sole SQL read owner for chain-sharded passport entity UNION (S7c-4).
- * One statement per call — EVM Ponder tables + kargain_svm_projection.
+ * One statement per call — EVM Ponder tables + kargain_svm_projection (chain
+ * facts), joined to kargain_metadata documents through ponder-metadata-join.
  */
 
 import pg from "pg";
@@ -10,11 +11,19 @@ import {
   parsePassportEntityOrigin,
   type PassportEntityOrigin,
 } from "../../lib/passport/passport-entity-origin.js";
+import type { VinCheck } from "../../lib/passport/vin-check.js";
 
+import {
+  passportDocumentJoinSql,
+  passportDocumentSelectSql,
+  vinCheckJoinSql,
+  vinCheckSelectSql,
+} from "./ponder-metadata-join.js";
 import { indexerReadNamespaceIds } from "./ponder-read-namespaces.js";
 import { ponderQualifiedTable } from "./ponder-writer-schema.js";
 
-export type PassportEntityRow = {
+/** Facts of the chain tables (EVM Ponder + SVM projection). */
+export type PassportChainFactsRow = {
   id: string;
   chainId: number;
   entityOrigin: PassportEntityOrigin;
@@ -23,23 +32,29 @@ export type PassportEntityRow = {
   verifier: string;
   verifiedAt: bigint;
   tokenUri: string;
-  coverPhotoUri: string;
-  vin: string;
-  make: string;
-  model: string;
-  year: number;
-  mileageKm: number;
   lastDisputer: string;
   disputeReason: string;
   disputeWithdrawnAt: bigint;
   lastVerificationResetAt: bigint;
-  duplicateVin: boolean;
   lastMetadataChangeAt: bigint;
   verificationResetCount: number;
   hadDispute: boolean;
   lastDisputeResolvedAt: bigint;
   lastDisputeTerminal: string;
   disputeOpenedAt: bigint;
+  disputeDeposit: bigint | null;
+  createdAt: bigint;
+  updatedAt: bigint;
+};
+
+/** Fields joined from the stored document; '' / 0 when absent. */
+export type PassportDocumentFields = {
+  coverPhotoUri: string;
+  vin: string;
+  make: string;
+  model: string;
+  year: number;
+  mileageKm: number;
   fuelType: string;
   bodyType: string;
   transmission: string;
@@ -49,15 +64,18 @@ export type PassportEntityRow = {
   locationLabel: string;
   locationPlaceId: string;
   locationCountryCode: string;
-  disputeDeposit: bigint | null;
-  createdAt: bigint;
-  updatedAt: bigint;
 };
 
+export type PassportEntityRow = PassportChainFactsRow &
+  PassportDocumentFields & { vinCheck: VinCheck };
+
+export type PassportEntityClassification<R> =
+  | { kind: "found"; row: R }
+  | { kind: "not_indexed"; row: R };
+
 export type PassportEntityLoadResult =
-  | { kind: "found"; row: PassportEntityRow }
-  | { kind: "not_found" }
-  | { kind: "not_indexed"; row: PassportEntityRow };
+  | PassportEntityClassification<PassportEntityRow>
+  | { kind: "not_found" };
 
 export type PassportEntityQueryOptions = {
   /** Test-only override — production uses indexerReadNamespaceIds(). */
@@ -94,32 +112,16 @@ const PASSPORT_ENTITY_SELECT_LIST = `id,
   verifier,
   verified_at,
   token_uri,
-  cover_photo_uri,
-  vin,
-  make,
-  model,
-  year,
-  mileage_km,
   last_disputer,
   dispute_reason,
   dispute_withdrawn_at,
   last_verification_reset_at,
-  duplicate_vin,
   last_metadata_change_at,
   verification_reset_count,
   had_dispute,
   last_dispute_resolved_at,
   last_dispute_terminal,
   dispute_opened_at,
-  fuel_type,
-  body_type,
-  transmission,
-  condition,
-  vehicle_type,
-  colour,
-  location_label,
-  location_place_id,
-  location_country_code,
   dispute_deposit,
   created_at,
   updated_at`;
@@ -197,7 +199,7 @@ type PassportEntityPgRow = {
   dispute_reason: string;
   dispute_withdrawn_at: string;
   last_verification_reset_at: string;
-  duplicate_vin: boolean;
+  vin_check: VinCheck;
   last_metadata_change_at: string;
   verification_reset_count: number;
   had_dispute: boolean;
@@ -238,7 +240,7 @@ export function mapPassportEntityRow(row: PassportEntityPgRow): PassportEntityRo
     disputeReason: row.dispute_reason,
     disputeWithdrawnAt: BigInt(row.dispute_withdrawn_at),
     lastVerificationResetAt: BigInt(row.last_verification_reset_at),
-    duplicateVin: row.duplicate_vin,
+    vinCheck: row.vin_check,
     lastMetadataChangeAt: BigInt(row.last_metadata_change_at),
     verificationResetCount: row.verification_reset_count,
     hadDispute: row.had_dispute,
@@ -261,24 +263,17 @@ export function mapPassportEntityRow(row: PassportEntityPgRow): PassportEntityRo
   };
 }
 
-export function classifyPassportEntityRow(
-  row: PassportEntityRow,
-): PassportEntityLoadResult {
+export function classifyPassportEntityRow<
+  R extends { entityOrigin: PassportEntityOrigin },
+>(row: R): PassportEntityClassification<R> {
   if (row.entityOrigin === "pre_mint") {
     return { kind: "not_indexed", row };
   }
   return { kind: "found", row };
 }
 
-export function buildPassportEntityUnionSubquery(
-  namespaces: readonly number[],
-  includeSvm: boolean,
-): string {
-  return buildPassportEntityUnionSubqueryWithParam(namespaces, includeSvm, "$1");
-}
-
-function buildPassportEntityUnionSubqueryWithParam(
-  namespaces: readonly number[],
+/** Chain facts only: EVM Ponder passport + SVM projection, no document columns. */
+function buildPassportChainUnionSubquery(
   includeSvm: boolean,
   namespaceParam: string,
 ): string {
@@ -290,6 +285,34 @@ function buildPassportEntityUnionSubqueryWithParam(
   return `(${evm} UNION ALL ${svm})`;
 }
 
+/**
+ * Passport entity relation: chain facts LEFT JOINed to the document, with
+ * document fields and `vin_check`. Duplicate scope is the minted passports of
+ * the same namespaces.
+ */
+export function buildPassportEntityUnionSubquery(
+  _namespaces: readonly number[],
+  includeSvm: boolean,
+): string {
+  return buildPassportEntityUnionSubqueryWithParam(includeSvm, "$1");
+}
+
+function buildPassportEntityUnionSubqueryWithParam(
+  includeSvm: boolean,
+  namespaceParam: string,
+): string {
+  const chain = buildPassportChainUnionSubquery(includeSvm, namespaceParam);
+  const minted = `(SELECT chain_id, token_uri
+    FROM ${chain} AS minted_chain
+    WHERE entity_origin = 'minted')`;
+  return `(SELECT passport_chain.*,
+    ${passportDocumentSelectSql()},
+    ${vinCheckSelectSql({ passportAlias: "passport_chain" })} AS vin_check
+  FROM ${chain} AS passport_chain
+  ${passportDocumentJoinSql({ passportAlias: "passport_chain" })}
+  ${vinCheckJoinSql({ passportAlias: "passport_chain", mintedPassportsSql: minted })})`;
+}
+
 function buildEntityUnionFromClause(args: {
   namespaces: readonly number[];
   includeSvmProjection: boolean;
@@ -298,7 +321,6 @@ function buildEntityUnionFromClause(args: {
   args.params.push(args.namespaces);
   const namespaceParam = `$${args.params.length}`;
   return buildPassportEntityUnionSubqueryWithParam(
-    args.namespaces,
     args.includeSvmProjection,
     namespaceParam,
   );

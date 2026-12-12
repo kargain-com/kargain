@@ -17,7 +17,6 @@ on:
       - "pnpm-lock.yaml"
       - "lib/custody/normalized-event.ts"
       - "lib/custody/origin.ts"
-      - "lib/passport/index-passport-metadata.ts"
       - "lib/passport/metadata-constants.ts"
       - "lib/passport/metadata-form.ts"
       - "lib/passport/metadata-schema.ts"

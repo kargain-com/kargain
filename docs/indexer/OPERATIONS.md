@@ -48,7 +48,7 @@ Historical: Nuclear #4 hub **44957457** / Eth **11404204** — superseded by Nuc
 
 ### S9-B — Solana commercial activation — DONE
 
-Solana Devnet namespace **2000040168** lives in `COMMERCIAL_ACTIVE`; `svm-ingest` is the append-only writer. Apply **`kargain_svm_raw`** (incl. **`metadata_snapshot`**) + **`kargain_svm_projection`**, smoke `/live` + `/ready`, run **`pnpm svm-projection:replay-digest`** after first raw backfill. Projection rebuild reads snapshots from raw only.
+Solana Devnet namespace **2000040168** lives in `COMMERCIAL_ACTIVE`; `svm-ingest` is the append-only writer. Apply **`kargain_svm_raw`** (incl. **`metadata_snapshot`**, ADR 0005 — no reader after ADR 0020) + **`kargain_svm_projection`**, smoke `/live` + `/ready`, run **`pnpm svm-projection:replay-digest`** after first raw backfill. Projection rebuild is payloads-only; metadata documents are joined from **`kargain_metadata`** at read.
 
 **Physical column casing (Ponder 0.16):** `DATABASE_SCHEMA=kargain` tables use **snake_case** (`chain_id`, not `"chainId"`). Confirm on any instance with:
 
@@ -64,7 +64,7 @@ Drizzle browse on production maps JS `chainId` → physical `chain_id` automatic
 
 ## Metadata capture (ADR 0020)
 
-Standalone Compose service **`metadata-capture`** (same image as `svm-ingest`, own command) writes schema **`kargain_metadata`** only. Indexers keep the URI; readers join later (switch PR). Deployed by the svm-ingest deploy: one `docker compose build svm-ingest` (shared `image:`), then `docker compose up -d --force-recreate svm-ingest metadata-capture`. Deploy evidence names the image id of both containers.
+Standalone Compose service **`metadata-capture`** (same image as `svm-ingest`, own command) writes schema **`kargain_metadata`** only. Indexers keep the URI; passport / consignment / verifier readers join via [`src/lib/ponder-metadata-join.ts`](../../src/lib/ponder-metadata-join.ts). Deployed by the svm-ingest deploy: one `docker compose build svm-ingest` (shared `image:`), then `docker compose up -d --force-recreate svm-ingest metadata-capture`. Deploy evidence names the image id of both containers.
 
 ### Health (port 42101)
 
@@ -73,7 +73,7 @@ Standalone Compose service **`metadata-capture`** (same image as `svm-ingest`, o
 | `GET /live` | Process up |
 | `GET /ready` | Schema applied; JSON carries `schemaApplied`, `lastPassCompletedAt`, `pendingUriCount` |
 
-`GET /metadata-status` lands on the indexer API in the switch PR (ADR 0020 §d); the capture process does not serve it.
+Indexer API **`GET /metadata-status`** (ADR 0020 §d) returns the last completed pass and pending URI count for the #104 canary. The capture process does not serve `/metadata-status`. `/read-path-ready` requires the `kargain_metadata` tables.
 
 Smoke (local): `curl -sf http://127.0.0.1:42101/live` · `curl -sf http://127.0.0.1:42101/ready`
 
@@ -516,7 +516,7 @@ Local agent auction lifecycle (chain + Ponder phase polls) is covered by `./scri
 | `deploy_state_invalid: <detail>` | Nothing changed. Compare `.ponder-deploy/state.json` with `docker inspect` of `kargain-ponder:writer` and the container; restore the observed state, then re-run |
 | `deploy_return_failed` | `switching` stays set; the next run repeats the return. Inspect `docker compose logs ponder` first |
 | Slow / stalled Base backfill | Use backfill profile (e.g. Tenderly + large window); do not rely on pruned public endpoints for history |
-| Empty `fuelType` on old rows | Expected until metadata URIs are re-fetched during replay; ensure Arweave reachable from VPS |
+| Empty document fields / `vinCheck: unknown` | Capture has not stored the URI yet (or sandbox retention purged it). Check `GET /metadata-status` and capture `/ready`; indexing does not fetch metadata |
 | API shows v1 `passport id 0` after v2 deploy | Confirm `pnpm ponder:config` → v2 karPassport and that `COMMERCIAL_ACTIVE` on the deployed commit names it |
 | API 404 for passport | Token minted on deprecated pre-v1.1 contract — not in current index |
 | Env change ignored | Use `docker compose up -d --no-build --force-recreate ponder` (not `restart` alone) after editing `.env` |

@@ -5,11 +5,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { vinCheckFromDocument } from "../lib/passport/vin-check.ts";
+import { needsBuyRiskAck } from "../lib/passport/trust-signals.ts";
 import {
-  needsBuyRiskAckForVinCheck,
   plantedBuyRiskIgnoresUnknown,
   plantedUnknownAsNoDuplicate,
-  vinCheckFromDocument,
 } from "./helpers/metadata-capture-product.ts";
 
 describe("metadata capture product: vinCheck and buy-risk", () => {
@@ -45,7 +45,7 @@ describe("metadata capture product: vinCheck and buy-risk", () => {
 
   it("unknown requires the buy-risk acknowledgment", () => {
     assert.equal(
-      needsBuyRiskAckForVinCheck({
+      needsBuyRiskAck({
         passportStatus: "VERIFIED",
         vinCheck: "unknown",
       }),
@@ -55,7 +55,7 @@ describe("metadata capture product: vinCheck and buy-risk", () => {
 
   it("no_duplicate_found does not alone require buy-risk when verified", () => {
     assert.equal(
-      needsBuyRiskAckForVinCheck({
+      needsBuyRiskAck({
         passportStatus: "VERIFIED",
         vinCheck: "no_duplicate_found",
       }),
@@ -80,7 +80,7 @@ describe("metadata capture product: vinCheck and buy-risk", () => {
     );
     // Reference stays green:
     assert.equal(
-      needsBuyRiskAckForVinCheck({
+      needsBuyRiskAck({
         passportStatus: "VERIFIED",
         vinCheck: "unknown",
       }),

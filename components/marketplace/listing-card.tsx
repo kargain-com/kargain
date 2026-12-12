@@ -105,7 +105,7 @@ export function ListingCard({ row, index }: Props) {
           )}
         </div>
         <CardContent className="flex flex-1 flex-col gap-2.5 p-6">
-          {row.duplicateVin && (
+          {row.vinCheck === "duplicate" && (
             <div className={elevatedAdvisoryChip}>
               <WarningIcon
                 size={12}

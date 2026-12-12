@@ -56,7 +56,6 @@ export function requireReplayEnv(): {
   ponderUrl: string;
   ponderPort: number;
   databaseUrl: string;
-  gatewayBase: string;
   ids: ReplayIds;
   root: string;
   workdir: string;
@@ -67,8 +66,7 @@ export function requireReplayEnv(): {
   const idsPath = process.env.KARGAIN_METADATA_REPLAY_IDS_PATH;
   const workdir = process.env.KARGAIN_METADATA_REPLAY_WORKDIR;
   const databaseUrl = process.env.DATABASE_URL;
-  const gatewayBase = process.env.ARWEAVE_GATEWAY;
-  if (!idsPath || !workdir || !databaseUrl || !gatewayBase) {
+  if (!idsPath || !workdir || !databaseUrl) {
     throw new Error("replay harness env incomplete");
   }
   const ponderPort = replayPonderPort();
@@ -78,7 +76,6 @@ export function requireReplayEnv(): {
       process.env.PONDER_SQL_API_URL ?? `http://127.0.0.1:${ponderPort}`,
     ponderPort,
     databaseUrl,
-    gatewayBase,
     ids,
     root: ROOT,
     workdir,
@@ -187,7 +184,6 @@ export async function startPonder(args: {
   root: string;
   schema: string;
   databaseUrl: string;
-  arweaveGateway: string;
   logPath: string;
   cwd?: string;
   workdir: string;
@@ -210,7 +206,6 @@ export async function startPonder(args: {
         ...process.env,
         DATABASE_URL: args.databaseUrl,
         DATABASE_SCHEMA: args.schema,
-        ARWEAVE_GATEWAY: args.arweaveGateway,
         PONDER_ENABLE_LOCAL: "1",
         PONDER_LOCAL_ONLY: "1",
         PONDER_RPC_URL_31337: "http://127.0.0.1:8545",

@@ -7,10 +7,8 @@ import type pg from "pg";
 import {
   emptyEntityProjectionReplayState,
   finalizeTouchedEntityProjectionState,
-  loadMetadataSnapshotsIntoState,
   type EntityProjectionReplayState,
 } from "../lib/svm/passport-entity-projection.js";
-import type { MetadataSnapshotDraft } from "../lib/svm/metadata-snapshot.js";
 import type { StructuredPayloadDraft } from "../lib/svm/parse-transaction-ingest.js";
 import { compareRawPayloadIds } from "../lib/svm/projection-common.js";
 import {
@@ -40,24 +38,8 @@ export async function projectPayloadsIntoWriter(
   writer: SvmProjectionWriter,
   payloads: readonly StructuredPayloadDraft[],
   state?: InlineProjectionState,
-  metadataSnapshots: readonly MetadataSnapshotDraft[] = [],
 ): Promise<InlineProjectionState> {
   const inline = state ?? emptyInlineProjectionState();
-  if (metadataSnapshots.length > 0) {
-    loadMetadataSnapshotsIntoState(
-      metadataSnapshots.map((s) => ({
-        id: s.id,
-        namespace: s.namespace,
-        uri: s.uri,
-        content_sha256: s.contentSha256,
-        parsed_json: s.parsedJson,
-        source_payload_id: s.sourcePayloadId,
-        slot: s.slot,
-        status: s.status,
-      })),
-      inline.entity,
-    );
-  }
 
   const touchedIds = new Set<string>();
   let foldedAny = false;
@@ -97,7 +79,6 @@ export async function projectPayloadsIntoWriter(
 export type ProjectionProjector = {
   projectPayloads: (
     payloads: readonly StructuredPayloadDraft[],
-    metadataSnapshots?: readonly MetadataSnapshotDraft[],
   ) => Promise<void>;
 };
 
@@ -116,7 +97,7 @@ export function createProjectionProjector(
   const namespace = options.namespace;
 
   return {
-    async projectPayloads(payloads, metadataSnapshots = []) {
+    async projectPayloads(payloads) {
       if (state == null) {
         const replayed = await replayProjectionFromRaw(pool, namespace);
         state = {
@@ -130,7 +111,6 @@ export function createProjectionProjector(
           writer,
           payloads,
           state,
-          metadataSnapshots,
         );
       } catch (err) {
         console.error(

@@ -6,29 +6,17 @@
  * exists — absent row means desired state already holds (idempotent no-op).
  *
  * Verifier PK is chain-scoped: `${chainId}-${address.toLowerCase()}` (SPEC §I.12.12).
+ * Document fields (slug, location) are joined at read from kargain_metadata (ADR 0020).
  */
 
 import { getAddress } from "viem";
 
 import { verifier } from "../../ponder.schema";
-import type { IndexedKarProMetadata } from "./ponder-kar-pro-metadata";
-import { EMPTY_INDEXED_KAR_PRO_METADATA } from "./ponder-kar-pro-metadata";
 
 /** Checksummed EOA for `verifier.address` column (matches passport.owner writes). */
 export function normalizeVerifierAddress(address: string): `0x${string}` {
   return getAddress(address as `0x${string}`);
 }
-
-export type VerifierPlaceDenorm = Pick<
-  IndexedKarProMetadata,
-  "locationLabel" | "locationPlaceId" | "locationCountryCode"
->;
-
-export const EMPTY_VERIFIER_PLACE: VerifierPlaceDenorm = {
-  locationLabel: "",
-  locationPlaceId: "",
-  locationCountryCode: "",
-};
 
 export type VerifierRow = {
   id: string;
@@ -36,11 +24,7 @@ export type VerifierRow = {
   address: string;
   category: number;
   name: string;
-  slug: string;
   metadataURI: string;
-  locationLabel: string;
-  locationPlaceId: string;
-  locationCountryCode: string;
   /** Stake asset address; `0x000…0` = native ETH (ClaimablePayouts / Auction convention). */
   stakeAsset: string;
   stakeAmount: string;
@@ -57,11 +41,7 @@ export type VerifierPatch = Partial<
     | "address"
     | "category"
     | "name"
-    | "slug"
     | "metadataURI"
-    | "locationLabel"
-    | "locationPlaceId"
-    | "locationCountryCode"
     | "stakeAsset"
     | "stakeAmount"
     | "verificationFee"
@@ -89,14 +69,6 @@ export function normalizeVerifierId(chainId: number, address: string): string {
   return `${chainId}-${address.toLowerCase()}`;
 }
 
-function placeFromIndexed(indexed: IndexedKarProMetadata): VerifierPlaceDenorm {
-  return {
-    locationLabel: indexed.locationLabel,
-    locationPlaceId: indexed.locationPlaceId,
-    locationCountryCode: indexed.locationCountryCode,
-  };
-}
-
 /** Normalize stake asset from VerifierJoined (address(0) = native). */
 export function normalizeStakeAsset(asset: string): string {
   return asset.toLowerCase();
@@ -116,9 +88,7 @@ export function verifierJoinedRow(
     address: normalizeVerifierAddress(verifierAddress),
     category: 5,
     name: "",
-    slug: "",
     metadataURI: "",
-    ...EMPTY_VERIFIER_PLACE,
     stakeAsset: normalizeStakeAsset(asset),
     stakeAmount: amount.toString(),
     verificationFee: 0n,
@@ -163,8 +133,6 @@ export function proPassMintedRow(
   category: number,
   name: string,
   metadataURI: string,
-  slug: string,
-  place: VerifierPlaceDenorm = EMPTY_VERIFIER_PLACE,
 ): VerifierRow {
   const id = normalizeVerifierId(chainId, holder);
   return {
@@ -173,9 +141,7 @@ export function proPassMintedRow(
     address: normalizeVerifierAddress(holder),
     category,
     name,
-    slug,
     metadataURI,
-    ...place,
     stakeAsset: "0x0000000000000000000000000000000000000000",
     stakeAmount: "0",
     verificationFee: 0n,
@@ -191,17 +157,13 @@ export function proPassMintedConflictUpdate(
   category: number,
   name: string,
   metadataURI: string,
-  slug: string,
-  place: VerifierPlaceDenorm = EMPTY_VERIFIER_PLACE,
 ): VerifierPatch {
   return {
     chainId,
     address: normalizeVerifierAddress(holder),
     category,
     name,
-    slug,
     metadataURI,
-    ...place,
     active: true,
   };
 }
@@ -210,10 +172,8 @@ export function proPassProfilePatch(
   category: number,
   name: string,
   metadataURI: string,
-  slug: string,
-  place: VerifierPlaceDenorm = EMPTY_VERIFIER_PLACE,
 ): VerifierPatch {
-  return { category, name, slug, metadataURI, ...place };
+  return { category, name, metadataURI };
 }
 
 export function proPassBurnedPatch(): VerifierPatch {
@@ -255,30 +215,12 @@ export async function upsertVerifierFromProPassMint(
   category: number,
   name: string,
   metadataURI: string,
-  indexed: IndexedKarProMetadata = EMPTY_INDEXED_KAR_PRO_METADATA,
 ): Promise<void> {
-  const place = placeFromIndexed(indexed);
-  const row = proPassMintedRow(
-    chainId,
-    holder,
-    category,
-    name,
-    metadataURI,
-    indexed.slug,
-    place,
-  );
+  const row = proPassMintedRow(chainId, holder, category, name, metadataURI);
   await db
     .insert(verifier)
     .values(row)
     .onConflictDoUpdate(
-      proPassMintedConflictUpdate(
-        chainId,
-        holder,
-        category,
-        name,
-        metadataURI,
-        indexed.slug,
-        place,
-      ),
+      proPassMintedConflictUpdate(chainId, holder, category, name, metadataURI),
     );
 }

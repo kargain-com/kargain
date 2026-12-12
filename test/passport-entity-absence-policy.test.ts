@@ -15,7 +15,7 @@ import { parsePassportEntityOrigin } from "../lib/passport/passport-entity-origi
 import {
   classifyPassportEntityRow,
   resolvePassportEntityById,
-  type PassportEntityRow,
+  type PassportChainFactsRow,
 } from "../src/lib/ponder-passport-entity.js";
 import { createEntityPgPoolForTests } from "./fixtures/entity-pg-pool.js";
 import {
@@ -35,40 +35,24 @@ const OWNER = "0xowner0000000000000000000000000000000001";
 const tokenId = FIXTURE_TOKEN_ID.toString();
 
 function entityRow(
-  args: Partial<PassportEntityRow> &
-    Pick<PassportEntityRow, "id" | "chainId" | "entityOrigin" | "status">,
-): PassportEntityRow {
+  args: Partial<PassportChainFactsRow> &
+    Pick<PassportChainFactsRow, "id" | "chainId" | "entityOrigin" | "status">,
+): PassportChainFactsRow {
   return {
     owner: OWNER,
     verifier: "",
     verifiedAt: 0n,
     tokenUri: "",
-    coverPhotoUri: "",
-    vin: "",
-    make: "",
-    model: "",
-    year: 0,
-    mileageKm: 0,
     lastDisputer: "",
     disputeReason: "",
     disputeWithdrawnAt: 0n,
     lastVerificationResetAt: 0n,
-    duplicateVin: false,
     lastMetadataChangeAt: 0n,
     verificationResetCount: 0,
     hadDispute: false,
     lastDisputeResolvedAt: 0n,
     lastDisputeTerminal: "",
     disputeOpenedAt: 0n,
-    fuelType: "",
-    bodyType: "",
-    transmission: "",
-    condition: "",
-    vehicleType: "",
-    colour: "",
-    locationLabel: "",
-    locationPlaceId: "",
-    locationCountryCode: "",
     disputeDeposit: null,
     createdAt: 1000n,
     updatedAt: 1000n,
@@ -121,7 +105,6 @@ describe("passport entity named absence (VM-neutral)", () => {
       status: "VERIFIED",
       owner: OWNER,
       tokenUri: "ar://populated",
-      make: "Populated",
     });
     const svmPre = entityRow({
       id: tokenId,
@@ -130,11 +113,14 @@ describe("passport entity named absence (VM-neutral)", () => {
       status: "VERIFIED",
       owner: "SvmOwner",
       tokenUri: "ar://populated",
-      make: "Populated",
     });
     const { pool } = await createEntityPgPoolForTests({
       evmPassports: [evmPre],
       svmPassports: [svmPre],
+      documents: [
+        { namespace: HUB, uri: "ar://populated", make: "Populated" },
+        { namespace: FIXTURE_NAMESPACE, uri: "ar://populated", make: "Populated" },
+      ],
     });
 
     const evm = await resolvePassportEntityById(
@@ -150,6 +136,8 @@ describe("passport entity named absence (VM-neutral)", () => {
 
     assert.equal(evm.kind, "not_indexed");
     assert.equal(svm.kind, "not_indexed");
+    assert.equal(evm.row.make, "Populated");
+    assert.equal(svm.row.make, "Populated");
   });
 
   it("minted sparse → found; pre_mint populated → still not_indexed (discriminant wins)", () => {
@@ -160,7 +148,6 @@ describe("passport entity named absence (VM-neutral)", () => {
       status: "UNVERIFIED",
       owner: OWNER,
       tokenUri: "",
-      make: "",
     });
     const populatedPre = entityRow({
       id: "pre-pop",
@@ -169,9 +156,6 @@ describe("passport entity named absence (VM-neutral)", () => {
       status: "VERIFIED",
       owner: OWNER,
       tokenUri: "ar://full",
-      make: "Honda",
-      model: "Civic",
-      vin: "VIN123",
     });
 
     assert.equal(classifyPassportEntityRow(sparseMinted).kind, "found");

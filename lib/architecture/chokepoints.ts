@@ -917,6 +917,16 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     ],
   },
   {
+    id: "ponder-metadata-join",
+    owner: "src/lib/ponder-metadata-join.ts",
+    rule: "Sole SQL join of kargain_metadata documents to passport and listing rows: LEFT JOIN on (namespace, uri) = (chain_id, token_uri | metadata_uri); document fields from columns and the fields jsonb; vinCheck is duplicate | no_duplicate_found | unknown, unknown without a document or VIN, duplicate only within the same VM scope",
+    guardTests: [
+      "ponder-passport-entity-union.test.ts",
+      "metadata-capture-product.test.ts",
+      "ponder-read-path-ready.test.ts",
+    ],
+  },
+  {
     id: "ponder-read-namespaces",
     owner: "src/lib/ponder-read-namespaces.ts",
     rule: "UNION ANY(...) namespaces from indexer owner; commercial-active has no process.env or localhost id",
@@ -1091,6 +1101,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: [
       "ponder-executable-fingerprint.test.ts",
       "ponder-indexing-env-census-policy.test.ts",
+      "ponder-indexing-metadata-closure-policy.test.ts",
       "static-import-specifiers.test.ts",
       "ponder-readiness-probe.test.ts",
       "deploy-preflight.test.ts",

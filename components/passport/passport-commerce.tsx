@@ -21,6 +21,7 @@ import {
 import type { FixedPriceListingDetailProp } from "@/lib/passport/fetch-passport-detail";
 import { derivePassportCommerceRail } from "@/lib/passport/passport-commerce-rail";
 import type { PassportStatus } from "@/lib/types/ponder";
+import type { VinCheck } from "@/lib/passport/vin-check";
 import { cn } from "@/lib/utils";
 
 type CommonProps = {
@@ -31,7 +32,7 @@ type CommonProps = {
   passportOwner: ProtocolOwner;
   passportStatus: PassportStatus;
   custodyUnresolved?: string | null;
-  duplicateVin: boolean;
+  vinCheck: VinCheck;
   hadDispute: boolean;
 };
 
@@ -78,7 +79,7 @@ function ResolvedPassportCommerce({
   passportOwner,
   passportStatus,
   custodyUnresolved,
-  duplicateVin,
+  vinCheck,
   hadDispute,
 }: ResolvedProps) {
   const facts = usePassportCommerceFacts({
@@ -155,7 +156,7 @@ function ResolvedPassportCommerce({
             passportStatus={passportStatus}
             ponderCustodyChain={commerceChainId}
             custodyUnresolved={custodyUnresolved}
-            duplicateVin={duplicateVin}
+            vinCheck={vinCheck}
             hadDispute={hadDispute}
           />
           <PassportSellPanel

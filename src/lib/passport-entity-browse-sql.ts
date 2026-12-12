@@ -1,7 +1,8 @@
 /**
  * Raw SQL consignment browse with passport entity UNION join (S7c-4).
  * Filter parse/bounds: `lib/marketplace/consignment-browse-filters.ts`.
- * Drizzle browse owner (EVM-only passport): `ponder-consignment-browse.ts`.
+ * `p` is the passport entity relation: chain facts joined to the document by
+ * `ponder-metadata-join`, so document filters read its select aliases.
  */
 
 import pg from "pg";

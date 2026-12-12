@@ -14,6 +14,7 @@ import {
   type PassportMetadata,
 } from "@/lib/passport/fetch-arweave-metadata";
 import { passportStatusFromChainIndex } from "@/lib/passport/passport-status-chain";
+import { parseVinCheck } from "@/lib/passport/vin-check";
 import { parseCustodyUnresolvedCause } from "@/lib/custody/normalized-event";
 import {
   isPassportEntityAbsence,
@@ -143,7 +144,7 @@ export function parsePonderPassport(raw: unknown): PonderPassportDetail | null {
     obj.disputeWithdrawnAt != null ? String(obj.disputeWithdrawnAt) : "0";
   const lastVerificationResetAt =
     obj.lastVerificationResetAt != null ? String(obj.lastVerificationResetAt) : "0";
-  const duplicateVin = obj.duplicateVin === true;
+  const vinCheck = parseVinCheck(obj.vinCheck);
   const lastMetadataChangeAt =
     obj.lastMetadataChangeAt != null ? String(obj.lastMetadataChangeAt) : "0";
   const verificationResetCount =
@@ -225,7 +226,7 @@ export function parsePonderPassport(raw: unknown): PonderPassportDetail | null {
     disputeReason,
     disputeWithdrawnAt,
     lastVerificationResetAt,
-    duplicateVin,
+    vinCheck,
     lastMetadataChangeAt,
     verificationResetCount: Number.isFinite(verificationResetCount)
       ? verificationResetCount

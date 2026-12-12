@@ -72,6 +72,12 @@ export const PONDER_IMPLEMENTED_ROUTES: readonly PonderRouteDef[] = [
     query: [],
   },
   {
+    id: "metadataStatus",
+    method: "GET",
+    path: "/metadata-status",
+    query: [],
+  },
+  {
     id: "consignments.list",
     method: "GET",
     path: "/consignments",

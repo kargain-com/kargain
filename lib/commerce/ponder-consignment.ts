@@ -14,6 +14,7 @@ import {
 import type { CommerceMode } from "@/lib/commerce/mode";
 import type { CustodyUnresolvedCause } from "@/lib/types/ponder";
 import { parseCustodyUnresolvedCause } from "@/lib/custody/normalized-event";
+import { parseVinCheck, type VinCheck } from "@/lib/passport/vin-check";
 
 /** Indexed consignment phase — richer than the on-chain enum. */
 export type IndexedConsignmentPhase =
@@ -120,7 +121,7 @@ export type PonderConsignmentRow = {
   /** Immutable passport origin when denormed by API. */
   originChainId?: number | null;
   mileageKm?: number | null;
-  duplicateVin?: boolean | null;
+  vinCheck?: VinCheck | null;
   fuelType?: string | null;
   bodyType?: string | null;
   transmission?: string | null;
@@ -163,7 +164,7 @@ export type ConsignmentRecord = {
   readonly coverPhotoUri: string | null;
   readonly status: string | null;
   readonly verifier: string | null;
-  readonly duplicateVin: boolean;
+  readonly vinCheck: VinCheck;
   readonly mileageKm: number | null;
   /** Where the NFT lives now (passport denorm; null when fold unresolved). */
   readonly custodyChain: number | null;
@@ -235,7 +236,7 @@ export function mapConsignmentRow(
     coverPhotoUri: row.coverPhotoUri ?? null,
     status: row.status ?? null,
     verifier: row.verifier ?? null,
-    duplicateVin: row.duplicateVin === true,
+    vinCheck: parseVinCheck(row.vinCheck),
     mileageKm: row.mileageKm ?? null,
     custodyChain:
       typeof row.custodyChain === "number" && Number.isFinite(row.custodyChain)

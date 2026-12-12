@@ -7,6 +7,12 @@
  */
 import pg from "pg";
 
+import { METADATA_SCHEMA } from "../../lib/metadata-capture/schema.js";
+
+import {
+  karProDocumentJoinSql,
+  karProDocumentSelectSql,
+} from "./ponder-metadata-join.js";
 import { buildPassportEntityUnionSubquery, getEntityPool } from "./ponder-passport-entity.js";
 import {
   buildUnionPassportRecordsSql,
@@ -22,9 +28,16 @@ const SVM_PROJECTION_REQUIRED = [
   "kargain_svm_projection.custody_determining_event",
 ] as const;
 
+const METADATA_REQUIRED = [
+  `${METADATA_SCHEMA}.passport_document`,
+  `${METADATA_SCHEMA}.kar_pro_document`,
+  `${METADATA_SCHEMA}.capture_pass`,
+] as const;
+
 const WRITER_REQUIRED_TABLES = [
   "consignment",
   "passport",
+  "verifier",
   "passport_record",
   "passport_uri_history",
   "bridge_crossing",
@@ -36,6 +49,7 @@ export function readPathRequiredRelations(): readonly string[] {
   return [
     ...WRITER_REQUIRED_TABLES.map((t) => ponderQualifiedTable(t)),
     ...SVM_PROJECTION_REQUIRED,
+    ...METADATA_REQUIRED,
   ];
 }
 
@@ -45,6 +59,7 @@ export const READ_PATH_PROBE_NAMES = [
   "passport_record_union",
   "passport_uri_history_union",
   "passport_custody_sources",
+  "verifier_document_join",
 ] as const;
 
 export type ReadPathProbeName = (typeof READ_PATH_PROBE_NAMES)[number];
@@ -140,6 +155,10 @@ async function runProbeQueries(
     FROM ${ponderQualifiedTable("consignment")} c
     LEFT JOIN ${buildPassportEntityUnionSubquery(namespaces, true)} p ON c.token_id = p.id
     LIMIT 0`;
+  const verifierJoinSql = `SELECT v.id, ${karProDocumentSelectSql()}
+    FROM ${ponderQualifiedTable("verifier")} AS v
+    ${karProDocumentJoinSql({ profileAlias: "v" })}
+    LIMIT 0`;
   const custodySql = `SELECT token_id
     FROM ${ponderQualifiedTable("custody_determining_event")}
     WHERE token_id = $1
@@ -159,6 +178,7 @@ async function runProbeQueries(
     pool.query(provenanceSql.sql, provenanceSql.params),
     pool.query(uriSql.sql, uriSql.params),
     pool.query(custodySql, ["0", [...namespaces]]),
+    pool.query(verifierJoinSql),
   ]);
 
   return READ_PATH_PROBE_NAMES;

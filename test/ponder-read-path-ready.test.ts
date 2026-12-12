@@ -22,6 +22,7 @@ import {
   ponderQualifiedTable,
   quotePgIdent,
 } from "../src/lib/ponder-writer-schema.js";
+import { registerMetadataJoinFunctions } from "./fixtures/pg-mem-metadata-functions.ts";
 import { ensureTestWriterSchema } from "./fixtures/writer-schema.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -41,35 +42,33 @@ CREATE TABLE IF NOT EXISTS ${t("passport")} (
   verifier TEXT NOT NULL DEFAULT '',
   verified_at BIGINT NOT NULL DEFAULT 0,
   token_uri TEXT NOT NULL DEFAULT '',
-  cover_photo_uri TEXT NOT NULL DEFAULT '',
-  vin TEXT NOT NULL DEFAULT '',
-  make TEXT NOT NULL DEFAULT '',
-  model TEXT NOT NULL DEFAULT '',
-  year INTEGER NOT NULL DEFAULT 0,
-  mileage_km INTEGER NOT NULL DEFAULT 0,
   last_disputer TEXT NOT NULL DEFAULT '',
   dispute_reason TEXT NOT NULL DEFAULT '',
   dispute_withdrawn_at BIGINT NOT NULL DEFAULT 0,
   last_verification_reset_at BIGINT NOT NULL DEFAULT 0,
-  duplicate_vin BOOLEAN NOT NULL DEFAULT false,
   last_metadata_change_at BIGINT NOT NULL DEFAULT 0,
   verification_reset_count INTEGER NOT NULL DEFAULT 0,
   had_dispute BOOLEAN NOT NULL DEFAULT false,
   last_dispute_resolved_at BIGINT NOT NULL DEFAULT 0,
   last_dispute_terminal TEXT NOT NULL DEFAULT '',
   dispute_opened_at BIGINT NOT NULL DEFAULT 0,
-  fuel_type TEXT NOT NULL DEFAULT '',
-  body_type TEXT NOT NULL DEFAULT '',
-  transmission TEXT NOT NULL DEFAULT '',
-  condition TEXT NOT NULL DEFAULT '',
-  vehicle_type TEXT NOT NULL DEFAULT '',
-  colour TEXT NOT NULL DEFAULT '',
-  location_label TEXT NOT NULL DEFAULT '',
-  location_place_id TEXT NOT NULL DEFAULT '',
-  location_country_code TEXT NOT NULL DEFAULT '',
   dispute_deposit BIGINT,
   created_at BIGINT NOT NULL DEFAULT 0,
   updated_at BIGINT NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS ${t("verifier")} (
+  id TEXT PRIMARY KEY,
+  chain_id INTEGER NOT NULL,
+  address TEXT NOT NULL,
+  category INTEGER NOT NULL DEFAULT 5,
+  name TEXT NOT NULL DEFAULT '',
+  metadata_uri TEXT NOT NULL DEFAULT '',
+  stake_asset TEXT NOT NULL DEFAULT '',
+  stake_amount TEXT NOT NULL DEFAULT '0',
+  verification_fee BIGINT NOT NULL DEFAULT 0,
+  active BOOLEAN NOT NULL DEFAULT false,
+  joined_at BIGINT NOT NULL DEFAULT 0,
+  left_at BIGINT NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS ${t("passport_record")} (
   id TEXT PRIMARY KEY,
@@ -141,6 +140,33 @@ CREATE TABLE IF NOT EXISTS ${t("consignment")} (
 `;
 }
 
+const METADATA_DDL = `
+CREATE SCHEMA IF NOT EXISTS kargain_metadata;
+CREATE TABLE IF NOT EXISTS kargain_metadata.passport_document (
+  namespace BIGINT NOT NULL,
+  uri TEXT NOT NULL,
+  vin TEXT,
+  make TEXT,
+  model TEXT,
+  year INTEGER,
+  fields JSONB,
+  cover_photo_uri TEXT,
+  location_label TEXT,
+  PRIMARY KEY (namespace, uri)
+);
+CREATE TABLE IF NOT EXISTS kargain_metadata.kar_pro_document (
+  namespace BIGINT NOT NULL,
+  uri TEXT NOT NULL,
+  slug TEXT,
+  fields JSONB,
+  PRIMARY KEY (namespace, uri)
+);
+CREATE TABLE IF NOT EXISTS kargain_metadata.capture_pass (
+  id INTEGER PRIMARY KEY,
+  completed_at TIMESTAMP NOT NULL
+);
+`;
+
 function projectionDdl(): string {
   return fs.readFileSync(
     path.join(ROOT, "svm-ingest/db/projection-schema.sql"),
@@ -152,15 +178,25 @@ function normalizeRegclass(value: string): string {
   return value.replaceAll('"', "");
 }
 
-async function createReadinessPool(args: { withProjection: boolean }): Promise<pg.Pool> {
+async function createReadinessPool(args: {
+  withProjection: boolean;
+  withMetadata?: boolean;
+}): Promise<pg.Pool> {
   ensureTestWriterSchema();
+  const withMetadata = args.withMetadata ?? true;
   const db = newDb({ autoCreateForeignKeyIndices: true });
   const existingRelations = new Set(
     readPathRequiredRelations()
-      .filter((rel) => !rel.startsWith("kargain_svm_"))
+      .filter(
+        (rel) =>
+          !rel.startsWith("kargain_svm_") &&
+          (withMetadata || !rel.startsWith("kargain_metadata.")),
+      )
       .map(normalizeRegclass),
   );
+  registerMetadataJoinFunctions(db);
   db.public.none(evmDdl());
+  if (withMetadata) db.public.none(METADATA_DDL);
   if (args.withProjection) {
     db.public.none(projectionDdl());
     existingRelations.add("kargain_svm_projection.passport");
@@ -274,6 +310,7 @@ describe("ponder read-path readiness", () => {
       "passport_record_union",
       "passport_uri_history_union",
       "passport_custody_sources",
+      "verifier_document_join",
     ]);
 
     const consignments = await app.request("/consignments");
@@ -283,6 +320,33 @@ describe("ponder read-path readiness", () => {
       total: 0,
       statusCounts: { UNVERIFIED: 0, VERIFIED: 0, DISPUTED: 0 },
     });
+  });
+
+  it("names missing metadata relations as not ready", async () => {
+    const pool = await createReadinessPool({
+      withProjection: true,
+      withMetadata: false,
+    });
+    const readReady = await readinessApp(pool).request("/read-path-ready");
+    assert.equal(readReady.status, 503);
+    const body = await readReady.json();
+    assert.deepEqual(
+      body.missingRelations.filter((rel: string) =>
+        rel.startsWith("kargain_metadata."),
+      ),
+      [
+        "kargain_metadata.capture_pass",
+        "kargain_metadata.kar_pro_document",
+        "kargain_metadata.passport_document",
+      ],
+    );
+  });
+
+  it("requires the capture store relations", () => {
+    const required = readPathRequiredRelations();
+    for (const rel of ["passport_document", "kar_pro_document", "capture_pass"]) {
+      assert.ok(required.includes(`kargain_metadata.${rel}`), rel);
+    }
   });
 
   it("constructed violation: dropping the SVM arm changes the browse probe form", () => {

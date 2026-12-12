@@ -1,46 +1,21 @@
 /**
- * Product-facing vinCheck / buy-risk port for ADR 0020 §d (test-only until #101).
- * Expected values are written here — not computed by today's product code.
+ * Planted vinCheck / buy-risk defects for ADR 0020 §d.
+ * Reference behaviour is the production owners (lib/passport/vin-check.ts,
+ * lib/passport/trust-signals.ts) imported directly by the test.
  */
 
-export type VinCheck = "duplicate" | "no_duplicate_found" | "unknown";
+import {
+  vinCheckFromDocument,
+  type VinCheck,
+  type VinCheckInput,
+} from "../../lib/passport/vin-check.ts";
 
-export type VinCheckInput = {
-  /** Document present for this passport URI? */
-  hasDocument: boolean;
-  /** VIN extracted from the document, if any. */
-  vin: string | null;
-  /** Other passports in the same VM scope with the same VIN and a document. */
-  otherWithSameVin: number;
-};
-
-/**
- * Reference vinCheck (ADR §d). unknown without a document or without a VIN.
- */
-export function vinCheckFromDocument(input: VinCheckInput): VinCheck {
-  if (!input.hasDocument) return "unknown";
-  if (input.vin == null || input.vin.trim() === "") return "unknown";
-  if (input.otherWithSameVin > 0) return "duplicate";
-  return "no_duplicate_found";
-}
+export type { VinCheck, VinCheckInput };
 
 export type BuyRiskInput = {
   passportStatus: "UNVERIFIED" | "VERIFIED" | "DISPUTED";
   vinCheck: VinCheck;
 };
-
-/**
- * Reference buy-risk: unknown VIN requires acknowledgment (ADR §d), along with
- * unverified / disputed / duplicate.
- */
-export function needsBuyRiskAckForVinCheck(input: BuyRiskInput): boolean {
-  return (
-    input.passportStatus === "UNVERIFIED" ||
-    input.passportStatus === "DISPUTED" ||
-    input.vinCheck === "duplicate" ||
-    input.vinCheck === "unknown"
-  );
-}
 
 /**
  * Planted defect: treat unknown as "no duplicate" (today's duplicateVin:false class).

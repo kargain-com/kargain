@@ -1,5 +1,5 @@
 /**
- * Live fold upserts only payload-touched passports + duplicateVin companions.
+ * Live fold upserts only payload-touched passports (no VIN companions: ADR 0020 §e).
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -71,48 +71,25 @@ function draftEntity(
 }
 
 describe("svm projection touched upsert", () => {
-  it("VIN becoming duplicate upserts only the companions", () => {
-    const state = emptyEntityProjectionReplayState();
-    const a = draftEntity(1, "VIN-A");
-    const b = draftEntity(2, "VIN-B");
-    const c = draftEntity(3, "VIN-C");
-    state.entities.set(a.id, a);
-    state.entities.set(b.id, b);
-    state.entities.set(c.id, c);
-
-    a.vin = "VIN-B";
-    const out = finalizeTouchedEntityProjectionState(
-      state,
-      new Set([a.id]),
-    );
-    const ids = out.map((r) => r.id).sort();
-    assert.deepEqual(ids, [a.id, b.id].sort());
-    assert.equal(state.entities.get(a.id)?.duplicateVin, true);
-    assert.equal(state.entities.get(b.id)?.duplicateVin, true);
-    assert.equal(state.entities.get(c.id)?.duplicateVin, false);
-  });
-
-  it("VIN leaving a shared value clears the companion", () => {
+  it("finalizeTouched returns only touched passports and never recomputes duplicateVin", () => {
     const state = emptyEntityProjectionReplayState();
     const a = draftEntity(1, "SHARED");
     const b = draftEntity(2, "SHARED");
     const c = draftEntity(3, "OTHER");
-    a.duplicateVin = true;
-    b.duplicateVin = true;
     state.entities.set(a.id, a);
     state.entities.set(b.id, b);
     state.entities.set(c.id, c);
 
-    a.vin = "UNIQUE";
     const out = finalizeTouchedEntityProjectionState(
       state,
-      new Set([a.id]),
+      new Set([a.id, "unknown-id"]),
     );
-    const ids = out.map((r) => r.id).sort();
-    assert.deepEqual(ids, [a.id, b.id].sort());
+    assert.deepEqual(
+      out.map((r) => r.id),
+      [a.id],
+    );
     assert.equal(state.entities.get(a.id)?.duplicateVin, false);
     assert.equal(state.entities.get(b.id)?.duplicateVin, false);
-    assert.equal(state.entities.get(c.id)?.duplicateVin, false);
   });
 
   it("after seeding many passports one URI update upserts only the touched row", async () => {
@@ -155,35 +132,7 @@ describe("svm projection touched upsert", () => {
       },
     };
 
-    await projectPayloadsIntoWriter(counting, [payload], state, [
-      {
-        id: `${FIXTURE_NAMESPACE}:ar://touched-only:digest`,
-        namespace: FIXTURE_NAMESPACE,
-        uri: "ar://touched-only",
-        contentSha256: "ab".repeat(32),
-        parsedJson: { vin: "VIN-0" },
-        sourcePayloadId: payload.id,
-        slot: 2,
-        status: "captured",
-        denorm: {
-          vin: "VIN-0",
-          make: "M",
-          model: "X",
-          year: 2024,
-          mileageKm: 1,
-          fuelType: "",
-          bodyType: "",
-          transmission: "",
-          condition: "",
-          vehicleType: "",
-          colour: "",
-          coverPhotoUri: "",
-          locationLabel: "",
-          locationPlaceId: "",
-          locationCountryCode: "",
-        },
-      },
-    ]);
+    await projectPayloadsIntoWriter(counting, [payload], state);
 
     assert.equal(upserted, 1);
     assert.ok(upserted < N);

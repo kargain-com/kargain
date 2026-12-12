@@ -48,6 +48,7 @@ import type { PassportStatus } from "@/lib/types/ponder";
 import { DELIST_BEFORE_AUCTION_HINT } from "@/lib/auction/sale-form-copy";
 import type { FixedPriceListingDetailProp } from "@/lib/passport/fetch-passport-detail";
 import type { ProtocolOwner } from "@/lib/web3/protocol-address";
+import type { VinCheck } from "@/lib/passport/vin-check";
 
 type Props = {
   chainId: number;
@@ -58,7 +59,7 @@ type Props = {
   passportStatus: PassportStatus;
   ponderCustodyChain?: number;
   custodyUnresolved?: string | null;
-  duplicateVin: boolean;
+  vinCheck: VinCheck;
   hadDispute: boolean;
 };
 
@@ -79,7 +80,7 @@ export function ListingDetailClientIsland({
   passportStatus,
   ponderCustodyChain,
   custodyUnresolved,
-  duplicateVin,
+  vinCheck,
   hadDispute,
 }: Props) {
   const { account } = useActiveAccount();
@@ -252,7 +253,7 @@ export function ListingDetailClientIsland({
           tokenId={tokenId}
           listing={effectiveListing}
           passportStatus={passportStatus}
-          duplicateVin={duplicateVin}
+          vinCheck={vinCheck}
           hadDispute={hadDispute}
           directPaymentNote={directPaymentNote}
         />

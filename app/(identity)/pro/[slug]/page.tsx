@@ -16,7 +16,7 @@ import { categoryIndexToLabel } from "@/lib/kar-pro/kar-pro-metadata";
 import { karProNetworkInstrumentLine } from "@/lib/kar-pro/membership-roster";
 import { proConsignmentsHref, proShowroomHref } from "@/lib/kar-pro/pro-showroom-href";
 import { categoryLabel, instrumentReadoutPanel, monoLink, monoLinkSm, sansLink, sansLinkUnderline } from "@/lib/design/instrument-classes";
-import { arUriToHttp } from "@/lib/passport/index-passport-metadata";
+import { arUriToHttp } from "@/lib/storage/ar-gateway";
 import { formatPassportTitle, parsePassportTokenId } from "@/lib/passport/passport-token-id";
 import type { PonderVerifierAttestation } from "@/lib/types/ponder";
 import { parseOptionalChainParam } from "@/lib/web3/chain-context";

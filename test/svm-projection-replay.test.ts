@@ -13,7 +13,6 @@ import {
   type PassportUriHistoryProjectionDraft,
   type RawPayloadForProjection,
 } from "../lib/svm/project-raw-to-projection.js";
-import type { MetadataSnapshotRow } from "../lib/svm/raw-replay-digest.js";
 import { ingestBlockFromFixture } from "../svm-ingest/ingest-loop.js";
 import {
   projectPayloadsIntoWriter,
@@ -24,9 +23,7 @@ import {
   FIXTURE_BLOCK_PROVENANCE,
   FIXTURE_BLOCK_URI_V2,
   FIXTURE_FOLLOWED_PROGRAMS,
-  FIXTURE_METADATA_JSON,
   FIXTURE_NAMESPACE,
-  fixtureMetadataFetcher,
 } from "./fixtures/svm-ingest/fixture-block.js";
 import { createMemorySvmProjectionWriter } from "./svm-projection-memory-writer.js";
 import { createMemorySvmRawWriter } from "./svm-ingest-memory-writer.js";
@@ -110,27 +107,11 @@ function snapshotProjectionWriter(
   };
 }
 
-function metadataRowsFromRawWriter(
-  rawWriter: ReturnType<typeof createMemorySvmRawWriter>,
-): MetadataSnapshotRow[] {
-  return rawWriter.metadataSnapshots.map((s) => ({
-    id: s.id,
-    namespace: s.namespace,
-    uri: s.uri,
-    content_sha256: s.contentSha256,
-    parsed_json: s.parsedJson,
-    source_payload_id: s.sourcePayloadId,
-    slot: s.slot,
-    status: s.status,
-  }));
-}
-
 async function rebuildProjectionIntoWriter(
   writer: ReturnType<typeof createMemorySvmProjectionWriter>,
   payloads: readonly RawPayloadForProjection[],
-  metadataSnapshots: readonly MetadataSnapshotRow[] = [],
 ): Promise<void> {
-  const batch = projectStructuredPayloadsOrdered(payloads, metadataSnapshots);
+  const batch = projectStructuredPayloadsOrdered(payloads);
   await writer.insertPassportRecords(batch.passportRecords);
   await writer.insertPassportUriHistoryRows(batch.uriHistory);
   await writer.upsertPassportEntities(batch.passports);
@@ -147,7 +128,6 @@ function assertProjectionPathsEqual(
 
 async function ingestInlineProjection(
   blocks: Array<{ slot: number; transactions: typeof FIXTURE_BLOCK_PROVENANCE.transactions }>,
-  metadataFetcher = fixtureMetadataFetcher(),
   options: { emptyStateBetweenBlocks?: boolean } = {},
 ): Promise<{
   rawWriter: ReturnType<typeof createMemorySvmRawWriter>;
@@ -159,13 +139,11 @@ async function ingestInlineProjection(
   const projector = {
     projectPayloads: async (
       payloads: readonly (typeof rawWriter.payloads)[number][],
-      snapshots?: readonly (typeof rawWriter.metadataSnapshots)[number][],
     ) => {
       inlineState = await projectPayloadsIntoWriter(
         inlineWriter,
         [...payloads],
         inlineState,
-        snapshots ? [...snapshots] : [],
       );
     },
   };
@@ -182,7 +160,6 @@ async function ingestInlineProjection(
       writer: rawWriter,
       projector,
       lastContiguousSlot: lastSlot,
-      metadataFetcher,
     });
     lastSlot = block.slot;
   }
@@ -193,7 +170,6 @@ async function ingestInlineProjection(
 /** Simulates a broken rebuild that drops URI replay state between rows. */
 function projectBrokenRebuildWithoutUriState(
   rows: readonly RawPayloadForProjection[],
-  metadataSnapshots: readonly MetadataSnapshotRow[],
 ): ProjectionSnapshot {
   const passportRecords: PassportRecordProjectionDraft[] = [];
   const uriHistory: PassportUriHistoryProjectionDraft[] = [];
@@ -211,7 +187,7 @@ function projectBrokenRebuildWithoutUriState(
     passportRecords.push(...batch.passportRecords);
     uriHistory.push(...batch.uriHistory);
   }
-  const full = projectStructuredPayloadsOrdered(sorted, metadataSnapshots);
+  const full = projectStructuredPayloadsOrdered(sorted);
   return {
     passportRecords: passportRecords.map(snapshotRecord).sort((a, b) => a.id.localeCompare(b.id)),
     uriHistory: uriHistory.map(snapshotUri).sort((a, b) => a.id.localeCompare(b.id)),
@@ -238,11 +214,7 @@ describe("svm projection replay", () => {
     ]);
 
     const rebuildWriter = createMemorySvmProjectionWriter();
-    await rebuildProjectionIntoWriter(
-      rebuildWriter,
-      rawWriter.payloads,
-      metadataRowsFromRawWriter(rawWriter),
-    );
+    await rebuildProjectionIntoWriter(rebuildWriter, rawWriter.payloads);
 
     assertProjectionPathsEqual(
       snapshotProjectionWriter(inlineWriter),
@@ -254,22 +226,26 @@ describe("svm projection replay", () => {
     assert.equal(inlineWriter.uriHistory[1]?.newUri, "ar://svm-uri-v2");
   });
 
-  it("passport entity inline matches rebuild with metadata snapshots", async () => {
+  it("passport entity inline matches rebuild and leaves document columns empty", async () => {
     const { rawWriter, inlineWriter } = await ingestInlineProjection([
       FIXTURE_BLOCK_ENTITY_MINT,
     ]);
 
-    assert.equal(rawWriter.metadataSnapshots.length, 1);
+    // ADR 0020 §e: ingest captures no metadata and projection carries no document.
+    assert.equal(rawWriter.metadataSnapshots.length, 0);
     assert.equal(inlineWriter.passports.length, 1);
-    assert.equal(inlineWriter.passports[0]?.vin, FIXTURE_METADATA_JSON.vin);
-    assert.equal(inlineWriter.passports[0]?.make, FIXTURE_METADATA_JSON.make);
+    const passport = inlineWriter.passports[0]!;
+    assert.equal(passport.tokenUri, "ar://svm-mint-uri");
+    assert.equal(passport.vin, "");
+    assert.equal(passport.make, "");
+    assert.equal(passport.model, "");
+    assert.equal(passport.year, 0);
+    assert.equal(passport.mileageKm, 0);
+    assert.equal(passport.coverPhotoUri, "");
+    assert.equal(passport.duplicateVin, false);
 
     const rebuildWriter = createMemorySvmProjectionWriter();
-    await rebuildProjectionIntoWriter(
-      rebuildWriter,
-      rawWriter.payloads,
-      metadataRowsFromRawWriter(rawWriter),
-    );
+    await rebuildProjectionIntoWriter(rebuildWriter, rawWriter.payloads);
 
     assertProjectionPathsEqual(
       snapshotProjectionWriter(inlineWriter),
@@ -283,10 +259,7 @@ describe("svm projection replay", () => {
       FIXTURE_BLOCK_URI_V2,
     ]);
     const inlineSnapshot = snapshotProjectionWriter(inlineWriter);
-    const brokenRebuild = projectBrokenRebuildWithoutUriState(
-      rawWriter.payloads,
-      metadataRowsFromRawWriter(rawWriter),
-    );
+    const brokenRebuild = projectBrokenRebuildWithoutUriState(rawWriter.payloads);
 
     assert.notDeepEqual(brokenRebuild.uriHistory, inlineSnapshot.uriHistory);
     assert.throws(
@@ -304,7 +277,6 @@ describe("svm projection replay", () => {
     ]);
     const broken = await ingestInlineProjection(
       [FIXTURE_BLOCK_PROVENANCE, FIXTURE_BLOCK_URI_V2],
-      fixtureMetadataFetcher(),
       { emptyStateBetweenBlocks: true },
     );
 

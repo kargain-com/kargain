@@ -56,6 +56,7 @@ export const HONO_ROUTE_HTTP_FRESHNESS: readonly {
   classId: HttpFreshnessClassId;
 }[] = [
   { path: "/read-path-ready", classId: "ephemeral" },
+  { path: "/metadata-status", classId: "ephemeral" },
 
   // Specific /consignments/* before /consignments/:id
   { path: "/consignments/by-token/:tokenId", classId: "entity" },

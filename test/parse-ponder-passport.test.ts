@@ -22,7 +22,7 @@ const BASE = {
   disputeReason: "",
   disputeWithdrawnAt: "0",
   lastVerificationResetAt: "0",
-  duplicateVin: false,
+  vinCheck: "no_duplicate_found",
   lastMetadataChangeAt: "0",
   verificationResetCount: 0,
   hadDispute: false,
@@ -43,6 +43,20 @@ describe("parsePonderPassport custody", () => {
     const parsed = parsePonderPassport(BASE);
     assert.ok(parsed);
     assert.equal(parsed!.entityOrigin, "minted");
+  });
+
+  it("parses each vinCheck value", () => {
+    for (const vinCheck of ["duplicate", "no_duplicate_found", "unknown"] as const) {
+      assert.equal(parsePonderPassport({ ...BASE, vinCheck })?.vinCheck, vinCheck);
+    }
+  });
+
+  it("reads a missing, boolean or unrecognised vinCheck as unknown", () => {
+    const { vinCheck: _drop, ...rest } = BASE;
+    assert.equal(parsePonderPassport(rest)?.vinCheck, "unknown");
+    assert.equal(parsePonderPassport({ ...BASE, vinCheck: false })?.vinCheck, "unknown");
+    assert.equal(parsePonderPassport({ ...BASE, vinCheck: "clean" })?.vinCheck, "unknown");
+    assert.equal(parsePonderPassport({ ...BASE, duplicateVin: false })?.vinCheck, "no_duplicate_found");
   });
 
   it("refuses pre_mint discriminant — never found from emptiness", () => {

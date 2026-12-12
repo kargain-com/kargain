@@ -34,7 +34,6 @@ import {
   FIXTURE_NAMESPACE,
   FIXTURE_NAMESPACE_B,
   FIXTURE_TOKEN_ID,
-  fixtureMetadataFetcher,
 } from "./fixtures/svm-ingest/fixture-block.ts";
 
 const DATABASE_URL =
@@ -210,14 +209,13 @@ describe("svm projection restart recovery (real Postgres)", async () => {
         writer: rawWriter,
         projector,
         lastContiguousSlot: last,
-        metadataFetcher: fixtureMetadataFetcher(),
       });
       last = block.slot;
     }
     return last;
   }
 
-  it("stop once at each write then resume to end matches rebuild with metadata", async () => {
+  it("stop once at each write then resume to end matches rebuild", async () => {
     await resetSchemas();
     const controlRaw = createSvmRawWriter(pool);
     const controlProj = createSvmProjectionWriter(pool);
@@ -236,9 +234,10 @@ describe("svm projection restart recovery (real Postgres)", async () => {
       FIXTURE_NAMESPACE,
     );
     assert.equal(await passportField(pool, "verification_reset_count"), "1");
-    assert.equal(await passportField(pool, "vin"), "SVMFIXTUREVIN001");
-    assert.equal(await passportField(pool, "make"), "Fixture");
-    assert.equal(await passportField(pool, "model"), "SVM");
+    // Document columns are not projected (ADR 0020 §e).
+    assert.equal(await passportField(pool, "vin"), "");
+    assert.equal(await passportField(pool, "make"), "");
+    assert.equal(await passportField(pool, "duplicate_vin"), "false");
 
     let sawStop = false;
     for (let W = 1; W <= 500; W++) {
@@ -295,9 +294,9 @@ describe("svm projection restart recovery (real Postgres)", async () => {
         controlDigest.digest,
         `digest mismatch after stop at write ${W}`,
       );
-      assert.equal(await passportField(pool, "vin"), "SVMFIXTUREVIN001");
-      assert.equal(await passportField(pool, "make"), "Fixture");
-      assert.equal(await passportField(pool, "model"), "SVM");
+      assert.equal(await passportField(pool, "vin"), "");
+      assert.equal(await passportField(pool, "make"), "");
+      assert.equal(await passportField(pool, "duplicate_vin"), "false");
       assert.equal(await passportField(pool, "verification_reset_count"), "1");
       assert.equal(await passportField(pool, "had_dispute"), "true");
 
@@ -408,7 +407,6 @@ describe("svm projection restart recovery (real Postgres)", async () => {
       writer: rawWriter,
       projector: restarted,
       lastContiguousSlot: FIXTURE_BLOCK_LIFECYCLE.slot,
-      metadataFetcher: fixtureMetadataFetcher(),
     });
 
     assert.equal(await passportField(pool, "verification_reset_count"), "1");
@@ -435,7 +433,6 @@ describe("svm projection restart recovery (real Postgres)", async () => {
       writer: rawWriter,
       projector: projectorB,
       lastContiguousSlot: FIXTURE_BLOCK_NAMESPACE_B_MINT.slot - 1,
-      metadataFetcher: fixtureMetadataFetcher(),
     });
 
     const beforeB = await pool.query<{ c: string }>(
