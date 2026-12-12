@@ -76,6 +76,21 @@ export type RecordedFetchControl = {
   /** Every fetch attempt in order (ADR §c request-scope checker). */
   requestLog: () => readonly FetchLogEntry[];
   clearRequestLog: () => void;
+  /**
+   * Recorded GraphQL request for a gateway URL + arweave id, when a route
+   * carries one. Stand probes send this — never invent a query for a fixture.
+   */
+  graphqlRequestFor: (
+    graphqlUrl: string,
+    id: string,
+  ) => RecordedGraphqlRequest | null;
+  /**
+   * Any recorded GraphQL request shape for this URL (for probing an id that
+   * has no fixture: same query, variables.id substituted).
+   */
+  graphqlRequestTemplateFor: (
+    graphqlUrl: string,
+  ) => RecordedGraphqlRequest | null;
 };
 
 function routeKey(method: string, url: string): string {
@@ -302,6 +317,41 @@ export function createRecordedFetch(
     return new Response("not found", { status: 404 });
   };
 
+  const graphqlRequestFor = (
+    graphqlUrl: string,
+    id: string,
+  ): RecordedGraphqlRequest | null => {
+    const href = new URL(graphqlUrl).href;
+    for (const s of states) {
+      if (s.method !== "POST" || s.url !== href || s.graphqlRequest == null) {
+        continue;
+      }
+      if (s.graphqlRequest.variables.id === id) {
+        return {
+          query: s.graphqlRequest.query,
+          variables: { ...s.graphqlRequest.variables },
+        };
+      }
+    }
+    return null;
+  };
+
+  const graphqlRequestTemplateFor = (
+    graphqlUrl: string,
+  ): RecordedGraphqlRequest | null => {
+    const href = new URL(graphqlUrl).href;
+    for (const s of states) {
+      if (s.method !== "POST" || s.url !== href || s.graphqlRequest == null) {
+        continue;
+      }
+      return {
+        query: s.graphqlRequest.query,
+        variables: { ...s.graphqlRequest.variables },
+      };
+    }
+    return null;
+  };
+
   return {
     fetch: fetchImpl,
     enqueueFailure,
@@ -310,6 +360,8 @@ export function createRecordedFetch(
     clearRequestLog: () => {
       log.length = 0;
     },
+    graphqlRequestFor,
+    graphqlRequestTemplateFor,
   };
 }
 
@@ -346,6 +398,28 @@ export type MetadataCaptureWorld = CaptureWorld & {
   /** Test control for enqueueing failures (optional). */
   recorded?: RecordedFetchControl;
 };
+
+/**
+ * GraphQL request the stand must send for this gateway+id: the fixture's
+ * recorded request when present; otherwise the same query shape recorded for
+ * that gateway URL with `variables.id` set to this id (probe of an unknown id).
+ * Returns null only when the world has no GraphQL routes for the URL.
+ */
+export function recordedGraphqlRequestFor(
+  world: CaptureWorld & { recorded?: RecordedFetchControl },
+  gatewayBase: string,
+  id: string,
+): RecordedGraphqlRequest | null {
+  const url = `${gatewayBase.replace(/\/$/, "")}/graphql`;
+  const exact = world.recorded?.graphqlRequestFor(url, id);
+  if (exact != null) return exact;
+  const template = world.recorded?.graphqlRequestTemplateFor(url);
+  if (template == null) return null;
+  return {
+    query: template.query,
+    variables: { ...template.variables, id },
+  };
+}
 
 export function worldFromRecorded(
   recorded: RecordedFetchControl,

@@ -1,11 +1,16 @@
 {
   "status": 200,
+  "request": {
+    "query": "query MetadataItem($id: ID!) {\n  transaction(id: $id) {\n    id\n    signature\n    anchor\n    recipient\n    tags { name value }\n    owner { key }\n  }\n}",
+    "variables": {
+      "id": "RQBkdruZKv3GeCq9h9F9Xhn_u-hdYbgtlYk-nfzOtmc"
+    }
+  },
   "body": {
     "data": {
       "transaction": {
         "id": "RQBkdruZKv3GeCq9h9F9Xhn_u-hdYbgtlYk-nfzOtmc",
         "signature": "HGNeJw55t42v__Lf82Kng3kAYOvQAV1tgy4eG55qy51tpl4R0GIol_pAw9n_yWvpj-u0mW6xCUAfXTzqXiJwOBs",
-        "signatureType": null,
         "anchor": "",
         "recipient": "",
         "tags": [
@@ -28,18 +33,16 @@
         ],
         "owner": {
           "key": "BJZe-rdvQWWrJ6U_ZgAxfn4LEvD1iJm6QyXhFCP13D7nNOku4JtEAR_YO8Yv6bNVqgTjDFFQoUHRktYSA39u7RQ"
-        },
-        "data": {
-          "size": "1007"
         }
       }
     }
   },
   "provenance": {
-    "kind": "live-gateway",
+    "kind": "projected-from-live-recording",
     "gateway": "https://ar-io.dev",
     "id": "RQBkdruZKv3GeCq9h9F9Xhn_u-hdYbgtlYk-nfzOtmc",
-    "recordedAt": "2026-12-11",
-    "note": "sandbox passport #13 on 84532; signatureType null; data.size string"
+    "recordedAt": "2026-12-12",
+    "sourceRecording": "2026-12-11",
+    "note": "GraphQL index returned transaction:null on 2026-12-12 (sandbox purge). Body is the field subset of the 2026-12-11 live answer for the current capture query (no signatureType/data.size). Raw re-recorded live the same day."
   }
 }

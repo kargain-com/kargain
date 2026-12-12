@@ -1,23 +1,29 @@
 /**
  * Recorded Arweave gateway answers for the ADR 0020 metadata-capture harness.
  *
- * Provenance (2026-12-10 / 2026-12-11):
+ * Every GraphQL fixture carries `request` (query + variables) with the answer.
+ * The fake serves a fixture only to that request; probes send it.
+ *
+ * Provenance (2026-12-10 / 2026-12-11 / 2026-12-12):
  * - Live keyless GET `{gateway}/raw/{id}` with redirect hops (manual follow;
  *   stop if a hop leaves the gateway host / subdomains over https).
  * - Live POST `{gateway}/graphql` for signature header fields.
  * - Gateways: ar-io.dev, turbo-gateway.com, arweave.net.
  * - Ids from #101 measurements: type-3 `2Z3INhBsgBNz-…`, product type-3
  *   `7ASSbbwfn_…`, type-4 `71FhXqg7Rjcs…` / `zxCpqypXXE9p…`, plus a never-existed id.
- * - `RQBkdruZKv3…` (2026-12-11): ar-io.dev sandbox passport #13 on 84532;
- *   GraphQL `signatureType: null`, `data.size` string `"1007"`; `/raw` 1007 bytes;
- *   no redirects. Sandbox purges ~3 days after 11 Dec 2026.
+ * - `RQBkdruZKv3…`: sandbox passport #13 on 84532. Raw re-recorded 2026-12-12
+ *   (still 1007 bytes). GraphQL index was already purged (`transaction: null`);
+ *   the current-query fixture is the field subset of the 2026-12-11 answer.
+ *   Legacy full answer (signatureType null, string size) is
+ *   `ar-io_dev__RQBkdruZKv3G__graphql-legacy.json`, served only to that old request.
+ * - Fixtures that could not be re-recorded keep their old request.
+ * - Status-only answers (504, refused query, null tx) are recorded as such.
  * - `constructed__ario-type3-broken-header.json`: constructed (not recorded)
  *   defect class from #101 (signature UTF-8 is header-fragment text;
  *   sha256(signature) !== id). Live ar-io GraphQL returned HTTP 504 during
  *   recording; owner/tags taken from the turbo capture of the same id.
  * - `harness-passport-type{3,4}.*` / `harness-passport-novin.*`: deterministic
- *   ANS-104 items minted in-repo for capture/product checks (passport JSON the
- *   product parser accepts). Not live gateway captures.
+ *   ANS-104 items minted in-repo for the current capture query. Not live captures.
  *
  * See catalog.json for per-gateway status/bytes. No CI suite reaches a live gateway.
  */
@@ -57,8 +63,16 @@ export const GATEWAY_BASES = [
 
 export type GatewayBase = (typeof GATEWAY_BASES)[number];
 
+/** Recorded GraphQL request the fixture answered (query + variables). */
+export type GraphqlFixtureRequest = {
+  query: string;
+  variables: Record<string, unknown>;
+};
+
 export type GraphQlFixture = {
   status: number;
+  /** Request this answer was recorded for; required for HTTP-route fixtures. */
+  request: GraphqlFixtureRequest;
   body: {
     data?: {
       transaction?: Record<string, unknown> | null;
@@ -112,6 +126,19 @@ export function readGraphql(gateway: GatewayBase, id: string): GraphQlFixture {
   return JSON.parse(
     readFileSync(
       join(DIR, `${hostKey(gateway)}__${slug(id)}__graphql.json`),
+      "utf8",
+    ),
+  );
+}
+
+/**
+ * Legacy RQBk GraphQL answer (signatureType null, string size) for the old
+ * capture query. Not used by the capture world; fixture suite only.
+ */
+export function readRqbkLegacyGraphql(): GraphQlFixture {
+  return JSON.parse(
+    readFileSync(
+      join(DIR, "ar-io_dev__RQBkdruZKv3G__graphql-legacy.json"),
       "utf8",
     ),
   );

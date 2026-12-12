@@ -1,5 +1,5 @@
 {
-  "recordedAt": "2026-12-11",
+  "recordedAt": "2026-12-12",
   "gateways": [
     "https://ar-io.dev",
     "https://turbo-gateway.com",
@@ -14,13 +14,14 @@
         "file": "ar-io_dev__RQBkdruZKv3G__raw.bin",
         "status": 200,
         "bytes": 1007,
-        "hops": 1
+        "hops": 1,
+        "note": "Re-recorded live 2026-12-12; still 1007 bytes"
       },
       "graphql": {
         "file": "ar-io_dev__RQBkdruZKv3G__graphql.json",
         "status": 200,
         "hasTx": true,
-        "note": "signatureType null; data.size string 1007; recorded 2026-12-11 before sandbox purge"
+        "note": "Current capture query; body projected from 2026-12-11 after GraphQL purge 2026-12-12. Legacy full answer in graphql-legacy.json."
       }
     },
     {

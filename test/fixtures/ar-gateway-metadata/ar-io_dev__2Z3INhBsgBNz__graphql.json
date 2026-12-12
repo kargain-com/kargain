@@ -3,5 +3,15 @@
   "body": {
     "parseError": true,
     "text": "upstream request timeout"
+  },
+  "request": {
+    "query": "query MetadataItem($id: ID!) {\n  transaction(id: $id) {\n    id\n    signature\n    signatureType\n    anchor\n    recipient\n    tags { name value }\n    owner { key }\n    data { size }\n  }\n}",
+    "variables": {
+      "id": "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw"
+    }
+  },
+  "provenance": {
+    "kind": "status-only",
+    "note": "Status-only answer; request is the query sent when recorded (cannot re-record)."
   }
 }

@@ -18,10 +18,7 @@ import {
   proveMetadataDocument,
   signatureIdMatches,
 } from "./metadata-ans104-proof.ts";
-import {
-  STAND_CAPTURE_GRAPHQL_QUERY,
-  STAND_GRAPHQL_QUERY_WITHOUT_SIGNATURE,
-} from "./metadata-capture-graphql.ts";
+import { STAND_GRAPHQL_QUERY_WITHOUT_SIGNATURE } from "./metadata-capture-graphql.ts";
 import { parseStandSignatureHeader } from "./metadata-capture-header-parse.ts";
 import {
   arIdFromUri,
@@ -39,6 +36,7 @@ import {
 import { METADATA_SCHEMA } from "./metadata-capture-schema.ts";
 import {
   createRecordedFetch,
+  recordedGraphqlRequestFor,
   worldFromRecorded,
   type MetadataCaptureWorld,
 } from "./metadata-capture-sim.ts";
@@ -73,19 +71,23 @@ type StandFetch =
   | { kind: "none"; reason: string };
 
 async function fetchGraphqlTx(
-  world: CaptureWorld,
+  world: CaptureWorld & { recorded?: import("./metadata-capture-sim.ts").RecordedFetchControl },
   base: string,
   id: string,
-  query: string = STAND_CAPTURE_GRAPHQL_QUERY,
+  queryOverride?: string,
 ): Promise<unknown | null> {
   const url = `${base.replace(/\/$/, "")}/graphql`;
+  const recorded = recordedGraphqlRequestFor(world, base, id);
+  if (recorded == null && queryOverride == null) return null;
+  const query = queryOverride ?? recorded!.query;
+  const variables = queryOverride != null ? { id } : recorded!.variables;
   try {
     const res = await world.fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         query,
-        variables: { id },
+        variables,
       }),
       signal: AbortSignal.timeout(world.timeoutMs),
       redirect: "manual",
@@ -100,13 +102,13 @@ async function fetchGraphqlTx(
 }
 
 async function standFetchHeader(
-  world: CaptureWorld,
+  world: CaptureWorld & { recorded?: import("./metadata-capture-sim.ts").RecordedFetchControl },
   base: string,
   id: string,
   parse: (raw: unknown) => SignatureHeader | null = parseStandSignatureHeader,
-  query: string = STAND_CAPTURE_GRAPHQL_QUERY,
+  queryOverride?: string,
 ): Promise<StandFetch> {
-  const tx = await fetchGraphqlTx(world, base, id, query);
+  const tx = await fetchGraphqlTx(world, base, id, queryOverride);
   if (tx == null) return { kind: "none", reason: "no_header" };
   const header = parse(tx);
   if (header == null) return { kind: "none", reason: "no_header" };
@@ -200,10 +202,10 @@ function parseRequiringSizeNumber(raw: unknown): SignatureHeader | null {
 
 async function runWithHeaderParse(
   pool: pg.Pool,
-  world: CaptureWorld,
+  world: CaptureWorld & { recorded?: import("./metadata-capture-sim.ts").RecordedFetchControl },
   pending: readonly PendingUri[],
   parse: (raw: unknown) => SignatureHeader | null,
-  query: string = STAND_CAPTURE_GRAPHQL_QUERY,
+  queryOverride?: string,
 ): Promise<CapturePassResult> {
   const stored: string[] = [];
   const deferred: string[] = [];
@@ -219,7 +221,7 @@ async function runWithHeaderParse(
       const bases = world.gatewaysForNamespace(p.namespace);
       let header: SignatureHeader | null = null;
       for (const base of bases) {
-        const h = await standFetchHeader(world, base, id, parse, query);
+        const h = await standFetchHeader(world, base, id, parse, queryOverride);
         if (h.kind !== "header") continue;
         if (!signatureIdMatches(h.header.signature, h.header.id)) continue;
         header = h.header;
@@ -747,7 +749,7 @@ export const PLANTED_CAPTURE_DEFECTS: readonly PlantedCaptureDefect[] = [
   {
     key: "signature_type_number_check",
     property: "P4",
-    doc: "number check on GraphQL signatureType restored (rejects null)",
+    doc: "number check on GraphQL signatureType restored (rejects non-number)",
     scenario: scenarioRqbk(),
     port: {
       runPass: (pool, world, pending) =>
@@ -762,7 +764,7 @@ export const PLANTED_CAPTURE_DEFECTS: readonly PlantedCaptureDefect[] = [
   {
     key: "size_number_check",
     property: "P4",
-    doc: "number check on GraphQL data.size restored (rejects string sizes)",
+    doc: "number check on GraphQL data.size restored (rejects non-number size)",
     scenario: scenarioRqbk(),
     port: {
       runPass: (pool, world, pending) =>

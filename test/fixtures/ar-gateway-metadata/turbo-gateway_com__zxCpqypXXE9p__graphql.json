@@ -30,5 +30,14 @@
         }
       }
     }
+  },
+  "request": {
+    "query": "query MetadataItem($id: ID!) {\n  transaction(id: $id) {\n    id\n    signature\n    signatureType\n    anchor\n    recipient\n    tags { name value }\n    owner { key }\n    data { size }\n  }\n}",
+    "variables": {
+      "id": "zxCpqypXXE9peuHUkOSvhO_w8DpK0TugL5OqHuemhjM"
+    }
+  },
+  "provenance": {
+    "note": "Keeps the request it answered (legacy query with signatureType/data.size); not re-recorded."
   }
 }

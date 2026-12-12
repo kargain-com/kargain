@@ -1,10 +1,10 @@
 /**
- * Stand-local capture GraphQL query (ADR 0020 §c header fields).
- * Independent of lib/metadata-capture — must stay field-aligned with the
- * product's GRAPHQL_QUERY so recorded answers are asked for faithfully.
+ * Stand GraphQL query strings and matching helpers.
+ * Fixtures own the request they answered; probes send that request — this
+ * module does not assign a query onto recorded routes.
  */
 
-/** ADR §c: id, signature, anchor, recipient, tags, owner.key — no signatureType/size. */
+/** Current ADR §c capture query (no signatureType / data.size). */
 export const STAND_CAPTURE_GRAPHQL_QUERY = `query MetadataItem($id: ID!) {
   transaction(id: $id) {
     id
@@ -13,6 +13,23 @@ export const STAND_CAPTURE_GRAPHQL_QUERY = `query MetadataItem($id: ID!) {
     recipient
     tags { name value }
     owner { key }
+  }
+}`;
+
+/**
+ * Pre-fix GraphQL query that asked for signatureType and data.size.
+ * Stamped on fixtures that answered that query and cannot be re-recorded.
+ */
+export const LEGACY_CAPTURE_GRAPHQL_QUERY = `query MetadataItem($id: ID!) {
+  transaction(id: $id) {
+    id
+    signature
+    signatureType
+    anchor
+    recipient
+    tags { name value }
+    owner { key }
+    data { size }
   }
 }`;
 

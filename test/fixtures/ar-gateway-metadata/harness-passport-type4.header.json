@@ -5,7 +5,6 @@
       "transaction": {
         "id": "6pxXycA9ILg9Tj8vjDe-7khFcuPZ69GKHfyAw0URiRM",
         "signature": "l45msNjzsADHaCCtAa-04BpfMwlTbzAtjWnp4KQ__u1bJvSUp0zTBWO7cjtW0qUV65bvAvWfrCgERkGu1Gw4DA",
-        "signatureType": 4,
         "anchor": null,
         "recipient": "",
         "tags": [
@@ -16,9 +15,6 @@
         ],
         "owner": {
           "key": "YAiNaRsCuN__qNoYtycwzoYJ-7BAaaUtboZXg3V8QgE"
-        },
-        "data": {
-          "size": 302
         }
       }
     }
@@ -27,6 +23,14 @@
     "kind": "harness-minted",
     "signatureType": 4,
     "date": "2026-12-10",
-    "seed": "kargain-harness-type4"
+    "seed": "kargain-harness-type4",
+    "requestAligned": "current-capture-query",
+    "updatedAt": "2026-12-12"
+  },
+  "request": {
+    "query": "query MetadataItem($id: ID!) {\n  transaction(id: $id) {\n    id\n    signature\n    anchor\n    recipient\n    tags { name value }\n    owner { key }\n  }\n}",
+    "variables": {
+      "id": "6pxXycA9ILg9Tj8vjDe-7khFcuPZ69GKHfyAw0URiRM"
+    }
   }
 }

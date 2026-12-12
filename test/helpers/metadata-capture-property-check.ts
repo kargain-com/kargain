@@ -6,13 +6,10 @@
 
 import type pg from "pg";
 
-import type { CaptureWorld } from "@/lib/metadata-capture/world";
-
 import {
   proveMetadataDocument,
   signatureIdMatches,
 } from "./metadata-ans104-proof.ts";
-import { STAND_CAPTURE_GRAPHQL_QUERY } from "./metadata-capture-graphql.ts";
 import { parseStandSignatureHeader } from "./metadata-capture-header-parse.ts";
 import {
   AR_ID_RE,
@@ -27,7 +24,11 @@ import {
   parsePassportFields,
 } from "./metadata-capture-reference.ts";
 import { METADATA_SCHEMA } from "./metadata-capture-schema.ts";
-import type { FetchLogEntry, MetadataCaptureWorld } from "./metadata-capture-sim.ts";
+import {
+  recordedGraphqlRequestFor,
+  type FetchLogEntry,
+  type MetadataCaptureWorld,
+} from "./metadata-capture-sim.ts";
 
 export type CheckContext = {
   pool: pg.Pool;
@@ -39,18 +40,20 @@ export type CheckContext = {
 };
 
 async function standHeader(
-  world: CaptureWorld,
+  world: MetadataCaptureWorld,
   base: string,
   id: string,
 ): Promise<{ kind: "header"; header: import("../fixtures/ar-gateway-metadata/index.ts").SignatureHeader } | null> {
   const url = `${base.replace(/\/$/, "")}/graphql`;
+  const graphqlRequest = recordedGraphqlRequestFor(world, base, id);
+  if (graphqlRequest == null) return null;
   try {
     const res = await world.fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        query: STAND_CAPTURE_GRAPHQL_QUERY,
-        variables: { id },
+        query: graphqlRequest.query,
+        variables: graphqlRequest.variables,
       }),
       signal: AbortSignal.timeout(world.timeoutMs),
       redirect: "manual",
@@ -71,7 +74,7 @@ async function standHeader(
 }
 
 async function standRaw(
-  world: CaptureWorld,
+  world: MetadataCaptureWorld,
   base: string,
   id: string,
 ): Promise<Uint8Array | null> {
@@ -98,7 +101,7 @@ async function standRaw(
 
 /** True when some gateway of the URI's namespace can prove the document. */
 export async function namespaceCanProve(
-  world: CaptureWorld,
+  world: MetadataCaptureWorld,
   pending: PendingUri,
 ): Promise<boolean> {
   const id = arIdFromUri(pending.uri);

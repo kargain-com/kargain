@@ -34,7 +34,6 @@ import {
   dropMetadataCaptureSchema,
   METADATA_SCHEMA,
 } from "./helpers/metadata-capture-schema.ts";
-import { STAND_CAPTURE_GRAPHQL_QUERY } from "./helpers/metadata-capture-graphql.ts";
 import {
   createRecordedFetch,
   worldFromRecorded,
@@ -243,10 +242,7 @@ describe("metadata capture port", async () => {
       {
         method: "POST",
         url: `${HARNESS_GATEWAY}/graphql`,
-        graphqlRequest: {
-          query: STAND_CAPTURE_GRAPHQL_QUERY,
-          variables: { id: type3.id },
-        },
+        graphqlRequest: type3.header.request,
         responses: [
           {
             status: 200,

@@ -16,7 +16,6 @@ import {
   signatureIdMatches,
 } from "./metadata-ans104-proof.ts";
 import { parseStandSignatureHeader } from "./metadata-capture-header-parse.ts";
-import { STAND_CAPTURE_GRAPHQL_QUERY } from "./metadata-capture-graphql.ts";
 import {
   AR_ID_RE,
   arIdFromUri,
@@ -25,6 +24,7 @@ import {
   type PendingUri,
 } from "./metadata-capture-port.ts";
 import { METADATA_SCHEMA } from "./metadata-capture-schema.ts";
+import { recordedGraphqlRequestFor } from "./metadata-capture-sim.ts";
 
 export class CaptureCrash extends Error {
   constructor(readonly mutationIndex: number) {
@@ -71,19 +71,21 @@ type StandFetchResult =
   | { kind: "none"; reason: string };
 
 async function standFetchHeader(
-  world: CaptureWorld,
+  world: CaptureWorld & { recorded?: import("./metadata-capture-sim.ts").RecordedFetchControl },
   gatewayBase: string,
   id: string,
 ): Promise<StandFetchResult> {
   const base = gatewayBase.replace(/\/$/, "");
   const url = `${base}/graphql`;
+  const graphqlRequest = recordedGraphqlRequestFor(world, base, id);
+  if (graphqlRequest == null) return { kind: "none", reason: "no_header" };
   try {
     const res = await world.fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        query: STAND_CAPTURE_GRAPHQL_QUERY,
-        variables: { id },
+        query: graphqlRequest.query,
+        variables: graphqlRequest.variables,
       }),
       signal: AbortSignal.timeout(world.timeoutMs),
       redirect: "manual",

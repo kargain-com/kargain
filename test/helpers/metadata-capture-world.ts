@@ -19,7 +19,6 @@ import {
   type GraphQlFixture,
   type HopsFixture,
 } from "../fixtures/ar-gateway-metadata/index.ts";
-import { STAND_CAPTURE_GRAPHQL_QUERY } from "./metadata-capture-graphql.ts";
 import {
   createRecordedFetch,
   worldFromRecorded,
@@ -99,12 +98,22 @@ function graphqlRoute(
   id: string,
   gql: GraphQlFixture,
 ): RecordedHttpRoute {
+  if (gql.request == null) {
+    throw new Error(
+      `GraphQL fixture for ${gateway} ${id} missing recorded request`,
+    );
+  }
+  if (gql.request.variables.id !== id) {
+    throw new Error(
+      `GraphQL fixture request variables.id ${String(gql.request.variables.id)} !== ${id}`,
+    );
+  }
   return {
     method: "POST",
     url: `${gateway.replace(/\/$/, "")}/graphql`,
     graphqlRequest: {
-      query: STAND_CAPTURE_GRAPHQL_QUERY,
-      variables: { id },
+      query: gql.request.query,
+      variables: { ...gql.request.variables },
     },
     responses: [
       {
@@ -153,6 +162,7 @@ function brokenHarnessGraphql(): GraphQlFixture {
   };
   return {
     status: 200,
+    request: type3.header.request,
     body: { data: { transaction: brokenTx } },
   };
 }

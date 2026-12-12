@@ -127,5 +127,8 @@ description = "Recorded ar-io.dev RQBk GraphQL owner.key (ANS-104 type-3 public 
 condition = "AND"
 targetRules = ["generic-api-key"]
 regexTarget = "secret"
-paths = ['''(^|/)test/fixtures/ar-gateway-metadata/ar-io_dev__RQBkdruZKv3G__graphql\.json$''']
+paths = [
+  '''(^|/)test/fixtures/ar-gateway-metadata/ar-io_dev__RQBkdruZKv3G__graphql\.json$''',
+  '''(^|/)test/fixtures/ar-gateway-metadata/ar-io_dev__RQBkdruZKv3G__graphql-legacy\.json$''',
+]
 regexes = ['''^BJZe-rdvQWWrJ6U_ZgAxfn4LEvD1iJm6QyXhFCP13D7nNOku4JtEAR_YO8Yv6bNVqgTjDFFQoUHRktYSA39u7RQ$''']
