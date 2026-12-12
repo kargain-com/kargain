@@ -36,13 +36,14 @@ import { commercialNetworkLabel } from "@/lib/web3/chain-selector-state";
 import { useKeyedReadContracts } from "@/lib/web3/keyed-multicall";
 import { cn } from "@/lib/utils";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
+import type { VinCheck } from "@/lib/passport/vin-check";
 
 type Props = {
   chainId: number;
   tokenId: string;
   listing: ActiveEffectiveListing;
   passportStatus: PassportStatus;
-  duplicateVin: boolean;
+  vinCheck: VinCheck;
   hadDispute: boolean;
   directPaymentNote?: string;
 };
@@ -81,7 +82,7 @@ export function ListingBuyPanel({
   tokenId,
   listing,
   passportStatus,
-  duplicateVin,
+  vinCheck,
   hadDispute,
   directPaymentNote: directPaymentNoteProp,
 }: Props) {
@@ -103,7 +104,7 @@ export function ListingBuyPanel({
   const eip155 = eip155WhenWagmiOk(wagmi);
   const wrongChain = evm.ok && walletChain !== chainId;
   const tid = BigInt(tokenId);
-  const requiresRiskAck = needsBuyRiskAck({ passportStatus, duplicateVin });
+  const requiresRiskAck = needsBuyRiskAck({ passportStatus, vinCheck });
   const { paused: modePaused } = useCommerceModePaused({
     mode: "fixedPrice",
     chainId,
@@ -540,7 +541,7 @@ export function ListingBuyPanel({
         open={riskOpen}
         onOpenChange={setRiskOpen}
         passportStatus={passportStatus}
-        duplicateVin={duplicateVin}
+        vinCheck={vinCheck}
         hadDispute={hadDispute}
         tokenId={tokenId}
         onConfirm={() => {

@@ -2,7 +2,7 @@
  * Naive per-side merge helpers — negative controls for UNION acceptance (S7c-4).
  * Intentionally wrong; not SQL parsers.
  */
-import type { PassportEntityRow } from "../../src/lib/ponder-passport-entity.js";
+import type { PassportChainFactsRow } from "../../src/lib/ponder-passport-entity.js";
 
 const STATUS_ORDER: Record<string, number> = {
   VERIFIED: 0,
@@ -15,9 +15,9 @@ function statusRank(status: string): number {
 }
 
 function sortEntityRows(
-  rows: PassportEntityRow[],
+  rows: PassportChainFactsRow[],
   verifiedFirst: boolean,
-): PassportEntityRow[] {
+): PassportChainFactsRow[] {
   return rows.slice().sort((a, b) => {
     if (verifiedFirst) {
       const sd = statusRank(a.status) - statusRank(b.status);
@@ -37,15 +37,15 @@ type BrowseParsed = {
   offset?: number;
 };
 
-function matchesNamespace(row: PassportEntityRow, namespaces: number[]): boolean {
+function matchesNamespace(row: PassportChainFactsRow, namespaces: number[]): boolean {
   return namespaces.includes(row.chainId);
 }
 
 export function naivePerSideEntityBrowse(
-  state: { evmPassports: PassportEntityRow[]; svmPassports: PassportEntityRow[] },
+  state: { evmPassports: PassportChainFactsRow[]; svmPassports: PassportChainFactsRow[] },
   parsed: BrowseParsed,
-): PassportEntityRow[] {
-  const minted = (r: PassportEntityRow) => r.entityOrigin === "minted";
+): PassportChainFactsRow[] {
+  const minted = (r: PassportChainFactsRow) => r.entityOrigin === "minted";
   const evmPage = sortEntityRows(
     state.evmPassports.filter(
       (r) => minted(r) && matchesNamespace(r, parsed.namespaces),
@@ -83,7 +83,7 @@ function foldStatusCounts(
   return statusCounts;
 }
 
-function groupStatus(rows: PassportEntityRow[]): Array<{ status: string; total: number }> {
+function groupStatus(rows: PassportChainFactsRow[]): Array<{ status: string; total: number }> {
   const map = new Map<string, number>();
   for (const row of rows) {
     map.set(row.status, (map.get(row.status) ?? 0) + 1);
@@ -92,10 +92,10 @@ function groupStatus(rows: PassportEntityRow[]): Array<{ status: string; total: 
 }
 
 export function naivePerSideStatusCounts(
-  state: { evmPassports: PassportEntityRow[]; svmPassports: PassportEntityRow[] },
+  state: { evmPassports: PassportChainFactsRow[]; svmPassports: PassportChainFactsRow[] },
   parsed: Pick<BrowseParsed, "namespaces">,
 ): StatusCounts {
-  const mintedInNs = (rows: PassportEntityRow[]) =>
+  const mintedInNs = (rows: PassportChainFactsRow[]) =>
     rows.filter(
       (r) => r.entityOrigin === "minted" && parsed.namespaces.includes(r.chainId),
     );

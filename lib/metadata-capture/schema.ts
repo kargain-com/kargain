@@ -5,11 +5,8 @@
 
 import type pg from "pg";
 
-import { METADATA_DOCUMENT_MAX_BYTES } from "@/lib/storage/read-metadata-document";
-
-export { METADATA_DOCUMENT_MAX_BYTES };
-
-export const METADATA_SCHEMA = "kargain_metadata";
+export { METADATA_SCHEMA } from "@/lib/metadata-capture/schema-name";
+import { METADATA_SCHEMA } from "@/lib/metadata-capture/schema-name";
 
 /**
  * Apply the capture store. Base columns match the harness; additive columns
@@ -73,5 +70,19 @@ export async function applyMetadataCaptureSchema(
   await client.query(`
     ALTER TABLE ${METADATA_SCHEMA}.kar_pro_document
       ADD COLUMN IF NOT EXISTS fields jsonb
+  `);
+
+  // Additive: browse, vinCheck and slug lookups.
+  await client.query(`
+    CREATE INDEX IF NOT EXISTS passport_document_make_lower_idx
+      ON ${METADATA_SCHEMA}.passport_document (lower(make))
+  `);
+  await client.query(`
+    CREATE INDEX IF NOT EXISTS passport_document_vin_idx
+      ON ${METADATA_SCHEMA}.passport_document (vin)
+  `);
+  await client.query(`
+    CREATE INDEX IF NOT EXISTS kar_pro_document_slug_idx
+      ON ${METADATA_SCHEMA}.kar_pro_document (slug)
   `);
 }

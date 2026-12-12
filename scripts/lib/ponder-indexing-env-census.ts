@@ -26,8 +26,6 @@ export const PONDER_INDEXING_ENV_CENSUS: readonly IndexingEnvCensusEntry[] = [
   { key: "DATABASE_SCHEMA", class: "database" },
   { key: "PONDER_RPC_URLS_*", class: "transport" },
   { key: "PONDER_GETLOGS_BLOCK_RANGE_*", class: "transport" },
-  { key: "ARWEAVE_GATEWAY", class: "transport" },
-  { key: "NEXT_PUBLIC_ARWEAVE_GATEWAY", class: "transport" },
   { key: "PONDER_ENABLE_LOCAL", class: "local" },
   { key: "PONDER_LOCAL_ONLY", class: "local" },
   { key: "PONDER_RPC_URL_31337", class: "local" },

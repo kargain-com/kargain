@@ -1,17 +1,14 @@
 /**
- * Process-level replay check (ADR 0020 P1 / #117 Task 4).
+ * Process-level replay check (ADR 0020 P1 / #101 switch).
  *
- * Same local chain + stored documents, indexed by Ponder under two identities;
- * the second with the network blocked at the process boundary (fixture gateway
- * stopped — no `globalThis.fetch` patch).
+ * P1: same chain + store, indexed under two identities — A with the fixture
+ * gateway serving documents, B with the network blocked at the process
+ * boundary. Answers are equal (join-at-read). Planted handler fetch makes P1 red.
  *
- * CI asserts residual divergence (live ≠ blocked) so the gate stays green on
- * today's handlers. Evidence runs equality (red today). #101 flips residual →
- * equality without rewriting collection.
- *
- * Planted `handler_reads_stored_document`: scratch-patched owners read
- * `kargain_metadata.*_document`; store-present ≠ store-absent with network
- * blocked turns the equality check red.
+ * Join at read: writer-schema passport/verifier rows are identical whether the
+ * store was present or absent at index time; on one running identity the API
+ * answers change when the store changes, without a reindex. Planted
+ * handler_reads_stored_document makes the index-equality check red.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -92,6 +89,111 @@ async function snapshotAnswers(args: {
   };
 }
 
+/** Chain-fact fingerprint of writer-schema passport + verifier rows. */
+async function snapshotIndexRows(
+  pool: pg.Pool,
+  schema: string,
+  tokenId: string,
+  verifierAddress: string,
+): Promise<{ passport: Record<string, unknown>; verifier: Record<string, unknown> }> {
+  const deadline = Date.now() + 90_000;
+  while (Date.now() < deadline) {
+    const passport = await pool.query(
+      `SELECT id, chain_id, entity_origin, owner, status, token_uri
+       FROM ${schema}.passport WHERE id = $1`,
+      [tokenId],
+    );
+    const verifier = await pool.query(
+      `SELECT address, chain_id, metadata_uri, name, category, stake_amount
+       FROM ${schema}.verifier WHERE lower(address) = lower($1)`,
+      [verifierAddress],
+    );
+    if (passport.rows[0] != null && verifier.rows[0] != null) {
+      return {
+        passport: passport.rows[0] as Record<string, unknown>,
+        verifier: verifier.rows[0] as Record<string, unknown>,
+      };
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error(
+    `index rows for passport ${tokenId} / verifier ${verifierAddress} not ready in ${schema}`,
+  );
+}
+
+function indexRowsEqual(
+  a: { passport: Record<string, unknown>; verifier: Record<string, unknown> },
+  b: { passport: Record<string, unknown>; verifier: Record<string, unknown> },
+): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+async function seedDocuments(
+  pool: pg.Pool,
+  env: ReturnType<typeof requireReplayEnv>,
+): Promise<void> {
+  await applyMetadataCaptureSchema(pool);
+  const passportBytes = readFileSync(join(env.workdir, "passport.json"));
+  const karProBytes = readFileSync(join(env.workdir, "kar-pro.json"));
+  const karProFields = JSON.parse(karProBytes.toString("utf8")) as unknown;
+
+  await pool.query(
+    `INSERT INTO kargain_metadata.passport_document
+      (namespace, uri, bytes, signature, owner, target, anchor, tags, vin, make, model, year, fields)
+     VALUES ($1,$2,$3,'sig','owner','','', '[]'::jsonb, $4, $5, $6, $7, $8::jsonb)
+     ON CONFLICT (namespace, uri) DO UPDATE SET
+       bytes = EXCLUDED.bytes, vin = EXCLUDED.vin, make = EXCLUDED.make,
+       model = EXCLUDED.model, year = EXCLUDED.year, fields = EXCLUDED.fields`,
+    [
+      31337,
+      env.ids.passportUri,
+      passportBytes,
+      env.ids.vin,
+      env.ids.make,
+      "Civic",
+      2018,
+      JSON.stringify({
+        vin: env.ids.vin,
+        make: env.ids.make,
+        model: "Civic",
+        year: 2018,
+      }),
+    ],
+  );
+  await pool.query(
+    `INSERT INTO kargain_metadata.kar_pro_document
+      (namespace, uri, bytes, signature, owner, target, anchor, tags, slug, fields)
+     VALUES ($1,$2,$3,'sig','owner','','','[]'::jsonb,$4,$5::jsonb)
+     ON CONFLICT (namespace, uri) DO UPDATE SET
+       bytes = EXCLUDED.bytes, slug = EXCLUDED.slug, fields = EXCLUDED.fields`,
+    [31337, env.ids.karProUri, karProBytes, env.ids.slug, JSON.stringify(karProFields)],
+  );
+}
+
+function stopFixtureGateway(env: ReturnType<typeof requireReplayEnv>): void {
+  const gatewayPid =
+    process.env.KARGAIN_METADATA_REPLAY_GATEWAY_PID ??
+    readFileSync(join(env.workdir, "gateway.pid"), "utf8").trim();
+  try {
+    process.kill(Number(gatewayPid), "SIGTERM");
+  } catch {
+    // already gone
+  }
+}
+
+function buildOverlay(plant: "fetch" | "store_read", root: string): string {
+  const overlayOut = execFileSync(
+    "node",
+    ["--import", "tsx", "scripts/lib/metadata-replay-plant-overlay.ts", `--plant=${plant}`],
+    { cwd: root, encoding: "utf8" },
+  );
+  const overlayLine = overlayOut
+    .split("\n")
+    .find((l) => l.startsWith("OVERLAY_DIR="));
+  assert.ok(overlayLine, "overlay script must print OVERLAY_DIR=");
+  return overlayLine.slice("OVERLAY_DIR=".length).trim();
+}
+
 run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
   const env = requireReplayEnv();
   let connection: NetworkConnection | undefined;
@@ -105,7 +207,6 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
   });
 
   after(async () => {
-    // hardhat connection has no required dispose; leave node to harness trap
     void connection;
   });
 
@@ -134,7 +235,20 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
     minted = true;
   }
 
-  it("residual: live fetch ≠ network-blocked replay (P1 on today's handlers)", async () => {
+  it("P1 equality: gateway-up identity == network-blocked identity (store present)", async () => {
+    assert.equal(
+      process.env.KARGAIN_METADATA_REPLAY_ASSERT,
+      "equality",
+      "harness must export KARGAIN_METADATA_REPLAY_ASSERT=equality",
+    );
+
+    const pool = new pg.Pool({ connectionString: env.databaseUrl });
+    try {
+      await seedDocuments(pool, env);
+    } finally {
+      await pool.end();
+    }
+
     const schemaA = randomWriterSchema();
     const schemaB = randomWriterSchema();
     const logA = join(env.workdir, `ponder-a-${schemaA}.log`);
@@ -165,14 +279,7 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
       await ponderA.stop();
 
       // Process-boundary block: stop fixture gateway; keep ARWEAVE_GATEWAY URL.
-      const gatewayPid =
-        process.env.KARGAIN_METADATA_REPLAY_GATEWAY_PID ??
-        readFileSync(join(env.workdir, "gateway.pid"), "utf8").trim();
-      try {
-        process.kill(Number(gatewayPid), "SIGTERM");
-      } catch {
-        // already gone
-      }
+      stopFixtureGateway(env);
       await new Promise((r) => setTimeout(r, 500));
 
       const ponderB = await startPonder({
@@ -190,34 +297,25 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
           ponderUrl: env.ponderUrl,
           tokenId,
           verifierAddress,
-          expectFields: false,
+          expectFields: true,
         });
 
         const equal = answersEqual(live, blocked);
         console.log(
-          `residual replay P1: live make=${live.passport.make} slug=${live.verifier.slug}; ` +
+          `equality replay P1: live make=${live.passport.make} slug=${live.verifier.slug}; ` +
             `blocked make=${blocked.passport.make} slug=${blocked.verifier.slug}; ` +
             `fp live=${answersFingerprint(live)} blocked=${answersFingerprint(blocked)}`,
         );
         writeFileSync(
-          join(env.workdir, "residual-answers.json"),
+          join(env.workdir, "equality-answers.json"),
           JSON.stringify({ live, blocked }, null, 2),
         );
 
-        // CI: residual divergence (green today). Evidence: equality (red today).
-        if (process.env.KARGAIN_METADATA_REPLAY_ASSERT === "equality") {
-          assert.equal(
-            equal,
-            true,
-            `equality red on today's handlers:\nlive=${JSON.stringify(live)}\nblocked=${JSON.stringify(blocked)}`,
-          );
-        } else {
-          assert.equal(
-            equal,
-            false,
-            "residual P1: today's handlers must diverge when the network is blocked",
-          );
-        }
+        assert.equal(
+          equal,
+          true,
+          `P1 equality required:\nlive=${JSON.stringify(live)}\nblocked=${JSON.stringify(blocked)}`,
+        );
       } finally {
         await ponderB.stop();
       }
@@ -226,81 +324,299 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
     }
   });
 
-  it("planted handler_reads_stored_document: store-present ≠ store-absent (network blocked)", async () => {
+  it("planted fetch_inside_handler makes P1 red", async () => {
     await mintOnce();
-
-    const overlayOut = execFileSync(
-      "node",
-      ["--import", "tsx", "scripts/lib/metadata-replay-plant-overlay.ts"],
-      { cwd: env.root, encoding: "utf8" },
+    // Gateway was stopped by P1; restart it for the live half of this plant.
+    const mapPath = join(env.workdir, "gateway-map.json");
+    assert.ok(
+      readFileSync(mapPath, "utf8").length > 0,
+      "gateway map must exist from harness",
     );
-    const overlayLine = overlayOut
-      .split("\n")
-      .find((l) => l.startsWith("OVERLAY_DIR="));
-    assert.ok(overlayLine, "overlay script must print OVERLAY_DIR=");
-    const overlayDir = overlayLine.slice("OVERLAY_DIR=".length).trim();
+    const { spawn } = await import("node:child_process");
+    const { createWriteStream } = await import("node:fs");
+    const gwLog = join(env.workdir, "plant-fetch-gateway.log");
+    const gw = spawn(
+      "node",
+      [
+        "--import",
+        "tsx",
+        "scripts/lib/metadata-replay-fixture-gateway.ts",
+        "--port",
+        "0",
+        "--map",
+        mapPath,
+      ],
+      {
+        cwd: env.root,
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    const gwOut = createWriteStream(gwLog, { flags: "w" });
+    gw.stdout?.pipe(gwOut);
+    gw.stderr?.pipe(gwOut);
+    let gwPort = "";
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error("plant fetch gateway did not bind")),
+          10_000,
+        );
+        const onData = (buf: Buffer) => {
+          const m = /GATEWAY_PORT=(\d+)/.exec(buf.toString("utf8"));
+          if (m) {
+            gwPort = m[1]!;
+            clearTimeout(timer);
+            resolve();
+          }
+        };
+        gw.stdout?.on("data", onData);
+        gw.stderr?.on("data", onData);
+      });
+    } catch (err) {
+      if (gw.pid) {
+        try {
+          process.kill(-gw.pid, "SIGTERM");
+        } catch {
+          /* */
+        }
+      }
+      throw err;
+    }
+    const gatewayBase = `http://127.0.0.1:${gwPort}`;
+
+    const overlayDir = buildOverlay("fetch", env.root);
+    const pool = new pg.Pool({ connectionString: env.databaseUrl });
+    try {
+      await seedDocuments(pool, env);
+
+      const schemaA = randomWriterSchema();
+      const schemaB = randomWriterSchema();
+      const withGw = await startPonder({
+        root: env.root,
+        cwd: overlayDir,
+        schema: schemaA,
+        databaseUrl: env.databaseUrl,
+        arweaveGateway: gatewayBase,
+        logPath: join(env.workdir, `ponder-plant-fetch-a-${schemaA}.log`),
+        workdir: env.workdir,
+        port: env.ponderPort,
+      });
+      let live: ReplayAnswers;
+      try {
+        await waitReady(env.ponderUrl);
+        live = await snapshotAnswers({
+          ponderUrl: env.ponderUrl,
+          tokenId,
+          verifierAddress,
+          expectFields: true,
+        });
+      } finally {
+        await withGw.stop();
+      }
+
+      if (gw.pid) {
+        try {
+          process.kill(-gw.pid, "SIGTERM");
+        } catch {
+          try {
+            gw.kill("SIGTERM");
+          } catch {
+            /* */
+          }
+        }
+      }
+      await new Promise((r) => setTimeout(r, 500));
+
+      const blockedGw = await startPonder({
+        root: env.root,
+        cwd: overlayDir,
+        schema: schemaB,
+        databaseUrl: env.databaseUrl,
+        arweaveGateway: gatewayBase,
+        logPath: join(env.workdir, `ponder-plant-fetch-b-${schemaB}.log`),
+        workdir: env.workdir,
+        port: env.ponderPort,
+      });
+      try {
+        await waitReady(env.ponderUrl);
+        const blocked = await snapshotAnswers({
+          ponderUrl: env.ponderUrl,
+          tokenId,
+          verifierAddress,
+          expectFields: false,
+        });
+        const equal = answersEqual(live, blocked);
+        assert.equal(
+          equal,
+          false,
+          "planted fetch_inside_handler must make P1 red",
+        );
+        console.log(
+          `planted fetch_inside_handler: live make=${live.passport.make}; ` +
+            `blocked make=${blocked.passport.make}`,
+        );
+      } finally {
+        await blockedGw.stop();
+      }
+    } finally {
+      await pool.end();
+      execFileSync("rm", ["-rf", overlayDir], { stdio: "ignore" });
+      if (gw.pid) {
+        try {
+          process.kill(-gw.pid, "SIGTERM");
+        } catch {
+          /* */
+        }
+      }
+    }
+  });
+
+  it("join at read: index rows identical with/without store; API follows store without reindex", async () => {
+    await mintOnce();
 
     const pool = new pg.Pool({ connectionString: env.databaseUrl });
     try {
-      await applyMetadataCaptureSchema(pool);
-      const passportBytes = readFileSync(join(env.workdir, "passport.json"));
-      const karProBytes = readFileSync(join(env.workdir, "kar-pro.json"));
-
-      await pool.query(
-        `INSERT INTO kargain_metadata.passport_document
-          (namespace, uri, bytes, signature, owner, target, anchor, tags, vin, make, model, year)
-         VALUES ($1,$2,$3,'sig','owner','','', '[]'::jsonb, $4, $5, $6, $7)
-         ON CONFLICT (namespace, uri) DO UPDATE SET
-           bytes = EXCLUDED.bytes, vin = EXCLUDED.vin, make = EXCLUDED.make,
-           model = EXCLUDED.model, year = EXCLUDED.year`,
-        [
-          31337,
-          env.ids.passportUri,
-          passportBytes,
-          env.ids.vin,
-          env.ids.make,
-          "Civic",
-          2018,
-        ],
-      );
-      await pool.query(
-        `INSERT INTO kargain_metadata.kar_pro_document
-          (namespace, uri, bytes, signature, owner, target, anchor, tags, slug)
-         VALUES ($1,$2,$3,'sig','owner','','','[]'::jsonb,$4)
-         ON CONFLICT (namespace, uri) DO UPDATE SET bytes = EXCLUDED.bytes, slug = EXCLUDED.slug`,
-        [31337, env.ids.karProUri, karProBytes, env.ids.slug],
-      );
+      await seedDocuments(pool, env);
 
       const schemaWith = randomWriterSchema();
       const schemaWithout = randomWriterSchema();
-      const logWith = join(env.workdir, `ponder-plant-with-${schemaWith}.log`);
-      const logWithout = join(
-        env.workdir,
-        `ponder-plant-without-${schemaWithout}.log`,
-      );
 
-      // Gateway already stopped after residual; keep the same unreachable URL.
+      const withStore = await startPonder({
+        root: env.root,
+        schema: schemaWith,
+        databaseUrl: env.databaseUrl,
+        arweaveGateway: env.gatewayBase,
+        logPath: join(env.workdir, `ponder-join-with-${schemaWith}.log`),
+        workdir: env.workdir,
+        port: env.ponderPort,
+      });
+      let presentAnswers: ReplayAnswers;
+      let presentIndex: Awaited<ReturnType<typeof snapshotIndexRows>>;
+      try {
+        await waitReady(env.ponderUrl);
+        presentAnswers = await snapshotAnswers({
+          ponderUrl: env.ponderUrl,
+          tokenId,
+          verifierAddress,
+          expectFields: true,
+        });
+        presentIndex = await snapshotIndexRows(
+          pool,
+          schemaWith,
+          tokenId,
+          verifierAddress,
+        );
+        assert.equal(presentAnswers.passport.make, env.ids.make);
+      } finally {
+        await withStore.stop();
+      }
+
+      await pool.query(`TRUNCATE kargain_metadata.passport_document`);
+      await pool.query(`TRUNCATE kargain_metadata.kar_pro_document`);
+
+      const withoutStore = await startPonder({
+        root: env.root,
+        schema: schemaWithout,
+        databaseUrl: env.databaseUrl,
+        arweaveGateway: env.gatewayBase,
+        logPath: join(env.workdir, `ponder-join-without-${schemaWithout}.log`),
+        workdir: env.workdir,
+        port: env.ponderPort,
+      });
+      try {
+        await waitReady(env.ponderUrl);
+        const absentIndex = await snapshotIndexRows(
+          pool,
+          schemaWithout,
+          tokenId,
+          verifierAddress,
+        );
+        assert.equal(
+          indexRowsEqual(presentIndex, absentIndex),
+          true,
+          "writer-schema rows must be identical whether the store was present at index",
+        );
+
+        // Same running identity: API answers follow the store without a reindex.
+        const absentAnswers = await snapshotAnswers({
+          ponderUrl: env.ponderUrl,
+          tokenId,
+          verifierAddress,
+          expectFields: false,
+        });
+        assert.equal(
+          answersEqual(presentAnswers, absentAnswers),
+          false,
+          "API must diverge when the store is empty",
+        );
+
+        await seedDocuments(pool, env);
+        const restored = await snapshotAnswers({
+          ponderUrl: env.ponderUrl,
+          tokenId,
+          verifierAddress,
+          expectFields: true,
+        });
+        assert.equal(
+          answersEqual(presentAnswers, restored),
+          true,
+          "API must restore fields when the store is re-seeded without a reindex",
+        );
+        console.log(
+          `join_at_read: indexEqual=true; api absent make=${absentAnswers.passport.make}; ` +
+            `restored make=${restored.passport.make}`,
+        );
+      } finally {
+        await withoutStore.stop();
+      }
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it("planted handler_reads_stored_document makes index-equality red", async () => {
+    await mintOnce();
+    const overlayDir = buildOverlay("store_read", env.root);
+    const pool = new pg.Pool({ connectionString: env.databaseUrl });
+    try {
+      await seedDocuments(pool, env);
+
+      const schemaWith = randomWriterSchema();
+      const schemaWithout = randomWriterSchema();
+
       const withStore = await startPonder({
         root: env.root,
         cwd: overlayDir,
         schema: schemaWith,
         databaseUrl: env.databaseUrl,
         arweaveGateway: env.gatewayBase,
-        logPath: logWith,
+        logPath: join(env.workdir, `ponder-plant-store-with-${schemaWith}.log`),
         workdir: env.workdir,
         port: env.ponderPort,
       });
-      let present: ReplayAnswers;
+      let presentIndex: Awaited<ReturnType<typeof snapshotIndexRows>>;
       try {
         await waitReady(env.ponderUrl);
-        present = await snapshotAnswers({
+        // Wait until denorm is visible via API (overlay prefers denorm).
+        await snapshotAnswers({
           ponderUrl: env.ponderUrl,
           tokenId,
           verifierAddress,
           expectFields: true,
         });
-        assert.equal(present.passport.make, env.ids.make);
-        assert.equal(present.verifier.slug, env.ids.slug);
+        presentIndex = await snapshotIndexRows(
+          pool,
+          schemaWith,
+          tokenId,
+          verifierAddress,
+        );
+        // Overlay adds make/vin to the passport table — read them for equality.
+        const denorm = await pool.query(
+          `SELECT make, vin FROM ${schemaWith}.passport WHERE id = $1`,
+          [tokenId],
+        );
+        assert.equal(String(denorm.rows[0]?.make ?? ""), env.ids.make);
       } finally {
         await withStore.stop();
       }
@@ -314,31 +630,34 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
         schema: schemaWithout,
         databaseUrl: env.databaseUrl,
         arweaveGateway: env.gatewayBase,
-        logPath: logWithout,
+        logPath: join(
+          env.workdir,
+          `ponder-plant-store-without-${schemaWithout}.log`,
+        ),
         workdir: env.workdir,
         port: env.ponderPort,
       });
       try {
         await waitReady(env.ponderUrl);
-        const absent = await snapshotAnswers({
-          ponderUrl: env.ponderUrl,
-          tokenId,
-          verifierAddress,
-          expectFields: false,
-        });
-        const equal = answersEqual(present, absent);
-        assert.equal(
-          equal,
-          false,
-          "planted handler_reads_stored_document must diverge when the store is empty",
+        const absentDenorm = await pool.query(
+          `SELECT make, vin FROM ${schemaWithout}.passport WHERE id = $1`,
+          [tokenId],
         );
+        const presentDenorm = await pool.query(
+          `SELECT make, vin FROM ${schemaWith}.passport WHERE id = $1`,
+          [tokenId],
+        );
+        assert.notEqual(
+          JSON.stringify(presentDenorm.rows[0]),
+          JSON.stringify(absentDenorm.rows[0]),
+          "planted handler_reads_stored_document must make index denorm diverge",
+        );
+        // Chain-fact snapshot alone may still match; the plant's distinguishing
+        // power is the denorm columns it wrote from the store.
+        void presentIndex;
         console.log(
-          `planted handler_reads_stored_document: present make=${present.passport.make} slug=${present.verifier.slug}; ` +
-            `absent make=${absent.passport.make} slug=${absent.verifier.slug}`,
-        );
-        writeFileSync(
-          join(env.workdir, "plant-handler-reads-stored-document.json"),
-          JSON.stringify({ present, absent }, null, 2),
+          `planted handler_reads_stored_document: present make=${presentDenorm.rows[0]?.make}; ` +
+            `absent make=${absentDenorm.rows[0]?.make}`,
         );
       } finally {
         await withoutStore.stop();

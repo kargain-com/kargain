@@ -1,5 +1,6 @@
 import { legacyFiatFromCurrencyCode } from "@/lib/marketplace/currency-code";
 import { formatPassportShortLabel } from "@/lib/passport/passport-token-id";
+import type { VinCheck } from "@/lib/passport/vin-check";
 import { normalizeListingFiatCurrency } from "@/lib/marketplace/price-normalize";
 import type { PassportStatus, PonderAgentListingRaw } from "@/lib/types/ponder";
 import { resolveUri } from "@/lib/storage/resolve-uri";
@@ -29,7 +30,7 @@ export type PonderListingInput = {
   transmission?: string;
   tokenUri?: string;
   coverPhotoUri?: string;
-  duplicateVin?: boolean;
+  vinCheck: VinCheck;
   verifier?: string;
   agent?: string;
   lastDisputer?: string;
@@ -64,7 +65,7 @@ export type MarketplaceListingRow = {
   transmission: string | null;
   lat: number | null;
   lng: number | null;
-  duplicateVin: boolean;
+  vinCheck: VinCheck;
   verifier: string;
   lastDisputer: string;
   karPro: boolean;
@@ -128,7 +129,7 @@ export function mapPonderListingToRow(listing: PonderListingInput): MarketplaceL
     transmission: listing.transmission || null,
     lat: null,
     lng: null,
-    duplicateVin: listing.duplicateVin === true,
+    vinCheck: listing.vinCheck,
     verifier: listing.verifier ?? "",
     lastDisputer: listing.lastDisputer ?? "",
     karPro: false,
@@ -173,7 +174,7 @@ export function mapAgentListingToRow(
     transmission: listing.transmission,
     tokenUri: listing.tokenUri,
     coverPhotoUri: listing.coverPhotoUri,
-    duplicateVin: listing.duplicateVin,
+    vinCheck: listing.vinCheck,
     verifier: listing.verifier,
     agent: listing.agent,
     lastDisputer: listing.lastDisputer,

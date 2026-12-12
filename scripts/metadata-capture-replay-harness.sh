@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
-# Metadata-capture replay harness (ADR 0020 / #117 Task 4): Hardhat + Postgres +
-# fixture gateway → dual-identity Ponder suite. Own Postgres (55435) and Ponder
-# HTTP port (42135 — never 42069). Cleanup kills only recorded process groups.
+# Metadata-capture replay harness (ADR 0020 / #101 switch): Hardhat + Postgres +
+# fixture gateway → dual-identity Ponder suite. Product handlers never fetch;
+# readers join kargain_metadata. P1: identity A with the gateway up, identity B
+# with the network blocked at the process boundary, store present in both →
+# answers equal. Plants use the overlay + gateway to turn those checks red.
+# Own Postgres (55435) and Ponder HTTP port (42135 — never 42069). Cleanup kills
+# only recorded process groups and the fixture gateway this script started.
 # Usage (from repo root): pnpm test:metadata-capture:replay
 set -euo pipefail
 
@@ -16,13 +20,12 @@ REPLAY_PG_PASSWORD="${KARGAIN_METADATA_REPLAY_PG_PASSWORD:-replay_local}"
 # Own HTTP port — never 42069 (developer / e2e default).
 REPLAY_PONDER_PORT="${KARGAIN_METADATA_REPLAY_PONDER_PORT:-42135}"
 REPLAY_NODE_LOG="${KARGAIN_METADATA_REPLAY_NODE_LOG:-/tmp/kargain-metadata-replay-node.log}"
-REPLAY_GATEWAY_LOG="${KARGAIN_METADATA_REPLAY_GATEWAY_LOG:-/tmp/kargain-metadata-replay-gateway.log}"
 REPLAY_WORKDIR="${KARGAIN_METADATA_REPLAY_WORKDIR:-/tmp/kargain-metadata-replay-work}"
+REPLAY_GATEWAY_LOG="${KARGAIN_METADATA_REPLAY_GATEWAY_LOG:-/tmp/kargain-metadata-replay-gateway.log}"
 
 NODE_PID=""
 GATEWAY_PID=""
 STARTED_PG=0
-OVERLAY_DIR=""
 
 print_harness_logs() {
   echo "---- Hardhat node log (tail) ----" >&2
@@ -56,9 +59,6 @@ cleanup() {
       [[ -n "${pid}" ]] || continue
       kill -TERM -"${pid}" 2>/dev/null || kill -TERM "${pid}" 2>/dev/null || true
     done < "${REPLAY_WORKDIR}/ponder.pids"
-  fi
-  if [[ -n "${OVERLAY_DIR}" && -d "${OVERLAY_DIR}" ]]; then
-    rm -rf "${OVERLAY_DIR}"
   fi
   if [[ "${STARTED_PG}" == "1" ]]; then
     docker rm -f -v "${REPLAY_PG_NAME}" >/dev/null 2>&1 || true
@@ -125,6 +125,15 @@ export DATABASE_URL="postgresql://ponder:${REPLAY_PG_PASSWORD}@127.0.0.1:${REPLA
 echo "==> Applying empty kargain_svm_projection (UNION arm)…"
 docker exec -i "${REPLAY_PG_NAME}" psql -U ponder -d kargain_ponder \
   < "$ROOT/svm-ingest/db/projection-schema.sql" >/dev/null
+
+echo "==> Applying kargain_metadata (ADR 0020 join tables)…"
+node --import tsx -e '
+import pg from "pg";
+import { applyMetadataCaptureSchema } from "./lib/metadata-capture/schema.ts";
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+await applyMetadataCaptureSchema(pool);
+await pool.end();
+'
 
 export REPLAY_WORKDIR
 echo "==> Writing fixture gateway map…"
@@ -203,6 +212,8 @@ export KARGAIN_METADATA_REPLAY_GATEWAY_PID="${GATEWAY_PID}"
 echo "${GATEWAY_PID}" > "${REPLAY_WORKDIR}/gateway.pid"
 export ARWEAVE_GATEWAY="http://127.0.0.1:${GATEWAY_PORT}"
 export KARGAIN_METADATA_REPLAY=1
+# Join-at-read: live and blocked identities must answer the same (ADR 0020 P1).
+export KARGAIN_METADATA_REPLAY_ASSERT=equality
 export KARGAIN_METADATA_REPLAY_IDS_PATH="${REPLAY_WORKDIR}/ids.json"
 export KARGAIN_METADATA_REPLAY_WORKDIR="${REPLAY_WORKDIR}"
 export KARGAIN_METADATA_REPLAY_PG_NAME="${REPLAY_PG_NAME}"

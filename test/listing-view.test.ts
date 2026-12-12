@@ -3,7 +3,10 @@ import { describe, it } from "node:test";
 
 import { DENOMINATION_KIND } from "../lib/commerce/denomination.ts";
 import { consignmentToListingInput } from "../lib/commerce/listing-view.ts";
-import type { PonderConsignmentRow } from "../lib/commerce/ponder-consignment.ts";
+import {
+  parseConsignmentWireRow,
+  type PonderConsignmentRow,
+} from "../lib/commerce/ponder-consignment.ts";
 
 const USDC = "0x036CbD53842c5426634e7929541eC2318f3dCF7e";
 
@@ -30,6 +33,7 @@ function baseRow(
     phase: "offered",
     openedAt: "1",
     updatedAt: "1",
+    vinCheck: "unknown",
     ...overrides,
   };
 }
@@ -55,5 +59,20 @@ describe("consignmentToListingInput", () => {
     assert.equal(input.denominationKind, DENOMINATION_KIND.Fiat);
     assert.equal(input.fiatPrice1e8, "4200000000000");
     assert.equal(input.price, "4200000000000");
+  });
+
+  it("wire boundary: a missing or foreign vinCheck parses to unknown, a known one is kept", () => {
+    const { vinCheck: _dropped, ...wire } = baseRow();
+    assert.equal(parseConsignmentWireRow(wire).vinCheck, "unknown");
+    assert.equal(
+      parseConsignmentWireRow({ ...wire, vinCheck: "clean" }).vinCheck,
+      "unknown",
+    );
+    assert.equal(
+      consignmentToListingInput(
+        parseConsignmentWireRow({ ...wire, vinCheck: "duplicate" }),
+      ).vinCheck,
+      "duplicate",
+    );
   });
 });

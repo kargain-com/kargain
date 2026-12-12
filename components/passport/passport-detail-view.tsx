@@ -132,7 +132,7 @@ export function PassportDetailView(props: Props) {
         passportOwner={passport.owner}
         passportStatus={passport.status}
         custodyUnresolved={passport.custodyUnresolved}
-        duplicateVin={passport.duplicateVin}
+        vinCheck={passport.vinCheck}
         hadDispute={passport.hadDispute}
       />
     ) : (
@@ -145,7 +145,7 @@ export function PassportDetailView(props: Props) {
         passportOwner={passport.owner}
         passportStatus={passport.status}
         custodyUnresolved={passport.custodyUnresolved}
-        duplicateVin={passport.duplicateVin}
+        vinCheck={passport.vinCheck}
         hadDispute={passport.hadDispute}
       />
     )
@@ -199,7 +199,7 @@ export function PassportDetailView(props: Props) {
       lastDisputer={passport.lastDisputer}
       recordedVerifier={passport.verifier}
       disputeOpenedAt={passport.disputeOpenedAt}
-      duplicateVin={passport.duplicateVin}
+      vinCheck={passport.vinCheck}
       listingActive={listing?.active}
       listingSeller={listing?.seller}
       tokenUri={passport.tokenUri}
@@ -289,7 +289,7 @@ export function PassportDetailView(props: Props) {
                   </p>
                 </div>
               )}
-              {passport.duplicateVin && (
+              {passport.vinCheck === "duplicate" && (
                 <p className={cn(elevatedAdvisoryPanel, elevatedAdvisoryText)} role="status">
                   Duplicate VIN warning — another passport on this network shares this VIN in the
                   index.

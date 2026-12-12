@@ -1,13 +1,16 @@
 import type { PassportStatus, PonderPassportDetail } from "@/lib/types/ponder";
+import type { VinCheck } from "@/lib/passport/vin-check";
 
+/** Unverified, disputed, duplicate or unknown VIN requires acknowledgment (ADR 0020 §d). */
 export function needsBuyRiskAck(params: {
   passportStatus: PassportStatus;
-  duplicateVin: boolean;
+  vinCheck: VinCheck;
 }): boolean {
   return (
     params.passportStatus === "UNVERIFIED" ||
     params.passportStatus === "DISPUTED" ||
-    params.duplicateVin
+    params.vinCheck === "duplicate" ||
+    params.vinCheck === "unknown"
   );
 }
 

@@ -14,7 +14,10 @@ import {
   marketFiltersToApiInput,
 } from "@/lib/marketplace/filter-params";
 import { consignmentToListingInput } from "@/lib/commerce/listing-view";
-import type { PonderConsignmentRow } from "@/lib/commerce/ponder-consignment";
+import {
+  parseConsignmentWireRows,
+  type PonderConsignmentWireRow,
+} from "@/lib/commerce/ponder-consignment";
 import {
   mapPonderListingToRow,
   type MarketplaceListingRow as MarketplaceListingRowType,
@@ -91,7 +94,7 @@ export type MarketplaceListingsResult =
     };
 
 type ConsignmentsResponse = {
-  consignments?: PonderConsignmentRow[];
+  consignments?: PonderConsignmentWireRow[];
   total?: number;
   page?: number;
   limit?: number;
@@ -172,7 +175,7 @@ export async function searchMarketplaceListings(
       };
     }
     const data = res.body as ConsignmentsResponse;
-    const rows = (data.consignments ?? []).map((row) =>
+    const rows = parseConsignmentWireRows(data.consignments).map((row) =>
       mapPonderListingToRow(consignmentToListingInput(row)),
     );
     const total = data.total ?? rows.length;

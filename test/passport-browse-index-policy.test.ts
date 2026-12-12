@@ -1,7 +1,7 @@
 /**
- * Every passport index in ponder.schema.ts must match a real browse
- * predicate/order key in PASSPORT_BROWSE_INDEXES. Orphan indexes and
- * unindexed equality/range/lower predicates fail closed.
+ * Every passport index in ponder.schema.ts and every browse index on the
+ * kargain_metadata document must match a real browse predicate/order key.
+ * Document predicates without an index are listed, never implicit.
  */
 
 import assert from "node:assert/strict";
@@ -13,11 +13,14 @@ import { fileURLToPath } from "node:url";
 import {
   PASSPORT_BROWSE_INDEXES,
   PASSPORT_BROWSE_UNINDEXED_ILIKE,
+  PASSPORT_DOCUMENT_BROWSE_INDEXES,
+  PASSPORT_DOCUMENT_UNINDEXED_BROWSE,
 } from "../src/lib/passport-browse-index-contract.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SCHEMA = path.join(ROOT, "ponder.schema.ts");
-const BROWSE = path.join(ROOT, "src/lib/ponder-consignment-browse.ts");
+const METADATA_SCHEMA = path.join(ROOT, "lib/metadata-capture/schema.ts");
+const BROWSE = path.join(ROOT, "src/lib/passport-entity-browse-sql.ts");
 const MIGRATION = path.join(ROOT, "docs/indexer/MIGRATION-V2.md");
 
 type DeclaredIndex = {
@@ -25,6 +28,10 @@ type DeclaredIndex = {
   form: "column" | "lower";
   column: string;
 };
+
+function snake(jsField: string): string {
+  return jsField.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
+}
 
 /** Parse passport table index().on(...) declarations from ponder.schema.ts. */
 function parsePassportSchemaIndexes(source: string): DeclaredIndex[] {
@@ -48,16 +55,26 @@ function parsePassportSchemaIndexes(source: string): DeclaredIndex[] {
   return out;
 }
 
+/** `p.<column>` references in the browse filter and order builders. */
+function browsePassportColumns(source: string): Set<string> {
+  const start = source.indexOf("export function buildBrowseFilterConditions");
+  const end = source.indexOf("function mapConsignmentRow");
+  assert.ok(start >= 0 && end > start, "browse predicate block not found");
+  const cols = new Set<string>();
+  for (const m of source.slice(start, end).matchAll(/\bp\.([a-z_]+)/g)) {
+    cols.add(m[1]!);
+  }
+  return cols;
+}
+
 describe("passport browse index ↔ predicate policy", () => {
-  it("schema indexes match PASSPORT_BROWSE_INDEXES exactly", () => {
-    const schemaSrc = fs.readFileSync(SCHEMA, "utf8");
-    const declared = parsePassportSchemaIndexes(schemaSrc);
+  it("ponder.schema.ts passport indexes match PASSPORT_BROWSE_INDEXES exactly", () => {
+    const declared = parsePassportSchemaIndexes(fs.readFileSync(SCHEMA, "utf8"));
     const expected = PASSPORT_BROWSE_INDEXES.map((e) => ({
       schemaKey: e.schemaKey,
       form: e.form,
       column: e.column,
     }));
-
     assert.deepEqual(
       declared,
       expected,
@@ -65,59 +82,47 @@ describe("passport browse index ↔ predicate policy", () => {
     );
   });
 
-  it("every indexable browse predicate has a matching index allowlist entry", () => {
-    const browseSrc = fs.readFileSync(BROWSE, "utf8");
-    const byColumn = new Map(
-      PASSPORT_BROWSE_INDEXES.map((e) => [e.column, e] as const),
-    );
-
-    // lower(passport.X) / lower(${passport.X}) / lower(${column}) via csvColumnMatch columns
-    const lowerCols = new Set<string>();
-    for (const m of browseSrc.matchAll(
-      /lower\(\$\{passport\.(\w+)\}\)/g,
-    )) {
-      lowerCols.add(m[1]);
-    }
-    // csvColumnMatch(passport.fuelType, …) etc.
-    for (const m of browseSrc.matchAll(
-      /csvColumnMatch\(\s*passport\.(\w+)/g,
-    )) {
-      lowerCols.add(m[1]);
-    }
-
-    for (const col of lowerCols) {
-      const entry = byColumn.get(col as (typeof PASSPORT_BROWSE_INDEXES)[number]["column"]);
-      assert.ok(
-        entry,
-        `predicate lower(${col}) has no PASSPORT_BROWSE_INDEXES entry`,
-      );
-      assert.equal(
-        entry.form,
-        "lower",
-        `predicate lower(${col}) requires form "lower" index, got ${entry.form}`,
+  it("document browse indexes are declared by the capture store DDL", () => {
+    const ddl = fs.readFileSync(METADATA_SCHEMA, "utf8");
+    for (const entry of PASSPORT_DOCUMENT_BROWSE_INDEXES) {
+      const column = entry.form === "lower" ? `lower(${entry.column})` : entry.column;
+      assert.match(
+        ddl,
+        new RegExp(
+          `CREATE INDEX IF NOT EXISTS ${entry.indexName}\\s+ON \\$\\{METADATA_SCHEMA\\}\\.passport_document \\(${column.replace(/[()]/g, "\\$&")}\\)`,
+        ),
+        `${entry.indexName} missing from lib/metadata-capture/schema.ts`,
       );
     }
+  });
 
-    // Column equality / range used in filters or order
-    const columnPreds = [
-      { col: "status", needles: ["eq(passport.status", "passport.status"] },
-      { col: "year", needles: ["passport.year"] },
-      { col: "mileageKm", needles: ["passport.mileageKm"] },
-      { col: "locationPlaceId", needles: ["passport.locationPlaceId"] },
-    ] as const;
+  it("every browse predicate column is indexed or listed as unindexed", () => {
+    const used = browsePassportColumns(fs.readFileSync(BROWSE, "utf8"));
+    const allowed = new Set<string>([
+      ...PASSPORT_BROWSE_INDEXES.map((e) => snake(e.column)),
+      ...PASSPORT_DOCUMENT_BROWSE_INDEXES.map((e) => snake(e.column)),
+      ...PASSPORT_DOCUMENT_UNINDEXED_BROWSE.map(snake),
+      ...PASSPORT_BROWSE_UNINDEXED_ILIKE.filter((c) => c !== "search").map(snake),
+    ]);
+    for (const col of used) {
+      assert.ok(allowed.has(col), `browse predicate p.${col} is not in the index contract`);
+    }
+  });
 
-    for (const { col, needles } of columnPreds) {
-      const used = needles.some((n) => browseSrc.includes(n));
-      assert.ok(used, `expected column predicate for ${col} in browse SQL`);
-      const entry = byColumn.get(col);
-      assert.ok(entry, `predicate on ${col} has no PASSPORT_BROWSE_INDEXES entry`);
-      assert.equal(entry.form, "column");
+  it("no browse index or unindexed entry is orphaned", () => {
+    const used = browsePassportColumns(fs.readFileSync(BROWSE, "utf8"));
+    const listed = [
+      ...PASSPORT_BROWSE_INDEXES.map((e) => snake(e.column)),
+      ...PASSPORT_DOCUMENT_BROWSE_INDEXES.map((e) => snake(e.column)),
+      ...PASSPORT_DOCUMENT_UNINDEXED_BROWSE.map(snake),
+    ];
+    for (const col of listed) {
+      assert.ok(used.has(col), `${col} is in the contract but no browse predicate reads it`);
     }
   });
 
   it("colour and search stay unindexed and are documented", () => {
-    const schemaSrc = fs.readFileSync(SCHEMA, "utf8");
-    const declared = parsePassportSchemaIndexes(schemaSrc);
+    const declared = parsePassportSchemaIndexes(fs.readFileSync(SCHEMA, "utf8"));
     assert.ok(
       !declared.some((d) => d.column === "colour"),
       "colour must not be indexed (ILIKE %…%)",
@@ -129,20 +134,5 @@ describe("passport browse index ↔ predicate policy", () => {
     assert.match(migration, /search/i);
     assert.match(migration, /50k/);
     assert.match(migration, /pg_trgm|ILIKE/i);
-  });
-
-  it("fails closed: allowlist entry without schema index is caught by equality", () => {
-    // Constructed violation — if someone adds to PASSPORT_BROWSE_INDEXES without
-    // schema, the first test's deepEqual fails. Pin the invariant here.
-    const schemaSrc = fs.readFileSync(SCHEMA, "utf8");
-    const declaredKeys = new Set(
-      parsePassportSchemaIndexes(schemaSrc).map((d) => d.schemaKey),
-    );
-    for (const entry of PASSPORT_BROWSE_INDEXES) {
-      assert.ok(
-        declaredKeys.has(entry.schemaKey),
-        `allowlist ${entry.schemaKey} missing from schema (orphan allowlist entry)`,
-      );
-    }
   });
 });

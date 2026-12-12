@@ -73,6 +73,7 @@ import { writeOutcomeHasClaimRecipient } from "@/lib/web3/write-outcome";
 import { useKeyedReadContracts } from "@/lib/web3/keyed-multicall";
 import { usePassportCommerceFacts } from "@/hooks/use-passport-commerce-facts";
 import { txWriteAvailability } from "@/lib/web3/tx-write-availability";
+import type { VinCheck } from "@/lib/passport/vin-check";
 
 type Props = {
   tokenId: string;
@@ -88,7 +89,7 @@ type Props = {
   /** Recorded verifier while disputed (passport.verifier). */
   recordedVerifier: string;
   disputeOpenedAt: string;
-  duplicateVin: boolean;
+  vinCheck: VinCheck;
   listingActive?: boolean;
   listingSeller?: `0x${string}`;
   tokenUri: string;
@@ -111,7 +112,7 @@ export function PassportActionsPanel({
   lastDisputer,
   recordedVerifier,
   disputeOpenedAt,
-  duplicateVin,
+  vinCheck,
   listingActive,
   listingSeller,
   tokenUri,
@@ -652,7 +653,7 @@ export function PassportActionsPanel({
         <h2 className="font-sans text-base font-medium text-text-primary">Actions</h2>
       )}
 
-      {duplicateVin && (
+      {vinCheck === "duplicate" && (
         <p className={cn(elevatedAdvisoryPanel, elevatedAdvisoryText)} role="status">
           Duplicate VIN warning — another passport shares this VIN in the index. Review metadata
           carefully before buying or verifying.

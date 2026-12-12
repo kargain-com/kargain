@@ -17,7 +17,6 @@ import {
 import {
   emptyEntityProjectionReplayState,
   finalizeEntityProjectionState,
-  loadMetadataSnapshotsIntoState,
   projectEntityFromPayload,
   type PassportEntityProjectionDraft,
 } from "./passport-entity-projection.js";
@@ -26,7 +25,6 @@ import {
   provenanceTimestampFromSlot,
   sortRawPayloadsOrdered,
 } from "./projection-common.js";
-import type { MetadataSnapshotRow } from "./raw-replay-digest.js";
 
 export type { PassportEntityProjectionDraft } from "./passport-entity-projection.js";
 export type { RawPayloadForProjection } from "./projection-common.js";
@@ -252,16 +250,14 @@ export type OrderedProjectionWithState = {
 };
 
 /**
- * Ordered fold from raw + metadata snapshots. Returns the projection batch and
+ * Ordered fold from raw payloads. Returns the projection batch and
  * the continuing in-memory state (for seeding the live projector after replay).
  */
 export function projectStructuredPayloadsOrderedWithState(
   rows: readonly RawPayloadForProjection[],
-  metadataSnapshots: readonly MetadataSnapshotRow[] = [],
 ): OrderedProjectionWithState {
   const replay = emptyProjectionReplayState();
   const entity = emptyEntityProjectionReplayState();
-  loadMetadataSnapshotsIntoState(metadataSnapshots, entity);
 
   const passportRecords: PassportRecordProjectionDraft[] = [];
   const uriHistory: PassportUriHistoryProjectionDraft[] = [];
@@ -289,7 +285,6 @@ export function projectStructuredPayloadsOrderedWithState(
 
 export function projectStructuredPayloadsOrdered(
   rows: readonly RawPayloadForProjection[],
-  metadataSnapshots: readonly MetadataSnapshotRow[] = [],
 ): ProjectionBatch {
-  return projectStructuredPayloadsOrderedWithState(rows, metadataSnapshots).batch;
+  return projectStructuredPayloadsOrderedWithState(rows).batch;
 }

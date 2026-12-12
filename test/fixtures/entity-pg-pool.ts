@@ -10,12 +10,13 @@ import { fileURLToPath } from "node:url";
 import { newDb, type IMemoryDb, DataType } from "pg-mem";
 import type pg from "pg";
 
-import type { PassportEntityRow } from "../../src/lib/ponder-passport-entity.js";
+import type { PassportChainFactsRow } from "../../src/lib/ponder-passport-entity.js";
 import {
   ponderQualifiedTable,
   ponderWriterSchema,
   quotePgIdent,
 } from "../../src/lib/ponder-writer-schema.js";
+import { registerMetadataJoinFunctions } from "./pg-mem-metadata-functions.js";
 import { ensureTestWriterSchema } from "./writer-schema.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -34,32 +35,16 @@ CREATE TABLE IF NOT EXISTS ${passport} (
   verifier TEXT NOT NULL DEFAULT '',
   verified_at BIGINT NOT NULL DEFAULT 0,
   token_uri TEXT NOT NULL DEFAULT '',
-  cover_photo_uri TEXT NOT NULL DEFAULT '',
-  vin TEXT NOT NULL DEFAULT '',
-  make TEXT NOT NULL DEFAULT '',
-  model TEXT NOT NULL DEFAULT '',
-  year INTEGER NOT NULL DEFAULT 0,
-  mileage_km INTEGER NOT NULL DEFAULT 0,
   last_disputer TEXT NOT NULL DEFAULT '',
   dispute_reason TEXT NOT NULL DEFAULT '',
   dispute_withdrawn_at BIGINT NOT NULL DEFAULT 0,
   last_verification_reset_at BIGINT NOT NULL DEFAULT 0,
-  duplicate_vin BOOLEAN NOT NULL DEFAULT false,
   last_metadata_change_at BIGINT NOT NULL DEFAULT 0,
   verification_reset_count INTEGER NOT NULL DEFAULT 0,
   had_dispute BOOLEAN NOT NULL DEFAULT false,
   last_dispute_resolved_at BIGINT NOT NULL DEFAULT 0,
   last_dispute_terminal TEXT NOT NULL DEFAULT '',
   dispute_opened_at BIGINT NOT NULL DEFAULT 0,
-  fuel_type TEXT NOT NULL DEFAULT '',
-  body_type TEXT NOT NULL DEFAULT '',
-  transmission TEXT NOT NULL DEFAULT '',
-  condition TEXT NOT NULL DEFAULT '',
-  vehicle_type TEXT NOT NULL DEFAULT '',
-  colour TEXT NOT NULL DEFAULT '',
-  location_label TEXT NOT NULL DEFAULT '',
-  location_place_id TEXT NOT NULL DEFAULT '',
-  location_country_code TEXT NOT NULL DEFAULT '',
   dispute_deposit BIGINT,
   created_at BIGINT NOT NULL,
   updated_at BIGINT NOT NULL
@@ -82,6 +67,7 @@ function svmProjectionPassportDdl(): string {
 }
 
 function registerPgMemFunctions(db: IMemoryDb): void {
+  registerMetadataJoinFunctions(db);
   db.public.registerFunction({
     name: "lower",
     args: [DataType.text],
@@ -91,7 +77,7 @@ function registerPgMemFunctions(db: IMemoryDb): void {
   });
 }
 
-function insertParams(row: PassportEntityRow): unknown[] {
+function insertParams(row: PassportChainFactsRow): unknown[] {
   return [
     row.id,
     row.chainId,
@@ -101,46 +87,28 @@ function insertParams(row: PassportEntityRow): unknown[] {
     row.verifier,
     row.verifiedAt.toString(),
     row.tokenUri,
-    row.coverPhotoUri,
-    row.vin,
-    row.make,
-    row.model,
-    row.year,
-    row.mileageKm,
     row.lastDisputer,
     row.disputeReason,
     row.disputeWithdrawnAt.toString(),
     row.lastVerificationResetAt.toString(),
-    row.duplicateVin,
     row.lastMetadataChangeAt.toString(),
     row.verificationResetCount,
     row.hadDispute,
     row.lastDisputeResolvedAt.toString(),
     row.lastDisputeTerminal,
     row.disputeOpenedAt.toString(),
-    row.fuelType,
-    row.bodyType,
-    row.transmission,
-    row.condition,
-    row.vehicleType,
-    row.colour,
-    row.locationLabel,
-    row.locationPlaceId,
-    row.locationCountryCode,
     row.disputeDeposit?.toString() ?? null,
     row.createdAt.toString(),
     row.updatedAt.toString(),
   ];
 }
 
-const ENTITY_INSERT_COLS = `id, chain_id, entity_origin, owner, status, verifier, verified_at, token_uri, cover_photo_uri,
-  vin, make, model, year, mileage_km, last_disputer, dispute_reason,
-  dispute_withdrawn_at, last_verification_reset_at, duplicate_vin, last_metadata_change_at,
-  verification_reset_count, had_dispute, last_dispute_resolved_at, last_dispute_terminal,
-  dispute_opened_at, fuel_type, body_type, transmission, condition, vehicle_type, colour,
-  location_label, location_place_id, location_country_code, dispute_deposit, created_at, updated_at`;
+const ENTITY_INSERT_COLS = `id, chain_id, entity_origin, owner, status, verifier, verified_at, token_uri,
+  last_disputer, dispute_reason, dispute_withdrawn_at, last_verification_reset_at,
+  last_metadata_change_at, verification_reset_count, had_dispute, last_dispute_resolved_at,
+  last_dispute_terminal, dispute_opened_at, dispute_deposit, created_at, updated_at`;
 
-const ENTITY_INSERT_VALS = `$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37`;
+const ENTITY_INSERT_VALS = Array.from({ length: 21 }, (_, i) => `$${i + 1}`).join(",");
 
 function evmInsertSql(): string {
   return `INSERT INTO ${ponderQualifiedTable("passport")} (
@@ -156,20 +124,89 @@ const SVM_INSERT = `INSERT INTO kargain_svm_projection.passport (
   ${ENTITY_INSERT_VALS}
 )`;
 
+const FIXTURE_OWNER = "0xowner0000000000000000000000000000000001";
+
+/** One passport chain-facts row with neutral defaults; minted unless overridden. */
+export function entityRow(
+  args: Partial<PassportChainFactsRow> & {
+    id: string;
+    chainId: number;
+    status: string;
+  },
+): PassportChainFactsRow {
+  return {
+    entityOrigin: "minted",
+    owner: FIXTURE_OWNER,
+    verifier: "",
+    verifiedAt: 0n,
+    tokenUri: "",
+    lastDisputer: "",
+    disputeReason: "",
+    disputeWithdrawnAt: 0n,
+    lastVerificationResetAt: 0n,
+    lastMetadataChangeAt: 0n,
+    verificationResetCount: 0,
+    hadDispute: false,
+    lastDisputeResolvedAt: 0n,
+    lastDisputeTerminal: "",
+    disputeOpenedAt: 0n,
+    disputeDeposit: null,
+    createdAt: 1000n,
+    updatedAt: 1000n,
+    ...args,
+  };
+}
+
+/** A stored passport document as the capture service writes it. */
+export type PassportDocumentFixture = {
+  namespace: number;
+  uri: string;
+  vin?: string | null;
+  make?: string | null;
+  model?: string | null;
+  year?: number | null;
+  coverPhotoUri?: string | null;
+  locationLabel?: string | null;
+  fields?: Record<string, unknown>;
+};
+
+/** Document-table columns the entity read touches (full DDL: lib/metadata-capture/schema.ts). */
+const METADATA_DDL = `
+CREATE SCHEMA IF NOT EXISTS kargain_metadata;
+CREATE TABLE IF NOT EXISTS kargain_metadata.passport_document (
+  namespace BIGINT NOT NULL,
+  uri TEXT NOT NULL,
+  vin TEXT,
+  make TEXT,
+  model TEXT,
+  year INTEGER,
+  fields JSONB,
+  cover_photo_uri TEXT,
+  location_label TEXT,
+  PRIMARY KEY (namespace, uri)
+);
+`;
+
+const DOCUMENT_INSERT = `INSERT INTO kargain_metadata.passport_document
+  (namespace, uri, vin, make, model, year, fields, cover_photo_uri, location_label)
+VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)`;
+
 export type EntityPgPoolFixture = {
   pool: pg.Pool;
   db: IMemoryDb;
 };
 
 export async function createEntityPgPoolForTests(state: {
-  evmPassports: PassportEntityRow[];
-  svmPassports: PassportEntityRow[];
+  evmPassports: PassportChainFactsRow[];
+  svmPassports: PassportChainFactsRow[];
+  documents?: PassportDocumentFixture[];
 }): Promise<EntityPgPoolFixture> {
   ensureTestWriterSchema();
   const db = newDb({ autoCreateForeignKeyIndices: true });
   registerPgMemFunctions(db);
   db.public.none(evmPassportDdl());
   db.public.none(svmProjectionPassportDdl());
+  db.public.none(METADATA_DDL);
 
   const adapter = db.adapters.createPg();
   const pool = new adapter.Pool() as unknown as pg.Pool;
@@ -180,6 +217,19 @@ export async function createEntityPgPoolForTests(state: {
   }
   for (const row of state.svmPassports) {
     await pool.query(SVM_INSERT, insertParams(row));
+  }
+  for (const doc of state.documents ?? []) {
+    await pool.query(DOCUMENT_INSERT, [
+      doc.namespace,
+      doc.uri,
+      doc.vin ?? null,
+      doc.make ?? null,
+      doc.model ?? null,
+      doc.year ?? null,
+      JSON.stringify(doc.fields ?? {}),
+      doc.coverPhotoUri ?? null,
+      doc.locationLabel ?? null,
+    ]);
   }
 
   return { pool, db };

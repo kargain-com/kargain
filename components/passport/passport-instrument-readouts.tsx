@@ -16,6 +16,7 @@ import type { PassportStatus } from "@/lib/types/ponder";
 import { commercialExplorerAddressUrl } from "@/lib/web3/network-explorer";
 import type { ProtocolOwner } from "@/lib/web3/protocol-address";
 import { cn } from "@/lib/utils";
+import type { VinCheck } from "@/lib/passport/vin-check";
 
 type Props = {
   tokenId: string;
@@ -28,7 +29,7 @@ type Props = {
   verificationResetCount: number;
   hadDispute: boolean;
   lastDisputeTerminal?: string;
-  duplicateVin: boolean;
+  vinCheck: VinCheck;
   showG2Banner: boolean;
   className?: string;
 };
@@ -53,7 +54,7 @@ export function PassportInstrumentReadouts({
   verificationResetCount,
   hadDispute,
   lastDisputeTerminal = "",
-  duplicateVin,
+  vinCheck,
   showG2Banner,
   className,
 }: Props) {
@@ -156,7 +157,7 @@ export function PassportInstrumentReadouts({
         </div>
       )}
 
-      {duplicateVin && (
+      {vinCheck === "duplicate" && (
         <p
           className={cn(elevatedAdvisoryPanel, elevatedAdvisoryText)}
           role="status"

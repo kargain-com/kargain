@@ -4,7 +4,11 @@
  * {@link ./ponder-urls} (client-safe). `/status` stays uncached transport.
  */
 
-import type { PonderConsignmentRow } from "@/lib/commerce/ponder-consignment";
+import {
+  parseConsignmentWireRow,
+  type PonderConsignmentRow,
+  type PonderConsignmentWireRow,
+} from "@/lib/commerce/ponder-consignment";
 import type { IndexerQueryKeyPrefix } from "@/lib/web3/indexer-query-keys";
 import {
   asConsignmentId,
@@ -60,7 +64,9 @@ export async function ponderGet(
 
 export type ConsignmentEnvelope = { consignment: unknown };
 
-function isPonderConsignmentRow(value: unknown): value is PonderConsignmentRow {
+function isPonderConsignmentWireRow(
+  value: unknown,
+): value is PonderConsignmentWireRow {
   if (value == null || typeof value !== "object" || Array.isArray(value)) {
     return false;
   }
@@ -90,7 +96,9 @@ export function parseConsignmentEnvelope(
   }
   const consignment = (json as ConsignmentEnvelope).consignment;
   if (consignment == null) return null;
-  return isPonderConsignmentRow(consignment) ? consignment : null;
+  return isPonderConsignmentWireRow(consignment)
+    ? parseConsignmentWireRow(consignment)
+    : null;
 }
 
 export async function fetchConsignmentByToken(

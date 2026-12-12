@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import type { IndexedPassportMetadata } from "../lib/passport/index-passport-metadata.ts";
 import {
   DISPUTE_WITHDRAWN_PREFIX,
   isDisputeWithdrawnRecord,
-} from "../lib/passport/index-passport-metadata.ts";
+} from "../lib/passport/dispute-withdrawn-record.ts";
 import {
   bridgeMintArrivalTrustFields,
   disputeExpiredTrustFields,
@@ -27,7 +26,6 @@ import type {
 } from "../lib/custody/normalized-event.ts";
 import { evmWriterOrderKey } from "../lib/custody/writer-order.ts";
 import { unionRecordsByTokenId } from "../lib/passport/provenance-union.ts";
-import { passportMetadataDenorm } from "../src/lib/ponder-passport-metadata.ts";
 import { normalizeVerifierId } from "../src/lib/ponder-verifier-lifecycle.ts";
 
 describe("isDisputeWithdrawnRecord", () => {
@@ -168,69 +166,6 @@ describe("ponder G1 trust fields", () => {
     const fields = passportUriUpdatedTrustFields(ts);
     assert.equal(fields.lastMetadataChangeAt, ts);
     assert.equal(fields.updatedAt, ts);
-  });
-});
-
-describe("passportMetadataDenorm", () => {
-  it("maps fuel/body/transmission from indexed metadata", () => {
-    const indexed: IndexedPassportMetadata = {
-      vin: "1HGBH41JXMN109186",
-      make: "Honda",
-      model: "Civic",
-      year: 2021,
-      mileageKm: 12000,
-      fuelType: "Petrol",
-      bodyType: "Sedan",
-      transmission: "Manual",
-      condition: "",
-      vehicleType: "",
-      colour: "",
-      locationLabel: "Berlin, Germany",
-      locationPlaceId: "photon:osm:N240109189",
-      locationCountryCode: "DE",
-      coverPhotoUri: "ar://cover-tx",
-    };
-    assert.deepEqual(passportMetadataDenorm(indexed), {
-      vin: "1HGBH41JXMN109186",
-      make: "Honda",
-      model: "Civic",
-      year: 2021,
-      mileageKm: 12000,
-      fuelType: "Petrol",
-      bodyType: "Sedan",
-      transmission: "Manual",
-      condition: "",
-      vehicleType: "",
-      colour: "",
-      locationLabel: "Berlin, Germany",
-      locationPlaceId: "photon:osm:N240109189",
-      locationCountryCode: "DE",
-      coverPhotoUri: "ar://cover-tx",
-    });
-  });
-
-  it("maps empty place fields when metadata has no location", () => {
-    const indexed: IndexedPassportMetadata = {
-      vin: "1HGBH41JXMN109186",
-      make: "Honda",
-      model: "Civic",
-      year: 2021,
-      mileageKm: 0,
-      fuelType: "",
-      bodyType: "",
-      transmission: "",
-      condition: "",
-      vehicleType: "",
-      colour: "",
-      locationLabel: "",
-      locationPlaceId: "",
-      locationCountryCode: "",
-      coverPhotoUri: "",
-    };
-    const denorm = passportMetadataDenorm(indexed);
-    assert.equal(denorm.locationPlaceId, "");
-    assert.equal(denorm.locationCountryCode, "");
-    assert.equal(denorm.locationLabel, "");
   });
 });
 

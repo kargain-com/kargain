@@ -173,12 +173,12 @@ describe("marketplace browse filter invariant", () => {
   });
 
   it("browse price SQL consumes Asking USDC facts (not a forked Asset NULL)", () => {
-    const browse = read("src/lib/ponder-consignment-browse.ts");
+    const browse = read("src/lib/passport-entity-browse-sql.ts");
     assert.match(browse, /askingUsdcFacts/);
-    assert.match(browse, /from ["'].*listing-price-display["']/);
+    assert.match(browse, /from ["'].*listing-price-display(\.js)?["']/);
     assert.doesNotMatch(
       browse,
-      /WHEN \$\{consignment\.denominationKind\} = \$\{DENOMINATION_KIND\.Asset\} THEN NULL\n\s*WHEN \$\{consignment\.price\}/,
+      /WHEN c\.denomination_kind = \$\{DENOMINATION_KIND\.Asset\} THEN NULL\n\s*WHEN c\.price/,
     );
 
     const facts = askingUsdcFacts();

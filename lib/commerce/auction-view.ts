@@ -91,7 +91,7 @@ export function consignmentToAuctionRaw(
     year: row.year ?? undefined,
     mileageKm: row.mileageKm ?? undefined,
     coverPhotoUri: row.coverPhotoUri ?? undefined,
-    duplicateVin: row.duplicateVin ?? undefined,
+    vinCheck: row.vinCheck,
     settlement: settlementFromHold(row.hold),
   };
 }

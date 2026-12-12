@@ -13,9 +13,12 @@ import {
   loadPassportEntityById,
   loadPassportEntityStatusCounts,
   resolveIncludeSvmProjection,
-  type PassportEntityRow,
 } from "../src/lib/ponder-passport-entity.js";
-import { createEntityPgPoolForTests } from "./fixtures/entity-pg-pool.js";
+import {
+  createEntityPgPoolForTests,
+  entityRow,
+  type PassportDocumentFixture,
+} from "./fixtures/entity-pg-pool.js";
 import {
   naivePerSideEntityBrowse,
   naivePerSideStatusCounts,
@@ -26,49 +29,21 @@ import {
 } from "./fixtures/svm-ingest/fixture-block.js";
 
 const HUB = 84532;
+const SPOKE = 11155111;
 const tokenId = FIXTURE_TOKEN_ID.toString();
 const NS = [HUB, FIXTURE_NAMESPACE];
 const OWNER = "0xowner0000000000000000000000000000000001";
+const SVM_URI = "ar://svm-fixture-document";
 
-function entityRow(args: Partial<PassportEntityRow> & Pick<PassportEntityRow, "id" | "chainId" | "status">): PassportEntityRow {
-  return {
-    entityOrigin: "minted",
-    owner: OWNER,
-    verifier: "",
-    verifiedAt: 0n,
-    tokenUri: "",
-    coverPhotoUri: "",
-    vin: "",
-    make: "",
-    model: "",
-    year: 0,
-    mileageKm: 0,
-    lastDisputer: "",
-    disputeReason: "",
-    disputeWithdrawnAt: 0n,
-    lastVerificationResetAt: 0n,
-    duplicateVin: false,
-    lastMetadataChangeAt: 0n,
-    verificationResetCount: 0,
-    hadDispute: false,
-    lastDisputeResolvedAt: 0n,
-    lastDisputeTerminal: "",
-    disputeOpenedAt: 0n,
-    fuelType: "",
-    bodyType: "",
-    transmission: "",
-    condition: "",
-    vehicleType: "",
-    colour: "",
-    locationLabel: "",
-    locationPlaceId: "",
-    locationCountryCode: "",
-    disputeDeposit: null,
-    createdAt: 1000n,
-    updatedAt: 1000n,
-    ...args,
-  };
-}
+const documents: PassportDocumentFixture[] = [
+  {
+    namespace: FIXTURE_NAMESPACE,
+    uri: SVM_URI,
+    make: "Fixture",
+    model: "SVM",
+    vin: "SVMFIXTUREVIN001",
+  },
+];
 
 function jsonBody<T>(value: T): T {
   return replaceBigInts(value, (v) => String(v)) as T;
@@ -99,9 +74,7 @@ describe("ponder passport entity union", () => {
       status: "DISPUTED",
       owner: "SvmOwnerBase58Fixture",
       createdAt: 3000n,
-      make: "Fixture",
-      model: "SVM",
-      vin: "SVMFIXTUREVIN001",
+      tokenUri: SVM_URI,
     }),
     entityRow({
       id: "svm-2",
@@ -118,13 +91,19 @@ describe("ponder passport entity union", () => {
   let pool: Awaited<ReturnType<typeof createEntityPgPoolForTests>>["pool"];
 
   before(async () => {
-    ({ pool } = await createEntityPgPoolForTests({ evmPassports, svmPassports }));
+    ({ pool } = await createEntityPgPoolForTests({ evmPassports, svmPassports, documents }));
   });
 
   it("UNION SQL is a single statement with UNION ALL", () => {
     const sql = buildPassportEntityUnionSubquery(NS, true);
     assert.match(sql, /UNION ALL/);
     assert.doesNotMatch(sql, /;\s*SELECT/);
+  });
+
+  it("union relation carries has_document and no vinCheck subquery", () => {
+    const sql = buildPassportEntityUnionSubquery(NS, true);
+    assert.match(sql, /AS has_document/);
+    assert.doesNotMatch(sql, /vin_check|vin_other/);
   });
 
   it("product default always includes the SVM UNION arm", () => {
@@ -198,6 +177,7 @@ describe("ponder passport entity union", () => {
       await createEntityPgPoolForTests({
         evmPassports,
         svmPassports: skewedSvm,
+        documents,
       })
     ).pool;
     const unionCorrect = await loadPassportEntityStatusCounts(
@@ -218,10 +198,10 @@ describe("ponder passport entity union", () => {
 
   it("EVM-only baseline JSON identity when SVM projection is empty", async () => {
     const emptySvmPool = (
-      await createEntityPgPoolForTests({ evmPassports, svmPassports: [] })
+      await createEntityPgPoolForTests({ evmPassports, svmPassports: [], documents })
     ).pool;
     const withSvmPool = (
-      await createEntityPgPoolForTests({ evmPassports, svmPassports })
+      await createEntityPgPoolForTests({ evmPassports, svmPassports, documents })
     ).pool;
 
     const baseline = await loadPassportEntityById(
@@ -245,5 +225,129 @@ describe("ponder passport entity union", () => {
       JSON.stringify(jsonBody(emptyUnion)),
     );
     assert.notEqual(baseline?.id, populated?.id);
+  });
+});
+
+describe("ponder passport entity document join", () => {
+  const uri = (n: string) => `ar://${n.padEnd(43, "x")}`;
+  const evmPassports = [
+    entityRow({ id: "dup-a", chainId: HUB, status: "UNVERIFIED", tokenUri: uri("a") }),
+    entityRow({ id: "dup-b", chainId: HUB, status: "UNVERIFIED", tokenUri: uri("b") }),
+    entityRow({ id: "single", chainId: HUB, status: "UNVERIFIED", tokenUri: uri("c") }),
+    entityRow({ id: "no-doc", chainId: HUB, status: "UNVERIFIED", tokenUri: uri("d") }),
+    entityRow({ id: "no-vin", chainId: HUB, status: "UNVERIFIED", tokenUri: uri("e") }),
+    entityRow({ id: "hub-x", chainId: HUB, status: "UNVERIFIED", tokenUri: uri("i") }),
+    entityRow({
+      id: "pre",
+      chainId: HUB,
+      status: "UNVERIFIED",
+      entityOrigin: "pre_mint",
+      tokenUri: uri("f"),
+    }),
+  ];
+  const svmPassports = [
+    entityRow({
+      id: "svm-same-vin",
+      chainId: FIXTURE_NAMESPACE,
+      status: "UNVERIFIED",
+      tokenUri: uri("g"),
+    }),
+  ];
+  const spokePassports = [
+    entityRow({ id: "spoke-x", chainId: SPOKE, status: "UNVERIFIED", tokenUri: uri("h") }),
+  ];
+  const docs: PassportDocumentFixture[] = [
+    { namespace: HUB, uri: uri("a"), vin: "VINDUP", make: "Audi", model: "A4", year: 2019, coverPhotoUri: "ar://cover", locationLabel: "Lyon",
+      fields: { mileageKm: 12000, fuelType: "petrol", colour: "red", location: { placeId: "p1", countryCode: "FR" } } },
+    { namespace: HUB, uri: uri("b"), vin: "VINDUP" },
+    { namespace: HUB, uri: uri("c"), vin: "VINSINGLE" },
+    { namespace: HUB, uri: uri("e"), vin: null },
+    { namespace: HUB, uri: uri("f"), vin: "VINSINGLE" },
+    { namespace: FIXTURE_NAMESPACE, uri: uri("g"), vin: "VINDUP" },
+    { namespace: HUB, uri: uri("i"), vin: "VINCROSS" },
+    { namespace: SPOKE, uri: uri("h"), vin: "VINCROSS" },
+  ];
+  const ns = { namespaces: [...NS, SPOKE] };
+
+  let pool: Awaited<ReturnType<typeof createEntityPgPoolForTests>>["pool"];
+
+  before(async () => {
+    ({ pool } = await createEntityPgPoolForTests({
+      evmPassports: [...evmPassports, ...spokePassports],
+      svmPassports,
+      documents: docs,
+    }));
+  });
+
+  async function vinCheckOf(id: string) {
+    return (await loadPassportEntityById(id, ns, pool))?.vinCheck;
+  }
+
+  it("document fields come from the join, never from chain tables", async () => {
+    const row = await loadPassportEntityById("dup-a", ns, pool);
+    assert.equal(row?.make, "Audi");
+    assert.equal(row?.model, "A4");
+    assert.equal(row?.year, 2019);
+    assert.equal(row?.vin, "VINDUP");
+    assert.equal(row?.coverPhotoUri, "ar://cover");
+    assert.equal(row?.locationLabel, "Lyon");
+    assert.equal(row?.mileageKm, 12000);
+    assert.equal(row?.fuelType, "petrol");
+    assert.equal(row?.colour, "red");
+    assert.equal(row?.locationPlaceId, "p1");
+    assert.equal(row?.locationCountryCode, "FR");
+  });
+
+  it("no document reads empty fields, not a guessed value", async () => {
+    const row = await loadPassportEntityById("no-doc", ns, pool);
+    assert.equal(row?.make, "");
+    assert.equal(row?.year, 0);
+    assert.equal(row?.mileageKm, 0);
+  });
+
+  it("vinCheck: duplicate within one VM scope", async () => {
+    assert.equal(await vinCheckOf("dup-a"), "duplicate");
+    assert.equal(await vinCheckOf("dup-b"), "duplicate");
+  });
+
+  it("vinCheck: same VIN in two EVM namespaces is a duplicate", async () => {
+    assert.equal(await vinCheckOf("hub-x"), "duplicate");
+    assert.equal(await vinCheckOf("spoke-x"), "duplicate");
+  });
+
+  it("vinCheck: same VIN across VMs is not a duplicate", async () => {
+    assert.equal(await vinCheckOf("svm-same-vin"), "no_duplicate_found");
+  });
+
+  it("vinCheck: a unique VIN reads no_duplicate_found", async () => {
+    assert.equal(await vinCheckOf("single"), "no_duplicate_found");
+  });
+
+  it("vinCheck: a pre_mint passport is not counted against minted ones", async () => {
+    assert.equal(await vinCheckOf("single"), "no_duplicate_found");
+    assert.equal(await vinCheckOf("pre"), "duplicate");
+  });
+
+  it("vinCheck: unknown without a document or without a VIN", async () => {
+    assert.equal(await vinCheckOf("no-doc"), "unknown");
+    assert.equal(await vinCheckOf("no-vin"), "unknown");
+  });
+
+  it("negative control: without the document join the duplicate is not seen", async () => {
+    const { pool: bare } = await createEntityPgPoolForTests({
+      evmPassports,
+      svmPassports,
+    });
+    assert.equal(
+      (await loadPassportEntityById("dup-a", ns, bare))?.vinCheck,
+      "unknown",
+    );
+  });
+
+  it("list loaders carry the same joined fields and vinCheck", async () => {
+    const rows = await loadPassportEntitiesByOwner(OWNER, ns, pool);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    assert.equal(byId.get("dup-b")?.vinCheck, "duplicate");
+    assert.equal(byId.get("dup-a")?.make, "Audi");
   });
 });

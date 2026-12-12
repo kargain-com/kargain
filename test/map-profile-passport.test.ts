@@ -48,7 +48,7 @@ function baseConsignment(
     coverPhotoUri: "https://example.com/a.jpg",
     status: "VERIFIED",
     verifier: null,
-    duplicateVin: false,
+    vinCheck: "unknown",
     mileageKm: null,
     custodyChain: 11155111,
     originChainId: 84532,
