@@ -5,10 +5,10 @@
 
 import type pg from "pg";
 
-import { countPendingUris } from "../../lib/metadata-capture/pending-uris.js";
-import { METADATA_SCHEMA } from "../../lib/metadata-capture/schema-name.js";
+import { countPendingUris } from "../../../lib/metadata-capture/pending-uris.js";
+import { METADATA_SCHEMA } from "../../../lib/metadata-capture/schema-name.js";
 
-import { getEntityPool } from "./ponder-passport-entity.js";
+import { getEntityPool } from "../../lib/ponder-passport-entity.js";
 
 export type MetadataStatus = {
   /** ISO time of the last completed pass; null until one has completed. */

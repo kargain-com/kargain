@@ -41,7 +41,7 @@ import {
   assertReadPathServedFacts,
   resolveReadPathReadiness,
 } from "../lib/ponder-read-path-ready";
-import { loadMetadataStatus } from "../lib/ponder-metadata-status";
+import { loadMetadataStatus } from "./lib/ponder-metadata-status";
 import {
   loadActiveVerifiers,
   loadActiveVerifiersBySlug,
