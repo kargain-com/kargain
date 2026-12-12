@@ -1,11 +1,16 @@
 {
   "status": 200,
+  "request": {
+    "query": "query MetadataItem($id: ID!) {\n  transaction(id: $id) {\n    id\n    signature\n    anchor\n    recipient\n    tags { name value }\n    owner { key }\n  }\n}",
+    "variables": {
+      "id": "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw"
+    }
+  },
   "body": {
     "data": {
       "transaction": {
         "id": "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw",
         "signature": "tZ5wcG9ZStBIDsvmSHoziewQe7Zrsz1GflyeuzTfyzw9jiKGS2u4gi4J7UxtNcSiAdnYePI4EDZo-s3IAo7FaBs",
-        "signatureType": 3,
         "anchor": null,
         "recipient": "",
         "tags": [
@@ -52,11 +57,15 @@
         ],
         "owner": {
           "key": "BCwPuj81bBSAUGJtslnOolGAOVnjkrC-I2cb6NcN_LafVFnmIz_BbUxSWkYflq6AyqWMD2xcLZkWrgMij33mDD0"
-        },
-        "data": {
-          "size": "1271"
         }
       }
     }
+  },
+  "provenance": {
+    "kind": "live-gateway",
+    "gateway": "https://turbo-gateway.com",
+    "id": "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw",
+    "recordedAt": "2026-12-12",
+    "note": "Re-recorded with current capture query (no signatureType/data.size)"
   }
 }

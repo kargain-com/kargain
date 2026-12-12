@@ -1,18 +1,71 @@
 {
-  "status": 400,
+  "status": 200,
+  "request": {
+    "query": "query MetadataItem($id: ID!) {\n  transaction(id: $id) {\n    id\n    signature\n    anchor\n    recipient\n    tags { name value }\n    owner { key }\n  }\n}",
+    "variables": {
+      "id": "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw"
+    }
+  },
   "body": {
-    "errors": [
-      {
-        "message": "The query refers to a field which is not known",
-        "path": [
-          "ROOT",
-          "transaction",
-          "signatureType"
-        ],
-        "extensions": {
-          "code": "unknown_field"
-        }
+    "data": {
+      "transaction": {
+        "anchor": "",
+        "id": "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw",
+        "owner": {
+          "key": "BCwPuj81bBSAUGJtslnOolGAOVnjkrC-I2cb6NcN_LafVFnmIz_BbUxSWkYflq6AyqWMD2xcLZkWrgMij33mDD0"
+        },
+        "recipient": "",
+        "signature": "tZ5wcG9ZStBIDsvmSHoziewQe7Zrsz1GflyeuzTfyzw9jiKGS2u4gi4J7UxtNcSiAdnYePI4EDZo-s3IAo7FaBs",
+        "tags": [
+          {
+            "name": "Sequence-Sessions-Type",
+            "value": "payload"
+          },
+          {
+            "name": "Sequence-Sessions-Major-Version",
+            "value": "1"
+          },
+          {
+            "name": "Sequence-Sessions-Minor-Version",
+            "value": "2"
+          },
+          {
+            "name": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "name": "Sequence-Sessions-Payload",
+            "value": "0x5b2e557dedc6cebda50cb2ed7ea46fc96a0b0ce572ff74ba7871729b65af1e30"
+          },
+          {
+            "name": "Sequence-Sessions-Address",
+            "value": "0x0000000000000000000000000000000000000000"
+          },
+          {
+            "name": "Sequence-Sessions-Chain-ID",
+            "value": "8453"
+          },
+          {
+            "name": "Sequence-Sessions-Payload-Type",
+            "value": "calls"
+          },
+          {
+            "name": "Sequence-Sessions-Space",
+            "value": "0"
+          },
+          {
+            "name": "Sequence-Sessions-Nonce",
+            "value": "0"
+          }
+        ]
       }
-    ]
+    }
+  },
+  "provenance": {
+    "kind": "live-gateway",
+    "gateway": "https://arweave.net",
+    "id": "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw",
+    "recordedAt": "2026-12-12",
+    "note": "Re-recorded with current capture query (no signatureType/data.size)"
   }
 }

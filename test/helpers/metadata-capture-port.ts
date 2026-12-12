@@ -1,11 +1,11 @@
 /**
- * Capture port the #101 service will bind to (ADR 0020 §b / §c).
- * Checks are written against this surface; product code is not switched.
+ * Capture port the #101 service binds to (ADR 0020 §b / §c).
+ * Checks are written against this surface.
  */
 
 import type pg from "pg";
 
-import type { MetadataCaptureWorld } from "./metadata-capture-sim.ts";
+import type { CaptureWorld } from "@/lib/metadata-capture/world";
 
 export type DocumentKind = "passport" | "kar_pro";
 
@@ -30,13 +30,17 @@ export type MetadataCapturePort = {
    */
   runPass: (
     pool: pg.Pool,
-    world: MetadataCaptureWorld,
+    world: CaptureWorld,
     pending: readonly PendingUri[],
     opts?: { crashAfter?: number },
   ) => Promise<CapturePassResult>;
 };
 
-export type PropertyId = "P1" | "P2" | "P3" | "P4";
+/**
+ * ADR 0020 Context 9 properties, plus request-scope for §c gateway/URI bounds
+ * (not P4 — outside-namespace or outside-form requests).
+ */
+export type PropertyId = "P1" | "P2" | "P3" | "P4" | "request_scope";
 
 export type PropertyViolation = {
   property: PropertyId;

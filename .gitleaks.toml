@@ -72,19 +72,31 @@ paths = ['''(^|/)test/personal-sign-identity-policy\.test\.ts$''']
 regexes = ['''^decryptPrivateKeyV1$''']
 
 [[allowlists]]
-description = "Recorded turbo GraphQL owner.key (ANS-104 type-3 public key) for metadata-capture fixtures"
+description = "Recorded turbo/arweave GraphQL owner.key (ANS-104 type-3 public key) for metadata-capture fixtures"
 condition = "AND"
 targetRules = ["generic-api-key"]
 regexTarget = "secret"
-paths = ['''(^|/)test/fixtures/ar-gateway-metadata/turbo-gateway_com__2Z3INhBsgBNz__graphql\.json$''']
+paths = [
+  '''(^|/)test/fixtures/ar-gateway-metadata/turbo-gateway_com__2Z3INhBsgBNz__graphql\.json$''',
+  '''(^|/)test/fixtures/ar-gateway-metadata/arweave_net__2Z3INhBsgBNz__graphql\.json$''',
+  # Deleted on this branch; keep for origin/master..HEAD (same class as graphql.broken).
+  '''(^|/)test/fixtures/ar-gateway-metadata/turbo-gateway_com__2Z3INhBsgBNz__graphql-legacy\.json$''',
+  '''(^|/)test/fixtures/ar-gateway-metadata/arweave_net__2Z3INhBsgBNz__graphql-legacy\.json$''',
+]
 regexes = ['''^BCwPuj81bBSAUGJtslnOolGAOVnjkrC-I2cb6NcN_LafVFnmIz_BbUxSWkYflq6AyqWMD2xcLZkWrgMij33mDD0$''']
 
 [[allowlists]]
-description = "Recorded turbo GraphQL owner.key (ANS-104 type-4 public key) for metadata-capture fixtures"
+description = "Recorded turbo/arweave GraphQL owner.key (ANS-104 type-4 public key) for metadata-capture fixtures"
 condition = "AND"
 targetRules = ["generic-api-key"]
 regexTarget = "secret"
-paths = ['''(^|/)test/fixtures/ar-gateway-metadata/turbo-gateway_com__zxCpqypXXE9p__graphql\.json$''']
+paths = [
+  '''(^|/)test/fixtures/ar-gateway-metadata/turbo-gateway_com__zxCpqypXXE9p__graphql\.json$''',
+  '''(^|/)test/fixtures/ar-gateway-metadata/arweave_net__zxCpqypXXE9p__graphql\.json$''',
+  # Deleted on this branch; keep for origin/master..HEAD (same class as graphql.broken).
+  '''(^|/)test/fixtures/ar-gateway-metadata/turbo-gateway_com__zxCpqypXXE9p__graphql-legacy\.json$''',
+  '''(^|/)test/fixtures/ar-gateway-metadata/arweave_net__zxCpqypXXE9p__graphql-legacy\.json$''',
+]
 regexes = ['''^Wi7o6Y2KBWUdh5dUsvWOW7m1bIOgBrHA9QK0rdizY_c$''']
 
 [[allowlists]]
@@ -121,3 +133,14 @@ targetRules = ["generic-api-key"]
 regexTarget = "secret"
 paths = ['''(^|/)test/fixtures/ar-gateway-metadata/harness-passport-novin\.header\.json$''']
 regexes = ['''^BE81W9y3zAr3KO88zrlhXZBoS7Wyyl-FmrDwtwQHWHGqOFtrG46tgJymdFTZaD_PK6A0Vtb-LEq-Kwfw-9uy8cE$''']
+
+[[allowlists]]
+description = "Recorded ar-io.dev RQBk GraphQL owner.key (ANS-104 type-3 public key; sandbox passport #13)"
+condition = "AND"
+targetRules = ["generic-api-key"]
+regexTarget = "secret"
+paths = [
+  '''(^|/)test/fixtures/ar-gateway-metadata/ar-io_dev__RQBkdruZKv3G__graphql\.json$''',
+  '''(^|/)test/fixtures/ar-gateway-metadata/ar-io_dev__RQBkdruZKv3G__graphql-legacy\.json$''',
+]
+regexes = ['''^BJZe-rdvQWWrJ6U_ZgAxfn4LEvD1iJm6QyXhFCP13D7nNOku4JtEAR_YO8Yv6bNVqgTjDFFQoUHRktYSA39u7RQ$''']

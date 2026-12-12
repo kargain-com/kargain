@@ -10,27 +10,13 @@
   "status": 200,
   "headers": {
     "accept-ranges": "bytes",
-    "access-control-allow-origin": "*",
-    "access-control-expose-headers": "*",
-    "cache-control": "public, max-age=7776000",
-    "content-digest": "sha-256=:mKXjgKtnOkg8ZUKtm/r3Jw6LjeVinKq6hCm4hiI9vDM=:",
     "content-length": "622",
     "content-type": "application/json",
-    "date": "Thu, 10 Dec 2026 09:48:46 GMT",
-    "etag": "\"mKXjgKtnOkg8ZUKtm_r3Jw6LjeVinKq6hCm4hiI9vDM\"",
-    "server": "nginx",
-    "signature": "sig1=:3hX1oth99X0l1xZ21xgF2fQELkmg3bU4QvrgQ9Had6yurrOGvOk1iTEugcExJhAEquWytNK+IhTECfbaSBQUBA==:",
-    "signature-input": "sig1=(\"@status\" \"x-ar-io-data-id\" \"content-type\" \"x-ar-io-stable\" \"x-ar-io-verified\" \"x-ar-io-trusted\" \"content-digest\" \"@method\";req \"@path\";req);created=1796842383;keyid=\"ed25519:HpI40BNsKbpASyhjkIZgyfV5omFSjDsw21sYPXKPFiQ\";alg=\"ed25519\"",
     "x-ar-io-data-id": "zxCpqypXXE9peuHUkOSvhO_w8DpK0TugL5OqHuemhjM",
     "x-ar-io-digest": "mKXjgKtnOkg8ZUKtm_r3Jw6LjeVinKq6hCm4hiI9vDM",
     "x-ar-io-hops": "1",
     "x-ar-io-stable": "false",
     "x-ar-io-trusted": "true",
-    "x-ar-io-verified": "false",
-    "x-cache": "MISS",
-    "x-cache-status": "HIT",
-    "x-envoy-upstream-service-time": "36",
-    "x-powered-by": "Express",
-    "x-request-id": "c3c26a4a-b653-4742-be9b-78a9202482d7"
+    "x-ar-io-verified": "false"
   }
 }

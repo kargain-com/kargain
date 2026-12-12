@@ -1,6 +1,7 @@
 /**
- * Offline ANS-104 proof for metadata documents (ADR 0020 Context 10 / §c).
- * Bytes from `/raw/{id}` + signature header from GraphQL; no network.
+ * Independent ANS-104 proof for the metadata-capture stand (ADR 0020 Context 10).
+ * Corrected on its own terms: type from owner/signature lengths; no GraphQL size.
+ * Must not import lib/metadata-capture — a product defect must not green the stand.
  */
 
 import { createHash } from "node:crypto";
@@ -19,7 +20,7 @@ export type ProofResult = {
   idOk: boolean;
   sigOk: boolean;
   ok: boolean;
-  signatureType: number;
+  signatureType: 3 | 4 | null;
   ownerLen: number;
   dataLen: number;
   reason?: string;
@@ -49,24 +50,34 @@ export function signatureIdMatches(
   return bufToB64url(createHash("sha256").update(signature).digest()) === id;
 }
 
+/** Stand-local: type 3 = 65/65, type 4 = 32/64. */
+function signatureTypeFromLengths(
+  ownerLen: number,
+  signatureLen: number,
+): 3 | 4 | null {
+  if (ownerLen === 65 && signatureLen === 65) return 3;
+  if (ownerLen === 32 && signatureLen === 64) return 4;
+  return null;
+}
+
 /**
  * Prove that `bytes` are the data the id commits to, given a GraphQL header.
- * Types 3 (Ethereum) and 4 (Solana) only — as the app signs metadata.
+ * Types 3 (Ethereum) and 4 (Solana) only.
  */
 export async function proveMetadataDocument(
   bytes: Uint8Array,
   header: SignatureHeader,
 ): Promise<ProofResult> {
-  const signatureType = header.signatureType;
   const signature = b64urlToBuf(header.signature);
   const owner = b64urlToBuf(header.owner.key);
   const idOk = signatureIdMatches(header.signature, header.id);
-  if (signatureType !== 3 && signatureType !== 4) {
+  const signatureType = signatureTypeFromLengths(owner.length, signature.length);
+  if (signatureType == null) {
     return {
       idOk,
       sigOk: false,
       ok: false,
-      signatureType,
+      signatureType: null,
       ownerLen: owner.length,
       dataLen: bytes.byteLength,
       reason: "unsupported_signature_type",

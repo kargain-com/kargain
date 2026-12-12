@@ -10,17 +10,8 @@
   "status": 200,
   "headers": {
     "accept-ranges": "bytes",
-    "access-control-allow-origin": "*",
-    "access-control-expose-headers": "*",
-    "cache-control": "public, max-age=7776000",
-    "content-digest": "sha-256=:vUlkA8O7ApGEZgxZ/zd/DEpBVRgeY1zHzVzxTOB6ZyE=:",
     "content-length": "1271",
     "content-type": "application/json",
-    "date": "Thu, 10 Dec 2026 09:45:49 GMT",
-    "etag": "\"vUlkA8O7ApGEZgxZ_zd_DEpBVRgeY1zHzVzxTOB6ZyE\"",
-    "server": "nginx",
-    "signature": "sig1=:T3Sh25PsZxYdCN6o5FzSlF6Xi5JZFA5Bsavi5HsZUsmN84ultQETDjoFi5XqBvAgicikn+frW+HWuppjPHOdCg==:",
-    "signature-input": "sig1=(\"@status\" \"x-ar-io-data-id\" \"content-type\" \"x-ar-io-root-transaction-id\" \"x-ar-io-root-data-item-offset\" \"x-ar-io-root-item-offset\" \"x-ar-io-root-data-offset\" \"x-ar-io-root-item-size\" \"x-ar-io-stable\" \"x-ar-io-verified\" \"x-ar-io-trusted\" \"content-digest\" \"@method\";req \"@path\";req);created=1796843166;keyid=\"ed25519:HpI40BNsKbpASyhjkIZgyfV5omFSjDsw21sYPXKPFiQ\";alg=\"ed25519\"",
     "x-ar-io-data-id": "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw",
     "x-ar-io-digest": "vUlkA8O7ApGEZgxZ_zd_DEpBVRgeY1zHzVzxTOB6ZyE",
     "x-ar-io-hops": "1",
@@ -31,11 +22,6 @@
     "x-ar-io-root-transaction-id": "-uo1WhWZVPkBBOvmZ64T5BsBhOtLlL8r0a9l7KzkdnE",
     "x-ar-io-stable": "false",
     "x-ar-io-trusted": "true",
-    "x-ar-io-verified": "false",
-    "x-cache": "MISS",
-    "x-cache-status": "HIT",
-    "x-envoy-upstream-service-time": "2030",
-    "x-powered-by": "Express",
-    "x-request-id": "2a332e9c-c094-4227-b741-b6966c24d3be"
+    "x-ar-io-verified": "false"
   }
 }

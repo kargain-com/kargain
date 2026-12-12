@@ -1,0 +1,22 @@
+{
+  "hops": [
+    {
+      "url": "https://ar-io.dev/raw/RQBkdruZKv3GeCq9h9F9Xhn_u-hdYbgtlYk-nfzOtmc",
+      "status": 200,
+      "location": null
+    }
+  ],
+  "finalUrl": "https://ar-io.dev/raw/RQBkdruZKv3GeCq9h9F9Xhn_u-hdYbgtlYk-nfzOtmc",
+  "status": 200,
+  "headers": {
+    "x-ar-io-data-id": "RQBkdruZKv3GeCq9h9F9Xhn_u-hdYbgtlYk-nfzOtmc",
+    "accept-ranges": "bytes",
+    "x-ar-io-hops": "1",
+    "content-type": "application/json",
+    "x-ar-io-stable": "false",
+    "x-ar-io-verified": "false",
+    "x-ar-io-digest": "fnDI_yY4sJwty63onTl_nvIDreqFgTzS29fXtL5vqUk",
+    "x-ar-io-trusted": "true",
+    "content-length": "1007"
+  }
+}

@@ -4,5 +4,15 @@
     "data": {
       "transaction": null
     }
+  },
+  "request": {
+    "query": "query MetadataItem($id: ID!) {\n  transaction(id: $id) {\n    id\n    signature\n    signatureType\n    anchor\n    recipient\n    tags { name value }\n    owner { key }\n    data { size }\n  }\n}",
+    "variables": {
+      "id": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+  },
+  "provenance": {
+    "kind": "status-only",
+    "note": "Status-only answer; request is the query sent when recorded (cannot re-record)."
   }
 }
