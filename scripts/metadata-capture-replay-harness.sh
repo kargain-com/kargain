@@ -117,6 +117,15 @@ echo "==> Applying empty kargain_svm_projection (UNION arm)…"
 docker exec -i "${REPLAY_PG_NAME}" psql -U ponder -d kargain_ponder \
   < "$ROOT/svm-ingest/db/projection-schema.sql" >/dev/null
 
+echo "==> Applying kargain_metadata (ADR 0020 join tables)…"
+node --import tsx -e '
+import pg from "pg";
+import { applyMetadataCaptureSchema } from "./lib/metadata-capture/schema.ts";
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+await applyMetadataCaptureSchema(pool);
+await pool.end();
+'
+
 export REPLAY_WORKDIR
 echo "==> Writing fixture documents (store seed)…"
 node --import tsx - <<'NODE'
