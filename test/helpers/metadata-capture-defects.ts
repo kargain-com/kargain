@@ -1,7 +1,8 @@
 /**
  * Planted capture defects for ADR 0020 / #101 transport fix Acceptance.
- * Each is a test-only MetadataCapturePort that weakens one rule. The product
- * tree has no defect switch. Expected red property is named beside each key.
+ * Each entry is a control: same scenario for plant and product; a property
+ * checker must find a violation on the plant and none on the product.
+ * The product tree has no defect switch.
  */
 
 import type pg from "pg";
@@ -9,7 +10,10 @@ import type pg from "pg";
 import type { CaptureWorld } from "@/lib/metadata-capture/world";
 import { storageNamespaceRow } from "@/lib/storage/storage-service-rows";
 
-import type { SignatureHeader } from "../fixtures/ar-gateway-metadata/index.ts";
+import {
+  RECORDED_IDS,
+  type SignatureHeader,
+} from "../fixtures/ar-gateway-metadata/index.ts";
 import {
   proveMetadataDocument,
   signatureIdMatches,
@@ -29,11 +33,33 @@ import {
   resetCaptureAttempts,
 } from "./metadata-capture-reference.ts";
 import { METADATA_SCHEMA } from "./metadata-capture-schema.ts";
+import {
+  createRecordedFetch,
+  worldFromRecorded,
+  type MetadataCaptureWorld,
+} from "./metadata-capture-sim.ts";
+import {
+  brokenFirstGoodSecondRoutes,
+  HARNESS_GATEWAY_A,
+  HARNESS_GATEWAY_B,
+  HARNESS_NAMESPACE,
+  harnessPassportRoutes,
+  harnessPassportUri,
+  singleGatewayMap,
+  worldWithHarnessPassport,
+  worldWithRqbk,
+} from "./metadata-capture-world.ts";
+
+export type CaptureScenario = {
+  createWorld: () => MetadataCaptureWorld;
+  pending: readonly PendingUri[];
+};
 
 export type PlantedCaptureDefect = {
   key: string;
   property: PropertyId;
   doc: string;
+  scenario: CaptureScenario;
   port: MetadataCapturePort;
 };
 
@@ -106,8 +132,7 @@ async function standFetchRaw(
     if (buf.byteLength > maxBytes) return { kind: "none", reason: "oversized" };
     return { kind: "raw", bytes: buf };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes("timeout") || msg.includes("Timeout")) {
+    if (err instanceof Error && err.name === "TimeoutError") {
       return { kind: "none", reason: "timeout" };
     }
     return { kind: "none", reason: "fetch_error" };
@@ -476,20 +501,11 @@ const readOversizedToEnd: MetadataCapturePort = {
   },
 };
 
+/** Treat every pending URI as a final outage: skip transport entirely. */
 const outageIsFinal: MetadataCapturePort = {
-  async runPass(pool, world, pending, opts) {
+  async runPass(_pool, _world, _pending) {
     resetCaptureAttempts();
-    const first = await referenceMetadataCapture.runPass(
-      pool,
-      world,
-      pending,
-      opts,
-    );
-    return {
-      stored: first.stored,
-      deferred: [],
-      mutations: first.mutations,
-    };
+    return { stored: [], deferred: [], mutations: 0 };
   },
 };
 
@@ -581,21 +597,130 @@ const acceptBadUri: MetadataCapturePort = {
       if (arIdFromUri(p.uri) != null) return p;
       return {
         ...p,
-        uri: "ar://AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        uri: harnessPassportUri("type3"),
       };
     });
-    (world as { acceptedBadUri?: boolean }).acceptedBadUri = pending.some(
-      (p) => arIdFromUri(p.uri) == null,
-    );
     return referenceMetadataCapture.runPass(pool, world, forced, opts);
   },
 };
 
+const PENDING_TYPE3: readonly PendingUri[] = [
+  {
+    kind: "passport",
+    namespace: HARNESS_NAMESPACE,
+    uri: harnessPassportUri("type3"),
+  },
+];
+
+const PENDING_RQBK: readonly PendingUri[] = [
+  {
+    kind: "passport",
+    namespace: HARNESS_NAMESPACE,
+    uri: `ar://${RECORDED_IDS.type3Sandbox84532}`,
+  },
+];
+
+/** Second pending URI so the union includes another namespace's gateway. */
+const UNION_OTHER_ID = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB";
+
+const PENDING_UNION: readonly PendingUri[] = [
+  {
+    kind: "passport",
+    namespace: HARNESS_NAMESPACE,
+    uri: harnessPassportUri("type3"),
+  },
+  {
+    kind: "passport",
+    namespace: 11155111,
+    uri: `ar://${UNION_OTHER_ID}`,
+  },
+];
+
+const PENDING_BAD_URI: readonly PendingUri[] = [
+  {
+    kind: "passport",
+    namespace: HARNESS_NAMESPACE,
+    uri: "https://example.invalid/meta.json",
+  },
+];
+
+function scenarioHarnessType3(): CaptureScenario {
+  return {
+    createWorld: () => worldWithHarnessPassport(),
+    pending: PENDING_TYPE3,
+  };
+}
+
+function scenarioRqbk(): CaptureScenario {
+  return {
+    createWorld: () => worldWithRqbk(),
+    pending: PENDING_RQBK,
+  };
+}
+
+function scenarioBrokenHeaderOnly(): CaptureScenario {
+  return {
+    createWorld: () => worldWithHarnessPassport({ brokenHeaderOnly: true }),
+    pending: PENDING_TYPE3,
+  };
+}
+
+function scenarioBrokenFirstGoodSecond(): CaptureScenario {
+  return {
+    createWorld: () => worldWithHarnessPassport({ brokenHeaderFirst: true }),
+    pending: PENDING_TYPE3,
+  };
+}
+
+function scenarioUnion(): CaptureScenario {
+  return {
+    createWorld: () => {
+      const recorded = createRecordedFetch(brokenFirstGoodSecondRoutes());
+      return worldFromRecorded(recorded, {
+        gatewaysForNamespace: (ns) => {
+          if (ns === HARNESS_NAMESPACE) return [HARNESS_GATEWAY_A];
+          if (ns === 11155111) return [HARNESS_GATEWAY_B];
+          return [];
+        },
+      });
+    },
+    pending: PENDING_UNION,
+  };
+}
+
+function scenarioOversized(): CaptureScenario {
+  return {
+    createWorld: () => {
+      const recorded = createRecordedFetch(harnessPassportRoutes("type3"));
+      return worldFromRecorded(recorded, {
+        // Cap below the harness passport body so the product abandons.
+        maxBytes: 64,
+        gatewaysForNamespace: singleGatewayMap(),
+      });
+    },
+    pending: PENDING_TYPE3,
+  };
+}
+
+function scenarioBadUri(): CaptureScenario {
+  return {
+    createWorld: () => {
+      // Routes exist so the plant's rewritten URI can fetch; product must not.
+      const recorded = createRecordedFetch(harnessPassportRoutes("type3"));
+      return worldFromRecorded(recorded, {
+        gatewaysForNamespace: singleGatewayMap(),
+      });
+    },
+    pending: PENDING_BAD_URI,
+  };
+}
+
 export const PLANTED_CAPTURE_DEFECTS: readonly PlantedCaptureDefect[] = [
   {
     key: "signature_type_number_check",
-    property: "P3",
+    property: "P4",
     doc: "number check on GraphQL signatureType restored (rejects null)",
+    scenario: scenarioRqbk(),
     port: {
       runPass: (pool, world, pending) =>
         runWithHeaderParse(
@@ -608,8 +733,9 @@ export const PLANTED_CAPTURE_DEFECTS: readonly PlantedCaptureDefect[] = [
   },
   {
     key: "size_number_check",
-    property: "P3",
+    property: "P4",
     doc: "number check on GraphQL data.size restored (rejects string sizes)",
+    scenario: scenarioRqbk(),
     port: {
       runPass: (pool, world, pending) =>
         runWithHeaderParse(pool, world, pending, parseRequiringSizeNumber),
@@ -617,68 +743,79 @@ export const PLANTED_CAPTURE_DEFECTS: readonly PlantedCaptureDefect[] = [
   },
   {
     key: "union_gateways",
-    property: "P4",
+    property: "request_scope",
     doc: "URI tried against the union of all pending namespaces' gateways",
+    scenario: scenarioUnion(),
     port: unionGateways,
   },
   {
     key: "transport_bypassed",
-    property: "P3",
+    property: "P4",
     doc: "simulated world returns parsed headers and skips the product HTTP parser",
+    scenario: scenarioRqbk(),
     port: transportBypassed,
   },
   {
     key: "only_first_gateway",
     property: "P4",
     doc: "only the first gateway tried, with the recorded broken header first",
+    scenario: scenarioBrokenFirstGoodSecond(),
     port: onlyFirstGateway,
   },
   {
     key: "header_without_proof",
     property: "P3",
     doc: "a header from GraphQL trusted without the proof",
+    scenario: scenarioBrokenHeaderOnly(),
     port: trustHeaderWithoutIdHash,
   },
   {
     key: "sig_verifies_not_id",
     property: "P3",
     doc: "a signature that verifies but whose SHA-256 is not the id",
+    scenario: scenarioBrokenHeaderOnly(),
     port: acceptSigNotId,
   },
   {
     key: "body_without_proof",
     property: "P3",
     doc: "a body stored without the proof",
+    scenario: scenarioBrokenHeaderOnly(),
     port: { runPass: storeWithoutProof },
   },
   {
     key: "oversized_read_to_end",
     property: "P3",
     doc: "a body over the limit read to the end",
+    scenario: scenarioOversized(),
     port: readOversizedToEnd,
   },
   {
     key: "outage_final",
     property: "P4",
     doc: "an outage treated as final",
+    scenario: scenarioHarnessType3(),
     port: outageIsFinal,
   },
   {
     key: "unreadable_stored",
     property: "P3",
     doc: "an unreadable body stored",
+    scenario: scenarioHarnessType3(),
     port: storeUnreadable,
   },
   {
     key: "two_step_write",
     property: "P3",
     doc: "a document written in two steps",
+    scenario: scenarioHarnessType3(),
     port: twoStepWrite,
   },
   {
     key: "uri_outside_form",
-    property: "P3",
+    property: "request_scope",
     doc: "a request for a URI outside the accepted form",
+    scenario: scenarioBadUri(),
     port: acceptBadUri,
   },
 ];

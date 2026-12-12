@@ -138,8 +138,7 @@ function classifyFetchError(err: unknown): string {
   if (err instanceof MetadataCaptureRedirectError) {
     return "redirect_refused";
   }
-  const msg = err instanceof Error ? err.message : String(err);
-  if (msg.includes("timeout") || msg.includes("Timeout")) {
+  if (err instanceof Error && err.name === "TimeoutError") {
     return "timeout";
   }
   return "fetch_error";

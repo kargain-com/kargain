@@ -42,12 +42,22 @@ export type FailKind =
   | { kind: "status"; status: number }
   | { kind: "throw"; message: string };
 
+export type FetchLogEntry = {
+  method: string;
+  url: string;
+  /** Arweave id from `/raw/{id}` or GraphQL `variables.id` when present. */
+  arId?: string;
+};
+
 export type RecordedFetchControl = {
   fetch: CaptureFetch;
   /** Push a one-shot failure for the next matching method+url call. */
   enqueueFailure: (method: string, url: string, failure: FailKind) => void;
   /** Remaining response counts per route key (for assertions). */
   remaining: (method: string, url: string) => number;
+  /** Every fetch attempt in order (ADR §c request-scope checker). */
+  requestLog: () => readonly FetchLogEntry[];
+  clearRequestLog: () => void;
 };
 
 function routeKey(method: string, url: string): string {
@@ -71,6 +81,40 @@ function normalizeMethod(
   return "GET";
 }
 
+function arIdFromUrl(url: string): string | undefined {
+  try {
+    const path = new URL(url).pathname;
+    const raw = path.match(/\/raw\/([A-Za-z0-9_-]{43})$/);
+    if (raw) return raw[1];
+  } catch {
+    /* ignore */
+  }
+  return undefined;
+}
+
+function arIdFromBody(init?: RequestInit): string | undefined {
+  if (init?.body == null) return undefined;
+  let text: string | undefined;
+  if (typeof init.body === "string") text = init.body;
+  else if (init.body instanceof Uint8Array) {
+    text = new TextDecoder().decode(init.body);
+  } else if (Buffer.isBuffer(init.body)) {
+    text = init.body.toString("utf8");
+  }
+  if (text == null) return undefined;
+  try {
+    const json: unknown = JSON.parse(text);
+    if (json == null || typeof json !== "object" || Array.isArray(json)) {
+      return undefined;
+    }
+    const id = (json as { variables?: { id?: unknown } }).variables?.id;
+    if (typeof id === "string" && /^[A-Za-z0-9_-]{43}$/.test(id)) return id;
+  } catch {
+    /* ignore */
+  }
+  return undefined;
+}
+
 /**
  * Build an injectable fetch from recorded HTTP routes.
  * Each route's `responses` are consumed in order; the last is reused if
@@ -83,6 +127,7 @@ export function createRecordedFetch(
   const queues = new Map<string, RecordedHttpResponse[]>();
   const last = new Map<string, RecordedHttpResponse>();
   const failQueues = new Map<string, FailKind[]>();
+  const log: FetchLogEntry[] = [];
 
   for (const route of routes) {
     const key = routeKey(route.method, route.url);
@@ -105,6 +150,8 @@ export function createRecordedFetch(
   const fetchImpl: CaptureFetch = async (input, init) => {
     const method = normalizeMethod(input, init);
     const url = normalizeUrl(input);
+    const arId = arIdFromUrl(url) ?? arIdFromBody(init);
+    log.push({ method, url, ...(arId != null ? { arId } : {}) });
     const key = routeKey(method, url);
 
     const failQ = failQueues.get(key);
@@ -153,7 +200,15 @@ export function createRecordedFetch(
     return new Response(body, { status: answer.status, headers });
   };
 
-  return { fetch: fetchImpl, enqueueFailure, remaining };
+  return {
+    fetch: fetchImpl,
+    enqueueFailure,
+    remaining,
+    requestLog: () => log,
+    clearRequestLog: () => {
+      log.length = 0;
+    },
+  };
 }
 
 /**

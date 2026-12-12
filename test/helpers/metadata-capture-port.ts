@@ -36,7 +36,11 @@ export type MetadataCapturePort = {
   ) => Promise<CapturePassResult>;
 };
 
-export type PropertyId = "P1" | "P2" | "P3" | "P4";
+/**
+ * ADR 0020 Context 9 properties, plus request-scope for §c gateway/URI bounds
+ * (not P4 — outside-namespace or outside-form requests).
+ */
+export type PropertyId = "P1" | "P2" | "P3" | "P4" | "request_scope";
 
 export type PropertyViolation = {
   property: PropertyId;

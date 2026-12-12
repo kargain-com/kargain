@@ -24,6 +24,7 @@ import {
 } from "./fixtures/ar-gateway-metadata/index.ts";
 import { PLANTED_CAPTURE_DEFECTS } from "./helpers/metadata-capture-defects.ts";
 import type { PendingUri } from "./helpers/metadata-capture-port.ts";
+import { checkProperty } from "./helpers/metadata-capture-property-check.ts";
 import {
   referenceMetadataCapture,
   resetCaptureAttempts as resetReferenceCaptureAttempts,
@@ -39,15 +40,11 @@ import {
   type MetadataCaptureWorld,
 } from "./helpers/metadata-capture-sim.ts";
 import {
-  brokenFirstGoodSecondRoutes,
   HARNESS_GATEWAY,
-  HARNESS_GATEWAY_A,
-  HARNESS_GATEWAY_B,
   HARNESS_NAMESPACE,
   harnessPassportRoutes,
   harnessPassportUri,
   singleGatewayMap,
-  twoGatewayMap,
   worldMixedSource,
   worldWithHarnessPassport,
   worldWithHarnessType4,
@@ -310,272 +307,47 @@ describe("metadata capture port", async () => {
     for (const defect of PLANTED_CAPTURE_DEFECTS) {
       it(`${defect.key} → ${defect.property}: ${defect.doc}`, async () => {
         await wipe();
+        const plantWorld = defect.scenario.createWorld();
+        plantWorld.recorded?.clearRequestLog();
+        const planted = await defect.port.runPass(
+          pool,
+          plantWorld,
+          defect.scenario.pending,
+        );
+        const plantLog = [...(plantWorld.recorded?.requestLog() ?? [])];
+        const plantViolations = await checkProperty(defect.property, {
+          pool,
+          world: plantWorld,
+          pending: defect.scenario.pending,
+          result: planted,
+          fetchLog: plantLog,
+        });
+        assert.ok(
+          plantViolations.some((v) => v.property === defect.property),
+          `${defect.key}: plant must violate ${defect.property}; got ${JSON.stringify(plantViolations)}`,
+        );
 
-        if (
-          defect.key === "signature_type_number_check" ||
-          defect.key === "size_number_check"
-        ) {
-          const world = worldWithRqbk();
-          const planted = await defect.port.runPass(pool, world, pendingRqbk());
-          assert.deepEqual(planted.stored, []);
-          await wipe();
-          const good = await realCapture.runPass(pool, world, pendingRqbk());
-          assert.equal(good.stored.length, 1);
-          return;
-        }
-
-        if (defect.key === "union_gateways") {
-          // Two namespaces with different gateway lists; URI lives on A only.
-          // Union also tries B (good) while A is broken → plant stores; product defers.
-          const recorded = createRecordedFetch(brokenFirstGoodSecondRoutes());
-          const world = worldFromRecorded(recorded, {
-            gatewaysForNamespace: (ns) => {
-              if (ns === HARNESS_NAMESPACE) return [HARNESS_GATEWAY_A];
-              if (ns === 11155111) return [HARNESS_GATEWAY_B];
-              return [];
-            },
-          });
-          // Pending from both namespaces so the union includes B.
-          const pending: PendingUri[] = [
-            ...pendingType3(),
-            {
-              kind: "passport",
-              namespace: 11155111,
-              uri: harnessPassportUri("type3"),
-            },
-          ];
-          const planted = await defect.port.runPass(pool, world, pending);
-          assert.ok(
-            planted.stored.includes(harnessPassportUri("type3")),
-            "union plant captures via the other namespace's gateway",
-          );
-          await wipe();
-          const good = await realCapture.runPass(pool, world, pendingType3());
-          assert.deepEqual(
-            good.stored,
-            [],
-            "product uses only the URI namespace's gateways",
-          );
-          return;
-        }
-
-        if (defect.key === "transport_bypassed") {
-          const world = worldWithRqbk();
-          const planted = await defect.port.runPass(pool, world, pendingRqbk());
-          assert.deepEqual(planted.stored, []);
-          await wipe();
-          const good = await realCapture.runPass(pool, world, pendingRqbk());
-          assert.equal(good.stored.length, 1);
-          return;
-        }
-
-        if (defect.key === "only_first_gateway") {
-          const world = worldWithHarnessPassport({ brokenHeaderFirst: true });
-          const planted = await defect.port.runPass(
-            pool,
-            world,
-            pendingType3(),
-          );
-          assert.deepEqual(
-            planted.stored,
-            [],
-            "only-first with broken header must not capture",
-          );
-          await wipe();
-          const good = await realCapture.runPass(pool, world, pendingType3());
-          assert.equal(
-            good.stored.length,
-            1,
-            "product uses the second gateway",
-          );
-          return;
-        }
-
-        if (
-          defect.key === "header_without_proof" ||
-          defect.key === "sig_verifies_not_id"
-        ) {
-          const world = worldWithHarnessPassport({ brokenHeaderFirst: true });
-          const planted = await defect.port.runPass(
-            pool,
-            world,
-            pendingType3(),
-          );
-          assert.ok(
-            planted.stored.length >= 1,
-            `${defect.key} must store a bad document`,
-          );
-          await wipe();
-          const good = await realCapture.runPass(pool, world, pendingType3());
-          assert.equal(
-            good.stored.length,
-            1,
-            "product still captures via the good second gateway",
-          );
-          return;
-        }
-
-        if (defect.key === "body_without_proof") {
-          const world = worldWithHarnessPassport({ brokenHeaderOnly: true });
-          const planted = await defect.port.runPass(
-            pool,
-            world,
-            pendingType3(),
-          );
-          assert.ok(
-            planted.stored.length >= 1,
-            "body_without_proof must store without proof",
-          );
-          await wipe();
-          const good = await realCapture.runPass(pool, world, pendingType3());
-          assert.deepEqual(good.stored, []);
-          return;
-        }
-
-        if (defect.key === "oversized_read_to_end") {
-          const type3 = readHarnessPassport("type3");
-          const recorded = createRecordedFetch([
-            {
-              method: "POST",
-              url: `${HARNESS_GATEWAY}/graphql`,
-              responses: [
-                {
-                  status: 200,
-                  headers: { "content-type": "application/json" },
-                  body: JSON.stringify(type3.header.body),
-                },
-              ],
-            },
-            {
-              method: "GET",
-              url: `${HARNESS_GATEWAY}/raw/${type3.id}`,
-              responses: [
-                {
-                  status: 200,
-                  headers: {
-                    "content-type": "application/json",
-                    // Lie: Content-Length over the product cap; body is the proven payload.
-                    "content-length": String(METADATA_DOCUMENT_MAX_BYTES + 8),
-                  },
-                  body: type3.payload,
-                },
-              ],
-            },
-          ]);
-          const world = worldFromRecorded(recorded, {
-            maxBytes: METADATA_DOCUMENT_MAX_BYTES,
-            gatewaysForNamespace: singleGatewayMap(),
-          });
-          const planted = await defect.port.runPass(
-            pool,
-            world,
-            pendingType3(),
-          );
-          assert.ok(
-            planted.stored.length >= 1,
-            "plant lifts the cap and stores the proven body",
-          );
-          await wipe();
-          const ref = await realCapture.runPass(pool, world, pendingType3());
-          assert.deepEqual(ref.stored, []);
-          return;
-        }
-
-        if (defect.key === "outage_final") {
-          const routes = harnessPassportRoutes("type3");
-          const recorded = createRecordedFetch(routes);
-          recorded.enqueueFailure("POST", `${HARNESS_GATEWAY}/graphql`, {
-            kind: "timeout",
-          });
-          const world = worldFromRecorded(recorded, {
-            startMs: 0,
-            gatewaysForNamespace: singleGatewayMap(),
-          });
-          const planted = await defect.port.runPass(
-            pool,
-            world,
-            pendingType3(),
-          );
-          assert.deepEqual(planted.deferred, []);
-          assert.equal(planted.stored.length, 0);
-          await wipe();
-          resetCaptureAttempts();
-          recorded.enqueueFailure("POST", `${HARNESS_GATEWAY}/graphql`, {
-            kind: "timeout",
-          });
-          const ref1 = await realCapture.runPass(pool, world, pendingType3());
-          assert.ok(ref1.deferred.length > 0);
-          return;
-        }
-
-        if (defect.key === "uri_outside_form") {
-          const world = worldWithHarnessPassport();
-          const pending: PendingUri[] = [
-            {
-              kind: "passport",
-              namespace: HARNESS_NAMESPACE,
-              uri: "https://example.invalid/meta.json",
-            },
-          ];
-          const planted = await defect.port.runPass(pool, world, pending);
-          assert.equal(
-            (world as { acceptedBadUri?: boolean }).acceptedBadUri,
-            true,
-          );
-          assert.ok(
-            planted.deferred.length + planted.stored.length >= 1,
-            "plant must attempt a rewritten URI",
-          );
-          await wipe();
-          const ref = await realCapture.runPass(pool, world, pending);
-          assert.deepEqual(ref.stored, []);
-          assert.deepEqual(ref.deferred, []);
-          return;
-        }
-
-        if (defect.key === "two_step_write") {
-          const world = worldWithHarnessPassport();
-          const planted = await defect.port.runPass(
-            pool,
-            world,
-            pendingType3(),
-          );
-          assert.ok(planted.mutations > pendingType3().length);
-          await wipe();
-          const ref = await realCapture.runPass(pool, world, pendingType3());
-          assert.ok(ref.mutations < planted.mutations);
-          return;
-        }
-
-        if (defect.key === "unreadable_stored") {
-          const world = worldWithHarnessPassport();
-          const planted = await defect.port.runPass(
-            pool,
-            world,
-            pendingType3(),
-          );
-          assert.ok(planted.stored.length >= 1);
-          const plantedRows = await pool.query(
-            `SELECT vin FROM ${METADATA_SCHEMA}.passport_document WHERE uri = $1`,
-            [harnessPassportUri("type3")],
-          );
-          assert.equal(
-            plantedRows.rows[0].vin,
-            null,
-            "plant stores without parser fields",
-          );
-          await wipe();
-          const ref = await realCapture.runPass(pool, world, pendingType3());
-          assert.equal(ref.stored.length, 1);
-          const goodRows = await pool.query(
-            `SELECT vin FROM ${METADATA_SCHEMA}.passport_document WHERE uri = $1`,
-            [harnessPassportUri("type3")],
-          );
-          assert.equal(goodRows.rows[0].vin, "1HGBH41JXMN109186");
-          return;
-        }
-
-        assert.fail(`unhandled planted case ${defect.key}`);
+        await wipe();
+        const productWorld = defect.scenario.createWorld();
+        productWorld.recorded?.clearRequestLog();
+        const product = await realCapture.runPass(
+          pool,
+          productWorld,
+          defect.scenario.pending,
+        );
+        const productLog = [...(productWorld.recorded?.requestLog() ?? [])];
+        const productViolations = await checkProperty(defect.property, {
+          pool,
+          world: productWorld,
+          pending: defect.scenario.pending,
+          result: product,
+          fetchLog: productLog,
+        });
+        assert.deepEqual(
+          productViolations.filter((v) => v.property === defect.property),
+          [],
+          `${defect.key}: product must not violate ${defect.property}; got ${JSON.stringify(productViolations)}`,
+        );
       });
     }
 
@@ -597,6 +369,14 @@ describe("metadata capture port", async () => {
         "uri_outside_form",
       ]) {
         assert.ok(keys.has(k), `missing planted defect ${k}`);
+      }
+      for (const d of PLANTED_CAPTURE_DEFECTS) {
+        assert.ok(d.scenario != null, `${d.key} missing scenario`);
+        assert.ok(
+          typeof d.scenario.createWorld === "function",
+          `${d.key} scenario.createWorld`,
+        );
+        assert.ok(Array.isArray(d.scenario.pending), `${d.key} pending`);
       }
     });
   });
