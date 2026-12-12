@@ -114,11 +114,6 @@ function countingRawWriter(
       if (rows.length === 0) return 0;
       return tick(() => inner.insertStructuredPayloads(rows));
     },
-    insertMetadataSnapshot: (row) => tick(() => inner.insertMetadataSnapshot(row)),
-    insertMetadataSnapshots: async (rows) => {
-      if (rows.length === 0) return 0;
-      return tick(() => inner.insertMetadataSnapshots(rows));
-    },
     insertIngestRefusal: (row) => tick(() => inner.insertIngestRefusal(row)),
     insertIngestRefusals: async (rows) => {
       if (rows.length === 0) return 0;

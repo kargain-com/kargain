@@ -232,7 +232,6 @@ describe("svm projection replay", () => {
     ]);
 
     // ADR 0020 §e: ingest captures no metadata and projection carries no document.
-    assert.equal(rawWriter.metadataSnapshots.length, 0);
     assert.equal(inlineWriter.passports.length, 1);
     const passport = inlineWriter.passports[0]!;
     assert.equal(passport.tokenUri, "ar://svm-mint-uri");

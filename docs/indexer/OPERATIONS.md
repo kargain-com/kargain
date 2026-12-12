@@ -133,7 +133,7 @@ Ponder deploy retention selects only `k_<40 hex>` and `kargain`, so it can never
 
 ### Schema bootstrap
 
-On start, `svm-ingest` runs [`svm-ingest/db/schema.sql`](../../svm-ingest/db/schema.sql) and [`svm-ingest/db/projection-schema.sql`](../../svm-ingest/db/projection-schema.sql), then **asserts** the live `metadata_snapshot` form: CHECK `metadata_snapshot_digest_status_ck` and partial unique index `metadata_snapshot_captured_uri_digest_uidx` must exist. `CREATE TABLE IF NOT EXISTS` does not reshape a table created before that form — bootstrap refuses by name and tells you to drop `kargain_svm_raw.metadata_snapshot` (or schema `kargain_svm_raw`) on that database, then restart. Same Postgres instance as Ponder; separate schema names.
+On start, `svm-ingest` runs [`svm-ingest/db/schema.sql`](../../svm-ingest/db/schema.sql) and [`svm-ingest/db/projection-schema.sql`](../../svm-ingest/db/projection-schema.sql), then **asserts** the `ingest_cursor.bootstrap_state` column exists. `CREATE TABLE IF NOT EXISTS` does not reshape an older table — bootstrap refuses by name. The live `kargain_svm_raw.metadata_snapshot` table is neither created, written, nor asserted by `svm-ingest` (ADR 0005: never dropped). Same Postgres instance as Ponder; separate schema names.
 
 ### S9-B enable / rollback
 
