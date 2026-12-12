@@ -8,9 +8,11 @@ import { after, before, describe, it } from "node:test";
 
 import pg from "pg";
 
+import { proveMetadataDocument } from "@/lib/metadata-capture/ans104-proof";
 import { createHttpCaptureWorld } from "@/lib/metadata-capture/http-gateway";
 import {
   CaptureCrash,
+  fetchProvenDocument,
   productMetadataCapture,
   resetCaptureAttempts,
 } from "@/lib/metadata-capture/run-pass";
@@ -48,6 +50,7 @@ import {
   worldMixedSource,
   worldWithHarnessPassport,
   worldWithHarnessType4,
+  worldWithRecordedMainnetItem,
   worldWithRqbk,
 } from "./helpers/metadata-capture-world.ts";
 
@@ -180,11 +183,42 @@ describe("metadata capture port", async () => {
     assert.equal(rows.rows[0].vin, "12345678909876655");
   });
 
-  it("Acceptance: recorded type-4 answers go through transport and are stored", async () => {
+  it("Acceptance: harness-minted type-4 passport stores through transport", async () => {
     await wipe();
     const world = worldWithHarnessType4();
     const result = await realCapture.runPass(pool, world, pendingType4());
     assert.deepEqual(result.stored, [harnessPassportUri("type4")]);
+  });
+
+  it("Acceptance: recorded type-3 and type-4 from turbo and arweave prove through product transport", async () => {
+    const mainnetGateways = [
+      "https://turbo-gateway.com",
+      "https://arweave.net",
+    ] as const;
+    const items: Array<{ id: string; signatureType: 3 | 4 }> = [
+      { id: RECORDED_IDS.type3Both, signatureType: 3 },
+      { id: RECORDED_IDS.type4Turbo, signatureType: 4 },
+    ];
+    for (const gateway of mainnetGateways) {
+      for (const item of items) {
+        const world = worldWithRecordedMainnetItem({ gateway, id: item.id });
+        // Sole read gateway = this mainnet gateway (storage-row shape).
+        assert.deepEqual(world.gatewaysForNamespace(HARNESS_NAMESPACE), [
+          gateway,
+        ]);
+        // Product transport: GraphQL parser + raw + proof (the pass's capture step).
+        const { doc, reasons } = await fetchProvenDocument(world, item.id, [
+          gateway,
+        ]);
+        assert.ok(
+          doc,
+          `${gateway} ${item.id.slice(0, 12)}: ${JSON.stringify(reasons)}`,
+        );
+        const proof = await proveMetadataDocument(doc.bytes, doc.header);
+        assert.equal(proof.ok, true, gateway);
+        assert.equal(proof.signatureType, item.signatureType, gateway);
+      }
+    }
   });
 
   it("ADR §c mixed source: header from first gateway, bytes from second", async () => {

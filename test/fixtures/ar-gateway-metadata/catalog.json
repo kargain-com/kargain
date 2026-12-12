@@ -48,12 +48,14 @@
         "file": "turbo-gateway_com__2Z3INhBsgBNz__raw.bin",
         "status": 200,
         "bytes": 1271,
-        "hops": 1
+        "hops": 1,
+        "note": "Re-recorded live 2026-12-12"
       },
       "graphql": {
         "file": "turbo-gateway_com__2Z3INhBsgBNz__graphql.json",
         "status": 200,
-        "hasTx": true
+        "hasTx": true,
+        "note": "Re-recorded 2026-12-12 with current capture query (no signatureType/data.size)"
       }
     },
     {
@@ -64,12 +66,14 @@
         "file": "arweave_net__2Z3INhBsgBNz__raw.bin",
         "status": 200,
         "bytes": 1271,
-        "hops": 1
+        "hops": 1,
+        "note": "Re-recorded live 2026-12-12"
       },
       "graphql": {
         "file": "arweave_net__2Z3INhBsgBNz__graphql.json",
-        "status": 400,
-        "hasTx": false
+        "status": 200,
+        "hasTx": true,
+        "note": "Re-recorded 2026-12-12 with current capture query (no signatureType/data.size)"
       }
     },
     {
@@ -192,12 +196,14 @@
         "file": "turbo-gateway_com__zxCpqypXXE9p__raw.bin",
         "status": 200,
         "bytes": 622,
-        "hops": 1
+        "hops": 1,
+        "note": "Re-recorded live 2026-12-12"
       },
       "graphql": {
         "file": "turbo-gateway_com__zxCpqypXXE9p__graphql.json",
         "status": 200,
-        "hasTx": true
+        "hasTx": true,
+        "note": "Re-recorded 2026-12-12 with current capture query (no signatureType/data.size)"
       }
     },
     {
@@ -208,12 +214,14 @@
         "file": "arweave_net__zxCpqypXXE9p__raw.bin",
         "status": 200,
         "bytes": 622,
-        "hops": 1
+        "hops": 1,
+        "note": "Re-recorded live 2026-12-12"
       },
       "graphql": {
         "file": "arweave_net__zxCpqypXXE9p__graphql.json",
-        "status": 400,
-        "hasTx": false
+        "status": 200,
+        "hasTx": true,
+        "note": "Re-recorded 2026-12-12 with current capture query (no signatureType/data.size)"
       }
     },
     {

@@ -1,28 +1,43 @@
 {
-  "status": 400,
-  "body": {
-    "errors": [
-      {
-        "message": "The query refers to a field which is not known",
-        "path": [
-          "ROOT",
-          "transaction",
-          "signatureType"
-        ],
-        "extensions": {
-          "code": "unknown_field"
-        }
-      }
-    ]
-  },
+  "status": 200,
   "request": {
-    "query": "query MetadataItem($id: ID!) {\n  transaction(id: $id) {\n    id\n    signature\n    signatureType\n    anchor\n    recipient\n    tags { name value }\n    owner { key }\n    data { size }\n  }\n}",
+    "query": "query MetadataItem($id: ID!) {\n  transaction(id: $id) {\n    id\n    signature\n    anchor\n    recipient\n    tags { name value }\n    owner { key }\n  }\n}",
     "variables": {
       "id": "zxCpqypXXE9peuHUkOSvhO_w8DpK0TugL5OqHuemhjM"
     }
   },
+  "body": {
+    "data": {
+      "transaction": {
+        "anchor": "",
+        "id": "zxCpqypXXE9peuHUkOSvhO_w8DpK0TugL5OqHuemhjM",
+        "owner": {
+          "key": "Wi7o6Y2KBWUdh5dUsvWOW7m1bIOgBrHA9QK0rdizY_c"
+        },
+        "recipient": "",
+        "signature": "trHWKyemTopDfKVQ6sdmIQOmjG716WOuTHTxwINPzSPNRGufFLyjKqSQ_dfbJrSWfjYAhHigZrSrSzotJDFZBg",
+        "tags": [
+          {
+            "name": "Content-Type",
+            "value": "application/json"
+          },
+          {
+            "name": "App-Name",
+            "value": "RipMart"
+          },
+          {
+            "name": "RipMart-Doc-Sha256",
+            "value": "98a5e380ab673a483c6542ad9bfaf7270e8b8de5629caaba8429b886223dbc33"
+          }
+        ]
+      }
+    }
+  },
   "provenance": {
-    "kind": "status-only",
-    "note": "Status-only answer; request is the query sent when recorded (cannot re-record)."
+    "kind": "live-gateway",
+    "gateway": "https://arweave.net",
+    "id": "zxCpqypXXE9peuHUkOSvhO_w8DpK0TugL5OqHuemhjM",
+    "recordedAt": "2026-12-12",
+    "note": "Re-recorded with current capture query (no signatureType/data.size)"
   }
 }

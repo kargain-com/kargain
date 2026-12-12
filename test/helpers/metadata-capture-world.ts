@@ -224,6 +224,34 @@ export function rqbkArioRoutes(): RecordedHttpRoute[] {
   return [graphqlRoute(gateway, id, gql), hopsToRawRoutes(gateway, id, hops, raw)];
 }
 
+/** Recorded HTTP routes for one gateway + id (current-query GraphQL + raw). */
+export function recordedGatewayRoutes(
+  gateway: GatewayBase,
+  id: string,
+): RecordedHttpRoute[] {
+  const hops = readHops(gateway, id);
+  const raw = readRawBytes(gateway, id);
+  const gql = readGraphql(gateway, id);
+  return [graphqlRoute(gateway, id, gql), hopsToRawRoutes(gateway, id, hops, raw)];
+}
+
+/**
+ * World whose only read gateway is a mainnet storage-row gateway, serving that
+ * gateway's recorded answers for one permanent item (2Z3IN… or zxCp…).
+ */
+export function worldWithRecordedMainnetItem(args: {
+  gateway: "https://turbo-gateway.com" | "https://arweave.net";
+  id: string;
+}): MetadataCaptureWorld {
+  const recorded = createRecordedFetch(
+    recordedGatewayRoutes(args.gateway, args.id),
+  );
+  return worldFromRecorded(recorded, {
+    maxBytes: METADATA_DOCUMENT_MAX_BYTES,
+    gatewaysForNamespace: singleGatewayMap(args.gateway),
+  });
+}
+
 export function worldWithHarnessPassport(args?: {
   brokenHeaderFirst?: boolean;
   brokenHeaderOnly?: boolean;

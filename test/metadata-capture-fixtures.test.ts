@@ -77,38 +77,53 @@ describe("metadata capture fixtures: recorded answers", () => {
     }
   });
 
-  it("turbo type-3 proves offline via stand header parse (expected green)", async () => {
+  it("turbo and arweave type-3 (current query) prove offline via stand parse", async () => {
     const id = RECORDED_IDS.type3Both;
-    const raw = readRawBytes("https://turbo-gateway.com", id);
-    const gql = readGraphql("https://turbo-gateway.com", id);
-    const tx = gql.body.data?.transaction;
-    assert.ok(tx);
-    assert.equal(typeof (tx as { data?: { size?: unknown } }).data?.size, "string");
-    const header = parseStandSignatureHeader(tx);
-    assert.ok(header);
-    assert.equal("signatureType" in header, false);
-    assert.equal("data" in header, false);
-    const proof = await proveMetadataDocument(raw, header);
-    assert.equal(proof.idOk, true);
-    assert.equal(proof.sigOk, true);
-    assert.equal(proof.ok, true);
-    assert.equal(proof.signatureType, 3);
-    assert.equal(proof.ownerLen, 65);
-    assert.equal(proof.dataLen, 1271);
+    for (const gateway of [
+      "https://turbo-gateway.com",
+      "https://arweave.net",
+    ] as const) {
+      const raw = readRawBytes(gateway, id);
+      const gql = readGraphql(gateway, id);
+      assert.equal(
+        normalizeGraphqlQuery(gql.request.query),
+        normalizeGraphqlQuery(STAND_CAPTURE_GRAPHQL_QUERY),
+      );
+      const tx = gql.body.data?.transaction as Record<string, unknown>;
+      assert.ok(tx);
+      assert.equal("signatureType" in tx, false);
+      assert.equal("data" in tx, false);
+      const header = parseStandSignatureHeader(tx);
+      assert.ok(header, gateway);
+      const proof = await proveMetadataDocument(raw, header);
+      assert.equal(proof.ok, true, gateway);
+      assert.equal(proof.signatureType, 3, gateway);
+      assert.equal(proof.ownerLen, 65, gateway);
+      assert.equal(proof.dataLen, 1271, gateway);
+    }
   });
 
-  it("turbo type-4 proves offline (expected green)", async () => {
+  it("turbo and arweave type-4 (current query) prove offline via stand parse", async () => {
     const id = RECORDED_IDS.type4Turbo;
-    const raw = readRawBytes("https://turbo-gateway.com", id);
-    const gql = readGraphql("https://turbo-gateway.com", id);
-    const tx = gql.body.data?.transaction;
-    assert.ok(tx);
-    const header = parseStandSignatureHeader(tx);
-    assert.ok(header);
-    const proof = await proveMetadataDocument(raw, header);
-    assert.equal(proof.ok, true);
-    assert.equal(proof.signatureType, 4);
-    assert.equal(proof.ownerLen, 32);
+    for (const gateway of [
+      "https://turbo-gateway.com",
+      "https://arweave.net",
+    ] as const) {
+      const raw = readRawBytes(gateway, id);
+      const gql = readGraphql(gateway, id);
+      assert.equal(
+        normalizeGraphqlQuery(gql.request.query),
+        normalizeGraphqlQuery(STAND_CAPTURE_GRAPHQL_QUERY),
+      );
+      const tx = gql.body.data?.transaction;
+      assert.ok(tx);
+      const header = parseStandSignatureHeader(tx);
+      assert.ok(header, gateway);
+      const proof = await proveMetadataDocument(raw, header);
+      assert.equal(proof.ok, true, gateway);
+      assert.equal(proof.signatureType, 4, gateway);
+      assert.equal(proof.ownerLen, 32, gateway);
+    }
   });
 
   it("ar-io.dev RQBk current-query fixture proves and has no unasked fields", async () => {

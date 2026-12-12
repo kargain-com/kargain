@@ -1,11 +1,16 @@
 {
   "status": 200,
+  "request": {
+    "query": "query MetadataItem($id: ID!) {\n  transaction(id: $id) {\n    id\n    signature\n    anchor\n    recipient\n    tags { name value }\n    owner { key }\n  }\n}",
+    "variables": {
+      "id": "zxCpqypXXE9peuHUkOSvhO_w8DpK0TugL5OqHuemhjM"
+    }
+  },
   "body": {
     "data": {
       "transaction": {
         "id": "zxCpqypXXE9peuHUkOSvhO_w8DpK0TugL5OqHuemhjM",
         "signature": "trHWKyemTopDfKVQ6sdmIQOmjG716WOuTHTxwINPzSPNRGufFLyjKqSQ_dfbJrSWfjYAhHigZrSrSzotJDFZBg",
-        "signatureType": 4,
         "anchor": null,
         "recipient": "",
         "tags": [
@@ -24,20 +29,15 @@
         ],
         "owner": {
           "key": "Wi7o6Y2KBWUdh5dUsvWOW7m1bIOgBrHA9QK0rdizY_c"
-        },
-        "data": {
-          "size": "622"
         }
       }
     }
   },
-  "request": {
-    "query": "query MetadataItem($id: ID!) {\n  transaction(id: $id) {\n    id\n    signature\n    signatureType\n    anchor\n    recipient\n    tags { name value }\n    owner { key }\n    data { size }\n  }\n}",
-    "variables": {
-      "id": "zxCpqypXXE9peuHUkOSvhO_w8DpK0TugL5OqHuemhjM"
-    }
-  },
   "provenance": {
-    "note": "Keeps the request it answered (legacy query with signatureType/data.size); not re-recorded."
+    "kind": "live-gateway",
+    "gateway": "https://turbo-gateway.com",
+    "id": "zxCpqypXXE9peuHUkOSvhO_w8DpK0TugL5OqHuemhjM",
+    "recordedAt": "2026-12-12",
+    "note": "Re-recorded with current capture query (no signatureType/data.size)"
   }
 }

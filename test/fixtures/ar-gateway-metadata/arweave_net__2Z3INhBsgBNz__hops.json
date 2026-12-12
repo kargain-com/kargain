@@ -9,30 +9,6 @@
   "finalUrl": "https://arweave.net/raw/2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw",
   "status": 200,
   "headers": {
-    "access-control-allow-headers": "*",
-    "access-control-allow-methods": "GET, POST, HEAD, OPTIONS",
-    "access-control-allow-origin": "*",
-    "access-control-expose-headers": "*",
-    "ao-types": "integer=(\"data-length\" \"data-offset\" \"header-length\" \"offset\")",
-    "connection": "keep-alive",
-    "content-digest": "sha-256=:vUlkA8O7ApGEZgxZ/zd/DEpBVRgeY1zHzVzxTOB6ZyE=:",
-    "content-encoding": "gzip",
-    "content-type": "application/json",
-    "data-length": "1271",
-    "data-offset": "393311339726796",
-    "date": "Thu, 10 Dec 2026 09:45:50 GMT",
-    "hashpath": "ao:7x7bhs27P8M8omchY2qA4Benizx4On9gELqZJpY0IOQ/ao:Ly0Qo154iBEWXE1DWro8VUYoXKfkRskiKJnysPYs_fU.W-1pLPZ6jAkAnMWjekqXxYX9HZa3tFa5347Jjrgi3lY",
-    "header-length": "565",
-    "offset": "393311339726231",
-    "raw-id": "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw",
-    "server": "CDN77-Turbo",
-    "signature": "comm-3f2o9of-vetkdvitrokgslghko_of1rf9_nl_kvvj6y=:W+1pLPZ6jAkAnMWjekqXxYX9HZa3tFa5347Jjrgi3lY=:, comm-ko8vwes0u0y2_egqkk2u3dsvw9onnvujxoyhhrwmx-e=:AlFkl3OEkS51oW+unQ6ZA43FyCzjhoSQG/x877WFHjKZDk5e1PCXpAcbkckZg/J5lZb+V6jCDqHg0pEMLgevwSOAjYFkBVLNwjUkwGncItitYsv05ZN0bDK1gJF3S7e26CCri/baCYkHyBuN5j05Tp5OSAbCkUvav3mb3iXjYCUVCyya7eGWD9R1H3teUs60Ll5q79MmWGCXQdskvulmXa1/jm8gmFwEjGAoMgvFP4NuOxaabldsm1xFKSeqI9NmoNnQ5eS6l0irFO6Cd+rWfMp2Gv193NRQjR8dZRZHjAByLE++fnXTduB+IGF0zvAO2vn+Tu9UgPCPrkPEtE8+k5WVOt1xo8CUXNMuK8ORvMKZVJG56QSiZMQG3y1LBU2xB0+Rj2zjTohHgNWgj2usQxQKT5abfw2khD0C0mlZkLpqubCeSASjqTc1hQeG8F2YO+w3o+uhwrg2i9wyJ8+XHCfOI7JyGVuW2CLcjX1gnljBuNa9Xdm+BOerD8m/yLEo6xu61w2l2fqFA0DOPiDaLaP++jsG5SLEw5Lp3PRI00eOUGUIhurKSgT7DSD9gSwztMWBmGt7JhCRa8ME2FXk4XaDUeV03ckQQhPMyAoOYhMJneVWFzcVYjvOJyfavm2KbcleTpjfSVql/3W7HL3evqv2HnoJOeEEqNV5MhjDSxs=:",
-    "signature-input": "comm-3f2o9of-vetkdvitrokgslghko_of1rf9_nl_kvvj6y=(\"accept-ranges\" \"ao-types\" \"content-digest\" \"content-type\" \"data-length\" \"data-offset\" \"header-length\" \"offset\" \"raw-id\");alg=\"hmac-sha256\";keyid=\"hmac:constant:ao\", comm-ko8vwes0u0y2_egqkk2u3dsvw9onnvujxoyhhrwmx-e=(\"hashpath\");alg=\"rsa-pss-sha512\";keyid=\"uri-did-ar-tdasos25sxesvfitigcxsx9wtkd13-qqcps829y39s8bqt8q95z4\";public-key=\"n5Uzc6SjDZWM0XJsI0hkZWOs7DODbeI1ZRxwM5G0weKLBQ1LbFx3arzsOO1A1w1SFVVpXOEAuyB9hOhbbLS6RvOS2swEGw3uLsyk0CitT_qjcCY4rrXKkbqVEhRjgIj0Al2tETH6dKW1Ht5XYhZhP9hmjFvsPi5qGp-OCabfTDLvAYHHzSGc4LnJRC0drU4KU0JCtreaEJiEUYJskHeI7MJO6K36isjETd58j-oxBVWnpDFzQv0_UYDaVZ5sfcvx2Z3dol59i4i2d0n5DuinM3YHSSQMuCiy_PPjqjV2xqPluLlJk67nRp9daFijJ5_K9FE0c69UY6V39MmPWIXBqwzQfZ9cPesgf4FdSklZTcILMEAzVXZsrMr4HbrVgKM03jKWZV1ibjHPwa3Ka3RD_cl7yML-eAVyYB5tdPSE1IwVmJYY4R7wVIAQXTXFPEfUwJisKLDApgDnlC3w7GLJVwtCLX5IGnRtFtxGLBSUO6WG9J-FmQHFoQehKLlaWIg4pCrQAk_IbEb8fgVidaI7b4wME4ld5i4jlbS3aNdRyZWLGBKQAMr3-TG933IlVQBcrkD-q1jqFV0E8V2PkaXAbfMelxuGpKvDdybk-4aCWt0WlHjP7OnoPFiz-lWSeeDt6k5msJNsMZGOlvetldiQplU3uTJ5MeA1MhqCJxiKM-0\";tag=\"ao:7x7bhs27P8M8omchY2qA4Benizx4On9gELqZJpY0IOQ/ao:Ly0Qo154iBEWXE1DWro8VUYoXKfkRskiKJnysPYs_fU.W-1pLPZ6jAkAnMWjekqXxYX9HZa3tFa5347Jjrgi3lY\"",
-    "transfer-encoding": "chunked",
-    "vary": "Accept-Encoding",
-    "x-77-cache": "MISS",
-    "x-77-nzt": "k+4D9l6b/Sh4Ice2nUnh9VmGV3bJb+FAg8Ss9kFGfwrzj5ieWgMHT44",
-    "x-77-nzt-ray": "84cfa019803e621ff2741a6b574de73a",
-    "x-77-pop": "parisFR"
+    "content-type": "application/json"
   }
 }
