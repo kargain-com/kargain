@@ -128,8 +128,11 @@ const FIXTURE_OWNER = "0xowner0000000000000000000000000000000001";
 
 /** One passport chain-facts row with neutral defaults; minted unless overridden. */
 export function entityRow(
-  args: Partial<PassportChainFactsRow> &
-    Pick<PassportChainFactsRow, "id" | "chainId" | "status">,
+  args: Partial<PassportChainFactsRow> & {
+    id: string;
+    chainId: number;
+    status: string;
+  },
 ): PassportChainFactsRow {
   return {
     entityOrigin: "minted",
