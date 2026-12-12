@@ -59,6 +59,9 @@ Thumbs.db
 test-results
 *.tsbuildinfo
 
+# local acceptance evidence (screenshots, EXPLAIN tails — never commit)
+.local-evidence/
+
 # SVM / Solana (source under svm/ is tracked; build deps are not)
 svm/**/target/
 svm/lab/node_modules/

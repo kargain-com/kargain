@@ -3,8 +3,10 @@
  * storage gateway module, no capture-service module (except the schema-name
  * constant), and no network call except Ponder's RPC transport.
  *
- * Each plant is a file inside a walked graph (via collectPonderGraph
- * fileContents) and turns the live check red.
+ * External imports of the closure come from a closed allowlist that matches
+ * today's closure. RPC clients are constructed only by Ponder's configuration
+ * (not under src/). Each plant is the live graph plus one planted file
+ * (overlaid via fileContents) and turns the live check red.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -12,9 +14,31 @@ import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { collectPonderGraph } from "../scripts/lib/ponder-executable-fingerprint.ts";
+import {
+  collectPonderGraph,
+  PONDER_INDEXING_FIXED_ENTRIES,
+} from "../scripts/lib/ponder-executable-fingerprint.ts";
+import { listPonderIndexingGlob } from "../scripts/lib/ponder-indexing-glob.ts";
+import { extractStaticImportSpecifiers } from "../scripts/lib/static-import-specifiers.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
+
+/**
+ * Measured external imports of the live indexing closure on the ADR 0020
+ * switch head. A new package in the closure is a design change, not a silent
+ * addition.
+ */
+export const INDEXING_EXTERNAL_ALLOWLIST = new Set([
+  "hono/factory",
+  "node:crypto",
+  "node:fs",
+  "node:path",
+  "pg",
+  "ponder",
+  "ponder:registry",
+  "ponder:schema",
+  "viem",
+]);
 
 /** Modules and paths that must stay outside the indexing identity. */
 const FORBIDDEN_IMPORT_RE =
@@ -24,16 +48,25 @@ const FORBIDDEN_IMPORT_RE =
 const FORBIDDEN_CLOSURE_PATH_RE =
   /(?:read-metadata-document|ar-gateway|index-passport-metadata|ponder-passport-metadata|ponder-kar-pro-metadata|capture-metadata-at-ingest|metadata-capture\/(?!schema-name\.ts$)|ponder-metadata-status)/;
 
-/** Network packages that are not Ponder's RPC transport. */
-const FORBIDDEN_NETWORK_PACKAGE_RE =
-  /(?:from|import)\s+['"](?:node-fetch|undici|axios|got|superagent|node:http|node:https|http|https)['"]/;
-
 const FORBIDDEN_FETCH = /\bfetch\s*\(/;
+
+/** Handler-path constructions of a viem RPC client (config owns transport). */
+const FORBIDDEN_HANDLER_RPC_RE =
+  /\b(?:createPublicClient|createWalletClient)\s*\(|\bhttp\s*\(\s*['"`]/;
 
 function stripComments(source: string): string {
   return source
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/\/\/.*$/gm, "");
+}
+
+function isLocalSpecifier(spec: string): boolean {
+  return (
+    spec.startsWith("@/") ||
+    spec.startsWith("./") ||
+    spec.startsWith("../") ||
+    spec.startsWith("/")
+  );
 }
 
 /**
@@ -51,11 +84,17 @@ export function metadataClosureDefect(
   if (FORBIDDEN_IMPORT_RE.test(stripped)) {
     return `indexing closure imports metadata/gateway/capture module (${rel})`;
   }
-  if (FORBIDDEN_NETWORK_PACKAGE_RE.test(stripped)) {
-    return `indexing closure imports network package (${rel})`;
+  for (const spec of extractStaticImportSpecifiers(source)) {
+    if (isLocalSpecifier(spec)) continue;
+    if (!INDEXING_EXTERNAL_ALLOWLIST.has(spec)) {
+      return `indexing closure imports disallowed module ${JSON.stringify(spec)} (${rel})`;
+    }
   }
   if (FORBIDDEN_FETCH.test(stripped)) {
     return `indexing closure network fetch (${rel})`;
+  }
+  if (rel.startsWith("src/") && FORBIDDEN_HANDLER_RPC_RE.test(stripped)) {
+    return `indexing closure constructs RPC client outside Ponder configuration (${rel})`;
   }
   return null;
 }
@@ -70,29 +109,50 @@ export function defectsInIndexingGraph(
     .filter((d): d is string => d != null);
 }
 
-function liveIndexingSources(): { rel: string; source: string }[] {
+function liveIndexingFileContents(): Map<string, string> {
   const { indexing } = collectPonderGraph(ROOT);
-  return indexing.map((rel) => ({
-    rel,
-    source: readFileSync(join(ROOT, rel), "utf8"),
-  }));
+  const map = new Map<string, string>();
+  for (const rel of indexing) {
+    map.set(rel, readFileSync(join(ROOT, rel), "utf8"));
+  }
+  return map;
 }
 
-/** Minimal planted graph: entry + one local module (both in fileContents). */
-function plantedGraph(files: Record<string, string>): {
+/**
+ * Live indexing graph plus one planted file. Replaces an existing path or adds
+ * a new indexing-glob entry that no handler imports.
+ */
+function liveGraphPlusPlantedFile(
+  plantedRel: string,
+  plantedSource: string,
+  opts?: { asIndexingEntry?: boolean },
+): {
   indexing: string[];
   read: (rel: string) => string;
 } {
-  const map = new Map(Object.entries(files));
+  const fileContents = liveIndexingFileContents();
+  fileContents.set(plantedRel, plantedSource);
+
+  const globEntries = listPonderIndexingGlob(ROOT);
+  const indexingEntries = [
+    ...PONDER_INDEXING_FIXED_ENTRIES,
+    ...globEntries,
+    ...(opts?.asIndexingEntry &&
+    !globEntries.includes(plantedRel) &&
+    !(PONDER_INDEXING_FIXED_ENTRIES as readonly string[]).includes(plantedRel)
+      ? [plantedRel]
+      : []),
+  ];
+
   const { indexing } = collectPonderGraph(ROOT, {
-    indexingEntries: ["src/index.ts"],
+    indexingEntries,
     apiEntries: [],
-    fileContents: map,
+    fileContents,
   });
   return {
     indexing,
     read: (rel: string) => {
-      const source = map.get(rel);
+      const source = fileContents.get(rel);
       if (source == null) {
         throw new Error(`planted graph missing source for ${rel}`);
       }
@@ -101,101 +161,102 @@ function plantedGraph(files: Record<string, string>): {
   };
 }
 
+/** Overlay one existing live file by appending a planted source fragment. */
+function liveGraphPlusOverlay(
+  targetRel: string,
+  appendSource: string,
+): ReturnType<typeof liveGraphPlusPlantedFile> {
+  const live = liveIndexingFileContents();
+  const base = live.get(targetRel);
+  assert.ok(base != null, `overlay target must be in the live graph: ${targetRel}`);
+  return liveGraphPlusPlantedFile(targetRel, `${base}\n${appendSource}\n`);
+}
+
 describe("ponder indexing metadata closure policy", () => {
   it("live: indexing closure has no metadata parser, gateway, capture service, or network call", () => {
-    const files = liveIndexingSources();
-    assert.ok(files.length > 0, "indexing graph must be non-empty");
-    const byRel = new Map(files.map((f) => [f.rel, f.source]));
-    const defects = defectsInIndexingGraph(files.map((f) => f.rel), (rel) => {
-      const s = byRel.get(rel);
-      assert.ok(s != null, rel);
-      return s;
-    });
+    const { indexing } = collectPonderGraph(ROOT);
+    assert.ok(indexing.length > 0, "indexing graph must be non-empty");
+    const defects = defectsInIndexingGraph(indexing, (rel) =>
+      readFileSync(join(ROOT, rel), "utf8"),
+    );
     assert.deepEqual(defects, []);
-    // schema-name alone may appear; pending-uris / status must not.
     assert.equal(
-      files.some((f) => f.rel.includes("pending-uri")),
+      indexing.some((rel) => rel.includes("pending-uri")),
       false,
       "pending-uri modules must stay out of the indexing closure",
     );
     assert.equal(
-      files.some((f) => f.rel.includes("metadata-status")),
+      indexing.some((rel) => rel.includes("metadata-status")),
       false,
       "metadata-status reader must stay out of the indexing closure",
     );
-  });
 
-  it("planted: handler imports read-metadata-document → live check red", () => {
-    const files: Record<string, string> = {
-      "src/index.ts": `
-import { readMetadataDocument } from "../lib/storage/read-metadata-document.js";
-export async function index() {
-  await readMetadataDocument("ar://x", 84532);
-}
-`,
-      "lib/storage/read-metadata-document.ts": `export async function readMetadataDocument() { return null; }\n`,
-    };
-    const planted = plantedGraph(files);
-    const defects = defectsInIndexingGraph(planted.indexing, planted.read);
-    assert.ok(
-      defects.some((d) => d.includes("metadata/gateway")),
-      `expected metadata import defect, got ${JSON.stringify(defects)}`,
+    const externals = new Set<string>();
+    for (const rel of indexing) {
+      for (const spec of extractStaticImportSpecifiers(
+        readFileSync(join(ROOT, rel), "utf8"),
+      )) {
+        if (!isLocalSpecifier(spec)) externals.add(spec);
+      }
+    }
+    assert.deepEqual(
+      [...externals].sort(),
+      [...INDEXING_EXTERNAL_ALLOWLIST].sort(),
+      "external allowlist must match today's live closure exactly",
     );
   });
 
-  it("planted: fetch inside a lib module reachable from a handler → live check red", () => {
-    const files: Record<string, string> = {
-      "src/index.ts": `
-import { loadRemote } from "../lib/planted-remote.js";
-export async function index(uri: string) {
-  return loadRemote(uri);
-}
-`,
-      "lib/planted-remote.ts": `
-export async function loadRemote(uri: string) {
-  const res = await fetch(uri);
-  return res.text();
-}
-`,
-    };
-    const planted = plantedGraph(files);
+  it("planted: disallowed module import in a live-graph file → live check red", () => {
+    const planted = liveGraphPlusOverlay(
+      "src/index.ts",
+      `import "node:net";\n`,
+    );
     const defects = defectsInIndexingGraph(planted.indexing, planted.read);
     assert.ok(
-      defects.some((d) => d.includes("network fetch")),
-      `expected fetch defect, got ${JSON.stringify(defects)}`,
+      defects.some((d) => d.includes("disallowed module") && d.includes("node:net")),
+      `expected disallowed-module defect, got ${JSON.stringify(defects)}`,
     );
   });
 
-  it("planted: bare network-package import in the closure → live check red", () => {
-    const files: Record<string, string> = {
-      "src/index.ts": `
-import http from "node:http";
-export const server = http;
-`,
-    };
-    const planted = plantedGraph(files);
+  it("planted: dynamic import of a disallowed module in the live graph → live check red", () => {
+    const planted = liveGraphPlusOverlay(
+      "src/index.ts",
+      `export async function plantedDynamicNet() {\n  return import("node:dns");\n}\n`,
+    );
     const defects = defectsInIndexingGraph(planted.indexing, planted.read);
     assert.ok(
-      defects.some((d) => d.includes("network package")),
-      `expected network package defect, got ${JSON.stringify(defects)}`,
+      defects.some((d) => d.includes("disallowed module") && d.includes("node:dns")),
+      `expected dynamic-import defect, got ${JSON.stringify(defects)}`,
     );
   });
 
-  it("planted: capture-service import (pending-uris) in the closure → live check red", () => {
-    const files: Record<string, string> = {
-      "src/index.ts": `
-import { countPendingUris } from "../lib/metadata-capture/pending-uris.js";
-export async function index(pool: unknown) {
-  return countPendingUris(pool as never);
-}
-`,
-      "lib/metadata-capture/pending-uris.ts": `export async function countPendingUris() { return 0; }\n`,
-    };
-    const planted = plantedGraph(files);
+  it("planted: viem RPC client built in a handler path → live check red", () => {
+    const planted = liveGraphPlusOverlay(
+      "src/index.ts",
+      `import { createPublicClient, http } from "viem";\n` +
+        `export const plantedRpc = createPublicClient({ transport: http("http://127.0.0.1:1") });\n`,
+    );
     const defects = defectsInIndexingGraph(planted.indexing, planted.read);
     assert.ok(
-      defects.some((d) => d.includes("metadata/gateway/capture")),
-      `expected capture import defect, got ${JSON.stringify(defects)}`,
+      defects.some((d) => d.includes("RPC client")),
+      `expected handler RPC client defect, got ${JSON.stringify(defects)}`,
+    );
+  });
+
+  it("planted: new src/lib file that no handler imports → live check red", () => {
+    const planted = liveGraphPlusPlantedFile(
+      "src/lib/planted-orphan-network.ts",
+      `import "ws";\nexport const planted = true;\n`,
+      { asIndexingEntry: true },
+    );
+    assert.ok(
+      planted.indexing.includes("src/lib/planted-orphan-network.ts"),
+      "orphan indexing-glob file must appear in the walked indexing set",
+    );
+    const defects = defectsInIndexingGraph(planted.indexing, planted.read);
+    assert.ok(
+      defects.some((d) => d.includes("disallowed module") && d.includes("ws")),
+      `expected orphan-file defect, got ${JSON.stringify(defects)}`,
     );
   });
 });

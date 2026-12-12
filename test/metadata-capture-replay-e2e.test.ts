@@ -5,10 +5,11 @@
  * gateway serving documents, B with the network blocked at the process
  * boundary. Answers are equal (join-at-read). Planted handler fetch makes P1 red.
  *
- * Join at read: writer-schema passport/verifier rows are identical whether the
- * store was present or absent at index time; on one running identity the API
- * answers change when the store changes, without a reindex. Planted
- * handler_reads_stored_document makes the index-equality check red.
+ * Join at read: whole writer-schema passport/verifier rows (catalog columns)
+ * are identical whether the store was present or absent at index time; on one
+ * running identity the API answers change when the store changes, without a
+ * reindex. Planted handler_reads_stored_document makes that same
+ * indexRowsEqual check red with both rows present.
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -89,7 +90,36 @@ async function snapshotAnswers(args: {
   };
 }
 
-/** Chain-fact fingerprint of writer-schema passport + verifier rows. */
+/** Catalog columns for a writer-schema table (every physical column, ordered). */
+async function catalogColumns(
+  pool: pg.Pool,
+  schema: string,
+  table: string,
+): Promise<string[]> {
+  const r = await pool.query<{ column_name: string }>(
+    `SELECT column_name
+     FROM information_schema.columns
+     WHERE table_schema = $1 AND table_name = $2
+     ORDER BY ordinal_position`,
+    [schema, table],
+  );
+  assert.ok(
+    r.rows.length > 0,
+    `writer table ${schema}.${table} must exist in the catalog`,
+  );
+  return r.rows.map((row) => row.column_name);
+}
+
+function quoteIdent(ident: string): string {
+  return `"${ident.replace(/"/g, '""')}"`;
+}
+
+/**
+ * Whole-row fingerprint of writer-schema passport + verifier. Columns come
+ * from the catalog (not a hand list), so a plant that adds store-derived
+ * columns is visible to the same check the product uses. Waits until both
+ * rows are present.
+ */
 async function snapshotIndexRows(
   pool: pg.Pool,
   schema: string,
@@ -98,17 +128,34 @@ async function snapshotIndexRows(
 ): Promise<{ passport: Record<string, unknown>; verifier: Record<string, unknown> }> {
   const deadline = Date.now() + 90_000;
   while (Date.now() < deadline) {
-    const passport = await pool.query(
-      `SELECT id, chain_id, entity_origin, owner, status, token_uri
-       FROM ${schema}.passport WHERE id = $1`,
-      [tokenId],
+    const ready = await pool.query(
+      `SELECT
+         EXISTS(SELECT 1 FROM ${quoteIdent(schema)}.passport WHERE id = $1) AS passport_ready,
+         EXISTS(
+           SELECT 1 FROM ${quoteIdent(schema)}.verifier
+           WHERE lower(address) = lower($2)
+         ) AS verifier_ready`,
+      [tokenId, verifierAddress],
     );
-    const verifier = await pool.query(
-      `SELECT address, chain_id, metadata_uri, name, category, stake_amount
-       FROM ${schema}.verifier WHERE lower(address) = lower($1)`,
-      [verifierAddress],
-    );
-    if (passport.rows[0] != null && verifier.rows[0] != null) {
+    const row = ready.rows[0] as
+      | { passport_ready: boolean; verifier_ready: boolean }
+      | undefined;
+    if (row?.passport_ready === true && row?.verifier_ready === true) {
+      const passportCols = await catalogColumns(pool, schema, "passport");
+      const verifierCols = await catalogColumns(pool, schema, "verifier");
+      const passport = await pool.query(
+        `SELECT ${passportCols.map(quoteIdent).join(", ")}
+         FROM ${quoteIdent(schema)}.passport WHERE id = $1`,
+        [tokenId],
+      );
+      const verifier = await pool.query(
+        `SELECT ${verifierCols.map(quoteIdent).join(", ")}
+         FROM ${quoteIdent(schema)}.verifier
+         WHERE lower(address) = lower($1)`,
+        [verifierAddress],
+      );
+      assert.ok(passport.rows[0] != null, "passport row vanished after ready");
+      assert.ok(verifier.rows[0] != null, "verifier row vanished after ready");
       return {
         passport: passport.rows[0] as Record<string, unknown>,
         verifier: verifier.rows[0] as Record<string, unknown>,
@@ -598,25 +645,12 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
       let presentIndex: Awaited<ReturnType<typeof snapshotIndexRows>>;
       try {
         await waitReady(env.ponderUrl);
-        // Wait until denorm is visible via API (overlay prefers denorm).
-        await snapshotAnswers({
-          ponderUrl: env.ponderUrl,
-          tokenId,
-          verifierAddress,
-          expectFields: true,
-        });
         presentIndex = await snapshotIndexRows(
           pool,
           schemaWith,
           tokenId,
           verifierAddress,
         );
-        // Overlay adds make/vin to the passport table — read them for equality.
-        const denorm = await pool.query(
-          `SELECT make, vin FROM ${schemaWith}.passport WHERE id = $1`,
-          [tokenId],
-        );
-        assert.equal(String(denorm.rows[0]?.make ?? ""), env.ids.make);
       } finally {
         await withStore.stop();
       }
@@ -639,25 +673,21 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
       });
       try {
         await waitReady(env.ponderUrl);
-        const absentDenorm = await pool.query(
-          `SELECT make, vin FROM ${schemaWithout}.passport WHERE id = $1`,
-          [tokenId],
+        const absentIndex = await snapshotIndexRows(
+          pool,
+          schemaWithout,
+          tokenId,
+          verifierAddress,
         );
-        const presentDenorm = await pool.query(
-          `SELECT make, vin FROM ${schemaWith}.passport WHERE id = $1`,
-          [tokenId],
+        assert.equal(
+          indexRowsEqual(presentIndex, absentIndex),
+          false,
+          "planted handler_reads_stored_document must make indexRowsEqual red with both rows present",
         );
-        assert.notEqual(
-          JSON.stringify(presentDenorm.rows[0]),
-          JSON.stringify(absentDenorm.rows[0]),
-          "planted handler_reads_stored_document must make index denorm diverge",
-        );
-        // Chain-fact snapshot alone may still match; the plant's distinguishing
-        // power is the denorm columns it wrote from the store.
-        void presentIndex;
         console.log(
-          `planted handler_reads_stored_document: present make=${presentDenorm.rows[0]?.make}; ` +
-            `absent make=${absentDenorm.rows[0]?.make}`,
+          `planted handler_reads_stored_document: indexRowsEqual=false; ` +
+            `present make=${String(presentIndex.passport.make ?? "")}; ` +
+            `absent make=${String(absentIndex.passport.make ?? "")}`,
         );
       } finally {
         await withoutStore.stop();
