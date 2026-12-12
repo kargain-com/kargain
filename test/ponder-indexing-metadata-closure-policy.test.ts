@@ -79,14 +79,26 @@ function liveIndexingSources(): { rel: string; source: string }[] {
 }
 
 /** Minimal planted graph: entry + one local module (both in fileContents). */
-function plantedGraph(files: Record<string, string>): string[] {
+function plantedGraph(files: Record<string, string>): {
+  indexing: string[];
+  read: (rel: string) => string;
+} {
   const map = new Map(Object.entries(files));
   const { indexing } = collectPonderGraph(ROOT, {
     indexingEntries: ["src/index.ts"],
     apiEntries: [],
     fileContents: map,
   });
-  return indexing;
+  return {
+    indexing,
+    read: (rel: string) => {
+      const source = map.get(rel);
+      if (source == null) {
+        throw new Error(`planted graph missing source for ${rel}`);
+      }
+      return source;
+    },
+  };
 }
 
 describe("ponder indexing metadata closure policy", () => {
@@ -114,7 +126,7 @@ describe("ponder indexing metadata closure policy", () => {
   });
 
   it("planted: handler imports read-metadata-document → live check red", () => {
-    const files = {
+    const files: Record<string, string> = {
       "src/index.ts": `
 import { readMetadataDocument } from "../lib/storage/read-metadata-document.js";
 export async function index() {
@@ -123,8 +135,8 @@ export async function index() {
 `,
       "lib/storage/read-metadata-document.ts": `export async function readMetadataDocument() { return null; }\n`,
     };
-    const indexing = plantedGraph(files);
-    const defects = defectsInIndexingGraph(indexing, (rel) => files[rel]!);
+    const planted = plantedGraph(files);
+    const defects = defectsInIndexingGraph(planted.indexing, planted.read);
     assert.ok(
       defects.some((d) => d.includes("metadata/gateway")),
       `expected metadata import defect, got ${JSON.stringify(defects)}`,
@@ -132,7 +144,7 @@ export async function index() {
   });
 
   it("planted: fetch inside a lib module reachable from a handler → live check red", () => {
-    const files = {
+    const files: Record<string, string> = {
       "src/index.ts": `
 import { loadRemote } from "../lib/planted-remote.js";
 export async function index(uri: string) {
@@ -146,8 +158,8 @@ export async function loadRemote(uri: string) {
 }
 `,
     };
-    const indexing = plantedGraph(files);
-    const defects = defectsInIndexingGraph(indexing, (rel) => files[rel]!);
+    const planted = plantedGraph(files);
+    const defects = defectsInIndexingGraph(planted.indexing, planted.read);
     assert.ok(
       defects.some((d) => d.includes("network fetch")),
       `expected fetch defect, got ${JSON.stringify(defects)}`,
@@ -155,14 +167,14 @@ export async function loadRemote(uri: string) {
   });
 
   it("planted: bare network-package import in the closure → live check red", () => {
-    const files = {
+    const files: Record<string, string> = {
       "src/index.ts": `
 import http from "node:http";
 export const server = http;
 `,
     };
-    const indexing = plantedGraph(files);
-    const defects = defectsInIndexingGraph(indexing, (rel) => files[rel]!);
+    const planted = plantedGraph(files);
+    const defects = defectsInIndexingGraph(planted.indexing, planted.read);
     assert.ok(
       defects.some((d) => d.includes("network package")),
       `expected network package defect, got ${JSON.stringify(defects)}`,
@@ -170,7 +182,7 @@ export const server = http;
   });
 
   it("planted: capture-service import (pending-uris) in the closure → live check red", () => {
-    const files = {
+    const files: Record<string, string> = {
       "src/index.ts": `
 import { countPendingUris } from "../lib/metadata-capture/pending-uris.js";
 export async function index(pool: unknown) {
@@ -179,8 +191,8 @@ export async function index(pool: unknown) {
 `,
       "lib/metadata-capture/pending-uris.ts": `export async function countPendingUris() { return 0; }\n`,
     };
-    const indexing = plantedGraph(files);
-    const defects = defectsInIndexingGraph(indexing, (rel) => files[rel]!);
+    const planted = plantedGraph(files);
+    const defects = defectsInIndexingGraph(planted.indexing, planted.read);
     assert.ok(
       defects.some((d) => d.includes("metadata/gateway/capture")),
       `expected capture import defect, got ${JSON.stringify(defects)}`,
