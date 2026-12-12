@@ -18,8 +18,7 @@
  *   `ar-io_dev__RQBkdruZKv3G__graphql-legacy.json`, served only to that old request.
  * - `2Z3INhBsgBNz…` / `zxCpqypXXE9p…` on turbo-gateway.com and arweave.net:
  *   re-recorded 2026-12-12 with the current capture query (permanent mainnet
- *   items). Prior legacy-query / 400-unknown_field answers kept as
- *   `*-graphql-legacy.json`. arweave.net answers `anchor: ""`; turbo `null`.
+ *   items). arweave.net answers `anchor: ""`; turbo `null`.
  * - Fixtures that could not be re-recorded keep their old request.
  * - Status-only answers (504, refused query, null tx) are recorded as such.
  * - `constructed__ario-type3-broken-header.json`: constructed (not recorded)
