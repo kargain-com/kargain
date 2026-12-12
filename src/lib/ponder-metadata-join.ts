@@ -4,7 +4,7 @@
  * them into one statement; no reader joins the capture store by hand.
  */
 
-import { METADATA_SCHEMA } from "../../lib/metadata-capture/schema.js";
+import { METADATA_SCHEMA } from "../../lib/metadata-capture/schema-name.js";
 import { NON_EVM_NAMESPACE_MIN } from "../../lib/web3/kargain-namespace.js";
 
 export const PASSPORT_DOCUMENT_TABLE = `${METADATA_SCHEMA}.passport_document`;

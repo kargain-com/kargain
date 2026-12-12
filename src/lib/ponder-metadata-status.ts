@@ -5,8 +5,8 @@
 
 import type pg from "pg";
 
-import { METADATA_SCHEMA } from "../../lib/metadata-capture/schema.js";
 import { countPendingUris } from "../../lib/metadata-capture/pending-uris.js";
+import { METADATA_SCHEMA } from "../../lib/metadata-capture/schema-name.js";
 
 import { getEntityPool } from "./ponder-passport-entity.js";
 

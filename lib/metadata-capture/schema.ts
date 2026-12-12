@@ -5,7 +5,8 @@
 
 import type pg from "pg";
 
-export const METADATA_SCHEMA = "kargain_metadata";
+export { METADATA_SCHEMA } from "@/lib/metadata-capture/schema-name";
+import { METADATA_SCHEMA } from "@/lib/metadata-capture/schema-name";
 
 /**
  * Apply the capture store. Base columns match the harness; additive columns

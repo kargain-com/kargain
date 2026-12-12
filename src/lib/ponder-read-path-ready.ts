@@ -7,7 +7,7 @@
  */
 import pg from "pg";
 
-import { METADATA_SCHEMA } from "../../lib/metadata-capture/schema.js";
+import { METADATA_SCHEMA } from "../../lib/metadata-capture/schema-name.js";
 
 import {
   karProDocumentJoinSql,
