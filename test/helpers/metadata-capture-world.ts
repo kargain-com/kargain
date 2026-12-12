@@ -19,6 +19,7 @@ import {
   type GraphQlFixture,
   type HopsFixture,
 } from "../fixtures/ar-gateway-metadata/index.ts";
+import { STAND_CAPTURE_GRAPHQL_QUERY } from "./metadata-capture-graphql.ts";
 import {
   createRecordedFetch,
   worldFromRecorded,
@@ -101,6 +102,10 @@ function graphqlRoute(
   return {
     method: "POST",
     url: `${gateway.replace(/\/$/, "")}/graphql`,
+    graphqlRequest: {
+      query: STAND_CAPTURE_GRAPHQL_QUERY,
+      variables: { id },
+    },
     responses: [
       {
         status: gql.status,

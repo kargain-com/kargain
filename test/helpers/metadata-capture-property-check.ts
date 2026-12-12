@@ -12,6 +12,7 @@ import {
   proveMetadataDocument,
   signatureIdMatches,
 } from "./metadata-ans104-proof.ts";
+import { STAND_CAPTURE_GRAPHQL_QUERY } from "./metadata-capture-graphql.ts";
 import { parseStandSignatureHeader } from "./metadata-capture-header-parse.ts";
 import {
   AR_ID_RE,
@@ -48,7 +49,7 @@ async function standHeader(
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        query: "query($id: ID!) { transaction(id: $id) { id } }",
+        query: STAND_CAPTURE_GRAPHQL_QUERY,
         variables: { id },
       }),
       signal: AbortSignal.timeout(world.timeoutMs),
@@ -276,7 +277,8 @@ export async function checkP4(ctx: CheckContext): Promise<PropertyViolation[]> {
 
 /**
  * ADR §c request scope: every recorded request is for an accepted pending URI
- * and goes only to a read gateway of that URI's namespace.
+ * and goes only to a read gateway of that URI's namespace. A request the
+ * checker cannot attribute is a violation.
  */
 export function checkRequestScope(ctx: CheckContext): PropertyViolation[] {
   const violations: PropertyViolation[] = [];
@@ -286,17 +288,15 @@ export function checkRequestScope(ctx: CheckContext): PropertyViolation[] {
     if (id != null) byId.set(id, p);
   }
 
-  if (byId.size === 0 && ctx.fetchLog.length > 0) {
-    violations.push({
-      property: "request_scope",
-      message: "requests were made though no pending URI is in the accepted form",
-    });
-    return violations;
-  }
-
   for (const req of ctx.fetchLog) {
     const id = req.arId;
-    if (id == null) continue;
+    if (id == null) {
+      violations.push({
+        property: "request_scope",
+        message: `unattributed request ${req.method} ${req.url}`,
+      });
+      continue;
+    }
     const owner = byId.get(id);
     if (owner == null) {
       violations.push({

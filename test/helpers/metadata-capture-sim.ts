@@ -2,9 +2,16 @@
  * Recorded HTTP fetch for the metadata-capture harness (ADR 0020 §c).
  * Serves status / headers / body / redirect hops. Product parser, redirect
  * policy and body limit run against these answers — no parsed SignatureHeader.
+ * GraphQL routes carry the recorded request; other queries get a gateway error.
  */
 
 import type { CaptureFetch, CaptureWorld } from "@/lib/metadata-capture/world";
+
+import {
+  GRAPHQL_UNKNOWN_FIELD_ERROR,
+  graphqlVariablesMatch,
+  normalizeGraphqlQuery,
+} from "./metadata-capture-graphql.ts";
 
 export type SimClock = {
   nowMs: () => number;
@@ -29,12 +36,23 @@ export type RecordedHttpResponse = {
   location?: string | null;
 };
 
+/** Recorded GraphQL request the fixture answered (query + variables). */
+export type RecordedGraphqlRequest = {
+  query: string;
+  variables: Record<string, unknown>;
+};
+
 export type RecordedHttpRoute = {
   method: string;
   /** Full URL matched exactly (after URL normalisation). */
   url: string;
   /** Sequential answers for repeated calls (redirects, then failures). */
   responses: RecordedHttpResponse[];
+  /**
+   * When set, this route answers only that GraphQL request. Other queries to
+   * the same URL get a GraphQL unknown-field error (not the recorded header).
+   */
+  graphqlRequest?: RecordedGraphqlRequest;
 };
 
 export type FailKind =
@@ -92,15 +110,20 @@ function arIdFromUrl(url: string): string | undefined {
   return undefined;
 }
 
-function arIdFromBody(init?: RequestInit): string | undefined {
+function bodyText(init?: RequestInit): string | undefined {
   if (init?.body == null) return undefined;
-  let text: string | undefined;
-  if (typeof init.body === "string") text = init.body;
-  else if (init.body instanceof Uint8Array) {
-    text = new TextDecoder().decode(init.body);
-  } else if (Buffer.isBuffer(init.body)) {
-    text = init.body.toString("utf8");
+  if (typeof init.body === "string") return init.body;
+  if (init.body instanceof Uint8Array) {
+    return new TextDecoder().decode(init.body);
   }
+  if (Buffer.isBuffer(init.body)) {
+    return init.body.toString("utf8");
+  }
+  return undefined;
+}
+
+function arIdFromBody(init?: RequestInit): string | undefined {
+  const text = bodyText(init);
   if (text == null) return undefined;
   try {
     const json: unknown = JSON.parse(text);
@@ -115,36 +138,104 @@ function arIdFromBody(init?: RequestInit): string | undefined {
   return undefined;
 }
 
+function parseGraphqlBody(
+  init?: RequestInit,
+): { query: string; variables: Record<string, unknown> } | null {
+  const text = bodyText(init);
+  if (text == null) return null;
+  try {
+    const json: unknown = JSON.parse(text);
+    if (json == null || typeof json !== "object" || Array.isArray(json)) {
+      return null;
+    }
+    const o = json as { query?: unknown; variables?: unknown };
+    if (typeof o.query !== "string") return null;
+    const variables =
+      o.variables != null &&
+      typeof o.variables === "object" &&
+      !Array.isArray(o.variables)
+        ? (o.variables as Record<string, unknown>)
+        : {};
+    return { query: o.query, variables };
+  } catch {
+    return null;
+  }
+}
+
+type RouteState = {
+  method: string;
+  url: string;
+  graphqlRequest?: RecordedGraphqlRequest;
+  queue: RecordedHttpResponse[];
+  last: RecordedHttpResponse | undefined;
+};
+
+function takeAnswer(state: RouteState): RecordedHttpResponse | undefined {
+  if (state.queue.length > 0) return state.queue.shift();
+  return state.last;
+}
+
+function toResponse(answer: RecordedHttpResponse): Response {
+  const headers = new Headers(answer.headers ?? {});
+  if (answer.location != null && answer.location !== "") {
+    headers.set("location", answer.location);
+  }
+  let body: BodyInit | null = null;
+  if (answer.body != null) {
+    body =
+      typeof answer.body === "string"
+        ? answer.body
+        : Buffer.from(answer.body);
+    if (!headers.has("content-length")) {
+      const len =
+        typeof answer.body === "string"
+          ? Buffer.byteLength(answer.body)
+          : answer.body.byteLength;
+      headers.set("content-length", String(len));
+    }
+  }
+  return new Response(body, { status: answer.status, headers });
+}
+
 /**
  * Build an injectable fetch from recorded HTTP routes.
  * Each route's `responses` are consumed in order; the last is reused if
  * exhausted (stable success answers). Failures via enqueueFailure take
- * precedence for one call.
+ * precedence for one call. GraphQL routes answer only their recorded request.
  */
 export function createRecordedFetch(
   routes: readonly RecordedHttpRoute[],
 ): RecordedFetchControl {
-  const queues = new Map<string, RecordedHttpResponse[]>();
-  const last = new Map<string, RecordedHttpResponse>();
+  const states: RouteState[] = [];
   const failQueues = new Map<string, FailKind[]>();
   const log: FetchLogEntry[] = [];
 
   for (const route of routes) {
-    const key = routeKey(route.method, route.url);
     const copy = route.responses.map((r) => ({ ...r }));
-    queues.set(key, copy);
-    if (copy.length > 0) last.set(key, copy[copy.length - 1]!);
+    states.push({
+      method: route.method.toUpperCase(),
+      url: new URL(route.url).href,
+      graphqlRequest: route.graphqlRequest,
+      queue: copy,
+      last: copy.length > 0 ? copy[copy.length - 1] : undefined,
+    });
   }
 
   const enqueueFailure = (method: string, url: string, failure: FailKind) => {
-    const key = routeKey(method, url);
+    const key = routeKey(method, new URL(url).href);
     const q = failQueues.get(key) ?? [];
     q.push(failure);
     failQueues.set(key, q);
   };
 
   const remaining = (method: string, url: string): number => {
-    return queues.get(routeKey(method, url))?.length ?? 0;
+    const href = new URL(url).href;
+    const m = method.toUpperCase();
+    let n = 0;
+    for (const s of states) {
+      if (s.method === m && s.url === href) n += s.queue.length;
+    }
+    return n;
   };
 
   const fetchImpl: CaptureFetch = async (input, init) => {
@@ -168,36 +259,47 @@ export function createRecordedFetch(
       return new Response(null, { status: failure.status });
     }
 
-    const q = queues.get(key);
-    let answer: RecordedHttpResponse | undefined;
-    if (q != null && q.length > 0) {
-      answer = q.shift();
-    } else {
-      answer = last.get(key);
-    }
-    if (answer == null) {
-      return new Response("not found", { status: 404 });
+    const candidates = states.filter(
+      (s) => s.method === method && s.url === url,
+    );
+    const graphqlRoutes = candidates.filter((s) => s.graphqlRequest != null);
+
+    if (graphqlRoutes.length > 0) {
+      const parsed = parseGraphqlBody(init);
+      if (parsed != null) {
+        const norm = normalizeGraphqlQuery(parsed.query);
+        for (const s of graphqlRoutes) {
+          const req = s.graphqlRequest!;
+          if (
+            normalizeGraphqlQuery(req.query) === norm &&
+            graphqlVariablesMatch(req.variables, parsed.variables)
+          ) {
+            const answer = takeAnswer(s);
+            if (answer == null) {
+              return new Response("not found", { status: 404 });
+            }
+            return toResponse(answer);
+          }
+        }
+      }
+      // URL has recorded GraphQL answers, but this request is not among them.
+      return toResponse({
+        status: 200,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(GRAPHQL_UNKNOWN_FIELD_ERROR),
+      });
     }
 
-    const headers = new Headers(answer.headers ?? {});
-    if (answer.location != null && answer.location !== "") {
-      headers.set("location", answer.location);
-    }
-    let body: BodyInit | null = null;
-    if (answer.body != null) {
-      body =
-        typeof answer.body === "string"
-          ? answer.body
-          : Buffer.from(answer.body);
-      if (!headers.has("content-length")) {
-        const len =
-          typeof answer.body === "string"
-            ? Buffer.byteLength(answer.body)
-            : answer.body.byteLength;
-        headers.set("content-length", String(len));
+    const plain = candidates.find((s) => s.graphqlRequest == null);
+    if (plain != null) {
+      const answer = takeAnswer(plain);
+      if (answer == null) {
+        return new Response("not found", { status: 404 });
       }
+      return toResponse(answer);
     }
-    return new Response(body, { status: answer.status, headers });
+
+    return new Response("not found", { status: 404 });
   };
 
   return {

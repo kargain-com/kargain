@@ -18,6 +18,10 @@ import {
   proveMetadataDocument,
   signatureIdMatches,
 } from "./metadata-ans104-proof.ts";
+import {
+  STAND_CAPTURE_GRAPHQL_QUERY,
+  STAND_GRAPHQL_QUERY_WITHOUT_SIGNATURE,
+} from "./metadata-capture-graphql.ts";
 import { parseStandSignatureHeader } from "./metadata-capture-header-parse.ts";
 import {
   arIdFromUri,
@@ -72,6 +76,7 @@ async function fetchGraphqlTx(
   world: CaptureWorld,
   base: string,
   id: string,
+  query: string = STAND_CAPTURE_GRAPHQL_QUERY,
 ): Promise<unknown | null> {
   const url = `${base.replace(/\/$/, "")}/graphql`;
   try {
@@ -79,7 +84,7 @@ async function fetchGraphqlTx(
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        query: "query($id: ID!) { transaction(id: $id) { id } }",
+        query,
         variables: { id },
       }),
       signal: AbortSignal.timeout(world.timeoutMs),
@@ -99,8 +104,9 @@ async function standFetchHeader(
   base: string,
   id: string,
   parse: (raw: unknown) => SignatureHeader | null = parseStandSignatureHeader,
+  query: string = STAND_CAPTURE_GRAPHQL_QUERY,
 ): Promise<StandFetch> {
-  const tx = await fetchGraphqlTx(world, base, id);
+  const tx = await fetchGraphqlTx(world, base, id, query);
   if (tx == null) return { kind: "none", reason: "no_header" };
   const header = parse(tx);
   if (header == null) return { kind: "none", reason: "no_header" };
@@ -197,6 +203,7 @@ async function runWithHeaderParse(
   world: CaptureWorld,
   pending: readonly PendingUri[],
   parse: (raw: unknown) => SignatureHeader | null,
+  query: string = STAND_CAPTURE_GRAPHQL_QUERY,
 ): Promise<CapturePassResult> {
   const stored: string[] = [];
   const deferred: string[] = [];
@@ -212,7 +219,7 @@ async function runWithHeaderParse(
       const bases = world.gatewaysForNamespace(p.namespace);
       let header: SignatureHeader | null = null;
       for (const base of bases) {
-        const h = await standFetchHeader(world, base, id, parse);
+        const h = await standFetchHeader(world, base, id, parse, query);
         if (h.kind !== "header") continue;
         if (!signatureIdMatches(h.header.signature, h.header.id)) continue;
         header = h.header;
@@ -591,17 +598,32 @@ const twoStepWrite: MetadataCapturePort = {
   },
 };
 
+/** Outside-form URIs rewritten to an ar:// id that is not pending. */
+const REWRITTEN_OUTSIDE_ID = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC";
+
 const acceptBadUri: MetadataCapturePort = {
   async runPass(pool, world, pending, opts) {
     const forced: PendingUri[] = pending.map((p) => {
       if (arIdFromUri(p.uri) != null) return p;
       return {
         ...p,
-        uri: harnessPassportUri("type3"),
+        uri: `ar://${REWRITTEN_OUTSIDE_ID}`,
       };
     });
     return referenceMetadataCapture.runPass(pool, world, forced, opts);
   },
+};
+
+/** Product GraphQL query that omits `signature` — recorded answers refuse it. */
+const queryWithoutSignature: MetadataCapturePort = {
+  runPass: (pool, world, pending) =>
+    runWithHeaderParse(
+      pool,
+      world,
+      pending,
+      parseStandSignatureHeader,
+      STAND_GRAPHQL_QUERY_WITHOUT_SIGNATURE,
+    ),
 };
 
 const PENDING_TYPE3: readonly PendingUri[] = [
@@ -636,11 +658,17 @@ const PENDING_UNION: readonly PendingUri[] = [
   },
 ];
 
-const PENDING_BAD_URI: readonly PendingUri[] = [
+/** Outside-form URI plus a valid pending URI (request_scope must still catch). */
+const PENDING_BAD_AND_VALID: readonly PendingUri[] = [
   {
     kind: "passport",
     namespace: HARNESS_NAMESPACE,
     uri: "https://example.invalid/meta.json",
+  },
+  {
+    kind: "passport",
+    namespace: HARNESS_NAMESPACE,
+    uri: harnessPassportUri("type3"),
   },
 ];
 
@@ -705,13 +733,13 @@ function scenarioOversized(): CaptureScenario {
 function scenarioBadUri(): CaptureScenario {
   return {
     createWorld: () => {
-      // Routes exist so the plant's rewritten URI can fetch; product must not.
+      // Valid pending URI has routes; rewritten outside-form id does not.
       const recorded = createRecordedFetch(harnessPassportRoutes("type3"));
       return worldFromRecorded(recorded, {
         gatewaysForNamespace: singleGatewayMap(),
       });
     },
-    pending: PENDING_BAD_URI,
+    pending: PENDING_BAD_AND_VALID,
   };
 }
 
@@ -817,6 +845,13 @@ export const PLANTED_CAPTURE_DEFECTS: readonly PlantedCaptureDefect[] = [
     doc: "a request for a URI outside the accepted form",
     scenario: scenarioBadUri(),
     port: acceptBadUri,
+  },
+  {
+    key: "query_without_signature",
+    property: "P4",
+    doc: "GraphQL query without signature field (recorded answers refuse it)",
+    scenario: scenarioHarnessType3(),
+    port: queryWithoutSignature,
   },
 ];
 

@@ -34,6 +34,7 @@ import {
   dropMetadataCaptureSchema,
   METADATA_SCHEMA,
 } from "./helpers/metadata-capture-schema.ts";
+import { STAND_CAPTURE_GRAPHQL_QUERY } from "./helpers/metadata-capture-graphql.ts";
 import {
   createRecordedFetch,
   worldFromRecorded,
@@ -242,6 +243,10 @@ describe("metadata capture port", async () => {
       {
         method: "POST",
         url: `${HARNESS_GATEWAY}/graphql`,
+        graphqlRequest: {
+          query: STAND_CAPTURE_GRAPHQL_QUERY,
+          variables: { id: type3.id },
+        },
         responses: [
           {
             status: 200,
@@ -367,6 +372,7 @@ describe("metadata capture port", async () => {
         "unreadable_stored",
         "two_step_write",
         "uri_outside_form",
+        "query_without_signature",
       ]) {
         assert.ok(keys.has(k), `missing planted defect ${k}`);
       }

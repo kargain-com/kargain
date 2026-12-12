@@ -16,6 +16,7 @@ import {
   signatureIdMatches,
 } from "./metadata-ans104-proof.ts";
 import { parseStandSignatureHeader } from "./metadata-capture-header-parse.ts";
+import { STAND_CAPTURE_GRAPHQL_QUERY } from "./metadata-capture-graphql.ts";
 import {
   AR_ID_RE,
   arIdFromUri,
@@ -81,7 +82,7 @@ async function standFetchHeader(
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
-        query: "query($id: ID!) { transaction(id: $id) { id } }",
+        query: STAND_CAPTURE_GRAPHQL_QUERY,
         variables: { id },
       }),
       signal: AbortSignal.timeout(world.timeoutMs),
@@ -97,8 +98,7 @@ async function standFetchHeader(
     if (header == null) return { kind: "none", reason: "no_header" };
     return { kind: "header", header };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes("timeout") || msg.includes("Timeout")) {
+    if (err instanceof Error && err.name === "TimeoutError") {
       return { kind: "none", reason: "timeout" };
     }
     return { kind: "none", reason: "fetch_error" };
@@ -132,8 +132,7 @@ async function standFetchRaw(
     }
     return { kind: "raw", bytes: buf };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
-    if (msg.includes("timeout") || msg.includes("Timeout")) {
+    if (err instanceof Error && err.name === "TimeoutError") {
       return { kind: "none", reason: "timeout" };
     }
     return { kind: "none", reason: "fetch_error" };
