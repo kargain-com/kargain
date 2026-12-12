@@ -105,58 +105,39 @@ export function karProDocumentSelectSql(
   ${textField(d, "location", "countryCode")} AS location_country_code`;
 }
 
-/** 0 for EVM, 1 for SVM — passports are compared only inside one VM scope. */
-function vmScopeSql(chainId: string): string {
-  return `CASE WHEN ${chainId} >= ${NON_EVM_NAMESPACE_MIN} THEN 1 ELSE 0 END`;
-}
-
-const VIN_GROUP_ALIAS = "vin_group";
-
-/**
- * LEFT JOIN of the per-VIN passport counts that `vinCheckSelectSql` reads.
- * `mintedPassportsSql` is a FROM-able, already parameter-bound relation of the
- * minted passports exposing `chain_id` and `token_uri` (the caller owns which
- * rows count as passports). Only passports with a document and a VIN count.
- */
-export function vinCheckJoinSql(args: {
-  passportAlias: string;
-  mintedPassportsSql: string;
-  documentAlias?: string;
-}): string {
-  const p = ident(args.passportAlias);
-  const d = ident(args.documentAlias ?? DEFAULT_PASSPORT_DOCUMENT_ALIAS);
-  return `LEFT JOIN (
-    SELECT vin_doc.vin AS vin,
-      ${vmScopeSql("vin_src.chain_id")} AS vm,
-      COUNT(*) AS passports
-    FROM ${args.mintedPassportsSql} AS vin_src
-    JOIN ${PASSPORT_DOCUMENT_TABLE} AS vin_doc
-      ON (vin_doc.namespace, vin_doc.uri) = (vin_src.chain_id, vin_src.token_uri)
-    WHERE vin_doc.vin IS NOT NULL AND btrim(vin_doc.vin) <> ''
-    GROUP BY vin_doc.vin, ${vmScopeSql("vin_src.chain_id")}
-  ) AS ${VIN_GROUP_ALIAS}
-    ON ${VIN_GROUP_ALIAS}.vin = ${d}.vin
-    AND ${VIN_GROUP_ALIAS}.vm = ${vmScopeSql(`${p}.chain_id`)}`;
+/** True when both namespaces are on the same VM: EVM among EVM, SVM among SVM. */
+export function sameVmScopeSql(chainIdA: string, chainIdB: string): string {
+  return `((${chainIdA} >= ${NON_EVM_NAMESPACE_MIN}) = (${chainIdB} >= ${NON_EVM_NAMESPACE_MIN}))`;
 }
 
 /**
  * vinCheck expression: 'duplicate' | 'no_duplicate_found' | 'unknown'.
- * unknown without a document or without a VIN; duplicate when another minted
- * passport in the same VM scope has the same VIN and a document. The passport
- * itself is one of the counted passports when it is minted.
- * Requires `vinCheckJoinSql` in the same FROM; `passportAlias` exposes
- * `chain_id` and `entity_origin`.
+ * unknown without a document or without a VIN; duplicate when another passport
+ * in the same VM scope has the same VIN and a document.
+ *
+ * `otherPassportsSql` is a FROM-able, already parameter-bound relation of the
+ * candidate passports exposing `id`, `chain_id`, `token_uri` (the caller owns
+ * which rows count as passports). Scalar COUNT keeps a LIMIT page on the vin
+ * index (ADR 0020 Context 8) and is accepted by pg-mem.
  */
-export function vinCheckSelectSql(args: {
+export function vinCheckSql(args: {
   passportAlias: string;
+  otherPassportsSql: string;
   documentAlias?: string;
 }): string {
   const p = ident(args.passportAlias);
   const d = ident(args.documentAlias ?? DEFAULT_PASSPORT_DOCUMENT_ALIAS);
   return `CASE
     WHEN ${d}.namespace IS NULL OR ${d}.vin IS NULL OR btrim(${d}.vin) = '' THEN 'unknown'
-    WHEN COALESCE(${VIN_GROUP_ALIAS}.passports, 0)
-      - CASE WHEN ${p}.entity_origin = 'minted' THEN 1 ELSE 0 END > 0 THEN 'duplicate'
+    WHEN (
+      SELECT COUNT(*)::int
+      FROM ${args.otherPassportsSql} AS vin_other
+      JOIN ${PASSPORT_DOCUMENT_TABLE} AS vin_other_doc
+        ON (vin_other_doc.namespace, vin_other_doc.uri) = (vin_other.chain_id, vin_other.token_uri)
+      WHERE vin_other_doc.vin = ${d}.vin
+        AND vin_other.id <> ${p}.id
+        AND ${sameVmScopeSql("vin_other.chain_id", `${p}.chain_id`)}
+    ) > 0 THEN 'duplicate'
     ELSE 'no_duplicate_found'
   END`;
 }

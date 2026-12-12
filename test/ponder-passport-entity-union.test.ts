@@ -126,6 +126,12 @@ describe("ponder passport entity union", () => {
     assert.doesNotMatch(sql, /;\s*SELECT/);
   });
 
+  it("union relation carries has_document and no vinCheck subquery", () => {
+    const sql = buildPassportEntityUnionSubquery(NS, true);
+    assert.match(sql, /AS has_document/);
+    assert.doesNotMatch(sql, /vin_check|vin_other/);
+  });
+
   it("product default always includes the SVM UNION arm", () => {
     assert.equal(resolveIncludeSvmProjection(), true);
     assert.match(

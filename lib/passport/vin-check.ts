@@ -1,6 +1,8 @@
 /**
  * Owner of the product vinCheck vocabulary (ADR 0020 §d).
- * The SQL expression lives in src/lib/ponder-metadata-join.ts and must agree.
+ * The entity reader attaches it after the SQL load (attachVinChecks in
+ * src/lib/ponder-passport-entity.ts); vinCheckSql in
+ * src/lib/ponder-metadata-join.ts is the reference expression and must agree.
  */
 
 export type VinCheck = "duplicate" | "no_duplicate_found" | "unknown";
