@@ -13,6 +13,7 @@ import {
   karProDocumentJoinSql,
   karProDocumentSelectSql,
 } from "./ponder-metadata-join.js";
+import { buildBrowseFromClause } from "./passport-entity-browse-sql.js";
 import { buildPassportEntityUnionSubquery, getEntityPool } from "./ponder-passport-entity.js";
 import {
   buildUnionPassportRecordsSql,
@@ -55,7 +56,7 @@ export function readPathRequiredRelations(): readonly string[] {
 
 export const READ_PATH_PROBE_NAMES = [
   "passport_entity_union",
-  "consignment_entity_union_join",
+  "consignment_browse_from_clause",
   "passport_record_union",
   "passport_uri_history_union",
   "passport_custody_sources",
@@ -151,9 +152,15 @@ async function runProbeQueries(
     namespaces,
     includeSvmProjection: true,
   });
+  // Same FROM clause the consignment browse API serves (LATERAL PK lookup).
+  const browseParams: unknown[] = [];
+  const browseFrom = buildBrowseFromClause({
+    namespaces,
+    includeSvmProjection: true,
+    params: browseParams,
+  });
   const browseSql = `SELECT c.id
-    FROM ${ponderQualifiedTable("consignment")} c
-    LEFT JOIN ${buildPassportEntityUnionSubquery(namespaces, true)} p ON c.token_id = p.id
+    FROM ${browseFrom}
     LIMIT 0`;
   const verifierJoinSql = `SELECT v.id, ${karProDocumentSelectSql()}
     FROM ${ponderQualifiedTable("verifier")} AS v
@@ -174,7 +181,7 @@ async function runProbeQueries(
 
   await Promise.all([
     pool.query(entitySql, entityParams),
-    pool.query(browseSql, entityParams),
+    pool.query(browseSql, browseParams),
     pool.query(provenanceSql.sql, provenanceSql.params),
     pool.query(uriSql.sql, uriSql.params),
     pool.query(custodySql, ["0", [...namespaces]]),

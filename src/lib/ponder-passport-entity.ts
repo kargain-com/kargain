@@ -323,12 +323,13 @@ export function buildPassportEntityLateralJoin(args: {
       AND chain_id = ANY(${args.namespaceParam}::int[])
       AND entity_origin = 'minted')`
     : `(${evm})`;
+  // No row cap: each arm filters by primary key, so at most one row per arm.
+  // A duplicate match must surface as multiple join rows, not a silent pick.
   return `LEFT JOIN LATERAL (
     SELECT passport_chain.*,
       ${passportDocumentSelectSql()}
     FROM ${chain} AS passport_chain
     ${passportDocumentJoinSql({ passportAlias: "passport_chain" })}
-    LIMIT 1
   ) ${args.alias} ON true`;
 }
 

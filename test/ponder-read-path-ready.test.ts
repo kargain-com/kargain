@@ -1,8 +1,14 @@
 /**
  * Read-path readiness route: prove required projection relations exist and the
  * same UNION read forms as product routes are executable.
+ *
+ * Relation-absence cases stay on pg-mem. The green path executes the served
+ * LATERAL browse FROM on real Postgres — pg-mem cannot correlate outer columns
+ * into LATERAL union arms, and readiness must not paper over that with a
+ * different SQL shape.
  */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -10,14 +16,16 @@ import { fileURLToPath } from "node:url";
 
 import { Hono } from "hono";
 import { DataType, newDb } from "pg-mem";
-import type pg from "pg";
+import pg from "pg";
 
+import { POSTGRES_IMAGE } from "../lib/architecture/postgres-pin.ts";
+import { buildBrowseFromClause } from "../src/lib/passport-entity-browse-sql.js";
 import {
   assertReadPathServedFacts,
+  READ_PATH_PROBE_NAMES,
   readPathRequiredRelations,
   resolveReadPathReadiness,
 } from "../src/lib/ponder-read-path-ready.js";
-import { buildPassportEntityUnionSubquery } from "../src/lib/ponder-passport-entity.js";
 import {
   ponderQualifiedTable,
   quotePgIdent,
@@ -26,6 +34,8 @@ import { registerMetadataJoinFunctions } from "./fixtures/pg-mem-metadata-functi
 import { ensureTestWriterSchema } from "./fixtures/writer-schema.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const READY_PG_NAME = "kargain-read-path-ready-pg";
+const READY_PG_PORT = 55449;
 
 function evmDdl(): string {
   ensureTestWriterSchema();
@@ -217,6 +227,92 @@ async function createReadinessPool(args: {
   return new adapter.Pool() as unknown as pg.Pool;
 }
 
+function stopReadyPostgres(): void {
+  spawnSync("docker", ["rm", "-f", "-v", READY_PG_NAME], { encoding: "utf8" });
+}
+
+/**
+ * Empty projection + metadata schema on a real engine so the served LATERAL
+ * browse probe can execute. Owns container `kargain-read-path-ready-pg`.
+ */
+async function createRealPostgresReadinessPool(): Promise<{
+  pool: pg.Pool;
+  stop: () => Promise<void>;
+}> {
+  ensureTestWriterSchema();
+  stopReadyPostgres();
+  const run = spawnSync(
+    "docker",
+    [
+      "run",
+      "-d",
+      "--name",
+      READY_PG_NAME,
+      "-e",
+      "POSTGRES_USER=ponder",
+      "-e",
+      "POSTGRES_PASSWORD=ready_local",
+      "-e",
+      "POSTGRES_DB=kargain_ponder",
+      "-p",
+      `127.0.0.1:${READY_PG_PORT}:5432`,
+      POSTGRES_IMAGE,
+    ],
+    { encoding: "utf8" },
+  );
+  if (run.status !== 0) {
+    throw new Error(
+      `failed to start ${READY_PG_NAME}: ${run.stderr || run.stdout}`,
+    );
+  }
+  let ready = false;
+  for (let i = 0; i < 90; i++) {
+    const probe = spawnSync(
+      "docker",
+      [
+        "exec",
+        READY_PG_NAME,
+        "psql",
+        "-h",
+        "127.0.0.1",
+        "-U",
+        "ponder",
+        "-d",
+        "kargain_ponder",
+        "-v",
+        "ON_ERROR_STOP=1",
+        "-c",
+        "SELECT 1",
+      ],
+      { encoding: "utf8" },
+    );
+    if (probe.status === 0) {
+      ready = true;
+      break;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  if (!ready) {
+    stopReadyPostgres();
+    throw new Error(`${READY_PG_NAME} did not become ready`);
+  }
+
+  const pool = new pg.Pool({
+    connectionString: `postgresql://ponder:ready_local@127.0.0.1:${READY_PG_PORT}/kargain_ponder`,
+  });
+  await pool.query(evmDdl());
+  await pool.query(METADATA_DDL);
+  await pool.query(projectionDdl());
+
+  return {
+    pool,
+    stop: async () => {
+      await pool.end().catch(() => undefined);
+      stopReadyPostgres();
+    },
+  };
+}
+
 function strictSqlPool(pool: pg.Pool): pg.Pool {
   return {
     ...pool,
@@ -263,11 +359,13 @@ function readinessApp(pool: pg.Pool): Hono {
     return c.json(body, readiness.ready ? 200 : 503);
   });
   app.get("/consignments", async (c) => {
-    await strictPool.query(`SELECT c.id
-      FROM ${ponderQualifiedTable("consignment")} c
-      LEFT JOIN ${buildPassportEntityUnionSubquery([84532, 11155111], true)} p
-        ON c.token_id = p.id
-      LIMIT 0`, [[84532, 11155111]]);
+    const params: unknown[] = [];
+    const from = buildBrowseFromClause({
+      namespaces: [84532, 11155111],
+      includeSvmProjection: true,
+      params,
+    });
+    await strictPool.query(`SELECT c.id FROM ${from} LIMIT 0`, params);
     return c.json({
       consignments: [],
       total: 0,
@@ -297,29 +395,33 @@ describe("ponder read-path readiness", () => {
   });
 
   it("goes green with an empty projection arm and consignment browse still answers 200", async () => {
-    const pool = await createReadinessPool({ withProjection: true });
-    const app = readinessApp(pool);
+    const { pool, stop } = await createRealPostgresReadinessPool();
+    try {
+      const app = readinessApp(pool);
 
-    const readReady = await app.request("/read-path-ready");
-    assert.equal(readReady.status, 200);
-    const readyBody = await readReady.json();
-    assert.equal(readyBody.status, "ready");
-    assert.deepEqual(readyBody.probeQueries, [
-      "passport_entity_union",
-      "consignment_entity_union_join",
-      "passport_record_union",
-      "passport_uri_history_union",
-      "passport_custody_sources",
-      "verifier_document_join",
-    ]);
+      const readReady = await app.request("/read-path-ready");
+      assert.equal(readReady.status, 200);
+      const readyBody = await readReady.json();
+      assert.equal(readyBody.status, "ready");
+      assert.deepEqual(readyBody.probeQueries, [
+        "passport_entity_union",
+        "consignment_browse_from_clause",
+        "passport_record_union",
+        "passport_uri_history_union",
+        "passport_custody_sources",
+        "verifier_document_join",
+      ]);
 
-    const consignments = await app.request("/consignments");
-    assert.equal(consignments.status, 200);
-    assert.deepEqual(await consignments.json(), {
-      consignments: [],
-      total: 0,
-      statusCounts: { UNVERIFIED: 0, VERIFIED: 0, DISPUTED: 0 },
-    });
+      const consignments = await app.request("/consignments");
+      assert.equal(consignments.status, 200);
+      assert.deepEqual(await consignments.json(), {
+        consignments: [],
+        total: 0,
+        statusCounts: { UNVERIFIED: 0, VERIFIED: 0, DISPUTED: 0 },
+      });
+    } finally {
+      await stop();
+    }
   });
 
   it("names missing metadata relations as not ready", async () => {
@@ -349,14 +451,42 @@ describe("ponder read-path readiness", () => {
     }
   });
 
-  it("constructed violation: dropping the SVM arm changes the browse probe form", () => {
-    const live = buildPassportEntityUnionSubquery([84532, 11155111], true);
-    const dirty = buildPassportEntityUnionSubquery([84532, 11155111], false);
+  it("constructed violation: dropping the SVM arm changes the browse FROM clause", () => {
+    const liveParams: unknown[] = [];
+    const dirtyParams: unknown[] = [];
+    const live = buildBrowseFromClause({
+      namespaces: [84532, 11155111],
+      includeSvmProjection: true,
+      params: liveParams,
+    });
+    const dirty = buildBrowseFromClause({
+      namespaces: [84532, 11155111],
+      includeSvmProjection: false,
+      params: dirtyParams,
+    });
 
+    assert.match(live, /LATERAL/);
     assert.match(live, /UNION ALL/);
     assert.match(live, /kargain_svm_projection\.passport/);
+    assert.match(dirty, /LATERAL/);
     assert.doesNotMatch(dirty, /UNION ALL/);
     assert.doesNotMatch(dirty, /kargain_svm_projection\.passport/);
+  });
+
+  it("browse probe name matches the served FROM clause owner", () => {
+    assert.equal(
+      READ_PATH_PROBE_NAMES[1],
+      "consignment_browse_from_clause",
+    );
+    const params: unknown[] = [];
+    const from = buildBrowseFromClause({
+      namespaces: [84532, 11155111],
+      includeSvmProjection: true,
+      params,
+    });
+    assert.match(from, /LATERAL/);
+    assert.match(from, /c\.token_id/);
+    assert.doesNotMatch(from, /\bLIMIT\s+1\b/i);
   });
 
   it("declared fact missing from served payload turns red", () => {
