@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Metadata-capture replay harness (ADR 0020 / #117 Task 4, #101 switch): Hardhat
-# + Postgres → dual-identity Ponder suite. Handlers never fetch metadata; readers
-# join kargain_metadata, so there is no gateway. The suite seeds the store from
-# the fixture documents written below and asserts live == blocked (equality).
+# Metadata-capture replay harness (ADR 0020 / #101 switch): Hardhat + Postgres +
+# fixture gateway → dual-identity Ponder suite. Product handlers never fetch;
+# readers join kargain_metadata. P1: identity A with the gateway up, identity B
+# with the network blocked at the process boundary, store present in both →
+# answers equal. Plants use the overlay + gateway to turn those checks red.
 # Own Postgres (55435) and Ponder HTTP port (42135 — never 42069). Cleanup kills
-# only recorded process groups.
+# only recorded process groups and the fixture gateway this script started.
 # Usage (from repo root): pnpm test:metadata-capture:replay
 set -euo pipefail
 
@@ -20,13 +21,17 @@ REPLAY_PG_PASSWORD="${KARGAIN_METADATA_REPLAY_PG_PASSWORD:-replay_local}"
 REPLAY_PONDER_PORT="${KARGAIN_METADATA_REPLAY_PONDER_PORT:-42135}"
 REPLAY_NODE_LOG="${KARGAIN_METADATA_REPLAY_NODE_LOG:-/tmp/kargain-metadata-replay-node.log}"
 REPLAY_WORKDIR="${KARGAIN_METADATA_REPLAY_WORKDIR:-/tmp/kargain-metadata-replay-work}"
+REPLAY_GATEWAY_LOG="${KARGAIN_METADATA_REPLAY_GATEWAY_LOG:-/tmp/kargain-metadata-replay-gateway.log}"
 
 NODE_PID=""
+GATEWAY_PID=""
 STARTED_PG=0
 
 print_harness_logs() {
   echo "---- Hardhat node log (tail) ----" >&2
   tail -n 80 "${REPLAY_NODE_LOG}" 2>/dev/null >&2 || true
+  echo "---- Fixture gateway log (tail) ----" >&2
+  tail -n 40 "${REPLAY_GATEWAY_LOG}" 2>/dev/null >&2 || true
   echo "---- Ponder logs (tail) ----" >&2
   if [[ -d "${REPLAY_WORKDIR}" ]]; then
     # shellcheck disable=SC2012
@@ -40,6 +45,10 @@ print_harness_logs() {
 }
 
 cleanup() {
+  if [[ -n "${GATEWAY_PID}" ]] && kill -0 "${GATEWAY_PID}" 2>/dev/null; then
+    kill "${GATEWAY_PID}" 2>/dev/null || true
+    wait "${GATEWAY_PID}" 2>/dev/null || true
+  fi
   if [[ -n "${NODE_PID}" ]] && kill -0 "${NODE_PID}" 2>/dev/null; then
     kill "${NODE_PID}" 2>/dev/null || true
     wait "${NODE_PID}" 2>/dev/null || true
@@ -127,7 +136,7 @@ await pool.end();
 '
 
 export REPLAY_WORKDIR
-echo "==> Writing fixture documents (store seed)…"
+echo "==> Writing fixture gateway map…"
 node --import tsx - <<'NODE'
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -153,6 +162,10 @@ const passportPath = join(work, "passport.json");
 writeFileSync(passportPath, passport.payload);
 writeFileSync(karProPath, karProBody);
 writeFileSync(
+  join(work, "gateway-map.json"),
+  JSON.stringify({ [passport.id]: passportPath, [karProId]: karProPath }),
+);
+writeFileSync(
   join(work, "ids.json"),
   JSON.stringify({
     passportId: passport.id,
@@ -167,13 +180,45 @@ writeFileSync(
 console.log(`passport=${passport.id} karPro=${karProId}`);
 NODE
 
+echo "==> Starting fixture gateway…"
+node --import tsx "$ROOT/scripts/lib/metadata-replay-fixture-gateway.ts" \
+  --port 0 --map "${REPLAY_WORKDIR}/gateway-map.json" \
+  > "${REPLAY_GATEWAY_LOG}" 2>&1 &
+GATEWAY_PID=$!
+
+GATEWAY_PORT=""
+for _ in $(seq 1 30); do
+  if [[ -f "${REPLAY_GATEWAY_LOG}" ]]; then
+    GATEWAY_PORT="$(sed -n 's/^GATEWAY_PORT=//p' "${REPLAY_GATEWAY_LOG}" | head -n1 || true)"
+    if [[ -n "${GATEWAY_PORT}" ]]; then
+      break
+    fi
+  fi
+  if ! kill -0 "${GATEWAY_PID}" 2>/dev/null; then
+    echo "ERROR: fixture gateway exited before binding a port" >&2
+    print_harness_logs
+    exit 1
+  fi
+  sleep 0.2
+done
+if [[ -z "${GATEWAY_PORT}" ]]; then
+  echo "ERROR: fixture gateway did not print GATEWAY_PORT" >&2
+  print_harness_logs
+  exit 1
+fi
+
+export KARGAIN_METADATA_REPLAY_GATEWAY_PORT="${GATEWAY_PORT}"
+export KARGAIN_METADATA_REPLAY_GATEWAY_PID="${GATEWAY_PID}"
+echo "${GATEWAY_PID}" > "${REPLAY_WORKDIR}/gateway.pid"
+export ARWEAVE_GATEWAY="http://127.0.0.1:${GATEWAY_PORT}"
 export KARGAIN_METADATA_REPLAY=1
-# Join-at-read: live and blocked identities must answer the same (ADR 0020 §d).
+# Join-at-read: live and blocked identities must answer the same (ADR 0020 P1).
 export KARGAIN_METADATA_REPLAY_ASSERT=equality
 export KARGAIN_METADATA_REPLAY_IDS_PATH="${REPLAY_WORKDIR}/ids.json"
 export KARGAIN_METADATA_REPLAY_WORKDIR="${REPLAY_WORKDIR}"
 export KARGAIN_METADATA_REPLAY_PG_NAME="${REPLAY_PG_NAME}"
 
+echo "==> Fixture gateway on ${ARWEAVE_GATEWAY}"
 echo "==> Running metadata-capture replay suite…"
 set +e
 pnpm test:metadata-capture:replay:suite
