@@ -25,7 +25,7 @@ import {
 } from "../../lib/marketplace/price-normalize.js";
 
 import {
-  buildPassportEntityUnionSubquery,
+  buildPassportEntityLateralJoin,
   resolveEntityNamespaces,
   resolveIncludeSvmProjection,
   type PassportEntityQueryOptions,
@@ -381,18 +381,101 @@ function mapConsignmentRow(row: ConsignmentPgRow): ConsignmentEntityBrowseRow {
   };
 }
 
-function buildBrowseFromClause(args: {
+/**
+ * FROM clause as the browse owner issues it: consignment rows drive a LATERAL
+ * entity lookup by passport id (PK), then the document join — so 100k passports
+ * do not get materialised for a page of open lots.
+ */
+export function buildBrowseFromClause(args: {
   namespaces: readonly number[];
   includeSvmProjection: boolean;
   params: unknown[];
 }): string {
   args.params.push(args.namespaces);
-  const unionSubquery = buildPassportEntityUnionSubquery(
-    args.namespaces,
-    args.includeSvmProjection,
-  );
+  const namespaceParam = `$${args.params.length}`;
+  const lateral = buildPassportEntityLateralJoin({
+    includeSvm: args.includeSvmProjection,
+    namespaceParam,
+    tokenIdExpr: "c.token_id",
+    alias: "p",
+  });
   return `${ponderQualifiedTable("consignment")} c
-    LEFT JOIN ${unionSubquery} p ON c.token_id = p.id AND p.entity_origin = 'minted'`;
+    ${lateral}`;
+}
+
+/**
+ * Browse list SQL as queryConsignmentBrowseWithEntityUnion issues it.
+ * Returns empty when filter parse refuses the request.
+ */
+export function buildConsignmentBrowseListQuery(args: {
+  namespaces: readonly number[];
+  includeSvmProjection: boolean;
+  filters: ConsignmentBrowseFilters;
+  baseConditions: RawBrowseSqlInput;
+  pagination: { limit: number; offset: number };
+}):
+  | { empty: true }
+  | {
+      empty: false;
+      sql: string;
+      params: unknown[];
+      countParams: unknown[];
+      countSql: string;
+      statusSql: string;
+    } {
+  const filterResult = buildBrowseFilterConditions(args.filters);
+  if (filterResult.empty) return { empty: true };
+
+  const params: unknown[] = [];
+  const fromClause = buildBrowseFromClause({
+    namespaces: args.namespaces,
+    includeSvmProjection: args.includeSvmProjection,
+    params,
+  });
+
+  const baseOffset = params.length;
+  params.push(...args.baseConditions.params);
+  const baseClauses = args.baseConditions.clauses.map((clause) =>
+    renumberPlaceholders(clause, baseOffset),
+  );
+
+  const filterOffset = params.length;
+  params.push(...filterResult.params);
+  const filterClauses = filterResult.conditions.map((clause) =>
+    renumberPlaceholders(clause, filterOffset),
+  );
+
+  const whereParts = [...baseClauses, ...filterClauses];
+  const whereClause =
+    whereParts.length > 0 ? `WHERE ${whereParts.join(" AND ")}` : "";
+
+  const orderClauses = buildBrowseOrderBy(args.filters, filterResult.rates);
+  const orderBy =
+    orderClauses.length > 0 ? `ORDER BY ${orderClauses.join(", ")}` : "";
+
+  const countParams = [...params];
+  params.push(args.pagination.limit);
+  const limitParam = `$${params.length}`;
+  params.push(args.pagination.offset);
+  const offsetParam = `$${params.length}`;
+
+  return {
+    empty: false,
+    sql: `SELECT ${CONSIGNMENT_SELECT}
+    FROM ${fromClause}
+    ${whereClause}
+    ${orderBy}
+    LIMIT ${limitParam} OFFSET ${offsetParam}`,
+    params,
+    countParams,
+    countSql: `SELECT COUNT(*)::int AS total
+    FROM ${fromClause}
+    ${whereClause}`,
+    statusSql: `SELECT p.status, COUNT(*)::int AS total
+    FROM ${fromClause}
+    ${whereClause}
+    GROUP BY p.status`,
+  };
 }
 
 export function buildConsignmentBaseConditionsRaw(args: {
@@ -450,64 +533,25 @@ export async function queryConsignmentBrowseWithEntityUnion(
   total: number;
   statusCounts: ReturnType<typeof foldStatusCounts>;
 }> {
-  const filterResult = buildBrowseFilterConditions(filters);
-  if (filterResult.empty) {
+  const namespaces = resolveEntityNamespaces(opts);
+  const list = buildConsignmentBrowseListQuery({
+    namespaces,
+    includeSvmProjection: resolveIncludeSvmProjection(opts),
+    filters,
+    baseConditions,
+    pagination,
+  });
+  if (list.empty) {
     return { rows: [], total: 0, statusCounts: emptyStatusCounts() };
   }
 
-  const namespaces = resolveEntityNamespaces(opts);
-  const params: unknown[] = [];
-  const fromClause = buildBrowseFromClause({
-    namespaces,
-    includeSvmProjection: resolveIncludeSvmProjection(opts),
-    params,
-  });
-
-  const baseOffset = params.length;
-  params.push(...baseConditions.params);
-  const baseClauses = baseConditions.clauses.map((clause) =>
-    renumberPlaceholders(clause, baseOffset),
-  );
-
-  const filterOffset = params.length;
-  params.push(...filterResult.params);
-  const filterClauses = filterResult.conditions.map((clause) =>
-    renumberPlaceholders(clause, filterOffset),
-  );
-
-  const whereParts = [...baseClauses, ...filterClauses];
-  const whereClause =
-    whereParts.length > 0 ? `WHERE ${whereParts.join(" AND ")}` : "";
-
-  const orderClauses = buildBrowseOrderBy(filters, filterResult.rates);
-  const orderBy =
-    orderClauses.length > 0 ? `ORDER BY ${orderClauses.join(", ")}` : "";
-
-  const countParams = [...params];
-  params.push(pagination.limit);
-  const limitParam = `$${params.length}`;
-  params.push(pagination.offset);
-  const offsetParam = `$${params.length}`;
-
-  const selectSql = `SELECT ${CONSIGNMENT_SELECT}
-    FROM ${fromClause}
-    ${whereClause}
-    ${orderBy}
-    LIMIT ${limitParam} OFFSET ${offsetParam}`;
-
-  const countSql = `SELECT COUNT(*)::int AS total
-    FROM ${fromClause}
-    ${whereClause}`;
-
-  const statusSql = `SELECT p.status, COUNT(*)::int AS total
-    FROM ${fromClause}
-    ${whereClause}
-    GROUP BY p.status`;
-
   const [rowsRes, totalRes, statusRes] = await Promise.all([
-    pool.query<ConsignmentPgRow>(selectSql, params),
-    pool.query<{ total: number }>(countSql, countParams),
-    pool.query<{ status: string | null; total: number }>(statusSql, countParams),
+    pool.query<ConsignmentPgRow>(list.sql, list.params),
+    pool.query<{ total: number }>(list.countSql, list.countParams),
+    pool.query<{ status: string | null; total: number }>(
+      list.statusSql,
+      list.countParams,
+    ),
   ]);
 
   return {

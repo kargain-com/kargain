@@ -303,6 +303,35 @@ export function buildPassportEntityUnionSubquery(
   return buildPassportEntityUnionSubqueryWithParam(includeSvm, "$1");
 }
 
+/**
+ * Per-row entity lookup for consignment browse: each arm filters by primary key
+ * so the planner uses the passport index instead of materialising the union.
+ */
+export function buildPassportEntityLateralJoin(args: {
+  includeSvm: boolean;
+  namespaceParam: string;
+  tokenIdExpr: string;
+  alias: string;
+}): string {
+  const evm = `${passportEntityEvmSelect()}
+    WHERE id = ${args.tokenIdExpr}
+      AND chain_id = ANY(${args.namespaceParam}::int[])
+      AND entity_origin = 'minted'`;
+  const chain = args.includeSvm
+    ? `(${evm} UNION ALL ${PASSPORT_ENTITY_SVM_SELECT}
+    WHERE id = ${args.tokenIdExpr}
+      AND chain_id = ANY(${args.namespaceParam}::int[])
+      AND entity_origin = 'minted')`
+    : `(${evm})`;
+  return `LEFT JOIN LATERAL (
+    SELECT passport_chain.*,
+      ${passportDocumentSelectSql()}
+    FROM ${chain} AS passport_chain
+    ${passportDocumentJoinSql({ passportAlias: "passport_chain" })}
+    LIMIT 1
+  ) ${args.alias} ON true`;
+}
+
 function buildPassportEntityUnionSubqueryWithParam(
   includeSvm: boolean,
   namespaceParam: string,
@@ -321,17 +350,30 @@ export type VinCheckAttachArgs = {
 };
 
 /**
+ * COUNT SQL issued by attachVinChecks: minted passports of the same namespaces
+ * with a document whose VIN is in the page VIN set, grouped by (vin, VM scope).
+ */
+export function buildVinCheckCountSql(
+  includeSvm: boolean,
+  namespaceParam: string,
+  vinsParam: string,
+): string {
+  const chain = buildPassportChainUnionSubquery(includeSvm, namespaceParam);
+  const vmScope = `(m.chain_id >= ${NON_EVM_NAMESPACE_MIN})`;
+  return `SELECT d.vin AS vin, ${vmScope} AS is_svm, COUNT(*)::int AS total
+    FROM (SELECT id, chain_id, token_uri
+      FROM ${chain} AS minted_chain
+      WHERE entity_origin = 'minted') AS m
+    JOIN ${PASSPORT_DOCUMENT_TABLE} AS d
+      ON (d.namespace, d.uri) = (m.chain_id, m.token_uri)
+    WHERE d.vin = ANY(${vinsParam}::text[])
+    GROUP BY d.vin, ${vmScope}`;
+}
+
+/**
  * Sole owner of `vinCheck`: maps raw rows and builds the full entity row.
- * One COUNT query for the page: minted passports of the same namespaces with
- * a document whose VIN is in the page's VIN set, grouped by (vin, VM scope).
- * A minted row subtracts itself.
- *
- *   SELECT d.vin, (m.chain_id >= NON_EVM_MIN) AS is_svm, COUNT(*)::int AS total
- *   FROM <minted chain UNION> m
- *   JOIN kargain_metadata.passport_document d
- *     ON (d.namespace, d.uri) = (m.chain_id, m.token_uri)
- *   WHERE d.vin = ANY($2::text[])
- *   GROUP BY d.vin, (m.chain_id >= NON_EVM_MIN)
+ * One COUNT query for the page via buildVinCheckCountSql. A minted row
+ * subtracts itself.
  */
 export async function attachVinChecks(
   raws: readonly PassportEntityPgRow[],
@@ -343,23 +385,14 @@ export async function attachVinChecks(
   }
   const totals = new Map<string, number>();
   if (vins.size > 0) {
-    const chain = buildPassportChainUnionSubquery(args.includeSvm, "$1");
-    const vmScope = `(m.chain_id >= ${NON_EVM_NAMESPACE_MIN})`;
     const res = await args.pool.query<{
       vin: string;
       is_svm: boolean;
       total: number;
-    }>(
-      `SELECT d.vin AS vin, ${vmScope} AS is_svm, COUNT(*)::int AS total
-    FROM (SELECT id, chain_id, token_uri
-      FROM ${chain} AS minted_chain
-      WHERE entity_origin = 'minted') AS m
-    JOIN ${PASSPORT_DOCUMENT_TABLE} AS d
-      ON (d.namespace, d.uri) = (m.chain_id, m.token_uri)
-    WHERE d.vin = ANY($2::text[])
-    GROUP BY d.vin, ${vmScope}`,
-      [[...args.namespaces], [...vins]],
-    );
+    }>(buildVinCheckCountSql(args.includeSvm, "$1", "$2"), [
+      [...args.namespaces],
+      [...vins],
+    ]);
     for (const r of res.rows) {
       totals.set(`${r.is_svm}:${r.vin}`, Number(r.total));
     }

@@ -5,8 +5,8 @@
  *
  * External imports of the closure come from a closed allowlist that matches
  * today's closure. RPC clients are constructed only by Ponder's configuration
- * (not under src/). Each plant is the live graph plus one planted file
- * (overlaid via fileContents) and turns the live check red.
+ * (not in any indexing-closure file). Each plant is the live graph plus one
+ * planted file (overlaid via fileContents) and turns the live check red.
  */
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -48,11 +48,16 @@ const FORBIDDEN_IMPORT_RE =
 const FORBIDDEN_CLOSURE_PATH_RE =
   /(?:read-metadata-document|ar-gateway|index-passport-metadata|ponder-passport-metadata|ponder-kar-pro-metadata|capture-metadata-at-ingest|metadata-capture\/(?!schema-name\.ts$)|ponder-metadata-status)/;
 
-const FORBIDDEN_FETCH = /\bfetch\s*\(/;
+/**
+ * Network APIs (call or by reference) are forbidden in every closure file.
+ * Ponder's RPC transport is owned by configuration, not by the indexing graph.
+ */
+const FORBIDDEN_NETWORK_API_RE =
+  /\b(?:fetch|WebSocket|EventSource|XMLHttpRequest)\b/;
 
-/** Handler-path constructions of a viem RPC client (config owns transport). */
-const FORBIDDEN_HANDLER_RPC_RE =
-  /\b(?:createPublicClient|createWalletClient)\s*\(|\bhttp\s*\(\s*['"`]/;
+/** RPC client construction anywhere in the closure (config owns transport). */
+const FORBIDDEN_RPC_CLIENT_RE =
+  /\b(?:createPublicClient|createWalletClient)\s*\(|\bhttp\s*\(/;
 
 function stripComments(source: string): string {
   return source
@@ -90,10 +95,10 @@ export function metadataClosureDefect(
       return `indexing closure imports disallowed module ${JSON.stringify(spec)} (${rel})`;
     }
   }
-  if (FORBIDDEN_FETCH.test(stripped)) {
-    return `indexing closure network fetch (${rel})`;
+  if (FORBIDDEN_NETWORK_API_RE.test(stripped)) {
+    return `indexing closure network API (${rel})`;
   }
-  if (rel.startsWith("src/") && FORBIDDEN_HANDLER_RPC_RE.test(stripped)) {
+  if (FORBIDDEN_RPC_CLIENT_RE.test(stripped)) {
     return `indexing closure constructs RPC client outside Ponder configuration (${rel})`;
   }
   return null;
@@ -240,6 +245,47 @@ describe("ponder indexing metadata closure policy", () => {
     assert.ok(
       defects.some((d) => d.includes("RPC client")),
       `expected handler RPC client defect, got ${JSON.stringify(defects)}`,
+    );
+  });
+
+  it("planted: viem RPC client built in a lib/ module a handler reaches → live check red", () => {
+    const planted = liveGraphPlusOverlay(
+      "lib/web3/kargain-namespace.ts",
+      `import { createPublicClient, http } from "viem";\n` +
+        `export const plantedLibRpc = createPublicClient({ transport: http("http://127.0.0.1:1") });\n`,
+    );
+    assert.ok(
+      planted.indexing.includes("lib/web3/kargain-namespace.ts"),
+      "lib plant target must remain in the walked indexing set",
+    );
+    const defects = defectsInIndexingGraph(planted.indexing, planted.read);
+    assert.ok(
+      defects.some(
+        (d) =>
+          d.includes("RPC client") &&
+          d.includes("lib/web3/kargain-namespace.ts"),
+      ),
+      `expected lib RPC client defect, got ${JSON.stringify(defects)}`,
+    );
+  });
+
+  it("planted: global network API used by reference in a lib/ module a handler reaches → live check red", () => {
+    const planted = liveGraphPlusOverlay(
+      "lib/passport/vin-check.ts",
+      `export const plantedFetchRef = fetch;\n` +
+        `export const plantedWs = WebSocket;\n`,
+    );
+    assert.ok(
+      planted.indexing.includes("lib/passport/vin-check.ts"),
+      "lib plant target must remain in the walked indexing set",
+    );
+    const defects = defectsInIndexingGraph(planted.indexing, planted.read);
+    assert.ok(
+      defects.some(
+        (d) =>
+          d.includes("network API") && d.includes("lib/passport/vin-check.ts"),
+      ),
+      `expected lib network-API-by-reference defect, got ${JSON.stringify(defects)}`,
     );
   });
 
