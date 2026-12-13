@@ -38,8 +38,9 @@ import {
   type VincentObservation,
 } from "../lib/vincent-commons/derive-claims.js";
 import { fetchVerifiedObservations } from "../lib/vincent-commons/observations-source.js";
+import { PUBLIC_PONDER_ORIGIN } from "../lib/web3/ponder-public-origin.js";
 
-const DEFAULT_PONDER_URL = "https://ponder.kargain.com";
+const DEFAULT_PONDER_URL = PUBLIC_PONDER_ORIGIN;
 const DEFAULT_OUT_DIR = ".vincent-commons";
 const PAGE_LIMIT = 100;
 

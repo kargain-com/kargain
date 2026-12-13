@@ -1209,6 +1209,22 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     rule: "Every process.env key or prefix read in the union of app trees (app|components|hooks|lib), the Ponder executable closure (collectPonderGraph), and the svm-ingest static-import closure appears in .env.example as KEY= or # KEY= (prefixes as KEY_<id>=); injected env bindings are resolved by scanProcessEnvReads; remaining opaque reads fail; planted missing / opaque / prefix-without-placeholder cases fail the coverage policy",
     guardTests: ["env-example-coverage-policy.test.ts"],
   },
+  {
+    id: "provider-registry",
+    owner:
+      "lib/architecture/providers.ts · lib/architecture/provider-canaries/ · docs/engineering/providers.md",
+    rule: "Every external endpoint base is one registry entry with an owner module, a class, and a canary or a recorded reason; registry ids equal docs/engineering/providers.md ids; canary verdicts are pure and proven red on planted drift with the rendered issue body",
+    guardTests: [
+      "provider-registry-policy.test.ts",
+      "provider-canary-verdicts.test.ts",
+    ],
+  },
+  {
+    id: "provider-host-policy",
+    owner: "lib/architecture/providers.ts (PROVIDERS · PROVIDER_HOST_DEBT)",
+    rule: "Every concrete http(s)/ws(s) literal in product TS, workflow YAML and tracked shell matches one registry base and sits in its owner, a recorded co-holder, or the shrink-only debt set; debt that gains or loses an entry is red; loopback exempt",
+    guardTests: ["provider-host-policy.test.ts"],
+  },
 ] as const;
 
 export const ARCHITECTURAL_CHOKEPOINT_IDS: readonly string[] =

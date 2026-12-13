@@ -43,12 +43,13 @@ import {
   serializeClaimsJsonl,
 } from "../lib/vincent-commons/assemble.js";
 import { fetchVerifiedObservations } from "../lib/vincent-commons/observations-source.js";
+import { PUBLIC_PONDER_ORIGIN } from "../lib/web3/ponder-public-origin.js";
 import {
   SEPOLIA_ACTIVE,
   SEPOLIA_PUBLIC_RPC,
 } from "../lib/web3/sepolia-addresses.js";
 
-const DEFAULT_PONDER_URL = "https://ponder.kargain.com";
+const DEFAULT_PONDER_URL = PUBLIC_PONDER_ORIGIN;
 const DEFAULT_OUT_DIR = ".vincent-commons/assembly";
 const DEFAULT_WINDOW_DAYS = 14;
 const PAGE_LIMIT = 100;

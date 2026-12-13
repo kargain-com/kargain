@@ -20,6 +20,7 @@ import {
 import { rederiveStoredFields } from "../lib/metadata-capture/rederive-fields.js";
 import { productMetadataCapture } from "../lib/metadata-capture/run-pass.js";
 import { applyMetadataCaptureSchema } from "../lib/metadata-capture/schema.js";
+import { METADATA_CAPTURE_PASS_INTERVAL_MS } from "../lib/metadata-capture/pass-timing.js";
 
 const require = createRequire(import.meta.url);
 try {
@@ -27,8 +28,6 @@ try {
 } catch {
   /* optional */
 }
-
-const PASS_INTERVAL_MS = 15_000;
 
 function databaseUrl(): string {
   const fromEnv =
@@ -77,7 +76,7 @@ async function main(): Promise<void> {
         console.error("metadata-capture pass error:", err);
       }
       await new Promise<void>((resolve) => {
-        const t = setTimeout(resolve, PASS_INTERVAL_MS);
+        const t = setTimeout(resolve, METADATA_CAPTURE_PASS_INTERVAL_MS);
         followAbort.signal.addEventListener(
           "abort",
           () => {

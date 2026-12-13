@@ -15,7 +15,7 @@ export type VinDecodedFieldKey =
 
 export type VinDecodedFields = Partial<Record<VinDecodedFieldKey, string>>;
 
-type DecodeFn = (
+export type VinDecodeFn = (
   vin: string,
   options?: { year?: number },
 ) => Promise<{
@@ -27,7 +27,7 @@ type DecodeFn = (
 }>;
 
 export type DecodeVinFieldsDeps = {
-  decode?: DecodeFn;
+  decode?: VinDecodeFn;
 };
 
 type FuelOption = (typeof FUEL_TYPE_OPTIONS)[number];
@@ -36,29 +36,33 @@ type TransmissionOption = (typeof TRANSMISSION_OPTIONS)[number];
 
 const resultCache = new Map<string, VinDecodedFields | null>();
 
-let decoderPromise: Promise<DecodeFn> | null = null;
+let decoderPromise: Promise<VinDecodeFn> | null = null;
 
-async function getDefaultDecode(): Promise<DecodeFn> {
-  if (!decoderPromise) {
-    decoderPromise = (async () => {
-      const [{ createDecoder }, { createArweaveGetLeaf }] = await Promise.all([
-        import("@kargain/vincent/decoder"),
-        import("@kargain/vincent/arweave"),
-      ]);
-      const getLeaf = createArweaveGetLeaf({
-        gatewayUrl: VINCENT_DATASET.gatewayUrl,
-        graphqlUrl: VINCENT_DATASET.graphqlUrl,
-        publisher: VINCENT_DATASET.publisher,
-        // Descriptor stores the Epoch tag as string; Vincent API takes number.
-        epoch: Number(VINCENT_DATASET.arweaveEpochTag),
-      });
-      const decoder = createDecoder({
-        merkleRoot: VINCENT_DATASET.merkleRoot,
-        getLeaf,
-      });
-      return (vin, options) => decoder.decode(vin, options);
-    })();
-  }
+/**
+ * Sole builder of the Merkle-verified Vincent decoder from {@link VINCENT_DATASET}.
+ * The product decode path and the provider canary both call it.
+ */
+export async function createVincentDecoder(): Promise<VinDecodeFn> {
+  const [{ createDecoder }, { createArweaveGetLeaf }] = await Promise.all([
+    import("@kargain/vincent/decoder"),
+    import("@kargain/vincent/arweave"),
+  ]);
+  const getLeaf = createArweaveGetLeaf({
+    gatewayUrl: VINCENT_DATASET.gatewayUrl,
+    graphqlUrl: VINCENT_DATASET.graphqlUrl,
+    publisher: VINCENT_DATASET.publisher,
+    // Descriptor stores the Epoch tag as string; Vincent API takes number.
+    epoch: Number(VINCENT_DATASET.arweaveEpochTag),
+  });
+  const decoder = createDecoder({
+    merkleRoot: VINCENT_DATASET.merkleRoot,
+    getLeaf,
+  });
+  return (vin, options) => decoder.decode(vin, options);
+}
+
+function getDefaultDecode(): Promise<VinDecodeFn> {
+  decoderPromise ??= createVincentDecoder();
   return decoderPromise;
 }
 

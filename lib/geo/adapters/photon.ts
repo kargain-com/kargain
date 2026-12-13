@@ -3,7 +3,10 @@ import {
   type PhotonFeatureLike,
 } from "@/lib/geo/normalize-place";
 import type { PlaceDirectory } from "@/lib/geo/ports";
-import { resolvePhotonBaseUrl } from "@/lib/geo/photon-config";
+import {
+  PHOTON_USER_AGENT,
+  resolvePhotonBaseUrl,
+} from "@/lib/geo/photon-config";
 import { GeoError, type Place } from "@/lib/geo/types";
 
 const DEFAULT_TIMEOUT_MS = 8_000;
@@ -116,8 +119,7 @@ async function fetchPhotonJson(
       method: "GET",
       headers: {
         Accept: "application/json",
-        // Fair-use identification for public Photon (komoot ToS).
-        "User-Agent": "KargainGeo/1.0 (https://kargain.com)",
+        "User-Agent": PHOTON_USER_AGENT,
       },
       signal: controller.signal,
       cache: "no-store",

@@ -97,8 +97,8 @@ export const STORAGE_DEPOSIT_AMOUNT_NUMERATOR = 11n;
 export const STORAGE_DEPOSIT_AMOUNT_DENOMINATOR = 10n;
 
 /** Reference amounts for the net-rate probe (base units of the chain's native token). */
-const EVM_REFERENCE_AMOUNT_BASE_UNITS = 10n ** 15n;
-const SVM_REFERENCE_AMOUNT_BASE_UNITS = 10n ** 8n;
+export const EVM_REFERENCE_AMOUNT_BASE_UNITS = 10n ** 15n;
+export const SVM_REFERENCE_AMOUNT_BASE_UNITS = 10n ** 8n;
 
 /** Forward-quote correction rounds before the owner refuses by name. */
 const QUOTE_MAX_ROUNDS = 6;
@@ -512,6 +512,15 @@ export type StorageCreditResult =
 
 function ceilDiv(a: bigint, b: bigint): bigint {
   return (a + b - 1n) / b;
+}
+
+export function depositTargetAddressesEqual(
+  pinned: string,
+  reported: string,
+): boolean {
+  return isAddress(pinned) && isAddress(reported)
+    ? isAddressEqual(pinned, reported)
+    : pinned === reported;
 }
 
 /** ceil(shortfall × 11/10) in winc. */
@@ -1028,10 +1037,7 @@ async function verifyDepositTarget(
   }
   const reported = info.addresses[token];
   const same =
-    reported != null &&
-    (isAddress(pinned) && isAddress(reported)
-      ? isAddressEqual(pinned, reported)
-      : pinned === reported);
+    reported != null && depositTargetAddressesEqual(pinned, reported);
   if (!same) {
     throw new StorageDepositRefusal("deposit_target_mismatch", {
       detail: reported == null ? "token_missing_in_info" : "address_differs",

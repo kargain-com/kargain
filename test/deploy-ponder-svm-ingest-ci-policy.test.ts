@@ -76,6 +76,38 @@ const NODE_VERSION_EXACT = /^\d+\.\d+\.\d+\n?$/;
 const PINNED_USES =
   /^(?:\.\/\S+|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@[0-9a-f]{40}\s+#\s+v\d+\.\d+\.\d+)$/;
 
+const PROVIDER_CANARIES_WF = join(WORKFLOWS_DIR, "provider-canaries.yml");
+
+/** Per-job `permissions:` blocks (4-space job indent, 6-space entries), in file order. */
+function jobPermissionBlocks(
+  yaml: string,
+): { job: string; permissions: string[] }[] {
+  const out: { job: string; permissions: string[] }[] = [];
+  let job: string | null = null;
+  let inPermissions = false;
+  for (const line of yaml.split("\n")) {
+    const j = /^ {2}([\w-]+):\s*$/.exec(line);
+    if (j) {
+      job = j[1]!;
+      inPermissions = false;
+      continue;
+    }
+    if (job == null) continue;
+    if (/^ {4}permissions:\s*$/.test(line)) {
+      out.push({ job, permissions: [] });
+      inPermissions = true;
+      continue;
+    }
+    const entry = /^ {6}(\S.*?)\s*$/.exec(line);
+    if (inPermissions && entry) {
+      out[out.length - 1]!.permissions.push(entry[1]!);
+    } else if (/^ {4}\S/.test(line)) {
+      inPermissions = false;
+    }
+  }
+  return out;
+}
+
 const TOP_LEVEL_CONTENTS_READ = /^permissions:\n {2}contents: read\n/m;
 
 function workflowUsesRefs(yaml: string): string[] {
@@ -135,19 +167,24 @@ function svmIngestDeployInputs(root: string): string[] {
 const PONDER_HOST_EXEC =
   'exec scripts/ponder-deploy.sh "$PONDER_OPERATION" kargain kargain-ponder';
 
+const DEPLOY_GIT_FETCH_MASTER =
+  'git fetch "${{ github.server_url }}/${{ github.repository }}.git" master';
+
 /**
  * ADR 0016 §e: after the lock, the Ponder SSH script only fetches, checks out
  * the pinned SHA and execs the tracked host script.
  */
 export function ponderRemoteScriptDefect(script: string): string | null {
-  if (/\$\{\{/.test(script)) {
-    return "deploy remote script must not interpolate a workflow expression";
+  for (const line of deployScriptActiveLines(script).map((l) => l.trim())) {
+    if (/\$\{\{/.test(line) && line !== DEPLOY_GIT_FETCH_MASTER) {
+      return "deploy remote script must not interpolate a workflow expression";
+    }
   }
   const lines = deployScriptActiveLines(script).map((l) => l.trim());
   const flockEnd = lines.findIndex((l) => l === "fi");
   const tail = lines.slice(flockEnd + 1);
   const expected = [
-    "git fetch https://github.com/kargain-com/kargain.git master",
+    DEPLOY_GIT_FETCH_MASTER,
     'git checkout --force "$DEPLOY_SHA"',
     PONDER_HOST_EXEC,
   ];
@@ -1031,7 +1068,7 @@ git checkout --force "$DEPLOY_SHA"
   it("constructed: lock after git fetch is red", () => {
     const planted = `set -euo pipefail
 cd /opt/kargain
-git fetch https://github.com/kargain-com/kargain.git master
+git fetch "\${{ github.server_url }}/\${{ github.repository }}.git" master
 exec 9>.deploy.lock
 if ! flock -w 900 9; then
   echo "deploy_lock_not_acquired: waited 900s for .deploy.lock"
@@ -1068,7 +1105,7 @@ cd /opt/kargain
 #   echo "deploy_lock_not_acquired: waited 900s for .deploy.lock"
 #   exit 1
 # fi
-git fetch https://github.com/kargain-com/kargain.git master
+git fetch "\${{ github.server_url }}/\${{ github.repository }}.git" master
 `;
     assert.equal(
       deployScriptLockDefect(planted),
@@ -2117,6 +2154,36 @@ it("maps unreachable", async (t) => {
         `${file}: missing top-level permissions: contents: read`,
       );
     }
+  });
+
+  it("only provider-canaries.yml grants a job write, and only issues: write", () => {
+    const granted = workflowYamlFiles().filter((file) =>
+      /^\s{6,}(?!contents:)\w[\w-]*: write\s*$/m.test(
+        readFileSync(join(WORKFLOWS_DIR, file), "utf8"),
+      ),
+    );
+    assert.deepEqual(granted, ["provider-canaries.yml"]);
+    const yaml = readFileSync(PROVIDER_CANARIES_WF, "utf8");
+    assert.deepEqual(jobPermissionBlocks(yaml), [
+      { job: "canaries", permissions: ["contents: read", "issues: write"] },
+    ]);
+    assert.equal(lacksTopLevelContentsRead(yaml), false);
+    assert.ok(
+      yaml.includes("pnpm provider:canaries --write-issues=true"),
+      "the workflow runs the canaries with issue writing",
+    );
+  });
+
+  it("constructed: a job permission beyond contents: read + issues: write is red", () => {
+    const planted = `jobs:
+  canaries:
+    permissions:
+      contents: write
+      issues: write
+`;
+    assert.notDeepEqual(jobPermissionBlocks(planted), [
+      { job: "canaries", permissions: ["contents: read", "issues: write"] },
+    ]);
   });
 
   it("constructed: mutable action tag is red vs live SHA pin", () => {

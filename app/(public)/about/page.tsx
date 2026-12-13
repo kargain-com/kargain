@@ -1,4 +1,8 @@
 import { sansLinkUnderline } from "@/lib/design/instrument-classes";
+import {
+  KARGAIN_KIPS_HTTPS_URL,
+  KARGAIN_REPOSITORY_HTTPS_URL,
+} from "@/lib/site/kargain-repository";
 
 export default function AboutPage() {
   return (
@@ -89,7 +93,7 @@ export default function AboutPage() {
           </p>
           <p className="mt-4 font-sans text-base font-normal leading-[1.6] text-text-primary">
             <a
-              href="https://github.com/kargain-com/kargain"
+              href={KARGAIN_REPOSITORY_HTTPS_URL}
               target="_blank"
               rel="noopener noreferrer"
               className={sansLinkUnderline}
@@ -98,7 +102,7 @@ export default function AboutPage() {
             </a>
             <br />
             <a
-              href="https://github.com/kargain-com/kips"
+              href={KARGAIN_KIPS_HTTPS_URL}
               target="_blank"
               rel="noopener noreferrer"
               className={sansLinkUnderline}

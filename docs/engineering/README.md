@@ -8,3 +8,4 @@ How contributors prove claims, enforce architecture, choose gates, and review ch
 | [enforcement.md](./enforcement.md) | Rules become executable policies; how to add a choke-point |
 | [gates.md](./gates.md) | Change type → targeted `test:*` group; how membership is enforced |
 | [review.md](./review.md) | Checklist used on every PR; accepting a report |
+| [providers.md](./providers.md) | External provider registry, admission checklist and conformance canaries |

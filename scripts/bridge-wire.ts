@@ -669,8 +669,14 @@ function printTable(
   process.stdout.write(lines.join("\n"));
 }
 
-async function main(): Promise<void> {
-  const flags = parseFlags(process.argv.slice(2));
+/**
+ * Wire (or, with `--read-only`, assert) the hub pathway. Returns the §7.6
+ * assertion failures; the CLI turns a non-empty list into exit code 1.
+ */
+export async function runBridgeWire(
+  argv: readonly string[],
+): Promise<{ errors: readonly string[] }> {
+  const flags = parseFlags([...argv]);
   const snapshot = loadLayerZeroMetadataSnapshot({
     allowDrift: flags.allowMetadataDrift,
   });
@@ -874,12 +880,23 @@ async function main(): Promise<void> {
     );
   }
 
-  if (allErrors.length > 0) {
+  return { errors: allErrors };
+}
+
+async function main(): Promise<void> {
+  const { errors } = await runBridgeWire(process.argv.slice(2));
+  if (errors.length > 0) {
     process.exit(1);
   }
 }
 
-main().catch((err: unknown) => {
-  process.stderr.write(`${err instanceof Error ? err.stack ?? err.message : String(err)}\n`);
-  process.exit(1);
-});
+const isMain =
+  process.argv[1] != null &&
+  (process.argv[1].endsWith("bridge-wire.ts") ||
+    process.argv[1].endsWith("bridge-wire.js"));
+if (isMain) {
+  main().catch((err: unknown) => {
+    process.stderr.write(`${err instanceof Error ? err.stack ?? err.message : String(err)}\n`);
+    process.exit(1);
+  });
+}
