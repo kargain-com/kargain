@@ -8,11 +8,10 @@
  *   (production two-field body; protocol finding until indexer deploy of the
  *   capture-health fields).
  * - ponder-metadata-status-local.json — GET /metadata-status 13 Dec 2026 from
- *   `scripts/metadata-status-local.ts` (Compose project kargain-metadata-status,
- *   Postgres pin). Planted pending URIs on 84532: fresh passport; passport past
- *   the 12 h bound; passport past 3 d retention; verifier with joined_at past
- *   retention (unaged). Body: pendingUriCount 4, lostPastRetentionCount 1,
- *   unagedPendingCount 1.
+ *   `pnpm test:e2e` (scripts/e2e-local.sh: Docker Postgres + real Ponder). One
+ *   well-formed `ar://` passport minted on 31337; capture not running. Body:
+ *   pendingUriCount 1; oldestRecoverablePendingAt = mint block time via
+ *   last_metadata_change_at; lastPassCompletedAt null.
  * - rpc-eth-chain-id-base-sepolia.json — POST https://base-sepolia-rpc.publicnode.com eth_chainId
  * - chainlink-native-usd-base-sepolia.json — on-chain reads for namespace 84532:
  *   FixedPriceConsignment.nativeUsdFeed / nativeUsdStalenessTolerance, the feed's

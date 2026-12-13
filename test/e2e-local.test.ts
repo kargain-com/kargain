@@ -39,6 +39,8 @@ import {
 const URI_MINT = "ar://e2e-mint";
 const URI_EDIT_1 = "ar://e2e-edit-1";
 const URI_POST_DISPUTE = "ar://e2e-post-dispute";
+/** Well-formed ar:// id — GET /metadata-status only counts ADR 0020 §c URIs. */
+const URI_METADATA_STATUS = `ar://${"E".repeat(43)}`;
 const NATIVE = ZERO;
 const DENOM_ASSET = { kind: 0, currencyCode: zeroHash } as const;
 const PONDER_URL = process.env.PONDER_SQL_API_URL ?? "http://localhost:42069";
@@ -97,7 +99,36 @@ async function pollPonderPassport(
   return null;
 }
 
-async function optionalPonderChecks(ownerAddress: string, tokenId: bigint) {
+function isoFromBlockSec(sec: bigint): string {
+  return new Date(Number(sec) * 1000).toISOString();
+}
+
+function assertMetadataStatusShape(
+  body: Record<string, unknown>,
+): asserts body is {
+  lastPassCompletedAt: string | null;
+  pendingUriCount: number;
+  oldestRecoverablePendingAt: string | null;
+  lostPastRetentionCount: number;
+  unagedPendingCount: number;
+} {
+  const last = body.lastPassCompletedAt;
+  const pending = body.pendingUriCount;
+  const oldest = body.oldestRecoverablePendingAt;
+  const lost = body.lostPastRetentionCount;
+  const unaged = body.unagedPendingCount;
+  assert.ok(last === null || typeof last === "string", "lastPassCompletedAt");
+  assert.equal(typeof pending, "number", "pendingUriCount");
+  assert.ok(oldest === null || typeof oldest === "string", "oldestRecoverablePendingAt");
+  assert.equal(typeof lost, "number", "lostPastRetentionCount");
+  assert.equal(typeof unaged, "number", "unagedPendingCount");
+}
+
+async function optionalPonderChecks(
+  ownerAddress: string,
+  tokenId: bigint,
+  metadataStatus?: { mintAtIso: string },
+) {
   if (E2E_CHAIN_ONLY) {
     console.warn("\n[e2e] ═══ INDEXER ASSERTIONS SKIPPED (chain-only mode) ═══");
     console.warn("[e2e] KARGAIN_E2E_CHAIN_ONLY=1 — Ponder not started; chain lifecycle only");
@@ -145,6 +176,34 @@ async function optionalPonderChecks(ownerAddress: string, tokenId: bigint) {
 
   if (typeof row.lastDisputer === "string" && row.lastDisputer.length > 0) {
     assert.equal(getAddress(row.lastDisputer as `0x${string}`), getAddress(ownerAddress as `0x${string}`));
+  }
+
+  if (metadataStatus) {
+    const status = await pollJson("/metadata-status", (body) => {
+      try {
+        assertMetadataStatusShape(body);
+      } catch {
+        return false;
+      }
+      return (
+        body.pendingUriCount >= 1 &&
+        body.oldestRecoverablePendingAt === metadataStatus.mintAtIso
+      );
+    });
+    if (!status) {
+      const reason = `GET /metadata-status did not show pendingUriCount ≥ 1 with oldestRecoverablePendingAt = ${metadataStatus.mintAtIso} within ${PONDER_TIMEOUT_MS}ms`;
+      if (E2E_STRICT) failPonderChecks(reason);
+      skipPonderChecks(reason);
+      return;
+    }
+    assertMetadataStatusShape(status);
+    assert.ok(status.pendingUriCount >= 1, "pendingUriCount counts the minted ar:// URI");
+    assert.equal(
+      status.oldestRecoverablePendingAt,
+      metadataStatus.mintAtIso,
+      "oldestRecoverablePendingAt is the mint block time (last_metadata_change_at)",
+    );
+    console.log("[e2e] GET /metadata-status", JSON.stringify(status));
   }
 
   console.log("[e2e] Ponder assertions passed");
@@ -229,6 +288,18 @@ describeE2e("localhost 31337 passport lifecycle E2E", () => {
       assert.equal(await passport.read.nextTokenId(), firstTokenId + 1n);
       await assertChainStatus(passport, firstTokenId, 0);
 
+      const statusMintHash = await passport.write.mintPassport(
+        [owner.account.address, URI_METADATA_STATUS],
+        { account: owner.account },
+      );
+      const statusReceipt = await publicClient.waitForTransactionReceipt({
+        hash: statusMintHash,
+      });
+      const statusBlock = await publicClient.getBlock({
+        blockNumber: statusReceipt.blockNumber,
+      });
+      const metadataStatusMintAtIso = isoFromBlockSec(statusBlock.timestamp);
+
       // 3 — verifyPassport
       await passport.write.verifyPassport([firstTokenId], { account: verifier.account });
       await assertChainStatus(passport, firstTokenId, 1);
@@ -300,7 +371,9 @@ describeE2e("localhost 31337 passport lifecycle E2E", () => {
       await assertChainStatus(passport, firstTokenId, 1);
       assert.equal(await passport.read.recordCount([firstTokenId]), 1n);
 
-      await optionalPonderChecks(owner.account.address, firstTokenId);
+      await optionalPonderChecks(owner.account.address, firstTokenId, {
+        mintAtIso: metadataStatusMintAtIso,
+      });
     } finally {
       await connection?.close();
     }

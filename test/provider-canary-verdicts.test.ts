@@ -441,12 +441,15 @@ describe("provider canary verdicts — planted drift is red with an issue body",
     );
   });
 
-  it("the local indexer recording has the capture-health fields", () => {
-    assert.equal(providerFixtureMetadataStatusLocal.pendingUriCount, 4);
-    assert.equal(providerFixtureMetadataStatusLocal.lostPastRetentionCount, 1);
-    assert.equal(providerFixtureMetadataStatusLocal.unagedPendingCount, 1);
+  it("the e2e-recorded status body has the five capture-health fields", () => {
+    assert.equal(providerFixtureMetadataStatusLocal.pendingUriCount, 1);
+    assert.equal(providerFixtureMetadataStatusLocal.lostPastRetentionCount, 0);
+    assert.equal(providerFixtureMetadataStatusLocal.unagedPendingCount, 0);
+    assert.equal(
+      providerFixtureMetadataStatusLocal.lastPassCompletedAt,
+      null,
+    );
     assert.ok(providerFixtureMetadataStatusLocal.oldestRecoverablePendingAt);
-    assert.ok(providerFixtureMetadataStatusLocal.lastPassCompletedAt);
   });
 
   it("the recorded production status body is a protocol finding (fields missing)", async () => {
