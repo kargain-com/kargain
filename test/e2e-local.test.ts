@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import hardhat from "hardhat";
+import pg from "pg";
 import { encodeFunctionData, getAddress, parseEther, zeroHash } from "viem";
 
 import {
@@ -35,6 +36,7 @@ import {
   AscendingConsignmentAbi,
   FixedPriceConsignmentAbi,
 } from "../lib/contracts/abis.generated.js";
+import { listPendingUris } from "../lib/metadata-capture/pending-uris.js";
 
 const URI_MINT = "ar://e2e-mint";
 const URI_EDIT_1 = "ar://e2e-edit-1";
@@ -99,10 +101,6 @@ async function pollPonderPassport(
   return null;
 }
 
-function isoFromBlockSec(sec: bigint): string {
-  return new Date(Number(sec) * 1000).toISOString();
-}
-
 function assertMetadataStatusShape(
   body: Record<string, unknown>,
 ): asserts body is {
@@ -127,7 +125,7 @@ function assertMetadataStatusShape(
 async function optionalPonderChecks(
   ownerAddress: string,
   tokenId: bigint,
-  metadataStatus?: { mintAtIso: string },
+  metadataStatus?: { mintAtSec: number; uri: string },
 ) {
   if (E2E_CHAIN_ONLY) {
     console.warn("\n[e2e] ═══ INDEXER ASSERTIONS SKIPPED (chain-only mode) ═══");
@@ -179,6 +177,8 @@ async function optionalPonderChecks(
   }
 
   if (metadataStatus) {
+    // 31337 has no storage row — the route must name the pending URI unaged
+    // (never invent a commercial service for localhost).
     const status = await pollJson("/metadata-status", (body) => {
       try {
         assertMetadataStatusShape(body);
@@ -186,24 +186,53 @@ async function optionalPonderChecks(
         return false;
       }
       return (
-        body.pendingUriCount >= 1 &&
-        body.oldestRecoverablePendingAt === metadataStatus.mintAtIso
+        body.pendingUriCount === 1 &&
+        body.unagedPendingCount === 1 &&
+        body.oldestRecoverablePendingAt === null
       );
     });
     if (!status) {
-      const reason = `GET /metadata-status did not show pendingUriCount ≥ 1 with oldestRecoverablePendingAt = ${metadataStatus.mintAtIso} within ${PONDER_TIMEOUT_MS}ms`;
+      const reason =
+        "GET /metadata-status did not show pendingUriCount=1, unagedPendingCount=1, oldestRecoverablePendingAt=null within " +
+        `${PONDER_TIMEOUT_MS}ms`;
       if (E2E_STRICT) failPonderChecks(reason);
       skipPonderChecks(reason);
       return;
     }
     assertMetadataStatusShape(status);
-    assert.ok(status.pendingUriCount >= 1, "pendingUriCount counts the minted ar:// URI");
-    assert.equal(
-      status.oldestRecoverablePendingAt,
-      metadataStatus.mintAtIso,
-      "oldestRecoverablePendingAt is the mint block time (last_metadata_change_at)",
-    );
+    assert.equal(status.pendingUriCount, 1);
+    assert.equal(status.unagedPendingCount, 1);
+    assert.equal(status.oldestRecoverablePendingAt, null);
     console.log("[e2e] GET /metadata-status", JSON.stringify(status));
+
+    const databaseUrl = process.env.DATABASE_URL?.trim();
+    if (databaseUrl == null || databaseUrl === "") {
+      const reason = "DATABASE_URL required to prove listPendingUris reads last_metadata_change_at";
+      if (E2E_STRICT) failPonderChecks(reason);
+      skipPonderChecks(reason);
+      return;
+    }
+    const pool = new pg.Pool({ connectionString: databaseUrl });
+    try {
+      const pending = await listPendingUris(pool);
+      const listed = pending.find((p) => p.uri === metadataStatus.uri);
+      assert.ok(listed, `listPendingUris must include ${metadataStatus.uri}`);
+      assert.equal(
+        listed.becameCurrentAtSec,
+        metadataStatus.mintAtSec,
+        "becameCurrentAtSec is the mint block time from last_metadata_change_at",
+      );
+      console.log(
+        "[e2e] listPendingUris",
+        JSON.stringify({
+          uri: listed.uri,
+          becameCurrentAtSec: listed.becameCurrentAtSec,
+          mintAtSec: metadataStatus.mintAtSec,
+        }),
+      );
+    } finally {
+      await pool.end();
+    }
   }
 
   console.log("[e2e] Ponder assertions passed");
@@ -298,7 +327,7 @@ describeE2e("localhost 31337 passport lifecycle E2E", () => {
       const statusBlock = await publicClient.getBlock({
         blockNumber: statusReceipt.blockNumber,
       });
-      const metadataStatusMintAtIso = isoFromBlockSec(statusBlock.timestamp);
+      const metadataStatusMintAtSec = Number(statusBlock.timestamp);
 
       // 3 — verifyPassport
       await passport.write.verifyPassport([firstTokenId], { account: verifier.account });
@@ -372,7 +401,8 @@ describeE2e("localhost 31337 passport lifecycle E2E", () => {
       assert.equal(await passport.read.recordCount([firstTokenId]), 1n);
 
       await optionalPonderChecks(owner.account.address, firstTokenId, {
-        mintAtIso: metadataStatusMintAtIso,
+        mintAtSec: metadataStatusMintAtSec,
+        uri: URI_METADATA_STATUS,
       });
     } finally {
       await connection?.close();

@@ -8,8 +8,6 @@
  * not re-checked at module load.
  */
 
-import { LOCALHOST_CHAIN_ID } from "../web3/local-chain";
-
 export type StoragePaymentToken = "base-eth" | "ethereum" | "solana";
 
 export type StorageServiceId = "turbo-ardrive" | "turbo-ario-sandbox";
@@ -110,14 +108,6 @@ export const STORAGE_BY_NAMESPACE: Readonly<
   [STORAGE_SOLANA_DEVNET_NAMESPACE]: {
     serviceId: "turbo-ario-sandbox",
     paymentToken: "solana",
-  },
-  /**
-   * Hardhat localhost is not commercial; the e2e stack is the sandbox stand, so
-   * pending URIs there age against the sandbox retention (ADR 0020 amendment).
-   */
-  [LOCALHOST_CHAIN_ID]: {
-    serviceId: "turbo-ario-sandbox",
-    paymentToken: "base-eth",
   },
 };
 

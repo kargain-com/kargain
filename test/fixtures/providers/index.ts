@@ -7,11 +7,11 @@
  * - ponder-metadata-status.json — GET https://ponder.kargain.com/metadata-status
  *   (production two-field body; protocol finding until indexer deploy of the
  *   capture-health fields).
- * - ponder-metadata-status-local.json — GET /metadata-status 13 Dec 2026 from
- *   `pnpm test:e2e` (scripts/e2e-local.sh: Docker Postgres + real Ponder). One
- *   well-formed `ar://` passport minted on 31337; capture not running. Body:
- *   pendingUriCount 1; oldestRecoverablePendingAt = mint block time via
- *   last_metadata_change_at; lastPassCompletedAt null.
+ * - ponder-metadata-status-local.json — GET /metadata-status from `pnpm test:e2e`
+ *   13 Dec 2026 (Docker Postgres + real Ponder). One well-formed `ar://` passport
+ *   on 31337 (no storage row → unaged). Body: pendingUriCount 1,
+ *   unagedPendingCount 1, oldestRecoverablePendingAt null, lastPassCompletedAt
+ *   null. Same run: listPendingUris becameCurrentAtSec = mint block time.
  * - rpc-eth-chain-id-base-sepolia.json — POST https://base-sepolia-rpc.publicnode.com eth_chainId
  * - chainlink-native-usd-base-sepolia.json — on-chain reads for namespace 84532:
  *   FixedPriceConsignment.nativeUsdFeed / nativeUsdStalenessTolerance, the feed's
