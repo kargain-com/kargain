@@ -34,14 +34,21 @@ export type StorageServiceRow = {
   /** Ordered read gateways; first is the service-declared gateway. */
   readGateways: readonly string[];
   /**
-   * Whether the service keeps data for good. `ephemeral` rows purge after a
-   * retention window, so no fixed document id outlives it: provider canaries
-   * discover a current product item instead of reading a pinned id.
+   * Whether the service keeps data for good. `ephemeral` rows purge after
+   * {@link retentionMs}; `permanent` rows keep data indefinitely.
    */
   dataRetention: StorageDataRetention;
+  /**
+   * Purge window for an `ephemeral` row (ADR 0017 Context 15). `null` when
+   * `dataRetention` is `permanent` — absence is named, not invented as zero.
+   */
+  retentionMs: number | null;
   maxSingleRequestBytes: number;
   pinnedDepositAddresses: PinnedDepositAddresses;
 };
+
+/** ~3 days — ar.io sandbox retention (ADR 0017 Context 15). */
+export const STORAGE_EPHEMERAL_RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
 
 export type StorageNamespaceRow = {
   serviceId: StorageServiceId;
@@ -61,6 +68,7 @@ const TURBO_ARDRIVE: StorageServiceRow = {
   paymentBase: "https://payment.ardrive.io/v1",
   readGateways: ["https://turbo-gateway.com", "https://arweave.net"],
   dataRetention: "permanent",
+  retentionMs: null,
   maxSingleRequestBytes: STORAGE_MAX_SINGLE_REQUEST_BYTES,
   pinnedDepositAddresses: {
     ethereum: "0x6A0A10FFD285c971B841bee8892878c0d583Bf67",
@@ -76,6 +84,7 @@ const TURBO_ARIO_SANDBOX: StorageServiceRow = {
   paymentBase: "https://payment.services.ar-io.dev/v1",
   readGateways: ["https://ar-io.dev"],
   dataRetention: "ephemeral",
+  retentionMs: STORAGE_EPHEMERAL_RETENTION_MS,
   maxSingleRequestBytes: STORAGE_MAX_SINGLE_REQUEST_BYTES,
   pinnedDepositAddresses: {
     ethereum: "0x9B13eb5096264B12532b8C648Eba4A662b4078ce",

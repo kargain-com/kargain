@@ -6,7 +6,6 @@
 
 import type { ProviderCanaryId, ProviderEntry } from "@/lib/architecture/providers";
 import type { Finding } from "@/lib/architecture/provider-canaries/types";
-import type { CaptureDiscoveryResult } from "@/lib/metadata-capture/http-gateway";
 import type { FetchProvenResult } from "@/lib/metadata-capture/run-pass";
 import { turboAddressesEqual } from "@/lib/storage/turbo-http";
 import type {
@@ -191,39 +190,6 @@ export function verdictGateway(args: {
   ];
 }
 
-/**
- * Discovery of a current product item on an ephemeral gateway. A failed query
- * is a finding; a gateway that holds no product item has nothing to measure
- * and is reported as not measured, never as a finding.
- */
-export function verdictGatewayDiscovery(args: {
-  gateway: string;
-  discovery: CaptureDiscoveryResult;
-}): { findings: Finding[]; notMeasured: string | null } {
-  const { discovery } = args;
-  if (discovery.kind === "none") {
-    return {
-      findings: [
-        finding(
-          "gateway",
-          "gateway-proof",
-          args.gateway,
-          "GraphQL lists the newest product items",
-          `discovery failed: ${discovery.reason}`,
-        ),
-      ],
-      notMeasured: null,
-    };
-  }
-  if (discovery.kind === "empty") {
-    return {
-      findings: [],
-      notMeasured: "no product item within retention",
-    };
-  }
-  return { findings: [], notMeasured: null };
-}
-
 // ---------------------------------------------------------- metadata status
 
 export type MetadataStatusObservation =
@@ -231,6 +197,8 @@ export type MetadataStatusObservation =
       kind: "status";
       lastPassCompletedAt: string | null;
       pendingUriCount: number;
+      oldestRecoverablePendingAt: string | null;
+      lostPastRetentionCount: number;
     }
   | { kind: "unavailable"; detail: string }
   | { kind: "protocol"; detail: string };
@@ -240,16 +208,18 @@ export function verdictMetadataStatus(args: {
   observation: MetadataStatusObservation;
   nowMs: number;
   staleAfterMs: number;
+  recoverablePendingBoundMs: number;
 }): Finding[] {
   const { observation } = args;
   const expectedFresh = `lastPassCompletedAt within ${args.staleAfterMs / 3_600_000} h`;
+  const expectedRecoverable = `oldestRecoverablePendingAt within ${args.recoverablePendingBoundMs / 3_600_000} h (or null)`;
   if (observation.kind !== "status") {
     return [
       finding(
         "metadata-status",
         "metadata-status",
         args.subject,
-        "a status body with lastPassCompletedAt",
+        "a status body with lastPassCompletedAt and oldestRecoverablePendingAt",
         `${observation.kind}: ${observation.detail}`,
       ),
     ];
@@ -286,6 +256,33 @@ export function verdictMetadataStatus(args: {
         args.subject,
         expectedFresh,
         `lastPassCompletedAt = ${observation.lastPassCompletedAt} (${Math.floor(ageMs / 60_000)} min ago)`,
+      ),
+    ];
+  }
+
+  const oldest = observation.oldestRecoverablePendingAt;
+  if (oldest == null) return [];
+  const oldestAt = Date.parse(oldest);
+  if (!Number.isFinite(oldestAt)) {
+    return [
+      finding(
+        "metadata-status",
+        "metadata-status",
+        args.subject,
+        expectedRecoverable,
+        `oldestRecoverablePendingAt = ${oldest} (not a time)`,
+      ),
+    ];
+  }
+  const pendingAgeMs = args.nowMs - oldestAt;
+  if (pendingAgeMs > args.recoverablePendingBoundMs) {
+    return [
+      finding(
+        "metadata-status",
+        "metadata-status",
+        args.subject,
+        expectedRecoverable,
+        `oldestRecoverablePendingAt = ${oldest} (${Math.floor(pendingAgeMs / 60_000)} min ago); lostPastRetentionCount = ${observation.lostPastRetentionCount}`,
       ),
     ];
   }

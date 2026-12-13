@@ -108,7 +108,7 @@ Custom routes live in [`src/api/index.ts`](../../src/api/index.ts) (passport, ve
 | Endpoint | Purpose |
 |----------|---------|
 | `GET /read-path-ready` | Custom read-path readiness. Returns **200** when the API can execute the same empty-arm EVM+SVM `UNION ALL` forms as product reads, **503** with named `missingRelations[]` when required relations like `kargain_svm_projection.*` are absent. This is **not** Ponder sync state. |
-| `GET /metadata-status` | `{ lastPassCompletedAt, pendingUriCount }`: time of the last completed capture pass (`null` before the first) and the number of passport and verifier URIs without a stored document (ADR 0020 §d). |
+| `GET /metadata-status` | `{ lastPassCompletedAt, pendingUriCount, oldestRecoverablePendingAt, lostPastRetentionCount }`: time of the last completed capture pass (`null` before the first); count of passport and verifier URIs without a stored document; ISO time the oldest *recoverable* pending URI became current on the indexed row (`null` when none); count of ephemeral pending URIs past that row's retention (ADR 0020 §d + amendment). |
 | `GET /passports` | Browse/filter passports (`owner`, `verifier`, `status`, `vin`, `verifiedFirst`) |
 | `GET /passports/:tokenId` | Passport detail + `records[]` + `uriHistory[]` (**provenance UNION** across EVM Ponder + SVM projection by global `tokenId`; per-row `chainId` = emitting network) |
 | `GET /passports/batch` | Batch passport lookup (`?ids=`) |

@@ -73,7 +73,7 @@ Standalone Compose service **`metadata-capture`** (same image as `svm-ingest`, o
 | `GET /live` | Process up |
 | `GET /ready` | Schema applied; JSON carries `schemaApplied`, `lastPassCompletedAt`, `pendingUriCount` |
 
-Indexer API **`GET /metadata-status`** (ADR 0020 §d) returns the last completed pass and pending URI count for the #104 canary. The capture process does not serve `/metadata-status`. `/read-path-ready` requires the `kargain_metadata` tables.
+Indexer API **`GET /metadata-status`** (ADR 0020 §d + amendment) returns the last completed pass, pending URI count, oldest recoverable pending URI time, and lost-past-retention count for the #104 canary (including the sandbox gateway row). The capture process does not serve `/metadata-status`. `/read-path-ready` requires the `kargain_metadata` tables.
 
 Smoke (local): `curl -sf http://127.0.0.1:42101/live` · `curl -sf http://127.0.0.1:42101/ready`
 

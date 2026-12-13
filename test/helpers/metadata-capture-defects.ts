@@ -633,6 +633,7 @@ const PENDING_TYPE3: readonly PendingUri[] = [
     kind: "passport",
     namespace: HARNESS_NAMESPACE,
     uri: harnessPassportUri("type3"),
+    becameCurrentAtSec: null,
   },
 ];
 
@@ -641,6 +642,7 @@ const PENDING_RQBK: readonly PendingUri[] = [
     kind: "passport",
     namespace: HARNESS_NAMESPACE,
     uri: `ar://${RECORDED_IDS.type3Sandbox84532}`,
+    becameCurrentAtSec: null,
   },
 ];
 
@@ -652,11 +654,13 @@ const PENDING_UNION: readonly PendingUri[] = [
     kind: "passport",
     namespace: HARNESS_NAMESPACE,
     uri: harnessPassportUri("type3"),
+    becameCurrentAtSec: null,
   },
   {
     kind: "passport",
     namespace: 11155111,
     uri: `ar://${UNION_OTHER_ID}`,
+    becameCurrentAtSec: null,
   },
 ];
 
@@ -666,11 +670,13 @@ const PENDING_BAD_AND_VALID: readonly PendingUri[] = [
     kind: "passport",
     namespace: HARNESS_NAMESPACE,
     uri: "https://example.invalid/meta.json",
+    becameCurrentAtSec: null,
   },
   {
     kind: "passport",
     namespace: HARNESS_NAMESPACE,
     uri: harnessPassportUri("type3"),
+    becameCurrentAtSec: null,
   },
 ];
 

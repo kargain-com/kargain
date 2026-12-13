@@ -14,17 +14,12 @@ export type Finding = {
   observed: string;
 };
 
-/**
- * Outcome of one probed subject. Green when `findings` is empty and
- * `notMeasured` is absent. `notMeasured` names why a subject could not be
- * measured (the service holds nothing to measure): printed, never a finding.
- */
+/** Outcome of one probed subject. Green when `findings` is empty. */
 export type CanaryResult = {
   canary: ProviderCanaryId;
   check: string;
   subject: string;
   findings: readonly Finding[];
-  notMeasured?: string;
 };
 
 /** Where and when a run observed the findings. */

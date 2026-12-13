@@ -111,7 +111,8 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     base: "https://ar-io.dev",
     ownerModule: STORAGE_ROWS,
     class: "provider",
-    canary: "gateway",
+    // Ephemeral gateway: capture health via /metadata-status (ADR 0020 amendment).
+    canary: "metadata-status",
   },
   // --- Vincent dataset ---
   {

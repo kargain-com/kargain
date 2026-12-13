@@ -85,7 +85,7 @@ A change to the fields is additive, and the service is deployed before the reade
 - The API replaces `duplicateVin` with `vinCheck`: `duplicate`, `no_duplicate_found` or `unknown`. It is `unknown` without a document or without a VIN in it. The scope stays as today: EVM passports among themselves, SVM passports among themselves.
 - `unknown` requires the buy-risk acknowledgment, with its own row in `BuyRiskModal` and in the gated table of `docs/design-spec.md`. A missing field and every chain fallback are `unknown`.
 - `by-slug` gets an explicit order, so its answer does not depend on row order. Who owns a slug is not decided here.
-- `/read-path-ready` requires the new tables. `GET /metadata-status` returns the last completed pass and the number of URIs without a document. The #104 canary reads it.
+- `/read-path-ready` requires the new tables. `GET /metadata-status` returns the last completed pass, the number of URIs without a document, the time of the oldest *recoverable* pending URI, and a separate count of pending URIs past retention on an ephemeral row. The #104 canary reads it (see Amendment below).
 
 ### e. Existing data
 
@@ -114,7 +114,7 @@ Also considered:
 - If the service stops, trading continues: new passports read `unknown`. If it stops for longer than the testnet retention, the documents created meanwhile are lost.
 - Metadata appears seconds after indexing, not with it.
 - `no_duplicate_found` speaks only for passports whose document is known.
-- The stored bytes are what the id commits to, whichever gateway served them. A gateway that is down, or returns a broken header, only delays capture while another gateway of the row answers. A row with one gateway depends on that gateway's GraphQL. Every testnet row reads from `ar-io.dev` alone: if its GraphQL is down for longer than the sandbox retention, documents created meanwhile are lost and their passports read `unknown`. A stale pass shows in `/metadata-status` and the #104 canary.
+- The stored bytes are what the id commits to, whichever gateway served them. A gateway that is down, or returns a broken header, only delays capture while another gateway of the row answers. A row with one gateway depends on that gateway's GraphQL. Every testnet row reads from `ar-io.dev` alone: if its GraphQL is down for longer than the sandbox retention, documents created meanwhile are lost and their passports read `unknown`. Capture health for that risk is measured on `/metadata-status` (oldest recoverable pending URI vs the capture-exported bound), not by asking the gateway's own GraphQL which product items exist.
 - A document signed with another signature type is not captured. The app signs metadata with types 3 and 4 only; a new signer adds its type here.
 - A proven document that the parser rejects is tried again every 6 hours, and never stored.
 - `kargain_metadata` cannot be rebuilt on testnet. The recovery source of #115 includes it.
@@ -123,6 +123,21 @@ Also considered:
 - **Mainnet:** no change to the design; any read gateway serves. **Another VM** adds one source of URIs, and its wallet's signature type if it is new.
 - **Superseded wording:** the `metadata_snapshot` and `duplicateVin` row of `docs/indexer/MIGRATION-V2.md`, and the "re-fetched during replay" row of `docs/indexer/OPERATIONS.md`. PR 2 updates both.
 
+## Amendment (13 Dec 2026) — sandbox capture health
+
+Supersedes any reading that the sandbox gateway canary discovers a product item through that gateway's GraphQL.
+
+**Cause.** Sandbox Turbo items are often served by `/raw` while `transaction(id)` on `ar-io.dev` GraphQL is `null` (Context 10; #129 live evidence). A probe that lists product items through that index cannot see the failure: it prints "not measured" exactly when capture is failing.
+
+**Rule.**
+
+- Rows with permanent data: a pinned settled id, proven through the capture owner (unchanged).
+- The sandbox / ephemeral row: measured through capture health. Red when the oldest *recoverable* pending URI is older than a capture bound the capture owner exports (`METADATA_CAPTURE_RECOVERABLE_PENDING_BOUND_MS`). The bound sits above the 6 h in-memory retry ceiling (§c) and well below the shortest retention.
+- *Recoverable* means a URI on a permanent storage row, or a URI on an ephemeral row still within that row's retention duration. The retention duration is owned by the storage service row (`retentionMs`), not only the permanent/ephemeral kind (ADR 0017 Context 15).
+- The time a URI became current comes from the indexed row (`passport.last_metadata_change_at` / SVM projection equivalent; verifier `joined_at` when set). Capture memory never supplies it. When the indexed row has no usable time (for example ProPass mint with `joined_at = 0`), the time is unnamed: the URI stays in `pendingUriCount` and is neither age-classified as recoverable nor as lost.
+- `/metadata-status` adds `oldestRecoverablePendingAt` (ISO, or `null`) and `lostPastRetentionCount`. Pending URIs past retention on an ephemeral row are the lost count; they are not part of the recoverable measure.
+- Registry: `gateway-ario-sandbox` canary is this capture-health check (`metadata-status`). Permanent gateway rows keep the pinned proof canary.
+
 ## Status
 
-Accepted. The maintainer's merge of this ADR PR is the acceptance.
+Accepted. The maintainer's merge of this ADR PR is the acceptance. The amendment above is part of the accepted decision as of 13 Dec 2026 (#104 / #129).

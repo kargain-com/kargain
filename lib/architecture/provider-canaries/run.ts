@@ -20,7 +20,6 @@ import {
   verdictEvmRpc,
   verdictEvmRpcRegistry,
   verdictGateway,
-  verdictGatewayDiscovery,
   verdictHttpProbe,
   verdictMetadataStatus,
   verdictNonEmpty,
@@ -30,7 +29,6 @@ import {
   verdictTurboUploadLimit,
   verdictVincent,
   type FeedObservation,
-  type GatewayAttempt,
   type HttpProbeObservation,
   type MetadataStatusObservation,
   type PhotonObservation,
@@ -42,11 +40,11 @@ import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import { buildOsmEmbedUrl } from "@/lib/geo/osm-embed-url";
 import { createPhotonPlaceDirectory } from "@/lib/geo/adapters/photon";
 import { fetchCoinGeckoRates } from "@/lib/marketplace/coingecko-rates";
+import { createHttpCaptureWorld } from "@/lib/metadata-capture/http-gateway";
 import {
-  createHttpCaptureWorld,
-  httpDiscoverProductItemIds,
-} from "@/lib/metadata-capture/http-gateway";
-import { METADATA_CAPTURE_STALE_AFTER_MS } from "@/lib/metadata-capture/pass-timing";
+  METADATA_CAPTURE_RECOVERABLE_PENDING_BOUND_MS,
+  METADATA_CAPTURE_STALE_AFTER_MS,
+} from "@/lib/metadata-capture/pass-timing";
 import { fetchProvenDocument } from "@/lib/metadata-capture/run-pass";
 import type { CaptureWorld } from "@/lib/metadata-capture/world";
 import { maxSignedPassportPhotoBytes } from "@/lib/passport/passport-photo-item";
@@ -55,10 +53,6 @@ import {
   EVM_REFERENCE_AMOUNT_BASE_UNITS,
   SVM_REFERENCE_AMOUNT_BASE_UNITS,
 } from "@/lib/storage/storage-deposit";
-import {
-  kargainStorageTags,
-  type StorageTag,
-} from "@/lib/storage/storage-upload";
 import {
   STORAGE_SERVICES,
   type StoragePaymentToken,
@@ -103,13 +97,11 @@ export type RunOptions = {
  */
 export const VINCENT_CANARY_VIN = "10RL00002LA123456";
 
-/** Newest product items listed per discovery; the first that proves ends the probe. */
-const GATEWAY_DISCOVERY_ITEMS = 5;
-
 /**
  * Settled mainnet ANS-104 item recorded in `test/fixtures/ar-gateway-metadata`
  * (`RECORDED_IDS.type3Both`). Every read gateway of a `permanent` storage row
- * must serve and prove it; `ephemeral` rows prove a discovered product item.
+ * must serve and prove it. Ephemeral rows are measured through capture health
+ * on `/metadata-status` (ADR 0020 amendment), not a gateway proof.
  */
 export const SETTLED_GATEWAY_CANARY_DOCUMENT_ID =
   "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw";
@@ -236,21 +228,9 @@ export async function runTurboCanaries(opts: RunOptions = {}): Promise<CanaryRes
 // ----------------------------------------------------------------- gateways
 
 /**
- * Product tags the discovery query filters on — the shared `app` tag from
- * {@link kargainStorageTags} (every product item carries it). Not Content-Type:
- * that is added by the item builder, not by the product tag owner the brief
- * names, and would exclude non-JSON items the product also reads.
- */
-function productDiscoveryTags(): StorageTag[] {
-  return kargainStorageTags({ type: "passport-metadata" }).filter(
-    (t) => t.name === "app",
-  );
-}
-
-/**
- * One read gateway of one storage row proves a document of the kind the
- * product reads through it: the pinned settled id where the service keeps data
- * for good; the newest product item where it purges.
+ * One permanent-row read gateway proves the pinned settled document through
+ * the capture owner. Ephemeral rows are not probed here — their canary is
+ * capture health on `/metadata-status`.
  */
 export async function runReadGatewayCanary(
   row: StorageServiceRow,
@@ -258,36 +238,25 @@ export async function runReadGatewayCanary(
   world: CaptureWorld,
 ): Promise<CanaryResult> {
   const base = gateway.replace(/\/$/, "");
-  if (row.dataRetention === "permanent") {
-    const id = SETTLED_GATEWAY_CANARY_DOCUMENT_ID;
-    const proven = await fetchProvenDocument(world, id, [base]);
-    return result(
-      "gateway",
-      "gateway-proof",
-      base,
-      verdictGateway({ gateway: base, attempts: [{ id, result: proven }] }),
-    );
+  if (row.dataRetention !== "permanent") {
+    return result("gateway", "gateway-proof", base, [
+      {
+        canary: "gateway",
+        check: "gateway-proof",
+        subject: base,
+        expected: "permanent storage row (ephemeral measured via metadata-status)",
+        observed: `dataRetention = ${row.dataRetention}`,
+      },
+    ]);
   }
-  const discovery = await httpDiscoverProductItemIds(base, {
-    first: GATEWAY_DISCOVERY_ITEMS,
-    tags: productDiscoveryTags(),
-    timeoutMs: world.timeoutMs,
-    fetch: world.fetch,
-  });
-  const found = verdictGatewayDiscovery({ gateway: base, discovery });
-  if (discovery.kind !== "ids") {
-    return {
-      ...result("gateway", "gateway-proof", base, found.findings),
-      ...(found.notMeasured != null ? { notMeasured: found.notMeasured } : {}),
-    };
-  }
-  const attempts: GatewayAttempt[] = [];
-  for (const id of discovery.ids) {
-    const proven = await fetchProvenDocument(world, id, [base]);
-    attempts.push({ id, result: proven });
-    if (proven.doc != null) break;
-  }
-  return result("gateway", "gateway-proof", base, verdictGateway({ gateway: base, attempts }));
+  const id = SETTLED_GATEWAY_CANARY_DOCUMENT_ID;
+  const proven = await fetchProvenDocument(world, id, [base]);
+  return result(
+    "gateway",
+    "gateway-proof",
+    base,
+    verdictGateway({ gateway: base, attempts: [{ id, result: proven }] }),
+  );
 }
 
 export async function runGatewayCanaries(opts: RunOptions = {}): Promise<CanaryResult[]> {
@@ -295,6 +264,7 @@ export async function runGatewayCanaries(opts: RunOptions = {}): Promise<CanaryR
   const world = createHttpCaptureWorld(fetchImpl);
   const out: CanaryResult[] = [];
   for (const row of Object.values(STORAGE_SERVICES)) {
+    if (row.dataRetention !== "permanent") continue;
     for (const gateway of row.readGateways) {
       out.push(await runReadGatewayCanary(row, gateway, world));
     }
@@ -337,10 +307,25 @@ export async function runMetadataStatusCanary(
       const body = (await res.json()) as Record<string, unknown>;
       const last = body.lastPassCompletedAt;
       const pending = body.pendingUriCount;
+      const oldest = body.oldestRecoverablePendingAt;
+      const lost = body.lostPastRetentionCount;
       observation =
-        (last === null || typeof last === "string") && typeof pending === "number"
-          ? { kind: "status", lastPassCompletedAt: last, pendingUriCount: pending }
-          : { kind: "protocol", detail: "lastPassCompletedAt / pendingUriCount missing or mistyped" };
+        (last === null || typeof last === "string") &&
+        typeof pending === "number" &&
+        (oldest === null || typeof oldest === "string") &&
+        typeof lost === "number"
+          ? {
+              kind: "status",
+              lastPassCompletedAt: last,
+              pendingUriCount: pending,
+              oldestRecoverablePendingAt: oldest,
+              lostPastRetentionCount: lost,
+            }
+          : {
+              kind: "protocol",
+              detail:
+                "lastPassCompletedAt / pendingUriCount / oldestRecoverablePendingAt / lostPastRetentionCount missing or mistyped",
+            };
     }
   } catch (err) {
     observation = { kind: "unavailable", detail: messageOf(err) };
@@ -355,6 +340,7 @@ export async function runMetadataStatusCanary(
         observation,
         nowMs: now(),
         staleAfterMs: METADATA_CAPTURE_STALE_AFTER_MS,
+        recoverablePendingBoundMs: METADATA_CAPTURE_RECOVERABLE_PENDING_BOUND_MS,
       }),
     ),
   ];

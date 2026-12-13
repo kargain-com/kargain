@@ -30,20 +30,6 @@ export const GRAPHQL_QUERY = `query MetadataItem($id: ID!) {
   }
 }`;
 
-/**
- * Recent items matching a tag filter. Ids only: the header and bytes of a
- * found item are fetched and proven through the capture transport.
- *
- * No `sort: HEIGHT_DESC`: sandbox Turbo items are never posted to Arweave, so
- * they have no block height; height order is the wrong notion of "newest" for
- * the ephemeral row and can miss them. The gateway's default order is used.
- */
-export const PRODUCT_ITEM_DISCOVERY_QUERY = `query ProductItems($first: Int!, $tags: [TagFilter!]) {
-  transactions(first: $first, tags: $tags) {
-    edges { node { id } }
-  }
-}`;
-
 export type CaptureRawResult =
   | { kind: "raw"; bytes: Uint8Array }
   | { kind: "none"; reason: string };
@@ -213,78 +199,6 @@ export async function httpFetchHeader(
     const header = parseSignatureHeader(data?.transaction ?? null);
     if (header == null) return { kind: "none", reason: "no_header" };
     return { kind: "header", header };
-  } catch (err) {
-    return { kind: "none", reason: classifyFetchError(err) };
-  }
-}
-
-export type CaptureDiscoveryResult =
-  | { kind: "ids"; ids: string[] }
-  /** The gateway answered the query and holds no matching item. */
-  | { kind: "empty" }
-  /** The query itself failed: transport, status, GraphQL error or shape. */
-  | { kind: "none"; reason: string };
-
-/**
- * Parse a `transactions` GraphQL answer into item ids, newest first as the
- * gateway sorted them. `null` when the answer is not a transactions answer.
- */
-export function parseDiscoveredItemIds(json: unknown): string[] | null {
-  if (json == null || typeof json !== "object" || Array.isArray(json)) {
-    return null;
-  }
-  const o = json as { data?: unknown; errors?: unknown };
-  if (Array.isArray(o.errors) && o.errors.length > 0) return null;
-  if (o.data == null || typeof o.data !== "object") return null;
-  const transactions = (o.data as { transactions?: unknown }).transactions;
-  if (transactions == null || typeof transactions !== "object") return null;
-  const edges = (transactions as { edges?: unknown }).edges;
-  if (!Array.isArray(edges)) return null;
-  const ids: string[] = [];
-  for (const edge of edges) {
-    if (edge == null || typeof edge !== "object") return null;
-    const node = (edge as { node?: unknown }).node;
-    if (node == null || typeof node !== "object") return null;
-    const id = (node as { id?: unknown }).id;
-    if (typeof id !== "string" || id === "") return null;
-    ids.push(id);
-  }
-  return ids;
-}
-
-/** Newest `first` items carrying every tag in `tags`, through the gateway GraphQL. */
-export async function httpDiscoverProductItemIds(
-  gatewayBase: string,
-  opts: {
-    first: number;
-    tags: readonly { name: string; value: string }[];
-    timeoutMs: number;
-    fetch: CaptureFetch;
-  },
-): Promise<CaptureDiscoveryResult> {
-  const base = normalizeBase(gatewayBase);
-  const url = `${base}/graphql`;
-  try {
-    const res = await fetchWithRedirectPolicy(
-      url,
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          query: PRODUCT_ITEM_DISCOVERY_QUERY,
-          variables: {
-            first: opts.first,
-            tags: opts.tags.map((t) => ({ name: t.name, values: [t.value] })),
-          },
-        }),
-        signal: AbortSignal.timeout(opts.timeoutMs),
-      },
-      opts.fetch,
-    );
-    if (!res.ok) return { kind: "none", reason: `status_${res.status}` };
-    const ids = parseDiscoveredItemIds(await res.json());
-    if (ids == null) return { kind: "none", reason: "bad_graphql" };
-    return ids.length === 0 ? { kind: "empty" } : { kind: "ids", ids };
   } catch (err) {
     return { kind: "none", reason: classifyFetchError(err) };
   }

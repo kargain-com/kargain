@@ -24,6 +24,8 @@ function readJson<T>(name: string): T {
 export const providerFixtureMetadataStatus = readJson<{
   lastPassCompletedAt: string | null;
   pendingUriCount: number;
+  oldestRecoverablePendingAt: string | null;
+  lostPastRetentionCount: number;
 }>("ponder-metadata-status.json");
 
 export const providerFixtureEthChainId = readJson<{

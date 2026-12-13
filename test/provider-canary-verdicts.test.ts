@@ -21,8 +21,6 @@ import {
   runReadGatewayCanary,
   SETTLED_GATEWAY_CANARY_DOCUMENT_ID,
 } from "@/lib/architecture/provider-canaries/run";
-import { PRODUCT_ITEM_DISCOVERY_QUERY } from "@/lib/metadata-capture/http-gateway";
-import { STORAGE_SERVICES } from "@/lib/storage/storage-service-rows";
 import {
   verdictChainlinkFeed,
   verdictCoinGecko,
@@ -43,9 +41,18 @@ import {
   matchProviderBase,
   PROVIDERS,
 } from "@/lib/architecture/providers";
-import { METADATA_CAPTURE_STALE_AFTER_MS } from "@/lib/metadata-capture/pass-timing";
+import { summarizePendingCaptureHealth } from "@/lib/metadata-capture/pending-capture-health";
+import type { PendingUri } from "@/lib/metadata-capture/pending-uri";
+import {
+  METADATA_CAPTURE_RECOVERABLE_PENDING_BOUND_MS,
+  METADATA_CAPTURE_STALE_AFTER_MS,
+} from "@/lib/metadata-capture/pass-timing";
 import { fetchProvenDocument } from "@/lib/metadata-capture/run-pass";
 import { maxSignedPassportPhotoBytes } from "@/lib/passport/passport-photo-item";
+import {
+  STORAGE_EPHEMERAL_RETENTION_MS,
+  STORAGE_SERVICES,
+} from "@/lib/storage/storage-service-rows";
 import {
   turboGetInfo,
   turboGetPriceBytes,
@@ -57,9 +64,7 @@ import { SEPOLIA_CHAIN_ID } from "@/lib/web3/sepolia-addresses";
 import { ETHEREUM_SEPOLIA_CHAIN_ID } from "@/lib/web3/sepolia-addresses";
 
 import {
-  PRODUCT_ITEM_DISCOVERY_QUERY as FIXTURE_PRODUCT_ITEM_DISCOVERY_QUERY,
   readHarnessPassport,
-  readProductDiscoveryGraphql,
   RECORDED_IDS,
 } from "./fixtures/ar-gateway-metadata/index.ts";
 import {
@@ -77,7 +82,6 @@ import {
 import {
   HARNESS_GATEWAY_A,
   worldWithHarnessPassport,
-  worldWithSandboxDiscovery,
   worldWithRecordedMainnetItem,
 } from "./helpers/metadata-capture-world.ts";
 
@@ -108,8 +112,20 @@ function assertRed(findings: readonly Finding[], needles: readonly string[]): st
 
 const SANDBOX_PIN = turboFixtureInfo.addresses.ethereum!;
 
-const SANDBOX_ROW = STORAGE_SERVICES["turbo-ario-sandbox"];
 const PERMANENT_ROW = STORAGE_SERVICES["turbo-ardrive"];
+
+const SANDBOX_NS = 84532;
+
+function sandboxPending(
+  becameCurrentAtSec: number | null,
+): PendingUri {
+  return {
+    kind: "passport",
+    namespace: SANDBOX_NS,
+    uri: "ar://AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    becameCurrentAtSec,
+  };
+}
 
 describe("provider canary verdicts — recorded responses are green", () => {
   it("deposit target equals the pin; checksum case does not matter", async () => {
@@ -176,6 +192,7 @@ describe("provider canary verdicts — recorded responses are green", () => {
         observation: { kind: "status", ...providerFixtureMetadataStatus },
         nowMs: last + 60_000,
         staleAfterMs: METADATA_CAPTURE_STALE_AFTER_MS,
+        recoverablePendingBoundMs: METADATA_CAPTURE_RECOVERABLE_PENDING_BOUND_MS,
       }),
       [],
     );
@@ -298,59 +315,7 @@ describe("provider canary verdicts — planted drift is red with an issue body",
     assertRed(findings, ["https://ar-io.dev", "no document"]);
   });
 
-  it("the recorded discovery request is the product query; the nonempty fixture lists the harness item", () => {
-    for (const kind of ["empty", "nonempty"] as const) {
-      assert.equal(
-        readProductDiscoveryGraphql(kind).request.query,
-        PRODUCT_ITEM_DISCOVERY_QUERY,
-      );
-    }
-    assert.equal(
-      PRODUCT_ITEM_DISCOVERY_QUERY,
-      FIXTURE_PRODUCT_ITEM_DISCOVERY_QUERY,
-    );
-    assert.deepEqual(
-      readProductDiscoveryGraphql("nonempty").body.data?.transactions?.edges,
-      [{ node: { id: readHarnessPassport("type3").id } }],
-    );
-  });
-
-  it("a sandbox gateway whose GraphQL discovery fails", async () => {
-    const world = {
-      ...worldWithSandboxDiscovery({ discovery: "nonempty" }),
-      fetch: async () => new Response("down", { status: 503 }),
-    };
-    const out = await runReadGatewayCanary(SANDBOX_ROW, HARNESS_GATEWAY_A, world);
-    assert.equal(out.notMeasured, undefined);
-    assertRed(out.findings, ["gateway-proof", HARNESS_GATEWAY_A, "status_503"]);
-  });
-
-  it("a sandbox product item with a broken header", async () => {
-    const harness = readHarnessPassport("type3");
-    const world = worldWithSandboxDiscovery({
-      discovery: "nonempty",
-      brokenHeaderOnly: true,
-    });
-    const out = await runReadGatewayCanary(SANDBOX_ROW, HARNESS_GATEWAY_A, world);
-    assert.equal(out.notMeasured, undefined);
-    assertRed(out.findings, ["gateway-proof", HARNESS_GATEWAY_A, harness.id, "broken_header"]);
-  });
-
-  it("a sandbox with no product item is not measured and has no finding", async () => {
-    const world = worldWithSandboxDiscovery({ discovery: "empty" });
-    const out = await runReadGatewayCanary(SANDBOX_ROW, HARNESS_GATEWAY_A, world);
-    assert.deepEqual(out.findings, []);
-    assert.match(out.notMeasured ?? "", /no product item/);
-  });
-
-  it("a sandbox with a proving product item is green", async () => {
-    const world = worldWithSandboxDiscovery({ discovery: "nonempty" });
-    const out = await runReadGatewayCanary(SANDBOX_ROW, HARNESS_GATEWAY_A, world);
-    assert.deepEqual(out.findings, []);
-    assert.equal(out.notMeasured, undefined);
-  });
-
-  it("a permanent row still proves the pinned settled id, not a discovered item", async () => {
+  it("a permanent row proves the pinned settled id", async () => {
     const gateway = "https://turbo-gateway.com";
     const base = worldWithRecordedMainnetItem({
       gateway,
@@ -358,16 +323,105 @@ describe("provider canary verdicts — planted drift is red with an issue body",
     });
     const out = await runReadGatewayCanary(PERMANENT_ROW, gateway, base);
     assert.deepEqual(out.findings, []);
-    assert.equal(out.notMeasured, undefined);
+  });
+
+  it("a recoverable URI pending past the capture bound is red", () => {
+    const nowMs = Date.parse("2026-12-13T12:00:00.000Z");
+    const becameSec = Math.floor(
+      (nowMs - METADATA_CAPTURE_RECOVERABLE_PENDING_BOUND_MS - 60_000) / 1000,
+    );
+    const health = summarizePendingCaptureHealth(
+      [sandboxPending(becameSec)],
+      nowMs,
+    );
+    assert.equal(health.lostPastRetentionCount, 0);
+    assert.ok(health.oldestRecoverablePendingAt != null);
+    const findings = verdictMetadataStatus({
+      subject: "status",
+      observation: {
+        kind: "status",
+        lastPassCompletedAt: new Date(nowMs - 60_000).toISOString(),
+        pendingUriCount: health.pendingUriCount,
+        oldestRecoverablePendingAt: health.oldestRecoverablePendingAt,
+        lostPastRetentionCount: health.lostPastRetentionCount,
+      },
+      nowMs,
+      staleAfterMs: METADATA_CAPTURE_STALE_AFTER_MS,
+      recoverablePendingBoundMs: METADATA_CAPTURE_RECOVERABLE_PENDING_BOUND_MS,
+    });
+    assertRed(findings, ["oldestRecoverablePendingAt", health.oldestRecoverablePendingAt!]);
+  });
+
+  it("an ephemeral URI past retention is lost, not red", () => {
+    const nowMs = Date.parse("2026-12-13T12:00:00.000Z");
+    const becameSec = Math.floor(
+      (nowMs - STORAGE_EPHEMERAL_RETENTION_MS - 60_000) / 1000,
+    );
+    const health = summarizePendingCaptureHealth(
+      [sandboxPending(becameSec)],
+      nowMs,
+    );
+    assert.equal(health.lostPastRetentionCount, 1);
+    assert.equal(health.oldestRecoverablePendingAt, null);
+    assert.deepEqual(
+      verdictMetadataStatus({
+        subject: "status",
+        observation: {
+          kind: "status",
+          lastPassCompletedAt: new Date(nowMs - 60_000).toISOString(),
+          pendingUriCount: health.pendingUriCount,
+          oldestRecoverablePendingAt: health.oldestRecoverablePendingAt,
+          lostPastRetentionCount: health.lostPastRetentionCount,
+        },
+        nowMs,
+        staleAfterMs: METADATA_CAPTURE_STALE_AFTER_MS,
+        recoverablePendingBoundMs: METADATA_CAPTURE_RECOVERABLE_PENDING_BOUND_MS,
+      }),
+      [],
+    );
+  });
+
+  it("a fresh recoverable pending URI is green", () => {
+    const nowMs = Date.parse("2026-12-13T12:00:00.000Z");
+    const becameSec = Math.floor((nowMs - 60_000) / 1000);
+    const health = summarizePendingCaptureHealth(
+      [sandboxPending(becameSec)],
+      nowMs,
+    );
+    assert.equal(health.lostPastRetentionCount, 0);
+    assert.ok(health.oldestRecoverablePendingAt != null);
+    assert.deepEqual(
+      verdictMetadataStatus({
+        subject: "status",
+        observation: {
+          kind: "status",
+          lastPassCompletedAt: new Date(nowMs - 60_000).toISOString(),
+          pendingUriCount: health.pendingUriCount,
+          oldestRecoverablePendingAt: health.oldestRecoverablePendingAt,
+          lostPastRetentionCount: health.lostPastRetentionCount,
+        },
+        nowMs,
+        staleAfterMs: METADATA_CAPTURE_STALE_AFTER_MS,
+        recoverablePendingBoundMs: METADATA_CAPTURE_RECOVERABLE_PENDING_BOUND_MS,
+      }),
+      [],
+    );
   });
 
   it("a null or stale lastPassCompletedAt", () => {
     const last = Date.parse(providerFixtureMetadataStatus.lastPassCompletedAt!);
     const nullFindings = verdictMetadataStatus({
       subject: "status",
-      observation: { kind: "status", lastPassCompletedAt: null, pendingUriCount: 2 },
+      observation: {
+        kind: "status",
+        lastPassCompletedAt: null,
+        pendingUriCount: 2,
+        oldestRecoverablePendingAt: null,
+        lostPastRetentionCount: 0,
+      },
       nowMs: last,
       staleAfterMs: METADATA_CAPTURE_STALE_AFTER_MS,
+      recoverablePendingBoundMs: METADATA_CAPTURE_RECOVERABLE_PENDING_BOUND_MS,
     });
     assertRed(nullFindings, ["metadata-status", "lastPassCompletedAt = null"]);
 
@@ -376,6 +430,7 @@ describe("provider canary verdicts — planted drift is red with an issue body",
       observation: { kind: "status", ...providerFixtureMetadataStatus },
       nowMs: last + METADATA_CAPTURE_STALE_AFTER_MS + 60_000,
       staleAfterMs: METADATA_CAPTURE_STALE_AFTER_MS,
+      recoverablePendingBoundMs: METADATA_CAPTURE_RECOVERABLE_PENDING_BOUND_MS,
     });
     assertRed(stale, [providerFixtureMetadataStatus.lastPassCompletedAt!]);
 
@@ -384,6 +439,7 @@ describe("provider canary verdicts — planted drift is red with an issue body",
       observation: { kind: "unavailable", detail: "HTTP 503" },
       nowMs: last,
       staleAfterMs: METADATA_CAPTURE_STALE_AFTER_MS,
+      recoverablePendingBoundMs: METADATA_CAPTURE_RECOVERABLE_PENDING_BOUND_MS,
     });
     assertRed(down, ["HTTP 503"]);
   });

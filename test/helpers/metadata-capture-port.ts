@@ -13,6 +13,8 @@ export type PendingUri = {
   kind: DocumentKind;
   namespace: number;
   uri: string;
+  /** Capture harness ignores this; product status lists set it from the indexed row. */
+  becameCurrentAtSec: number | null;
 };
 
 export type CapturePassResult = {

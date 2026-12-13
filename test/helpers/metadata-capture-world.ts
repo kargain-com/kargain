@@ -13,7 +13,6 @@ import {
   readGraphql,
   readHarnessPassport,
   readHops,
-  readProductDiscoveryGraphql,
   readRawBytes,
   RECORDED_IDS,
   type GatewayBase,
@@ -280,58 +279,6 @@ export function worldWithHarnessPassport(args?: {
     maxBytes: METADATA_DOCUMENT_MAX_BYTES,
     startMs: 1_000_000,
     gatewaysForNamespace: singleGatewayMap(HARNESS_GATEWAY_A),
-  });
-}
-
-/** Discovery route from the recorded fixture's own request (never restated). */
-function discoveryRoute(
-  gateway: string,
-  kind: "empty" | "nonempty",
-): RecordedHttpRoute {
-  const gql = readProductDiscoveryGraphql(kind);
-  return {
-    method: "POST",
-    url: `${gateway.replace(/\/$/, "")}/graphql`,
-    graphqlRequest: {
-      query: gql.request.query,
-      variables: { ...gql.request.variables },
-    },
-    responses: [
-      {
-        status: gql.status,
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(gql.body),
-      },
-    ],
-  };
-}
-
-/**
- * Sandbox read-gateway world on ar-io.dev: the recorded product-item discovery
- * answer plus, when non-empty, the harness type-3 header and raw routes for the
- * id the discovery lists (or its broken header when `brokenHeaderOnly`).
- * Empty discovery serves no item routes.
- */
-export function worldWithSandboxDiscovery(args: {
-  discovery: "empty" | "nonempty";
-  brokenHeaderOnly?: boolean;
-}): MetadataCaptureWorld {
-  const gateway = HARNESS_GATEWAY_A;
-  const routes: RecordedHttpRoute[] = [discoveryRoute(gateway, args.discovery)];
-  if (args.discovery === "nonempty") {
-    routes.push(
-      ...harnessPassportRoutes("type3", {
-        gateway,
-        ...(args.brokenHeaderOnly
-          ? { brokenGraphql: brokenHarnessGraphql() }
-          : {}),
-      }),
-    );
-  }
-  return worldFromRecorded(createRecordedFetch(routes), {
-    maxBytes: METADATA_DOCUMENT_MAX_BYTES,
-    startMs: 1_000_000,
-    gatewaysForNamespace: singleGatewayMap(gateway),
   });
 }
 
