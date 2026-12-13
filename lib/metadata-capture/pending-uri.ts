@@ -11,9 +11,9 @@ export type PendingUri = {
   uri: string;
   /**
    * Unix seconds from the indexed row when the URI became current
-   * (`last_metadata_change_at` for passports; `joined_at` for verifiers when
-   * set). `null` when the indexed row has no usable time — absence is named,
-   * never invented (ADR 0020 amendment).
+   * (`last_metadata_change_at` for passports and the SVM projection).
+   * Always `null` for verifier URIs until the indexer records that time
+   * (no column today; `joined_at` is stake join, not URI current).
    */
   becameCurrentAtSec: number | null;
 };

@@ -85,7 +85,7 @@ A change to the fields is additive, and the service is deployed before the reade
 - The API replaces `duplicateVin` with `vinCheck`: `duplicate`, `no_duplicate_found` or `unknown`. It is `unknown` without a document or without a VIN in it. The scope stays as today: EVM passports among themselves, SVM passports among themselves.
 - `unknown` requires the buy-risk acknowledgment, with its own row in `BuyRiskModal` and in the gated table of `docs/design-spec.md`. A missing field and every chain fallback are `unknown`.
 - `by-slug` gets an explicit order, so its answer does not depend on row order. Who owns a slug is not decided here.
-- `/read-path-ready` requires the new tables. `GET /metadata-status` returns the last completed pass, the number of URIs without a document, the time of the oldest *recoverable* pending URI, and a separate count of pending URIs past retention on an ephemeral row. The #104 canary reads it (see Amendment below).
+- `/read-path-ready` requires the new tables. `GET /metadata-status` returns the last completed pass, the number of URIs without a document, the time of the oldest *recoverable* pending URI, a count of pending URIs past retention on an ephemeral row, and a count of pending URIs that cannot be aged. The #104 canary reads it (see Amendment below).
 
 ### e. Existing data
 
@@ -134,8 +134,8 @@ Supersedes any reading that the sandbox gateway canary discovers a product item 
 - Rows with permanent data: a pinned settled id, proven through the capture owner (unchanged).
 - The sandbox / ephemeral row: measured through capture health. Red when the oldest *recoverable* pending URI is older than a capture bound the capture owner exports (`METADATA_CAPTURE_RECOVERABLE_PENDING_BOUND_MS`). The bound sits above the 6 h in-memory retry ceiling (§c) and well below the shortest retention.
 - *Recoverable* means a URI on a permanent storage row, or a URI on an ephemeral row still within that row's retention duration. The retention duration is owned by the storage service row (`retentionMs`), not only the permanent/ephemeral kind (ADR 0017 Context 15).
-- The time a URI became current comes from the indexed row (`passport.last_metadata_change_at` / SVM projection equivalent; verifier `joined_at` when set). Capture memory never supplies it. When the indexed row has no usable time (for example ProPass mint with `joined_at = 0`), the time is unnamed: the URI stays in `pendingUriCount` and is neither age-classified as recoverable nor as lost.
-- `/metadata-status` adds `oldestRecoverablePendingAt` (ISO, or `null`) and `lostPastRetentionCount`. Pending URIs past retention on an ephemeral row are the lost count; they are not part of the recoverable measure.
+- The time a URI became current comes from the indexed row (`passport.last_metadata_change_at` and the SVM projection equivalent). Capture memory never supplies it. Verifier URIs have no such time until the indexer records when a verifier URI became current (`joined_at` is stake join; `ProfileUpdated` does not stamp a time). That column is a Ponder schema change and is out of this decision's implementation PR.
+- `/metadata-status` adds `oldestRecoverablePendingAt` (ISO, or `null`), `lostPastRetentionCount`, and `unagedPendingCount`. Pending URIs past retention on an ephemeral row are the lost count; they are not part of the recoverable measure. URIs that cannot be aged (no indexed URI-current time, including every verifier URI, or no storage row) are the unaged count. The canary prints `unagedPendingCount`; it is never a finding.
 - Registry: `gateway-ario-sandbox` canary is this capture-health check (`metadata-status`). Permanent gateway rows keep the pinned proof canary.
 
 ## Status

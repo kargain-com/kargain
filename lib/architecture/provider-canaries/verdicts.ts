@@ -199,6 +199,7 @@ export type MetadataStatusObservation =
       pendingUriCount: number;
       oldestRecoverablePendingAt: string | null;
       lostPastRetentionCount: number;
+      unagedPendingCount: number;
     }
   | { kind: "unavailable"; detail: string }
   | { kind: "protocol"; detail: string };

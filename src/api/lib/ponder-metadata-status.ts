@@ -22,6 +22,12 @@ export type MetadataStatus = {
   oldestRecoverablePendingAt: string | null;
   /** Pending URIs on an ephemeral row past that row's retention. */
   lostPastRetentionCount: number;
+  /**
+   * Pending URIs that cannot be aged (no indexed URI-current time, including
+   * every verifier URI until that column exists). Printed by the canary; never a
+   * finding.
+   */
+  unagedPendingCount: number;
 };
 
 export async function loadMetadataStatus(
@@ -39,5 +45,6 @@ export async function loadMetadataStatus(
     pendingUriCount: health.pendingUriCount,
     oldestRecoverablePendingAt: health.oldestRecoverablePendingAt,
     lostPastRetentionCount: health.lostPastRetentionCount,
+    unagedPendingCount: health.unagedPendingCount,
   };
 }

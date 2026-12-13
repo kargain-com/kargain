@@ -309,34 +309,41 @@ export async function runMetadataStatusCanary(
       const pending = body.pendingUriCount;
       const oldest = body.oldestRecoverablePendingAt;
       const lost = body.lostPastRetentionCount;
+      const unaged = body.unagedPendingCount;
       observation =
         (last === null || typeof last === "string") &&
         typeof pending === "number" &&
         (oldest === null || typeof oldest === "string") &&
-        typeof lost === "number"
+        typeof lost === "number" &&
+        typeof unaged === "number"
           ? {
               kind: "status",
               lastPassCompletedAt: last,
               pendingUriCount: pending,
               oldestRecoverablePendingAt: oldest,
               lostPastRetentionCount: lost,
+              unagedPendingCount: unaged,
             }
           : {
               kind: "protocol",
               detail:
-                "lastPassCompletedAt / pendingUriCount / oldestRecoverablePendingAt / lostPastRetentionCount missing or mistyped",
+                "lastPassCompletedAt / pendingUriCount / oldestRecoverablePendingAt / lostPastRetentionCount / unagedPendingCount missing or mistyped",
             };
     }
   } catch (err) {
     observation = { kind: "unavailable", detail: messageOf(err) };
   }
+  const subject =
+    observation.kind === "status"
+      ? `${url} (unagedPendingCount = ${observation.unagedPendingCount})`
+      : url;
   return [
     result(
       "metadata-status",
       "metadata-status",
-      url,
+      subject,
       verdictMetadataStatus({
-        subject: url,
+        subject,
         observation,
         nowMs: now(),
         staleAfterMs: METADATA_CAPTURE_STALE_AFTER_MS,

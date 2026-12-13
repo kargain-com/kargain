@@ -18,6 +18,7 @@ import type {
   IssueContext,
 } from "@/lib/architecture/provider-canaries/types";
 import {
+  runMetadataStatusCanary,
   runReadGatewayCanary,
   SETTLED_GATEWAY_CANARY_DOCUMENT_ID,
 } from "@/lib/architecture/provider-canaries/run";
@@ -71,6 +72,7 @@ import {
   providerFixtureChainlinkNative,
   providerFixtureEthChainId,
   providerFixtureMetadataStatus,
+  providerFixtureMetadataStatusLocal,
 } from "./fixtures/providers/index.ts";
 import {
   turboFixtureInfo,
@@ -189,7 +191,14 @@ describe("provider canary verdicts — recorded responses are green", () => {
     assert.deepEqual(
       verdictMetadataStatus({
         subject: "status",
-        observation: { kind: "status", ...providerFixtureMetadataStatus },
+        observation: {
+          kind: "status",
+          lastPassCompletedAt: providerFixtureMetadataStatus.lastPassCompletedAt,
+          pendingUriCount: providerFixtureMetadataStatus.pendingUriCount,
+          oldestRecoverablePendingAt: null,
+          lostPastRetentionCount: 0,
+          unagedPendingCount: 0,
+        },
         nowMs: last + 60_000,
         staleAfterMs: METADATA_CAPTURE_STALE_AFTER_MS,
         recoverablePendingBoundMs: METADATA_CAPTURE_RECOVERABLE_PENDING_BOUND_MS,
@@ -344,6 +353,7 @@ describe("provider canary verdicts — planted drift is red with an issue body",
         pendingUriCount: health.pendingUriCount,
         oldestRecoverablePendingAt: health.oldestRecoverablePendingAt,
         lostPastRetentionCount: health.lostPastRetentionCount,
+        unagedPendingCount: health.unagedPendingCount,
       },
       nowMs,
       staleAfterMs: METADATA_CAPTURE_STALE_AFTER_MS,
@@ -372,6 +382,7 @@ describe("provider canary verdicts — planted drift is red with an issue body",
           pendingUriCount: health.pendingUriCount,
           oldestRecoverablePendingAt: health.oldestRecoverablePendingAt,
           lostPastRetentionCount: health.lostPastRetentionCount,
+          unagedPendingCount: health.unagedPendingCount,
         },
         nowMs,
         staleAfterMs: METADATA_CAPTURE_STALE_AFTER_MS,
@@ -379,6 +390,27 @@ describe("provider canary verdicts — planted drift is red with an issue body",
       }),
       [],
     );
+  });
+
+  it("a verifier URI updated long after the join is not counted as lost", () => {
+    const nowMs = Date.parse("2026-12-13T12:00:00.000Z");
+    const joinSec = Math.floor(
+      (nowMs - STORAGE_EPHEMERAL_RETENTION_MS - 60_000) / 1000,
+    );
+    const health = summarizePendingCaptureHealth(
+      [
+        {
+          kind: "kar_pro",
+          namespace: SANDBOX_NS,
+          uri: "ar://BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+          becameCurrentAtSec: joinSec,
+        },
+      ],
+      nowMs,
+    );
+    assert.equal(health.lostPastRetentionCount, 0);
+    assert.equal(health.unagedPendingCount, 1);
+    assert.equal(health.oldestRecoverablePendingAt, null);
   });
 
   it("a fresh recoverable pending URI is green", () => {
@@ -399,6 +431,7 @@ describe("provider canary verdicts — planted drift is red with an issue body",
           pendingUriCount: health.pendingUriCount,
           oldestRecoverablePendingAt: health.oldestRecoverablePendingAt,
           lostPastRetentionCount: health.lostPastRetentionCount,
+          unagedPendingCount: health.unagedPendingCount,
         },
         nowMs,
         staleAfterMs: METADATA_CAPTURE_STALE_AFTER_MS,
@@ -406,6 +439,26 @@ describe("provider canary verdicts — planted drift is red with an issue body",
       }),
       [],
     );
+  });
+
+  it("the local indexer recording has the capture-health fields", () => {
+    assert.equal(providerFixtureMetadataStatusLocal.pendingUriCount, 4);
+    assert.equal(providerFixtureMetadataStatusLocal.lostPastRetentionCount, 1);
+    assert.equal(providerFixtureMetadataStatusLocal.unagedPendingCount, 1);
+    assert.ok(providerFixtureMetadataStatusLocal.oldestRecoverablePendingAt);
+    assert.ok(providerFixtureMetadataStatusLocal.lastPassCompletedAt);
+  });
+
+  it("the recorded production status body is a protocol finding (fields missing)", async () => {
+    const out = await runMetadataStatusCanary({
+      fetch: async () =>
+        new Response(JSON.stringify(providerFixtureMetadataStatus), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+    assert.equal(out.length, 1);
+    assertRed(out[0]!.findings, ["protocol", "missing or mistyped"]);
   });
 
   it("a null or stale lastPassCompletedAt", () => {
@@ -418,6 +471,7 @@ describe("provider canary verdicts — planted drift is red with an issue body",
         pendingUriCount: 2,
         oldestRecoverablePendingAt: null,
         lostPastRetentionCount: 0,
+        unagedPendingCount: 0,
       },
       nowMs: last,
       staleAfterMs: METADATA_CAPTURE_STALE_AFTER_MS,
@@ -427,7 +481,14 @@ describe("provider canary verdicts — planted drift is red with an issue body",
 
     const stale = verdictMetadataStatus({
       subject: "status",
-      observation: { kind: "status", ...providerFixtureMetadataStatus },
+      observation: {
+        kind: "status",
+        lastPassCompletedAt: providerFixtureMetadataStatus.lastPassCompletedAt,
+        pendingUriCount: providerFixtureMetadataStatus.pendingUriCount,
+        oldestRecoverablePendingAt: null,
+        lostPastRetentionCount: 0,
+        unagedPendingCount: 0,
+      },
       nowMs: last + METADATA_CAPTURE_STALE_AFTER_MS + 60_000,
       staleAfterMs: METADATA_CAPTURE_STALE_AFTER_MS,
       recoverablePendingBoundMs: METADATA_CAPTURE_RECOVERABLE_PENDING_BOUND_MS,

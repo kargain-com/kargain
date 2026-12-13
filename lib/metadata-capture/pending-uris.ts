@@ -86,12 +86,10 @@ async function listVerifierUrisFromSchema(
   schema: string,
 ): Promise<PendingUri[]> {
   if (!(await schemaHasRelation(client, schema, "verifier"))) return [];
-  // Verifier has no lastMetadataChangeAt; joined_at is the only indexed time.
-  // ProPass mint leaves joined_at = 0 → becameCurrentAtSec null (unnamed).
+  // No URI-current time on verifier (joined_at is stake join; ProfileUpdated
+  // does not stamp). Schema addition is a separate issue.
   const q = `
-    SELECT v.chain_id::bigint AS namespace,
-           v.metadata_uri AS uri,
-           v.joined_at::text AS became_current_at
+    SELECT v.chain_id::bigint AS namespace, v.metadata_uri AS uri
     FROM ${quoteIdent(schema)}.verifier v
     WHERE v.metadata_uri <> ''
       AND NOT EXISTS (
@@ -102,13 +100,12 @@ async function listVerifierUrisFromSchema(
   const res = await client.query<{
     namespace: string;
     uri: string;
-    became_current_at: string | null;
   }>(q);
   return res.rows.map((r) => ({
     kind: "kar_pro" as const,
     namespace: Number(r.namespace),
     uri: r.uri,
-    becameCurrentAtSec: becameCurrentAtSec(r.became_current_at),
+    becameCurrentAtSec: null,
   }));
 }
 
