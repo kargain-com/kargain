@@ -99,7 +99,7 @@ function flattenPassportDenorm(
     vin: p?.vin ?? null,
     verifier: p?.verifier ?? null,
     mileageKm: p?.mileageKm ?? null,
-    duplicateVin: p?.duplicateVin ?? null,
+    vinCheck: p?.vinCheck ?? "unknown",
     fuelType: p?.fuelType ?? null,
     bodyType: p?.bodyType ?? null,
     transmission: p?.transmission ?? null,

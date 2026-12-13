@@ -110,6 +110,15 @@ echo "==> Applying empty kargain_svm_projection (UNION arm)…"
 docker exec -i "${E2E_PG_NAME}" psql -U ponder -d kargain_ponder \
   < "$ROOT/svm-ingest/db/projection-schema.sql" >/dev/null
 
+echo "==> Applying kargain_metadata (ADR 0020 join tables)…"
+node --import tsx -e '
+import pg from "pg";
+import { applyMetadataCaptureSchema } from "./lib/metadata-capture/schema.ts";
+const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+await applyMetadataCaptureSchema(pool);
+await pool.end();
+'
+
 echo "==> Starting Ponder (Postgres)…"
 pnpm ponder:dev > "${E2E_PONDER_LOG}" 2>&1 &
 PONDER_PID=$!

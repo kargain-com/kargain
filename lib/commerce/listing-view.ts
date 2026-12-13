@@ -4,6 +4,7 @@ import type {
   PonderConsignmentRow,
 } from "@/lib/commerce/ponder-consignment";
 import type { PonderListingInput } from "@/lib/marketplace/map-ponder-listing";
+import type { VinCheck } from "@/lib/passport/vin-check";
 
 /**
  * Bridge an indexed fixed-price consignment onto the browse listing shape.
@@ -28,7 +29,7 @@ function consignmentFieldsToListingInput(
     year?: number | null;
     mileageKm?: number | null;
     coverPhotoUri?: string | null;
-    duplicateVin?: boolean | null;
+    vinCheck: VinCheck;
     verifier?: string | null;
     agent?: string | null;
     recallRequestedAt?: string | bigint | null;
@@ -59,7 +60,7 @@ function consignmentFieldsToListingInput(
     year: row.year ?? undefined,
     mileageKm: row.mileageKm ?? undefined,
     coverPhotoUri: row.coverPhotoUri ?? undefined,
-    duplicateVin: row.duplicateVin ?? undefined,
+    vinCheck: row.vinCheck,
     verifier: row.verifier ?? undefined,
     agent: row.agent ?? undefined,
     returnRequestedAt:
@@ -100,7 +101,7 @@ export function consignmentRecordToListingInput(
     year: row.year,
     mileageKm: row.mileageKm,
     coverPhotoUri: row.coverPhotoUri,
-    duplicateVin: row.duplicateVin,
+    vinCheck: row.vinCheck,
     verifier: row.verifier,
     agent: row.agent,
     recallRequestedAt: row.recallRequestedAt,

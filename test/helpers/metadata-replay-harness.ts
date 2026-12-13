@@ -56,10 +56,10 @@ export function requireReplayEnv(): {
   ponderUrl: string;
   ponderPort: number;
   databaseUrl: string;
-  gatewayBase: string;
   ids: ReplayIds;
   root: string;
   workdir: string;
+  gatewayBase: string;
 } {
   if (process.env.KARGAIN_METADATA_REPLAY !== "1") {
     throw new Error("KARGAIN_METADATA_REPLAY=1 required (run via harness script)");
@@ -67,9 +67,9 @@ export function requireReplayEnv(): {
   const idsPath = process.env.KARGAIN_METADATA_REPLAY_IDS_PATH;
   const workdir = process.env.KARGAIN_METADATA_REPLAY_WORKDIR;
   const databaseUrl = process.env.DATABASE_URL;
-  const gatewayBase = process.env.ARWEAVE_GATEWAY;
+  const gatewayBase = process.env.ARWEAVE_GATEWAY?.replace(/\/$/, "");
   if (!idsPath || !workdir || !databaseUrl || !gatewayBase) {
-    throw new Error("replay harness env incomplete");
+    throw new Error("replay harness env incomplete (need ARWEAVE_GATEWAY)");
   }
   const ponderPort = replayPonderPort();
   const ids = JSON.parse(readFileSync(idsPath, "utf8")) as ReplayIds;
@@ -78,10 +78,10 @@ export function requireReplayEnv(): {
       process.env.PONDER_SQL_API_URL ?? `http://127.0.0.1:${ponderPort}`,
     ponderPort,
     databaseUrl,
-    gatewayBase,
     ids,
     root: ROOT,
     workdir,
+    gatewayBase,
   };
 }
 
@@ -187,11 +187,12 @@ export async function startPonder(args: {
   root: string;
   schema: string;
   databaseUrl: string;
-  arweaveGateway: string;
   logPath: string;
   cwd?: string;
   workdir: string;
   port?: number;
+  /** Fixture gateway base URL kept across live/blocked identities. */
+  arweaveGateway?: string;
 }): Promise<PonderHandle> {
   const port = args.port ?? replayPonderPort();
   if (port === 42069) {
@@ -210,13 +211,15 @@ export async function startPonder(args: {
         ...process.env,
         DATABASE_URL: args.databaseUrl,
         DATABASE_SCHEMA: args.schema,
-        ARWEAVE_GATEWAY: args.arweaveGateway,
         PONDER_ENABLE_LOCAL: "1",
         PONDER_LOCAL_ONLY: "1",
         PONDER_RPC_URL_31337: "http://127.0.0.1:8545",
         PONDER_START_BLOCK_31337: "0",
         PONDER_SQL_API_URL: `http://127.0.0.1:${port}`,
         KARGAIN_METADATA_REPLAY_PONDER_PORT: String(port),
+        ...(args.arweaveGateway
+          ? { ARWEAVE_GATEWAY: args.arweaveGateway }
+          : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],
     },

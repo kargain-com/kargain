@@ -4,8 +4,6 @@
  * Cursor `lastContiguousSlot` = high-water processed discovered slot.
  */
 
-import { metadataSnapshotsForPayloads } from "../lib/svm/ingest-metadata-capture.js";
-import type { MetadataFetcher } from "../lib/svm/capture-metadata-at-ingest.js";
 import type { FollowedProgram } from "../lib/svm/ingest-config.js";
 import {
   ingestRefusalRowId,
@@ -41,8 +39,6 @@ export type IngestLoopOptions = {
   writer: SvmRawWriter;
   rpc: SvmRpcClient;
   projector?: ProjectionProjector;
-  /** Test-only injectable metadata fetcher for inline capture. */
-  metadataFetcher?: MetadataFetcher;
   /** Test-only injectable slot discovery (defaults to discoverIngestSlots owner). */
   discoverSlots?: typeof discoverIngestSlots;
 };
@@ -174,7 +170,6 @@ export function createIngestLoop(opts: IngestLoopOptions) {
         writer: opts.writer,
         parsed,
         projector: opts.projector,
-        metadataFetcher: opts.metadataFetcher,
       });
     }
   }
@@ -511,26 +506,17 @@ export function createIngestLoop(opts: IngestLoopOptions) {
   };
 }
 
-/**
- * Sole write-order owner for one parsed tx: snapshots before payloads so a
- * mid-fetch stop never leaves foldable raw without its denorm.
- */
+/** Sole write-order owner for one parsed tx: raw payloads, refusals, then projection. */
 export async function persistParsedForIngest(args: {
   writer: SvmRawWriter;
   parsed: ReturnType<typeof parseTransactionForIngest>;
   projector?: ProjectionProjector;
-  metadataFetcher?: MetadataFetcher;
 }): Promise<void> {
   const { writer, parsed, projector } = args;
-  const snapshots = await metadataSnapshotsForPayloads({
-    payloads: parsed.payloads,
-    fetcher: args.metadataFetcher,
-  });
-  await writer.insertMetadataSnapshots(snapshots);
   await writer.insertStructuredPayloads(parsed.payloads);
   await writer.insertIngestRefusals(parsed.refusals);
   if (projector && parsed.payloads.length > 0) {
-    await projector.projectPayloads(parsed.payloads, snapshots);
+    await projector.projectPayloads(parsed.payloads);
   }
 }
 
@@ -549,7 +535,6 @@ export async function ingestBlockFromFixture(args: {
   writer: SvmRawWriter;
   projector?: ProjectionProjector;
   lastContiguousSlot: number;
-  metadataFetcher?: MetadataFetcher;
 }): Promise<number> {
   const { block, writer, namespace, followedPrograms } = args;
   for (let txIndex = 0; txIndex < block.transactions.length; txIndex++) {
@@ -567,7 +552,6 @@ export async function ingestBlockFromFixture(args: {
       writer,
       parsed,
       projector: args.projector,
-      metadataFetcher: args.metadataFetcher,
     });
   }
   await writer.upsertCursor({

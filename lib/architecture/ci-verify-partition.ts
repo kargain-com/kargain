@@ -403,6 +403,7 @@ export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
       "lib/passport/**",
       "lib/kar-pro/**",
       "lib/storage/**",
+      "lib/metadata-capture/**",
       "lib/geo/**",
       "lib/notifications/**",
       "lib/types/**",

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { DISPUTE_WITHDRAWN_PREFIX } from "../lib/passport/index-passport-metadata.ts";
+import { DISPUTE_WITHDRAWN_PREFIX } from "../lib/passport/dispute-withdrawn-record.ts";
 import {
   getDisputeBannerText,
   getRecordDisplay,

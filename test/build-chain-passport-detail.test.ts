@@ -55,7 +55,7 @@ describe("buildChainPassportStub", () => {
     assert.equal(passport.uriHistory.length, 0);
     assert.equal(passport.verificationResetCount, 0);
     assert.equal(passport.hadDispute, false);
-    assert.equal(passport.duplicateVin, false);
+    assert.equal(passport.vinCheck, "unknown");
   });
 
   it("denorms vehicle fields from metadata", () => {

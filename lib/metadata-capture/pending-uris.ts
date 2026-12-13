@@ -5,8 +5,8 @@
 
 import type pg from "pg";
 
-import { AR_ID_RE, type PendingUri } from "@/lib/metadata-capture/port";
-import { METADATA_SCHEMA } from "@/lib/metadata-capture/schema";
+import { AR_ID_RE, type PendingUri } from "@/lib/metadata-capture/pending-uri";
+import { METADATA_SCHEMA } from "@/lib/metadata-capture/schema-name";
 
 /** ADR 0016 owned writer schema names — never invent a schema. */
 const OWNED_SCHEMA_RE = /^(?:kargain|k_[0-9a-f]{40})$/;

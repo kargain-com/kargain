@@ -47,7 +47,7 @@ export function buildChainPassportStub(
     disputeReason: "",
     disputeWithdrawnAt: "0",
     lastVerificationResetAt: "0",
-    duplicateVin: false,
+    vinCheck: "unknown",
     lastMetadataChangeAt: "0",
     verificationResetCount: 0,
     hadDispute: false,

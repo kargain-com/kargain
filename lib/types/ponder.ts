@@ -3,6 +3,7 @@ export type PassportStatus = "UNVERIFIED" | "VERIFIED" | "DISPUTED";
 export type { CustodyUnresolvedCause } from "@/lib/custody/normalized-event";
 import type { CustodyUnresolvedCause } from "@/lib/custody/normalized-event";
 import type { ProtocolOwner } from "@/lib/web3/protocol-address";
+import type { VinCheck } from "@/lib/passport/vin-check";
 
 export type ListingStatus = "active" | "sold";
 
@@ -19,7 +20,7 @@ export type PassportDenormFields = {
   bodyType: string;
   transmission: string;
   tokenUri: string;
-  duplicateVin: boolean;
+  vinCheck: VinCheck;
   lastMetadataChangeAt: string;
   verificationResetCount: number;
   hadDispute: boolean;
@@ -33,7 +34,7 @@ export type PassportRow = {
   status: PassportStatus;
   verifier: `0x${string}`;
   tokenUri: string;
-  duplicateVin: boolean;
+  vinCheck: VinCheck;
 } & Pick<
   PassportDenormFields,
   "vin" | "make" | "model" | "year" | "mileageKm" | "fuelType" | "bodyType" | "transmission"
@@ -61,7 +62,7 @@ export type ListingRow = {
   PassportDenormFields,
   | "passportStatus"
   | "verifier"
-  | "duplicateVin"
+  | "vinCheck"
   | "fuelType"
   | "bodyType"
   | "transmission"
@@ -163,7 +164,7 @@ export type PonderPassportDetail = {
   disputeReason: string;
   disputeWithdrawnAt: string;
   lastVerificationResetAt: string;
-  duplicateVin: boolean;
+  vinCheck: VinCheck;
   lastMetadataChangeAt: string;
   verificationResetCount: number;
   hadDispute: boolean;
@@ -199,7 +200,7 @@ export type PonderListingDetail = {
   bodyType: string;
   transmission: string;
   tokenUri: string;
-  duplicateVin: boolean;
+  vinCheck: VinCheck;
 };
 
 export type PonderVerifierDetail = {
@@ -264,7 +265,7 @@ export type PonderAgentListingRaw = {
   transmission?: string;
   tokenUri?: string;
   coverPhotoUri?: string;
-  duplicateVin?: boolean;
+  vinCheck: VinCheck;
   verifier?: string;
   agent?: string;
   lastDisputer?: string;

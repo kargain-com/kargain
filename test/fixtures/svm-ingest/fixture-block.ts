@@ -134,46 +134,6 @@ export const FIXTURE_BLOCK_ENTITY_MINT = {
   ],
 };
 
-export const FIXTURE_METADATA_JSON = {
-  vin: "SVMFIXTUREVIN001",
-  make: "Fixture",
-  model: "SVM",
-  year: 2024,
-  mileageKm: 12000,
-  fuelType: "electric",
-  bodyType: "sedan",
-  transmission: "automatic",
-  condition: "used",
-  vehicleType: "car",
-  colour: "blue",
-  coverPhotoUri: "ar://fixture-cover",
-  locationPlaceId: "place-fixture-1",
-};
-
-export function fixtureMetadataFetcher() {
-  return async (uri: string) => ({
-    status: "captured" as const,
-    rawJson: { ...FIXTURE_METADATA_JSON, uri },
-    denorm: {
-      vin: FIXTURE_METADATA_JSON.vin,
-      make: FIXTURE_METADATA_JSON.make,
-      model: FIXTURE_METADATA_JSON.model,
-      year: FIXTURE_METADATA_JSON.year,
-      mileageKm: FIXTURE_METADATA_JSON.mileageKm,
-      fuelType: FIXTURE_METADATA_JSON.fuelType,
-      bodyType: FIXTURE_METADATA_JSON.bodyType,
-      transmission: FIXTURE_METADATA_JSON.transmission,
-      condition: FIXTURE_METADATA_JSON.condition,
-      vehicleType: FIXTURE_METADATA_JSON.vehicleType,
-      colour: FIXTURE_METADATA_JSON.colour,
-      coverPhotoUri: FIXTURE_METADATA_JSON.coverPhotoUri,
-      locationLabel: "",
-      locationPlaceId: FIXTURE_METADATA_JSON.locationPlaceId,
-      locationCountryCode: "",
-    },
-  });
-}
-
 export const FIXTURE_BLOCK = {
   slot: 500_000,
   transactions: [

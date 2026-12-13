@@ -1,10 +1,16 @@
 /**
- * Scratch overlay for the planted `handler_reads_stored_document` case.
- * Copies the indexing tree into os.tmpdir(), patches passport + KarPro
- * metadata owners to read `kargain_metadata.*_document` instead of fetching,
- * and prints OVERLAY_DIR=… for the harness. Product tree is never modified.
+ * Scratch overlay for planted ADR 0020 indexing defects.
+ * Copies the indexing tree into os.tmpdir(), applies one plant, and prints
+ * OVERLAY_DIR=… for the harness. The product tree is never modified.
  *
- * Usage: node --import tsx scripts/lib/metadata-replay-plant-overlay.ts
+ * Usage:
+ *   node --import tsx scripts/lib/metadata-replay-plant-overlay.ts --plant=fetch
+ *   node --import tsx scripts/lib/metadata-replay-plant-overlay.ts --plant=store_read
+ *
+ * fetch: handlers fetch metadata during index and the reader prefers denorm
+ *   columns over the store join — P1 (gateway vs blocked) turns red.
+ * store_read: handlers copy kargain_metadata into denorm columns during index —
+ *   writer-schema rows diverge when the store is absent (index-equality red).
  */
 
 import {
@@ -27,7 +33,6 @@ const TOP_LINKS = [
   "package.json",
   "pnpm-lock.yaml",
   "ponder.config.ts",
-  "ponder.schema.ts",
   "tsconfig.json",
   "tsconfig.ponder.json",
   "hardhat.config.ts",
@@ -40,12 +45,18 @@ const TOP_LINKS = [
   ".node-version",
 ] as const;
 
+function argValue(flag: string): string | null {
+  const eq = process.argv.find((a) => a.startsWith(`${flag}=`));
+  if (eq) return eq.slice(flag.length + 1);
+  const i = process.argv.indexOf(flag);
+  if (i < 0) return null;
+  return process.argv[i + 1] ?? null;
+}
+
 function replaceOnce(src: string, from: string, to: string): string {
   const i = src.indexOf(from);
   if (i < 0) {
-    throw new Error(
-      `plant overlay: anchor not found: ${from.slice(0, 80)}`,
-    );
+    throw new Error(`plant overlay: anchor not found: ${from.slice(0, 80)}`);
   }
   if (src.indexOf(from, i + 1) >= 0) {
     throw new Error(
@@ -55,78 +66,183 @@ function replaceOnce(src: string, from: string, to: string): string {
   return src.slice(0, i) + to + src.slice(i + from.length);
 }
 
-const PASSPORT_FETCH = `  const indexed = await fetchMetadataFromUri(tokenUri, namespace);`;
+const plant = (argValue("--plant") ?? "").trim();
+if (plant !== "fetch" && plant !== "store_read") {
+  console.error(
+    "metadata-replay-plant-overlay: --plant=fetch|store_read required",
+  );
+  process.exit(2);
+}
 
-const PASSPORT_STORE_READ = `  // planted handler_reads_stored_document: read store, never fetch
-  const { default: pg } = await import("pg");
-  const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-  let indexed: import("../../lib/passport/index-passport-metadata").IndexedPassportMetadata | null =
-    null;
-  try {
-    const r = await pool.query(
-      \`SELECT vin, make, model, year
-       FROM kargain_metadata.passport_document
-       WHERE namespace = $1 AND uri = $2\`,
-      [namespace, tokenUri],
-    );
-    const row = r.rows[0] as
-      | { vin: string | null; make: string | null; model: string | null; year: number | null }
-      | undefined;
-    if (row) {
-      indexed = {
-        vin: row.vin ?? "",
-        make: row.make ?? "",
-        model: row.model ?? "",
-        year: row.year ?? 0,
-        mileageKm: 0,
-        fuelType: "",
-        bodyType: "",
-        transmission: "",
-        condition: "",
-        vehicleType: "",
-        colour: "",
-        locationLabel: "",
-        locationPlaceId: "",
-        locationCountryCode: "",
-        coverPhotoUri: "",
-      };
+const SCHEMA_PASSPORT_ANCHOR = `    tokenUri: t.text().notNull().default(""),
+    lastDisputer: t.text().notNull().default(""),`;
+
+const SCHEMA_PASSPORT_DENORM = `    tokenUri: t.text().notNull().default(""),
+    // planted denorm — not in the product schema
+    make: t.text().notNull().default(""),
+    vin: t.text().notNull().default(""),
+    model: t.text().notNull().default(""),
+    year: t.integer().notNull().default(0),
+    lastDisputer: t.text().notNull().default(""),`;
+
+const MINT_ANCHOR = `  await context.db.insert(passport).values({
+    id: tokenId,
+    chainId: origin,
+    entityOrigin: "minted",
+    owner: getAddress(event.args.to),
+    status: "UNVERIFIED",
+    verifier: "",
+    verifiedAt: 0n,
+    tokenUri: uri,
+    ...passportMintTrustFields(ts),
+  });`;
+
+const FETCH_MINT = `  let plantedMake = "";
+  let plantedVin = "";
+  let plantedModel = "";
+  let plantedYear = 0;
+  {
+    // planted fetch_inside_handler: network fetch during index
+    const id = uri.startsWith("ar://") ? uri.slice("ar://".length) : uri;
+    const base = (process.env.ARWEAVE_GATEWAY ?? "").replace(/\\/$/, "");
+    if (base !== "") {
+      try {
+        const res = await fetch(\`\${base}/\${id}\`);
+        if (res.ok) {
+          const body = (await res.json()) as {
+            make?: string;
+            vin?: string;
+            model?: string;
+            year?: number;
+          };
+          plantedMake = body.make ?? "";
+          plantedVin = body.vin ?? "";
+          plantedModel = body.model ?? "";
+          plantedYear = body.year ?? 0;
+        }
+      } catch {
+        // blocked network → leave denorm empty
+      }
     }
-  } finally {
-    await pool.end();
-  }`;
+  }
+  await context.db.insert(passport).values({
+    id: tokenId,
+    chainId: origin,
+    entityOrigin: "minted",
+    owner: getAddress(event.args.to),
+    status: "UNVERIFIED",
+    verifier: "",
+    verifiedAt: 0n,
+    tokenUri: uri,
+    make: plantedMake,
+    vin: plantedVin,
+    model: plantedModel,
+    year: plantedYear,
+    ...passportMintTrustFields(ts),
+  });`;
 
-const KAR_PRO_FETCH = `    const text = await readMetadataDocument(metadataURI, namespace);
-    if (text == null) return { ...EMPTY_INDEXED_KAR_PRO_METADATA };
-
-    const metadata = parseKarProMetadataJson(text);
-    const location = metadata?.location;
-    return {
-      slug: metadata?.slug ?? "",
-      locationLabel: location?.label ?? "",
-      locationPlaceId: location?.placeId ?? "",
-      locationCountryCode: location?.countryCode ?? "",
-    };`;
-
-const KAR_PRO_STORE_READ = `    // planted handler_reads_stored_document: read store, never fetch
+const STORE_READ_MINT = `  let plantedMake = "";
+  let plantedVin = "";
+  let plantedModel = "";
+  let plantedYear = 0;
+  {
+    // planted handler_reads_stored_document: read store during index
     const { default: pg } = await import("pg");
     const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
     try {
       const r = await pool.query(
-        \`SELECT slug FROM kargain_metadata.kar_pro_document
+        \`SELECT vin, make, model, year
+         FROM kargain_metadata.passport_document
          WHERE namespace = $1 AND uri = $2\`,
-        [namespace, metadataURI],
+        [origin, uri],
       );
-      const row = r.rows[0] as { slug: string | null } | undefined;
-      if (!row) return { ...EMPTY_INDEXED_KAR_PRO_METADATA };
-      return {
-        slug: row.slug ?? "",
-        locationLabel: "",
-        locationPlaceId: "",
-        locationCountryCode: "",
-      };
+      const row = r.rows[0] as
+        | { vin: string | null; make: string | null; model: string | null; year: number | null }
+        | undefined;
+      if (row) {
+        plantedMake = row.make ?? "";
+        plantedVin = row.vin ?? "";
+        plantedModel = row.model ?? "";
+        plantedYear = row.year ?? 0;
+      }
     } finally {
       await pool.end();
-    }`;
+    }
+  }
+  await context.db.insert(passport).values({
+    id: tokenId,
+    chainId: origin,
+    entityOrigin: "minted",
+    owner: getAddress(event.args.to),
+    status: "UNVERIFIED",
+    verifier: "",
+    verifiedAt: 0n,
+    tokenUri: uri,
+    make: plantedMake,
+    vin: plantedVin,
+    model: plantedModel,
+    year: plantedYear,
+    ...passportMintTrustFields(ts),
+  });`;
+
+/** Prefer denorm columns on the passport table; skip the store join. */
+const ENTITY_JOIN_ANCHOR = `  return \`(SELECT passport_chain.*,
+    \${passportDocumentSelectSql()}
+  FROM \${chain} AS passport_chain
+  \${passportDocumentJoinSql({ passportAlias: "passport_chain" })})\`;`;
+
+// Built so the overlay source contains real ${chain} for the entity template.
+const ENTITY_DENORM_SELECT =
+  "  return `(SELECT passport_chain.id, passport_chain.chain_id, passport_chain.entity_origin,\n" +
+  "    passport_chain.owner, passport_chain.status, passport_chain.verifier,\n" +
+  "    passport_chain.verified_at, passport_chain.token_uri,\n" +
+  "    passport_chain.last_disputer, passport_chain.dispute_reason,\n" +
+  "    passport_chain.dispute_withdrawn_at, passport_chain.last_verification_reset_at,\n" +
+  "    passport_chain.last_metadata_change_at, passport_chain.verification_reset_count,\n" +
+  "    passport_chain.had_dispute, passport_chain.last_dispute_resolved_at,\n" +
+  "    passport_chain.last_dispute_terminal, passport_chain.dispute_opened_at,\n" +
+  "    passport_chain.dispute_deposit, passport_chain.created_at, passport_chain.updated_at,\n" +
+  "    (passport_chain.make <> '') AS has_document,\n" +
+  "    passport_chain.vin AS vin,\n" +
+  "    passport_chain.make AS make,\n" +
+  "    passport_chain.model AS model,\n" +
+  "    passport_chain.year AS year,\n" +
+  "    '' AS cover_photo_uri,\n" +
+  "    '' AS location_label,\n" +
+  "    0 AS mileage_km,\n" +
+  "    '' AS fuel_type,\n" +
+  "    '' AS body_type,\n" +
+  "    '' AS transmission,\n" +
+  "    '' AS condition,\n" +
+  "    '' AS vehicle_type,\n" +
+  "    '' AS colour,\n" +
+  "    '' AS location_place_id,\n" +
+  "    '' AS location_country_code\n" +
+  "  FROM ${chain} AS passport_chain)`;";
+
+const SELECT_LIST_ANCHOR = `const PASSPORT_ENTITY_SELECT_LIST = \`id,
+  chain_id,
+  entity_origin,
+  owner,
+  status,
+  verifier,
+  verified_at,
+  token_uri,
+  last_disputer,`;
+
+const SELECT_LIST_DENORM = `const PASSPORT_ENTITY_SELECT_LIST = \`id,
+  chain_id,
+  entity_origin,
+  owner,
+  status,
+  verifier,
+  verified_at,
+  token_uri,
+  make,
+  vin,
+  model,
+  year,
+  last_disputer,`;
 
 const overlay = mkdtempSync(join(tmpdir(), "kargain-metadata-replay-plant-"));
 try {
@@ -135,20 +251,33 @@ try {
     if (!existsSync(target)) continue;
     symlinkSync(target, join(overlay, name));
   }
-  // Real copy of src so we can patch owners without touching the product tree.
   cpSync(join(ROOT, "src"), join(overlay, "src"), { recursive: true });
+  cpSync(join(ROOT, "ponder.schema.ts"), join(overlay, "ponder.schema.ts"));
 
-  const passportPath = join(overlay, "src/lib/ponder-passport-metadata.ts");
   writeFileSync(
-    passportPath,
-    replaceOnce(readFileSync(passportPath, "utf8"), PASSPORT_FETCH, PASSPORT_STORE_READ),
+    join(overlay, "ponder.schema.ts"),
+    replaceOnce(
+      readFileSync(join(overlay, "ponder.schema.ts"), "utf8"),
+      SCHEMA_PASSPORT_ANCHOR,
+      SCHEMA_PASSPORT_DENORM,
+    ),
   );
 
-  const karProPath = join(overlay, "src/lib/ponder-kar-pro-metadata.ts");
+  const indexPath = join(overlay, "src/index.ts");
   writeFileSync(
-    karProPath,
-    replaceOnce(readFileSync(karProPath, "utf8"), KAR_PRO_FETCH, KAR_PRO_STORE_READ),
+    indexPath,
+    replaceOnce(
+      readFileSync(indexPath, "utf8"),
+      MINT_ANCHOR,
+      plant === "fetch" ? FETCH_MINT : STORE_READ_MINT,
+    ),
   );
+
+  const entityPath = join(overlay, "src/lib/ponder-passport-entity.ts");
+  let entitySrc = readFileSync(entityPath, "utf8");
+  entitySrc = replaceOnce(entitySrc, ENTITY_JOIN_ANCHOR, ENTITY_DENORM_SELECT);
+  entitySrc = replaceOnce(entitySrc, SELECT_LIST_ANCHOR, SELECT_LIST_DENORM);
+  writeFileSync(entityPath, entitySrc);
 
   console.log(`OVERLAY_DIR=${overlay}`);
 } catch (err) {

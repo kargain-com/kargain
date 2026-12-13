@@ -11,7 +11,10 @@ import {
   type CommerceBrowseSourceCause,
 } from "@/lib/commerce/browse-source";
 import { consignmentToAuctionRaw } from "@/lib/commerce/auction-view";
-import type { PonderConsignmentRow } from "@/lib/commerce/ponder-consignment";
+import {
+  parseConsignmentWireRows,
+  type PonderConsignmentWireRow,
+} from "@/lib/commerce/ponder-consignment";
 import { buildConsignmentsListUrl, ponderFetch } from "@/lib/web3/ponder-fetch";
 
 export type AuctionBrowseResult =
@@ -29,7 +32,7 @@ export type AuctionBrowseResult =
     };
 
 type ConsignmentsResponse = {
-  consignments?: PonderConsignmentRow[];
+  consignments?: PonderConsignmentWireRow[];
   total?: number;
   page?: number;
   limit?: number;
@@ -95,7 +98,7 @@ export async function searchActiveAuctions(opts?: {
     }
 
     const data = res.body as ConsignmentsResponse;
-    const mapped = (data.consignments ?? []).map((row) =>
+    const mapped = parseConsignmentWireRows(data.consignments).map((row) =>
       mapPonderAuctionRow(consignmentToAuctionRaw(row)),
     );
     const rows = partitionActiveAuctions(mapped);

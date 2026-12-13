@@ -8,7 +8,6 @@ import type {
   BootstrapCatchupState,
   CatchupIncident,
 } from "../lib/svm/ingest-refusal.js";
-import type { MetadataSnapshotDraft } from "../lib/svm/metadata-snapshot.js";
 import type {
   IngestRefusalDraft,
   StructuredPayloadDraft,
@@ -16,10 +15,8 @@ import type {
 
 export type SvmRawWriter = {
   insertStructuredPayload: (row: StructuredPayloadDraft) => Promise<boolean>;
-  insertMetadataSnapshot: (row: MetadataSnapshotDraft) => Promise<boolean>;
   insertIngestRefusal: (row: IngestRefusalDraft) => Promise<boolean>;
   insertStructuredPayloads: (rows: StructuredPayloadDraft[]) => Promise<number>;
-  insertMetadataSnapshots: (rows: MetadataSnapshotDraft[]) => Promise<number>;
   insertIngestRefusals: (rows: IngestRefusalDraft[]) => Promise<number>;
   getCursor: (namespace: number) => Promise<{
     lastContiguousSlot: number;
@@ -60,26 +57,6 @@ export function createSvmRawWriter(pool: pg.Pool): SvmRawWriter {
       return (res.rowCount ?? 0) > 0;
     },
 
-    async insertMetadataSnapshot(row) {
-      const res = await pool.query(
-        `INSERT INTO kargain_svm_raw.metadata_snapshot (
-          id, namespace, uri, content_sha256, parsed_json, source_payload_id, slot, status
-        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
-        ON CONFLICT (id) DO NOTHING`,
-        [
-          row.id,
-          row.namespace,
-          row.uri,
-          row.contentSha256,
-          row.parsedJson != null ? JSON.stringify(row.parsedJson) : null,
-          row.sourcePayloadId,
-          row.slot,
-          row.status,
-        ],
-      );
-      return (res.rowCount ?? 0) > 0;
-    },
-
     async insertIngestRefusal(row) {
       const res = await pool.query(
         `INSERT INTO kargain_svm_raw.ingest_refusal (
@@ -107,14 +84,6 @@ export function createSvmRawWriter(pool: pg.Pool): SvmRawWriter {
       let inserted = 0;
       for (const row of rows) {
         if (await this.insertStructuredPayload(row)) inserted += 1;
-      }
-      return inserted;
-    },
-
-    async insertMetadataSnapshots(rows) {
-      let inserted = 0;
-      for (const row of rows) {
-        if (await this.insertMetadataSnapshot(row)) inserted += 1;
       }
       return inserted;
     },
@@ -175,63 +144,22 @@ export class SvmRawSchemaFormError extends Error {
   constructor(missing: readonly string[]) {
     const list = missing.join(", ");
     super(
-      `kargain_svm_raw.metadata_snapshot schema form is stale or incomplete (missing: ${list}). ` +
-        `CREATE TABLE IF NOT EXISTS does not reshape an older table. ` +
-        `Drop kargain_svm_raw.metadata_snapshot (or schema kargain_svm_raw) on databases created before the raw-sentinel form, then restart svm-ingest.`,
+      `kargain_svm_raw schema form is stale or incomplete (missing: ${list}). ` +
+        `CREATE TABLE IF NOT EXISTS does not reshape an older table.`,
     );
     this.name = "SvmRawSchemaFormError";
     this.missing = missing;
   }
 }
 
-const METADATA_SNAPSHOT_DIGEST_STATUS_CK = "metadata_snapshot_digest_status_ck";
-const METADATA_SNAPSHOT_CAPTURED_URI_DIGEST_UIDX =
-  "metadata_snapshot_captured_uri_digest_uidx";
 const INGEST_CURSOR_BOOTSTRAP_STATE_COLUMN = "bootstrap_state";
 
 /**
- * Fail-closed: after DDL apply, the live catalog must carry the raw-sentinel
- * form markers. IF NOT EXISTS cannot upgrade a pre-sentinel table.
+ * Fail-closed: after DDL apply, the live catalog must carry the ingest_cursor
+ * form marker. IF NOT EXISTS cannot upgrade an older table.
  */
-export async function assertSvmRawMetadataSnapshotForm(
-  pool: pg.Pool,
-): Promise<void> {
+export async function assertSvmRawSchemaForm(pool: pg.Pool): Promise<void> {
   const missing: string[] = [];
-
-  const ck = await pool.query<{ ok: boolean }>(
-    `SELECT EXISTS (
-       SELECT 1
-       FROM pg_constraint c
-       JOIN pg_class t ON c.conrelid = t.oid
-       JOIN pg_namespace n ON t.relnamespace = n.oid
-       WHERE n.nspname = 'kargain_svm_raw'
-         AND t.relname = 'metadata_snapshot'
-         AND c.conname = $1
-         AND c.contype = 'c'
-     ) AS ok`,
-    [METADATA_SNAPSHOT_DIGEST_STATUS_CK],
-  );
-  if (!ck.rows[0]?.ok) missing.push(METADATA_SNAPSHOT_DIGEST_STATUS_CK);
-
-  const uidx = await pool.query<{ ok: boolean }>(
-    `SELECT EXISTS (
-       SELECT 1
-       FROM pg_class i
-       JOIN pg_namespace n ON i.relnamespace = n.oid
-       JOIN pg_index idx ON i.oid = idx.indexrelid
-       JOIN pg_class t ON idx.indrelid = t.oid
-       JOIN pg_namespace tn ON t.relnamespace = tn.oid
-       WHERE n.nspname = 'kargain_svm_raw'
-         AND tn.nspname = 'kargain_svm_raw'
-         AND i.relname = $1
-         AND t.relname = 'metadata_snapshot'
-         AND idx.indisunique
-     ) AS ok`,
-    [METADATA_SNAPSHOT_CAPTURED_URI_DIGEST_UIDX],
-  );
-  if (!uidx.rows[0]?.ok) {
-    missing.push(METADATA_SNAPSHOT_CAPTURED_URI_DIGEST_UIDX);
-  }
 
   const bootstrapState = await pool.query<{ ok: boolean }>(
     `SELECT EXISTS (
@@ -262,5 +190,5 @@ export async function applySvmRawSchema(pool: pg.Pool): Promise<void> {
   );
   const sql = await fs.readFile(schemaPath, "utf8");
   await pool.query(sql);
-  await assertSvmRawMetadataSnapshotForm(pool);
+  await assertSvmRawSchemaForm(pool);
 }

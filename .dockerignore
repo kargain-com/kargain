@@ -39,6 +39,7 @@ ponder/.ponder
 **/*.swp
 **/test-results
 **/*.tsbuildinfo
+**/.local-evidence/
 svm/**/target/
 svm/lab/node_modules/
 svm/lab/test-ledger/

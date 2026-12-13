@@ -87,7 +87,7 @@ Consignment commerce lives entirely in [`src/api/commerce-routes.ts`](../../src/
 | `GET /commerce-payment-tokens` | Admitted payment tokens (`?chainId=`, `?modeContract=`, `?active=`, `page`, `limit`); soft-revoke → `active=false`; FixedPrice rows include `feed` + `stalenessTolerance` (0 when feed empty) |
 | `GET /commerce-currency-feeds` | FixedPrice fiat currency → feed registry (`?chainId=`, `?modeContract=`, `?currencyCode=`, `page`, `limit`); each row includes `stalenessTolerance` (0 when feed cleared) |
 
-Holds and ascending terms stay **embedded** in `GET /consignments/:id` (no standalone `/holds`). `vin_index` is an internal write-side index that drives product via `passport.duplicateVin` — not a missing HTTP surface.
+Holds and ascending terms stay **embedded** in `GET /consignments/:id` (no standalone `/holds`). `vinCheck` (`duplicate`, `no_duplicate_found`, `unknown`) is computed at read time by the metadata join (`src/lib/ponder-metadata-join.ts`) — not a missing HTTP surface.
 
 **Not registered (do not call):** `GET /consignments/stats`, `GET /consignments/facets`, legacy `GET /listings*`, `GET /auctions*`. Ambient marketplace counts use browse `total` + `statusCounts.VERIFIED` (`limit=1`) plus auction/verifier counts — not a stats route.
 
@@ -108,6 +108,7 @@ Custom routes live in [`src/api/index.ts`](../../src/api/index.ts) (passport, ve
 | Endpoint | Purpose |
 |----------|---------|
 | `GET /read-path-ready` | Custom read-path readiness. Returns **200** when the API can execute the same empty-arm EVM+SVM `UNION ALL` forms as product reads, **503** with named `missingRelations[]` when required relations like `kargain_svm_projection.*` are absent. This is **not** Ponder sync state. |
+| `GET /metadata-status` | `{ lastPassCompletedAt, pendingUriCount }`: time of the last completed capture pass (`null` before the first) and the number of passport and verifier URIs without a stored document (ADR 0020 §d). |
 | `GET /passports` | Browse/filter passports (`owner`, `verifier`, `status`, `vin`, `verifiedFirst`) |
 | `GET /passports/:tokenId` | Passport detail + `records[]` + `uriHistory[]` (**provenance UNION** across EVM Ponder + SVM projection by global `tokenId`; per-row `chainId` = emitting network) |
 | `GET /passports/batch` | Batch passport lookup (`?ids=`) |

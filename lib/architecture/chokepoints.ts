@@ -908,12 +908,22 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "ponder-passport-entity",
     owner: "src/lib/ponder-passport-entity.ts",
-    rule: "Chain-sharded passport entity UNION reads only via ponder-passport-entity owner SQL",
+    rule: "Chain-sharded passport entity UNION reads only via ponder-passport-entity owner SQL; vinCheck (duplicate | no_duplicate_found | unknown) is computed only by attachVinChecks (vinCheckFromDocument): unknown without a document or VIN, duplicate only among other minted passports in the same VM scope across every read namespace, self never counted; no row type carries a vinCheck before it is attached",
     guardTests: [
       "ponder-passport-entity-policy.test.ts",
       "ponder-passport-entity-union.test.ts",
+      "metadata-capture-product.test.ts",
       "ponder-kargain-physical-columns-policy.test.ts",
       "passport-entity-absence-policy.test.ts",
+    ],
+  },
+  {
+    id: "ponder-metadata-join",
+    owner: "src/lib/ponder-metadata-join.ts",
+    rule: "Sole SQL join of kargain_metadata documents to passport and listing rows: LEFT JOIN on (namespace, uri) = (chain_id, token_uri | metadata_uri); document fields from columns and the fields jsonb; carries no vinCheck (its sole owner is ponder-passport-entity)",
+    guardTests: [
+      "ponder-passport-entity-union.test.ts",
+      "ponder-read-path-ready.test.ts",
     ],
   },
   {
@@ -1091,6 +1101,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: [
       "ponder-executable-fingerprint.test.ts",
       "ponder-indexing-env-census-policy.test.ts",
+      "ponder-indexing-metadata-closure-policy.test.ts",
       "static-import-specifiers.test.ts",
       "ponder-readiness-probe.test.ts",
       "deploy-preflight.test.ts",

@@ -41,6 +41,12 @@ import {
   assertReadPathServedFacts,
   resolveReadPathReadiness,
 } from "../lib/ponder-read-path-ready";
+import { loadMetadataStatus } from "./lib/ponder-metadata-status";
+import {
+  loadActiveVerifiers,
+  loadActiveVerifiersBySlug,
+  loadVerifierById,
+} from "../lib/ponder-verifier-read";
 import { normalizeProtocolAddressForVm } from "../../lib/web3/protocol-address.js";
 import { ponderHttpCacheMiddleware } from "../lib/ponder-http-cache-middleware";
 
@@ -112,6 +118,10 @@ app.get("/read-path-ready", async (c) => {
       };
   assertReadPathServedFacts(body, readiness.ready);
   return c.json(body, readiness.ready ? 200 : 503);
+});
+
+app.get("/metadata-status", async (c) => {
+  return c.json(jsonBody(await loadMetadataStatus()));
 });
 
 app.get("/passports", async (c) => {
@@ -362,11 +372,7 @@ app.get("/profile/:address/passports", async (c) => {
 
 app.get("/verifiers", async (c) => {
   const [rows, verificationRows] = await Promise.all([
-    db
-      .select()
-      .from(verifier)
-      .where(eq(verifier.active, true))
-      .orderBy(desc(verifier.joinedAt)),
+    loadActiveVerifiers(),
     countVerifiedPassportsByVerifier(),
   ]);
 
@@ -398,15 +404,10 @@ function isValidSlugParam(slug: string): boolean {
 }
 
 async function buildVerifierDetailResponse(id: string) {
-  const row = await db
-    .select()
-    .from(verifier)
-    .where(eq(verifier.id, id))
-    .limit(1);
+  const v = await loadVerifierById(id);
 
-  if (!row[0]) return null;
+  if (!v) return null;
 
-  const v = row[0];
   const checksumVerifier = getAddress(v.address);
   const verificationRows = await countVerifiedPassportsByVerifier();
   const verificationCount =
@@ -447,21 +448,13 @@ async function buildVerifierDetailResponse(id: string) {
 app.get("/verifiers/by-slug/:slug", async (c) => {
   const slug = c.req.param("slug");
   const chainIdFilter = parseOptionalChainId(c.req.query("chainId"));
-  const conditions = [eq(verifier.slug, slug), eq(verifier.active, true)];
-  if (chainIdFilter !== undefined) {
-    conditions.push(eq(verifier.chainId, chainIdFilter));
-  }
-  const row = await db
-    .select()
-    .from(verifier)
-    .where(and(...conditions))
-    .limit(1);
+  const [match] = await loadActiveVerifiersBySlug(slug, chainIdFilter);
 
-  if (!row[0]) {
+  if (!match) {
     return c.json({ error: "Not found" }, 404);
   }
 
-  const detail = await buildVerifierDetailResponse(row[0].id);
+  const detail = await buildVerifierDetailResponse(match.id);
   if (!detail) {
     return c.json({ error: "Not found" }, 404);
   }
@@ -478,15 +471,7 @@ app.get("/verifiers/slug-available/:slug", async (c) => {
     return c.json({ available: false, slug });
   }
 
-  const conditions = [eq(verifier.slug, slug), eq(verifier.active, true)];
-  if (chainIdFilter !== undefined) {
-    conditions.push(eq(verifier.chainId, chainIdFilter));
-  }
-
-  const rows = await db
-    .select()
-    .from(verifier)
-    .where(and(...conditions));
+  const rows = await loadActiveVerifiersBySlug(slug, chainIdFilter);
 
   const takenByOther = rows.some((row) => {
     if (!ownerAddress) return true;

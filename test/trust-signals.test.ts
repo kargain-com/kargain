@@ -9,28 +9,35 @@ import {
 describe("needsBuyRiskAck", () => {
   it("requires ack for UNVERIFIED", () => {
     assert.equal(
-      needsBuyRiskAck({ passportStatus: "UNVERIFIED", duplicateVin: false }),
+      needsBuyRiskAck({ passportStatus: "UNVERIFIED", vinCheck: "no_duplicate_found" }),
       true,
     );
   });
 
   it("requires ack for DISPUTED", () => {
     assert.equal(
-      needsBuyRiskAck({ passportStatus: "DISPUTED", duplicateVin: false }),
+      needsBuyRiskAck({ passportStatus: "DISPUTED", vinCheck: "no_duplicate_found" }),
       true,
     );
   });
 
   it("requires ack for duplicate VIN even when VERIFIED", () => {
     assert.equal(
-      needsBuyRiskAck({ passportStatus: "VERIFIED", duplicateVin: true }),
+      needsBuyRiskAck({ passportStatus: "VERIFIED", vinCheck: "duplicate" }),
+      true,
+    );
+  });
+
+  it("requires ack for unknown VIN even when VERIFIED", () => {
+    assert.equal(
+      needsBuyRiskAck({ passportStatus: "VERIFIED", vinCheck: "unknown" }),
       true,
     );
   });
 
   it("skips ack for clean VERIFIED listing", () => {
     assert.equal(
-      needsBuyRiskAck({ passportStatus: "VERIFIED", duplicateVin: false }),
+      needsBuyRiskAck({ passportStatus: "VERIFIED", vinCheck: "no_duplicate_found" }),
       false,
     );
   });

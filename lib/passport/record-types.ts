@@ -1,7 +1,7 @@
 import {
   DISPUTE_WITHDRAWN_PREFIX,
   isDisputeWithdrawnRecord,
-} from "@/lib/passport/index-passport-metadata";
+} from "@/lib/passport/dispute-withdrawn-record";
 import { arUriToHttp } from "@/lib/storage/ar-gateway";
 import type { ProtocolOwner } from "@/lib/web3/protocol-address";
 import type { PonderPassportRecord } from "@/lib/types/ponder";

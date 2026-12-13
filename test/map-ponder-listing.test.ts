@@ -13,6 +13,7 @@ describe("mapPonderListingToRow chainId", () => {
       fiatPrice1e8: "100000000",
       active: true,
       listedAt: "1",
+      vinCheck: "unknown",
     });
     assert.equal(hub.chainId, 84532);
 
@@ -24,6 +25,7 @@ describe("mapPonderListingToRow chainId", () => {
       fiatPrice1e8: "200000000",
       active: true,
       listedAt: "2",
+      vinCheck: "unknown",
     });
     assert.equal(spoke.chainId, 11155111);
   });

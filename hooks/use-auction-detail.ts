@@ -173,7 +173,7 @@ export function useAuctionDetail({
         model: null,
         year: null,
         mileageKm: null,
-        duplicateVin: false,
+        vinCheck: "unknown",
         settlement: null,
       };
       return { auction: synthetic, uiState };

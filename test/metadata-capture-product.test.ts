@@ -1,90 +1,77 @@
 /**
- * Product check: unknown VIN reads unknown and requires buy-risk ack (ADR §d).
- * Planted: unknown shown as "no duplicate".
+ * Product check (ADR 0020 §d): the vinCheck the loaders attach and the buy-risk
+ * rule that reads it. One scenario set, one property check; the production
+ * chain is green, and each planted defect, run in the product's place through
+ * the same check, is red on the scenario it exists to catch.
  */
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { before, describe, it } from "node:test";
 
 import {
-  needsBuyRiskAckForVinCheck,
+  buildVinCheckFixture,
+  judgeVinCheckProduct,
+  PRODUCT,
   plantedBuyRiskIgnoresUnknown,
+  plantedEvmScopeNarrowed,
+  plantedSelfCounted,
   plantedUnknownAsNoDuplicate,
-  vinCheckFromDocument,
+  plantedVmScopeDropped,
+  type VinCheckFixture,
+  type VinCheckProduct,
 } from "./helpers/metadata-capture-product.ts";
 
 describe("metadata capture product: vinCheck and buy-risk", () => {
-  it("passport without a document reads unknown", () => {
-    assert.equal(
-      vinCheckFromDocument({
-        hasDocument: false,
-        vin: null,
-        otherWithSameVin: 0,
-      }),
-      "unknown",
-    );
+  let fixture: VinCheckFixture;
+
+  before(async () => {
+    fixture = await buildVinCheckFixture();
   });
 
-  it("document without a VIN reads unknown", () => {
-    assert.equal(
-      vinCheckFromDocument({
-        hasDocument: true,
-        vin: null,
-        otherWithSameVin: 0,
-      }),
-      "unknown",
-    );
-    assert.equal(
-      vinCheckFromDocument({
-        hasDocument: true,
-        vin: "",
-        otherWithSameVin: 0,
-      }),
-      "unknown",
-    );
+  it("production attachVinChecks and buy-risk hold on every scenario", async () => {
+    assert.deepEqual(await judgeVinCheckProduct(PRODUCT, fixture), []);
   });
 
-  it("unknown requires the buy-risk acknowledgment", () => {
-    assert.equal(
-      needsBuyRiskAckForVinCheck({
-        passportStatus: "VERIFIED",
-        vinCheck: "unknown",
-      }),
-      true,
-    );
-  });
+  const plants: ReadonlyArray<{
+    name: string;
+    product: VinCheckProduct;
+    redOn: readonly string[];
+  }> = [
+    {
+      name: "unknown read as no duplicate",
+      product: plantedUnknownAsNoDuplicate,
+      redOn: ["no-doc", "no-vin"],
+    },
+    {
+      name: "buy-risk ignores unknown",
+      product: plantedBuyRiskIgnoresUnknown,
+      redOn: ["no-doc", "no-vin"],
+    },
+    {
+      name: "VM scope dropped",
+      product: plantedVmScopeDropped,
+      redOn: ["svm-same-vin"],
+    },
+    {
+      name: "self counted as duplicate",
+      product: plantedSelfCounted,
+      redOn: ["single"],
+    },
+    {
+      name: "EVM scope narrowed to one namespace",
+      product: plantedEvmScopeNarrowed,
+      redOn: ["hub-cross", "spoke-cross"],
+    },
+  ];
 
-  it("no_duplicate_found does not alone require buy-risk when verified", () => {
-    assert.equal(
-      needsBuyRiskAckForVinCheck({
-        passportStatus: "VERIFIED",
-        vinCheck: "no_duplicate_found",
-      }),
-      false,
-    );
-  });
-
-  it("planted: unknown metadata shown as no duplicate → buy-risk skipped", () => {
-    const planted = plantedUnknownAsNoDuplicate({
-      hasDocument: false,
-      vin: null,
-      otherWithSameVin: 0,
+  for (const plant of plants) {
+    it(`planted: ${plant.name} turns the same check red`, async () => {
+      const violations = await judgeVinCheckProduct(plant.product, fixture);
+      for (const id of plant.redOn) {
+        assert.ok(
+          violations.some((v) => v.startsWith(`${id}:`)),
+          `${plant.name}: expected a violation on ${id}, got ${JSON.stringify(violations)}`,
+        );
+      }
     });
-    assert.equal(planted, "no_duplicate_found");
-    assert.equal(
-      plantedBuyRiskIgnoresUnknown({
-        passportStatus: "VERIFIED",
-        vinCheck: planted,
-      }),
-      false,
-      "planted unknown-as-no-duplicate must turn buy-risk red for VERIFIED",
-    );
-    // Reference stays green:
-    assert.equal(
-      needsBuyRiskAckForVinCheck({
-        passportStatus: "VERIFIED",
-        vinCheck: "unknown",
-      }),
-      true,
-    );
-  });
+  }
 });

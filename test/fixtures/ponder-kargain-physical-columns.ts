@@ -10,13 +10,11 @@
  *
  * Do not confuse with:
  * - JS schema fields in ponder.schema.ts (`chainId`) — API / Drizzle keys
- * - PASSPORT_BROWSE_INDEXES.column — same JS field names for Drizzle browse
+ * - PASSPORT_BROWSE_INDEXES.column — same JS field names
  * - HTTP JSON wire (`"chainId"`) — result aliases, not physical columns
  *
- * Production master `/consignments` uses Drizzle (`ponder-consignment-browse.ts`),
- * which maps JS → physical via the same casing. Raw `c."chainId"` SQL never
- * shipped on master; it lived only on the SVM port branch and was wrong against
- * a Ponder 0.16 database.
+ * Raw `c."chainId"` SQL never shipped on master; it lived only on the SVM port
+ * branch and was wrong against a Ponder 0.16 database.
  */
 
 /** Same algorithm as drizzle-orm `toSnakeCase` (Ponder 0.16 dependency). */
@@ -40,32 +38,16 @@ export const PASSPORT_JS_FIELDS = [
   "verifier",
   "verifiedAt",
   "tokenUri",
-  "coverPhotoUri",
-  "vin",
-  "make",
-  "model",
-  "year",
-  "mileageKm",
   "lastDisputer",
   "disputeReason",
   "disputeWithdrawnAt",
   "lastVerificationResetAt",
-  "duplicateVin",
   "lastMetadataChangeAt",
   "verificationResetCount",
   "hadDispute",
   "lastDisputeResolvedAt",
   "lastDisputeTerminal",
   "disputeOpenedAt",
-  "fuelType",
-  "bodyType",
-  "transmission",
-  "condition",
-  "vehicleType",
-  "colour",
-  "locationLabel",
-  "locationPlaceId",
-  "locationCountryCode",
   "disputeDeposit",
   "createdAt",
   "updatedAt",

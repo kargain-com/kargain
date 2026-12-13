@@ -3,6 +3,7 @@ import {
   type AuctionAssetLabel,
 } from "@/lib/auction/owner-min-asset";
 import { formatPassportShortLabel } from "@/lib/passport/passport-token-id";
+import type { VinCheck } from "@/lib/passport/vin-check";
 import { resolveUri } from "@/lib/storage/resolve-uri";
 import type { PassportStatus } from "@/lib/types/ponder";
 
@@ -58,7 +59,7 @@ export type PonderAuctionRaw = {
   transmission?: string;
   tokenUri?: string;
   coverPhotoUri?: string;
-  duplicateVin?: boolean;
+  vinCheck: VinCheck;
   settlement?: PonderSettlementRaw | null;
 };
 
@@ -121,7 +122,7 @@ export type AuctionRow = {
   model: string | null;
   year: number | null;
   mileageKm: number | null;
-  duplicateVin: boolean;
+  vinCheck: VinCheck;
   settlement: AuctionSettlement | null;
 };
 
@@ -290,7 +291,7 @@ export function mapPonderAuctionRow(raw: PonderAuctionRaw): AuctionRow {
     model: raw.model ?? null,
     year: raw.year ?? null,
     mileageKm: raw.mileageKm ?? null,
-    duplicateVin: Boolean(raw.duplicateVin),
+    vinCheck: raw.vinCheck,
     settlement: mapSettlement(raw.settlement),
   };
 }

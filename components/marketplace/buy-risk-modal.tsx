@@ -16,12 +16,13 @@ import {
 import { Label } from "@/components/ui/label";
 import { sansLinkUnderline } from "@/lib/design/instrument-classes";
 import type { PassportStatus } from "@/lib/types/ponder";
+import type { VinCheck } from "@/lib/passport/vin-check";
 
 type Props = {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   passportStatus: PassportStatus;
-  duplicateVin: boolean;
+  vinCheck: VinCheck;
   hadDispute: boolean;
   tokenId: string;
   onConfirm: () => void;
@@ -32,7 +33,7 @@ export function BuyRiskModal({
   open,
   onOpenChange,
   passportStatus,
-  duplicateVin,
+  vinCheck,
   hadDispute,
   tokenId,
   onConfirm,
@@ -74,9 +75,15 @@ export function BuyRiskModal({
               </Link>
             </li>
           )}
-          {duplicateVin && (
+          {vinCheck === "duplicate" && (
             <li className="rounded-md border border-status-error/30 p-4 text-text-primary">
               Duplicate VIN — another passport shares this VIN in the index.
+            </li>
+          )}
+          {vinCheck === "unknown" && (
+            <li className="rounded-md border border-status-error/30 p-4 text-text-primary">
+              VIN not checked — this passport has no stored document or no VIN in it, so a
+              duplicate cannot be ruled out.
             </li>
           )}
           {hadDispute && passportStatus === "UNVERIFIED" && (

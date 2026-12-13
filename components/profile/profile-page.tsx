@@ -62,7 +62,7 @@ import {
   subscribeBridgeTransit,
 } from "@/lib/passport/bridge-transit-store";
 import { isEvmHexAddress } from "@/lib/passport/passport-owner";
-import { arUriToHttp } from "@/lib/passport/index-passport-metadata";
+import { arUriToHttp } from "@/lib/storage/ar-gateway";
 import {
   profileSectionRefusalCopy,
   type ProfileSectionId,

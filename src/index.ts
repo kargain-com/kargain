@@ -10,7 +10,7 @@ import {
 import { getAddress } from "viem";
 
 import { originNamespaceOf } from "../lib/custody/origin.js";
-import { isDisputeWithdrawnRecord } from "../lib/passport/index-passport-metadata";
+import { isDisputeWithdrawnRecord } from "../lib/passport/dispute-withdrawn-record";
 // Additive KarPassport `challenge` table writes — registers FixedPriceConsignment /
 // AscendingConsignment handlers as a side effect. Passport trust-field writes
 // (below) are NOT touched by this import; see src/commerce-handlers.ts module doc.
@@ -34,10 +34,6 @@ import {
   notePassportCounterpartForTx,
 } from "./lib/ponder-bridge-crossings";
 import { insertCustodyDeterminingEvent } from "./lib/ponder-custody-events";
-import {
-  indexPassportMetadataFromUri,
-} from "./lib/ponder-passport-metadata";
-import { indexKarProMetadataFromUri } from "./lib/ponder-kar-pro-metadata";
 import {
   normalizeVerifierId,
   patchVerifierIfExists,
@@ -130,7 +126,6 @@ ponder.on("KarPassport:PassportMinted", async ({ event, context }) => {
     historyId: `${event.transaction.hash}-${event.log.logIndex}`,
   });
 
-  await indexPassportMetadataFromUri(context, tokenId, uri, ts, chainId);
 });
 
 ponder.on("KarPassport:PassportBridgeMinted", async ({ event, context }) => {
@@ -185,8 +180,6 @@ ponder.on("KarPassport:PassportBridgeMinted", async ({ event, context }) => {
     timestamp: ts,
     historyId: `${event.transaction.hash}-${event.log.logIndex}`,
   });
-
-  await indexPassportMetadataFromUri(context, tokenId, uri, ts, chainId);
 
   await notePassportCounterpartForTx(context, {
     txHash: event.transaction.hash,
@@ -355,13 +348,6 @@ ponder.on("KarPassport:PassportURIUpdated", async ({ event, context }) => {
     historyId: `${event.transaction.hash}-${event.log.logIndex}`,
   });
 
-  await indexPassportMetadataFromUri(
-    context,
-    tokenId,
-    event.args.newURI,
-    event.block.timestamp,
-    chainId,
-  );
 });
 
 ponder.on("KarPassport:RecordAppended", async ({ event, context }) => {
@@ -437,10 +423,6 @@ ponder.on("KarProStaking:VerificationFeeUpdated", async ({ event, context }) => 
 
 ponder.on("KarProPass:ProPassMinted", async ({ event, context }) => {
   const namespace = indexingChainId(context);
-  const indexed = await indexKarProMetadataFromUri(
-    event.args.metadataURI,
-    namespace,
-  );
   await upsertVerifierFromProPassMint(
     context.db,
     namespace,
@@ -448,16 +430,10 @@ ponder.on("KarProPass:ProPassMinted", async ({ event, context }) => {
     Number(event.args.category),
     event.args.name,
     event.args.metadataURI,
-    indexed,
   );
 });
 
 ponder.on("KarProPass:ProfileUpdated", async ({ event, context }) => {
-  const namespace = indexingChainId(context);
-  const indexed = await indexKarProMetadataFromUri(
-    event.args.metadataURI,
-    namespace,
-  );
   await patchVerifierIfExists(
     context.db,
     normalizeVerifierId(indexingChainId(context), event.args.holder),
@@ -465,12 +441,6 @@ ponder.on("KarProPass:ProfileUpdated", async ({ event, context }) => {
       Number(event.args.category),
       event.args.name,
       event.args.metadataURI,
-      indexed.slug,
-      {
-        locationLabel: indexed.locationLabel,
-        locationPlaceId: indexed.locationPlaceId,
-        locationCountryCode: indexed.locationCountryCode,
-      },
     ),
   );
 });

@@ -1,12 +1,13 @@
 /**
- * Pure passport entity projection from raw payloads + metadata snapshots (S7c-4).
+ * Pure passport entity projection from raw payloads (S7c-4). Document columns are
+ * not projected (ADR 0020 §e): they keep empty defaults until the rollback window closes.
  */
 
 import { originNamespaceOf } from "@/lib/custody/origin.js";
 import {
   type PassportEntityOrigin,
 } from "@/lib/passport/passport-entity-origin.js";
-import { isDisputeWithdrawnRecord } from "@/lib/passport/index-passport-metadata";
+import { isDisputeWithdrawnRecord } from "@/lib/passport/dispute-withdrawn-record";
 import { encodeSvmPubkeyBytes } from "@/lib/web3/protocol-address";
 
 import {
@@ -20,8 +21,6 @@ import {
   passportUriUpdatedTrustFields,
   verificationResetTrustFields,
 } from "../passport/trust-fields.js";
-import { denormFromMetadataSnapshotRow } from "./metadata-snapshot.js";
-import type { MetadataSnapshotRow } from "./raw-replay-digest.js";
 import {
   decodeEventPayloadBody,
   fieldBytes32,
@@ -78,12 +77,10 @@ export type PassportEntityProjectionDraft = {
 export type EntityProjectionReplayState = {
   entities: Map<string, PassportEntityProjectionDraft>;
   uriByToken: Map<string, string>;
-  /** Latest captured denorm per URI from raw snapshots. */
-  denormByUri: Map<string, NonNullable<ReturnType<typeof denormFromMetadataSnapshotRow>>>;
 };
 
 export function emptyEntityProjectionReplayState(): EntityProjectionReplayState {
-  return { entities: new Map(), uriByToken: new Map(), denormByUri: new Map() };
+  return { entities: new Map(), uriByToken: new Map() };
 }
 
 function uriStateKey(namespace: number, tokenId: string): string {
@@ -157,30 +154,6 @@ function getOrCreateEntity(
   return row;
 }
 
-function applyMetadataDenorm(
-  row: PassportEntityProjectionDraft,
-  uri: string,
-  state: EntityProjectionReplayState,
-): void {
-  const denorm = state.denormByUri.get(uri);
-  if (!denorm) return;
-  row.vin = denorm.vin;
-  row.make = denorm.make;
-  row.model = denorm.model;
-  row.year = denorm.year;
-  row.mileageKm = denorm.mileageKm;
-  row.fuelType = denorm.fuelType;
-  row.bodyType = denorm.bodyType;
-  row.transmission = denorm.transmission;
-  row.condition = denorm.condition;
-  row.vehicleType = denorm.vehicleType;
-  row.colour = denorm.colour;
-  row.locationLabel = denorm.locationLabel;
-  row.locationPlaceId = denorm.locationPlaceId;
-  row.locationCountryCode = denorm.locationCountryCode;
-  row.coverPhotoUri = denorm.coverPhotoUri;
-}
-
 function applyUriToEntity(
   row: PassportEntityProjectionDraft,
   uri: string,
@@ -192,19 +165,6 @@ function applyUriToEntity(
   row.tokenUri = uri;
   state.uriByToken.set(uriStateKey(namespace, tokenId), uri);
   Object.assign(row, passportUriUpdatedTrustFields(ts));
-  applyMetadataDenorm(row, uri, state);
-}
-
-export function loadMetadataSnapshotsIntoState(
-  snapshots: readonly MetadataSnapshotRow[],
-  state: EntityProjectionReplayState,
-): void {
-  for (const snap of snapshots) {
-    if (snap.status !== "captured") continue;
-    const denorm = denormFromMetadataSnapshotRow(snap);
-    if (!denorm) continue;
-    state.denormByUri.set(snap.uri, denorm);
-  }
 }
 
 const ENTITY_EVENTS = new Set([
@@ -366,60 +326,24 @@ export function projectEntityFromPayload(
   }
 }
 
-export function recomputeSvmDuplicateVin(
-  entities: Map<string, PassportEntityProjectionDraft>,
-): void {
-  const byVin = new Map<string, string[]>();
-  for (const [id, row] of entities) {
-    if (!row.vin) continue;
-    const list = byVin.get(row.vin) ?? [];
-    list.push(id);
-    byVin.set(row.vin, list);
-  }
-  for (const row of entities.values()) {
-    if (!row.vin) {
-      row.duplicateVin = false;
-      continue;
-    }
-    row.duplicateVin = (byVin.get(row.vin)?.length ?? 0) > 1;
-  }
-}
-
 export function finalizeEntityProjectionState(
   state: EntityProjectionReplayState,
 ): PassportEntityProjectionDraft[] {
-  recomputeSvmDuplicateVin(state.entities);
   return [...state.entities.values()];
 }
 
 /**
- * Live incremental upsert set: payload-touched ids plus any passport whose
- * `duplicateVin` flipped during the global recompute. Rebuild keeps
- * {@link finalizeEntityProjectionState}.
+ * Live incremental upsert set: payload-touched ids that still have an entity row.
+ * Rebuild keeps {@link finalizeEntityProjectionState}.
  */
 export function finalizeTouchedEntityProjectionState(
   state: EntityProjectionReplayState,
   touchedIds: ReadonlySet<string>,
 ): PassportEntityProjectionDraft[] {
-  const before = new Map<string, boolean>();
-  for (const [id, row] of state.entities) {
-    before.set(id, row.duplicateVin);
-  }
-  recomputeSvmDuplicateVin(state.entities);
-
   const out: PassportEntityProjectionDraft[] = [];
-  const seen = new Set<string>();
-  const push = (id: string) => {
-    if (seen.has(id)) return;
+  for (const id of touchedIds) {
     const row = state.entities.get(id);
-    if (!row) return;
-    seen.add(id);
-    out.push(row);
-  };
-
-  for (const id of touchedIds) push(id);
-  for (const [id, row] of state.entities) {
-    if (before.get(id) !== row.duplicateVin) push(id);
+    if (row) out.push(row);
   }
   return out;
 }

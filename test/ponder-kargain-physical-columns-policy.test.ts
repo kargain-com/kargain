@@ -5,9 +5,8 @@
  * Measured against a Ponder-created `DATABASE_SCHEMA=kargain` Postgres:
  * `chain_id` exists; `"chainId"` does not.
  *
- * Production master browse is Drizzle (`ponder-consignment-browse.ts`) — it
- * never used quoted camelCase raw SQL. That spelling existed only on the SVM
- * port branch and was incorrect against Ponder 0.16.
+ * Quoted camelCase raw SQL existed only on the SVM port branch and was
+ * incorrect against Ponder 0.16.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -50,8 +49,8 @@ describe("ponder kargain physical columns", () => {
 
   it("ponderPhysicalColumnName matches measured passport information_schema", () => {
     assert.equal(ponderPhysicalColumnName("chainId"), "chain_id");
-    assert.equal(ponderPhysicalColumnName("mileageKm"), "mileage_km");
-    assert.equal(ponderPhysicalColumnName("locationPlaceId"), "location_place_id");
+    assert.equal(ponderPhysicalColumnName("verifiedAt"), "verified_at");
+    assert.equal(ponderPhysicalColumnName("lastDisputeTerminal"), "last_dispute_terminal");
     assert.equal(ponderPhysicalColumnName("denominationKind"), "denomination_kind");
     assert.deepEqual(
       [...KARGAIN_PASSPORT_PHYSICAL_COLUMNS],
@@ -64,32 +63,16 @@ describe("ponder kargain physical columns", () => {
         "verifier",
         "verified_at",
         "token_uri",
-        "cover_photo_uri",
-        "vin",
-        "make",
-        "model",
-        "year",
-        "mileage_km",
         "last_disputer",
         "dispute_reason",
         "dispute_withdrawn_at",
         "last_verification_reset_at",
-        "duplicate_vin",
         "last_metadata_change_at",
         "verification_reset_count",
         "had_dispute",
         "last_dispute_resolved_at",
         "last_dispute_terminal",
         "dispute_opened_at",
-        "fuel_type",
-        "body_type",
-        "transmission",
-        "condition",
-        "vehicle_type",
-        "colour",
-        "location_label",
-        "location_place_id",
-        "location_country_code",
         "dispute_deposit",
         "created_at",
         "updated_at",
@@ -182,13 +165,11 @@ describe("ponder kargain physical columns", () => {
     }
   });
 
-  it("master production browse path is Drizzle, not historical camelCase raw SQL", () => {
-    // Reachable proof that the live product path is not the raw SQL file.
-    const masterBrowse = path.join(ROOT, "src/lib/ponder-consignment-browse.ts");
-    assert.ok(fs.existsSync(masterBrowse));
-    const drizzleBrowse = read("src/lib/ponder-consignment-browse.ts");
-    assert.match(drizzleBrowse, /from "ponder:schema"/);
-    assert.match(drizzleBrowse, /consignment\.chainId/);
-    assert.doesNotMatch(drizzleBrowse, /c\."chainId"/);
+  it("passport entity SELECT lists no document column (ADR 0020 §a)", () => {
+    const listMatch = entity.match(/PASSPORT_ENTITY_SELECT_LIST = `([\s\S]*?)`;/);
+    assert.ok(listMatch?.[1]);
+    for (const col of ["vin", "make", "model", "year", "duplicate_vin", "location_label"]) {
+      assert.doesNotMatch(listMatch[1], new RegExp(`\\b${col}\\b`));
+    }
   });
 });

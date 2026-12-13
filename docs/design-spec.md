@@ -1252,11 +1252,12 @@ Non-FSM signals that **block** an action or require an explicit checkbox acknowl
 | Signal | Trigger | Gate mechanism |
 |--------|---------|----------------|
 | UNVERIFIED / DISPUTED at buy time | `passportStatus` | [`needsBuyRiskAck`](../lib/passport/trust-signals.ts) → [`BuyRiskModal`](../components/marketplace/buy-risk-modal.tsx) checkbox required |
-| Duplicate VIN at buy time | Indexer `vin_index` duplicate detection | Same `needsBuyRiskAck` → `BuyRiskModal` checkbox required |
+| Duplicate VIN at buy time | API `vinCheck` = `duplicate` (another passport in the same VM scope has this VIN) | Same `needsBuyRiskAck` → `BuyRiskModal` checkbox required |
+| VIN not checked at buy time | API `vinCheck` = `unknown` (no stored document, or no VIN in it) | Same `needsBuyRiskAck` → own `BuyRiskModal` row, checkbox required |
 | Verified save — identity change ack | Client: VERIFIED + identity-field diff | [`metadata-change-confirm-dialog.tsx`](../components/passport/metadata-change-confirm-dialog.tsx) checkbox required |
 | Seller-net below minimum | Client: `satisfiesOwnerMin` calculation | Blocks agent list/update submit |
 
-Modal risk-list items inside `BuyRiskModal` use `border-status-error/30` + `text-text-primary` (not full `text-status-error`) — shipped pattern for UNVERIFIED, DISPUTED, and duplicate VIN rows inside that modal; do not change. The `hadDispute` informational row inside the same modal ([`buy-risk-modal.tsx`](../components/marketplace/buy-risk-modal.tsx)) keeps informational styling; the gate is modal-level.
+Modal risk-list items inside `BuyRiskModal` use `border-status-error/30` + `text-text-primary` (not full `text-status-error`) — shipped pattern for UNVERIFIED, DISPUTED, duplicate VIN, and VIN-not-checked rows inside that modal; do not change. The `hadDispute` informational row inside the same modal ([`buy-risk-modal.tsx`](../components/marketplace/buy-risk-modal.tsx)) keeps informational styling; the gate is modal-level.
 
 #### Elevated advisory, fraud-adjacent (display-only, `status-error` chroma)
 
@@ -1264,7 +1265,7 @@ High-salience indexer/client signals that are **not** DISPUTED FSM but must not 
 
 | Signal | Trigger | Surfaces |
 |--------|---------|----------|
-| Duplicate VIN | Indexer `vin_index` duplicate detection | [`listing-card.tsx`](../components/marketplace/listing-card.tsx) chip; [`passport-instrument-readouts.tsx`](../components/passport/passport-instrument-readouts.tsx); [`passport-actions-panel.tsx`](../components/passport/passport-actions-panel.tsx) |
+| Duplicate VIN | API `vinCheck` = `duplicate` | [`listing-card.tsx`](../components/marketplace/listing-card.tsx) chip; [`passport-instrument-readouts.tsx`](../components/passport/passport-instrument-readouts.tsx); [`passport-actions-panel.tsx`](../components/passport/passport-actions-panel.tsx) |
 
 Chip: `border-status-error/40`, `bg-status-error/10`, `text-status-error`. Panel: same border + tint fill. Buy-time acknowledgment remains gated in `BuyRiskModal` only (table above) — display surfaces use full error chroma; the modal list keeps `border-status-error/30` + neutral body text.
 

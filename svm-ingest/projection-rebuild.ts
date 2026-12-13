@@ -6,10 +6,7 @@
 import type pg from "pg";
 
 import type { EntityProjectionReplayState } from "../lib/svm/passport-entity-projection.js";
-import {
-  fetchMetadataSnapshotsOrdered,
-  fetchStructuredPayloadsOrdered,
-} from "../lib/svm/raw-replay-digest.js";
+import { fetchStructuredPayloadsOrdered } from "../lib/svm/raw-replay-digest.js";
 import {
   projectStructuredPayloadsOrderedWithState,
   type ProjectionReplayState,
@@ -62,12 +59,8 @@ export async function replayProjectionFromRaw(
   // only replaces rows for this namespace.
 
   const rawRows = await fetchStructuredPayloadsOrdered(pool, namespace);
-  const snapshotRows = await fetchMetadataSnapshotsOrdered(pool, namespace);
   const { batch, replay, entity, lastFoldedPayloadId } =
-    projectStructuredPayloadsOrderedWithState(
-      mapRawRows(rawRows),
-      snapshotRows,
-    );
+    projectStructuredPayloadsOrderedWithState(mapRawRows(rawRows));
 
   await replaceProjectionRowsForNamespace(pool, namespace, batch);
 
@@ -96,10 +89,8 @@ export async function rebuildProjectionFromRaw(
   custodyCount: number;
 }> {
   const rawRows = await fetchStructuredPayloadsOrdered(pool, namespace);
-  const snapshotRows = await fetchMetadataSnapshotsOrdered(pool, namespace);
   const { batch } = projectStructuredPayloadsOrderedWithState(
     mapRawRows(rawRows),
-    snapshotRows,
   );
 
   await rebuildProjectionSchemaAndFill(pool, batch);
