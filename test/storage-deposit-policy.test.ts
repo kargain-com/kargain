@@ -2135,7 +2135,7 @@ describe("storage-deposit — product scans (each with a planted red)", () => {
     assert.match(owner, /deposit_disclosure_missing/);
     assert.match(owner, /deposit_declined/);
     assert.match(owner, /deposit_target_mismatch/);
-    assert.match(owner, /isAddressEqual/);
+    assert.match(owner, /turboAddressesEqual/);
     assert.match(owner, /turboSubmitDeposit/);
     assert.match(owner, /STORAGE_DEPOSIT_AMOUNT_NUMERATOR/);
     assert.match(owner, /turboGetPriceToken/);

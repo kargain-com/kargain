@@ -244,8 +244,7 @@ export const PROVIDERS: readonly ProviderEntry[] = [
   {
     id: "gitleaks-releases",
     base: "https://github.com/gitleaks/gitleaks",
-    ownerModule: "lib/architecture/gitleaks-pin.ts",
-    ownerFiles: [".github/workflows/ci.yml"],
+    ownerModule: ".github/workflows/ci.yml",
     class: "provider",
     canary: null,
     noCanaryReason:

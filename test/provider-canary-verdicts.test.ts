@@ -39,7 +39,7 @@ import {
 } from "@/lib/architecture/providers";
 import { METADATA_CAPTURE_STALE_AFTER_MS } from "@/lib/metadata-capture/pass-timing";
 import { fetchProvenDocument } from "@/lib/metadata-capture/run-pass";
-import { maxSignedPassportPhotoBytes } from "@/lib/storage/storage-upload";
+import { maxSignedPassportPhotoBytes } from "@/lib/passport/passport-photo-item";
 import {
   turboGetInfo,
   turboGetPriceBytes,

@@ -79,7 +79,6 @@ import {
   isWalletRejection,
   walletRejectionCopy,
 } from "@/lib/web3/wallet-rejection";
-import { PASSPORT_IMAGE_TARGET_MAX_BYTES } from "@/lib/passport/passport-image-encode-plan";
 
 // ---------------------------------------------------------------- types
 
@@ -248,17 +247,13 @@ export function kargainStorageTags(args: {
 }
 
 /**
- * Max signed byte length of a passport photo at the encoder ceiling — derived
- * from the same {@link signPhotoItems} builder (one throwaway owner).
+ * Signed byte length of one photo-shaped item through {@link signPhotoItems}
+ * (one throwaway owner). Callers supply the item from its description owner.
  */
-export async function maxSignedPassportPhotoBytes(): Promise<number> {
-  const photo: StorageUploadItem = {
-    data: new Uint8Array(PASSPORT_IMAGE_TARGET_MAX_BYTES),
-    contentType: "image/webp",
-    tags: kargainStorageTags({ type: "passport-photo" }),
-  };
-  // Ceiling above any free limit: we only need the signed size of one item.
-  const { items } = await signPhotoItems([photo], Number.MAX_SAFE_INTEGER);
+export async function measureSignedStorageItemBytes(
+  item: StorageUploadItem,
+): Promise<number> {
+  const { items } = await signPhotoItems([item], Number.MAX_SAFE_INTEGER);
   const first = items[0];
   if (first == null) {
     throw new StorageUploadRefusal("signing_failed");

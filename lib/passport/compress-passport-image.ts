@@ -4,6 +4,7 @@ import {
   scaledDimensions,
 } from "@/lib/passport/passport-image-encode-plan";
 import { PassportImageOptimizeError } from "@/lib/passport/passport-image-optimize-error";
+import { PASSPORT_PHOTO_CONTENT_TYPE } from "@/lib/passport/passport-photo-item";
 
 export { PASSPORT_IMAGE_TARGET_MAX_BYTES } from "@/lib/passport/passport-image-encode-plan";
 export { PassportImageOptimizeError } from "@/lib/passport/passport-image-optimize-error";
@@ -25,7 +26,7 @@ function outputFileName(indexHint: number): string {
 }
 
 async function blobToWebpFile(blob: Blob, fileName: string): Promise<File> {
-  return new File([blob], fileName, { type: "image/webp" });
+  return new File([blob], fileName, { type: PASSPORT_PHOTO_CONTENT_TYPE });
 }
 
 export async function normalizeToDecodableFile(file: File): Promise<File> {
@@ -68,7 +69,7 @@ async function canvasToWebpBlob(
   quality: number,
 ): Promise<Blob | null> {
   return new Promise((resolve) => {
-    canvas.toBlob((blob) => resolve(blob), "image/webp", quality);
+    canvas.toBlob((blob) => resolve(blob), PASSPORT_PHOTO_CONTENT_TYPE, quality);
   });
 }
 

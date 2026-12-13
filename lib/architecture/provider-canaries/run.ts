@@ -41,15 +41,10 @@ import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import { buildOsmEmbedUrl } from "@/lib/geo/osm-embed-url";
 import { createPhotonPlaceDirectory } from "@/lib/geo/adapters/photon";
 import { fetchCoinGeckoRates } from "@/lib/marketplace/coingecko-rates";
-import { SETTLED_GATEWAY_CANARY_DOCUMENT_ID } from "@/lib/metadata-capture/gateway-canary-document";
-import {
-  createHttpCaptureWorld,
-  httpFetchHeader,
-  METADATA_CAPTURE_TIMEOUT_MS,
-} from "@/lib/metadata-capture/http-gateway";
+import { createHttpCaptureWorld } from "@/lib/metadata-capture/http-gateway";
 import { METADATA_CAPTURE_STALE_AFTER_MS } from "@/lib/metadata-capture/pass-timing";
 import { fetchProvenDocument } from "@/lib/metadata-capture/run-pass";
-import { signatureTypeFromLengths } from "@/lib/metadata-capture/signature-header";
+import { maxSignedPassportPhotoBytes } from "@/lib/passport/passport-photo-item";
 import { createVincentDecoder } from "@/lib/passport/vin-decode";
 import {
   EVM_REFERENCE_AMOUNT_BASE_UNITS,
@@ -58,9 +53,7 @@ import {
 import {
   STORAGE_SERVICES,
   type StoragePaymentToken,
-  type StorageServiceId,
 } from "@/lib/storage/storage-service-rows";
-import { maxSignedPassportPhotoBytes } from "@/lib/storage/storage-upload";
 import {
   turboGetInfo,
   turboGetPriceBytes,
@@ -95,26 +88,22 @@ export type RunOptions = {
 };
 
 /**
- * Fixed canary VIN — must be present in the pinned Vincent dataset epoch
- * (`LIVE_VIN` in `test/vincent-integration.test.ts`).
+ * Fixed canary VIN (WMI 10R) — must be present in the pinned Vincent dataset
+ * epoch. `test/vincent-integration.test.ts` decodes the same VIN.
  */
 export const VINCENT_CANARY_VIN = "10RL00002LA123456";
+
+/**
+ * Settled mainnet ANS-104 item recorded in `test/fixtures/ar-gateway-metadata`
+ * (`RECORDED_IDS.type3Both`). Every read gateway must serve and prove it.
+ */
+export const SETTLED_GATEWAY_CANARY_DOCUMENT_ID =
+  "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw";
 const PHOTON_CANARY_QUERY = "Berlin";
 const COINGECKO_REQUIRED_RATES = ["ethUsd", "eurUsd", "btcUsd"] as const;
-const DISCOVERY_MAX_CANDIDATES = 20;
 const HTTP_PROBE_TIMEOUT_MS = 15_000;
 const RPC_TIMEOUT_MS = 15_000;
 const CANARY_USER_AGENT = "KargainProviderCanary/1.0";
-
-/**
- * Whether a read gateway keeps data (a settled id is pinned by the capture
- * owner) or purges it (the id is discovered in the same run, ADR 0020).
- * Exhaustive over the storage service ids: a new service must be classified.
- */
-const GATEWAY_RETENTION: Record<StorageServiceId, "settled" | "sandbox"> = {
-  "turbo-ardrive": "settled",
-  "turbo-ario-sandbox": "sandbox",
-};
 
 /** Token → VM, exhaustive: decides the reference quote amount. */
 const TOKEN_VM: Record<StoragePaymentToken, "evm" | "svm"> = {
@@ -219,7 +208,10 @@ export async function runTurboCanaries(opts: RunOptions = {}): Promise<CanaryRes
       result(
         "turbo-upload",
         "turbo-upload",
-        row.id,
+        // Printed on every run: the evidence for the photo bound and free limit.
+        upload.kind === "info"
+          ? `${row.id} (photo bound ${photoBound} B, free limit ${upload.freeUploadLimitBytes} B)`
+          : `${row.id} (photo bound ${photoBound} B)`,
         verdictTurboUploadLimit({ service: row.id, info: upload, photoBoundBytes: photoBound }),
       ),
     );
@@ -229,75 +221,6 @@ export async function runTurboCanaries(opts: RunOptions = {}): Promise<CanaryRes
 
 // ----------------------------------------------------------------- gateways
 
-/**
- * Recent transaction ids from the gateway's own GraphQL index (no tag filter).
- * Sandbox data is purged after ~3 days and may include L1 txs the capture
- * owner cannot prove; the canary tries each id through the product proof path.
- */
-const DISCOVERY_QUERY = `query Discover($first: Int!) {
-  transactions(first: $first, sort: HEIGHT_DESC) {
-    edges { node { id } }
-  }
-}`;
-
-/** Recent item ids from the gateway's own GraphQL index. */
-export async function discoverGatewayDocumentIds(
-  gateway: string,
-  fetchImpl: CanaryFetch,
-): Promise<string[]> {
-  const res = await fetchImpl(`${gateway.replace(/\/$/, "")}/graphql`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      query: DISCOVERY_QUERY,
-      variables: { first: DISCOVERY_MAX_CANDIDATES },
-    }),
-    signal: AbortSignal.timeout(METADATA_CAPTURE_TIMEOUT_MS),
-  });
-  if (!res.ok) return [];
-  const json = (await res.json()) as {
-    data?: { transactions?: { edges?: { node?: { id?: unknown } }[] } };
-  };
-  const ids: string[] = [];
-  for (const edge of json.data?.transactions?.edges ?? []) {
-    const id = edge.node?.id;
-    if (typeof id === "string") ids.push(id);
-  }
-  return ids;
-}
-
-function b64urlByteLength(s: string): number {
-  const pad = "=".repeat((4 - (s.length % 4)) % 4);
-  return Buffer.from(
-    (s + pad).replace(/-/g, "+").replace(/_/g, "/"),
-    "base64",
-  ).length;
-}
-
-/**
- * Keep only ids whose GraphQL header has owner/signature lengths the capture
- * owner proves (ANS-104 types 3 and 4). Uses the product header transport.
- */
-export async function filterProveableGatewayIds(
-  gateway: string,
-  ids: readonly string[],
-  fetchImpl: CanaryFetch,
-): Promise<string[]> {
-  const out: string[] = [];
-  for (const id of ids) {
-    const header = await httpFetchHeader(gateway, id, {
-      timeoutMs: METADATA_CAPTURE_TIMEOUT_MS,
-      fetch: fetchImpl,
-    });
-    if (header.kind !== "header") continue;
-    const ownerLen = b64urlByteLength(header.header.owner.key);
-    const sigLen = b64urlByteLength(header.header.signature);
-    if (signatureTypeFromLengths(ownerLen, sigLen) == null) continue;
-    out.push(id);
-  }
-  return out;
-}
-
 export async function runGatewayCanaries(opts: RunOptions = {}): Promise<CanaryResult[]> {
   const fetchImpl = opts.fetch ?? globalThis.fetch.bind(globalThis);
   const world = createHttpCaptureWorld(fetchImpl);
@@ -305,36 +228,14 @@ export async function runGatewayCanaries(opts: RunOptions = {}): Promise<CanaryR
   for (const row of Object.values(STORAGE_SERVICES)) {
     for (const gateway of row.readGateways) {
       const base = gateway.replace(/\/$/, "");
-      let ids: string[];
-      if (GATEWAY_RETENTION[row.id] === "settled") {
-        ids = [SETTLED_GATEWAY_CANARY_DOCUMENT_ID];
-      } else {
-        try {
-          const discovered = await discoverGatewayDocumentIds(base, fetchImpl);
-          ids = await filterProveableGatewayIds(base, discovered, fetchImpl);
-        } catch {
-          ids = [];
-        }
-      }
-      const attempts: GatewayAttempt[] = [];
-      for (const id of ids) {
-        const proven = await fetchProvenDocument(world, id, [base]);
-        attempts.push({ id, result: proven });
-        if (proven.doc != null) break;
-      }
+      const id = SETTLED_GATEWAY_CANARY_DOCUMENT_ID;
+      const proven = await fetchProvenDocument(world, id, [base]);
       out.push(
         result(
           "gateway",
           "gateway-proof",
           base,
-          verdictGateway({
-            gateway: base,
-            attempts,
-            emptyDetail:
-              GATEWAY_RETENTION[row.id] === "sandbox"
-                ? "gateway GraphQL listed transactions, but none had ANS-104 type 3/4 owner and signature lengths the capture owner proves"
-                : undefined,
-          }),
+          verdictGateway({ gateway: base, attempts: [{ id, result: proven }] }),
         ),
       );
     }

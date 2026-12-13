@@ -26,7 +26,7 @@
  * Chain access (EVM + SVM) comes only from injected ports.
  */
 
-import { getAddress, isAddress, isAddressEqual } from "viem";
+import { getAddress, isAddress } from "viem";
 
 import {
   clearStorageDepositRecord,
@@ -50,6 +50,7 @@ import type { StorageUploadPlan } from "@/lib/storage/storage-upload-plan";
 import type { StoragePaymentToken } from "@/lib/storage/storage-service-rows";
 import { storageServiceRow } from "@/lib/storage/storage-service-rows";
 import {
+  turboAddressesEqual,
   turboGetBalance,
   turboGetInfo,
   turboGetPriceToken,
@@ -512,15 +513,6 @@ export type StorageCreditResult =
 
 function ceilDiv(a: bigint, b: bigint): bigint {
   return (a + b - 1n) / b;
-}
-
-export function depositTargetAddressesEqual(
-  pinned: string,
-  reported: string,
-): boolean {
-  return isAddress(pinned) && isAddress(reported)
-    ? isAddressEqual(pinned, reported)
-    : pinned === reported;
 }
 
 /** ceil(shortfall × 11/10) in winc. */
@@ -1037,7 +1029,7 @@ async function verifyDepositTarget(
   }
   const reported = info.addresses[token];
   const same =
-    reported != null && depositTargetAddressesEqual(pinned, reported);
+    reported != null && turboAddressesEqual(pinned, reported);
   if (!same) {
     throw new StorageDepositRefusal("deposit_target_mismatch", {
       detail: reported == null ? "token_missing_in_info" : "address_differs",

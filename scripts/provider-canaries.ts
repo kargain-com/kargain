@@ -23,6 +23,7 @@ import {
   type IssueContext,
   type OpenCanaryIssue,
 } from "../lib/architecture/provider-canaries/types.js";
+import { runLayerZeroWireCanary } from "./lib/provider-canary-layerzero.js";
 
 function parseWriteIssues(argv: readonly string[]): boolean {
   const arg = argv.find((a) => a.startsWith("--write-issues"));
@@ -114,9 +115,6 @@ function printResults(results: readonly CanaryResult[]): void {
 async function main(): Promise<void> {
   const writeIssues = parseWriteIssues(process.argv.slice(2));
   const libResults = await runProviderCanaries();
-  // The wire tooling loads dotenv files when imported; import it only after the
-  // library canaries have read their owners, so no local env leaks into them.
-  const { runLayerZeroWireCanary } = await import("./lib/provider-canary-layerzero.js");
   const results = [...libResults, ...(await runLayerZeroWireCanary())];
   const findings = findingsOf(results);
   printResults(results);

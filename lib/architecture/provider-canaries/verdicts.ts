@@ -7,7 +7,7 @@
 import type { ProviderCanaryId, ProviderEntry } from "@/lib/architecture/providers";
 import type { Finding } from "@/lib/architecture/provider-canaries/types";
 import type { FetchProvenResult } from "@/lib/metadata-capture/run-pass";
-import { depositTargetAddressesEqual } from "@/lib/storage/storage-deposit";
+import { turboAddressesEqual } from "@/lib/storage/turbo-http";
 import type {
   TurboBytesPriceResult,
   TurboInfoResult,
@@ -72,7 +72,7 @@ export function verdictTurboDeposit(args: {
       ),
     ];
   }
-  if (!depositTargetAddressesEqual(args.pinned, reported)) {
+  if (!turboAddressesEqual(args.pinned, reported)) {
     return [
       finding(
         "turbo-payment",
@@ -155,14 +155,11 @@ export function verdictTurboPrice(args: {
 export type GatewayAttempt = { id: string; result: FetchProvenResult };
 
 /**
- * Green when one attempted document is fetched and proven. A sandbox gateway
- * passes several discovered ids; a durable gateway passes one pinned id.
+ * Green when the attempted document is fetched and proven against its id.
  */
 export function verdictGateway(args: {
   gateway: string;
   attempts: readonly GatewayAttempt[];
-  /** When set, replaces the default empty-attempts observation. */
-  emptyDetail?: string;
 }): Finding[] {
   if (args.attempts.length === 0) {
     return [
@@ -171,8 +168,7 @@ export function verdictGateway(args: {
         "gateway-proof",
         args.gateway,
         "a document id to fetch and prove",
-        args.emptyDetail ??
-          "no document id available: the gateway GraphQL index returned no transactions",
+        "no document id attempted",
       ),
     ];
   }

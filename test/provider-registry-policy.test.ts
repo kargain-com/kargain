@@ -12,10 +12,6 @@ import { fileURLToPath } from "node:url";
 
 import { ARCHITECTURAL_CHOKEPOINTS } from "../lib/architecture/chokepoints.ts";
 import {
-  GITLEAKS_LINUX_X64_SHA256,
-  GITLEAKS_VERSION,
-} from "../lib/architecture/gitleaks-pin.ts";
-import {
   matchProviderBase,
   PROVIDER_CANARY_IDS,
   PROVIDER_IDS,
@@ -185,12 +181,6 @@ describe("provider registry ↔ docs/engineering/providers.md", () => {
     assert.equal(matchProviderBase("https://sepolia.basescan.org/tx/")?.id, "explorer-basescan-sepolia");
     assert.equal(matchProviderBase("https://sepolia.base.org")?.id, "rpc-base-sepolia-official");
     assert.equal(matchProviderBase("https://unregistered.example"), undefined);
-  });
-
-  it("the gitleaks pin equals the workflow co-holder", () => {
-    const ci = fs.readFileSync(path.join(ROOT, ".github/workflows/ci.yml"), "utf8");
-    assert.ok(ci.includes(`GITLEAKS_VERSION: "${GITLEAKS_VERSION}"`));
-    assert.ok(ci.includes(`GITLEAKS_SHA256: "${GITLEAKS_LINUX_X64_SHA256}"`));
   });
 });
 
