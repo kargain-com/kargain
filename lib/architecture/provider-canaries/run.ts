@@ -20,6 +20,7 @@ import {
   verdictEvmRpc,
   verdictEvmRpcRegistry,
   verdictGateway,
+  verdictGatewayDiscovery,
   verdictHttpProbe,
   verdictMetadataStatus,
   verdictNonEmpty,
@@ -41,9 +42,13 @@ import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import { buildOsmEmbedUrl } from "@/lib/geo/osm-embed-url";
 import { createPhotonPlaceDirectory } from "@/lib/geo/adapters/photon";
 import { fetchCoinGeckoRates } from "@/lib/marketplace/coingecko-rates";
-import { createHttpCaptureWorld } from "@/lib/metadata-capture/http-gateway";
+import {
+  createHttpCaptureWorld,
+  httpDiscoverProductItemIds,
+} from "@/lib/metadata-capture/http-gateway";
 import { METADATA_CAPTURE_STALE_AFTER_MS } from "@/lib/metadata-capture/pass-timing";
 import { fetchProvenDocument } from "@/lib/metadata-capture/run-pass";
+import type { CaptureWorld } from "@/lib/metadata-capture/world";
 import { maxSignedPassportPhotoBytes } from "@/lib/passport/passport-photo-item";
 import { createVincentDecoder } from "@/lib/passport/vin-decode";
 import {
@@ -51,8 +56,15 @@ import {
   SVM_REFERENCE_AMOUNT_BASE_UNITS,
 } from "@/lib/storage/storage-deposit";
 import {
+  buildStorageItemTags,
+  kargainStorageTags,
+  storageMetadataItemFromJson,
+  type StorageTag,
+} from "@/lib/storage/storage-upload";
+import {
   STORAGE_SERVICES,
   type StoragePaymentToken,
+  type StorageServiceRow,
 } from "@/lib/storage/storage-service-rows";
 import {
   turboGetInfo,
@@ -93,9 +105,13 @@ export type RunOptions = {
  */
 export const VINCENT_CANARY_VIN = "10RL00002LA123456";
 
+/** Newest product items listed per discovery; the first that proves ends the probe. */
+const GATEWAY_DISCOVERY_ITEMS = 5;
+
 /**
  * Settled mainnet ANS-104 item recorded in `test/fixtures/ar-gateway-metadata`
- * (`RECORDED_IDS.type3Both`). Every read gateway must serve and prove it.
+ * (`RECORDED_IDS.type3Both`). Every read gateway of a `permanent` storage row
+ * must serve and prove it; `ephemeral` rows prove a discovered product item.
  */
 export const SETTLED_GATEWAY_CANARY_DOCUMENT_ID =
   "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw";
@@ -221,23 +237,68 @@ export async function runTurboCanaries(opts: RunOptions = {}): Promise<CanaryRes
 
 // ----------------------------------------------------------------- gateways
 
+/**
+ * Tags every product metadata item carries — read from the upload owner, never
+ * restated: `app` from the product tag set, `Content-Type` from the tags the
+ * owner builds for a JSON metadata item.
+ */
+function productMetadataDiscoveryTags(): StorageTag[] {
+  const tags = buildStorageItemTags(
+    storageMetadataItemFromJson({}, kargainStorageTags({ type: "canary" })),
+  );
+  return tags.filter((t) => t.name === "app" || t.name === "Content-Type");
+}
+
+/**
+ * One read gateway of one storage row proves a document of the kind the
+ * product reads through it: the pinned settled id where the service keeps data
+ * for good; the newest product item where it purges.
+ */
+export async function runReadGatewayCanary(
+  row: StorageServiceRow,
+  gateway: string,
+  world: CaptureWorld,
+): Promise<CanaryResult> {
+  const base = gateway.replace(/\/$/, "");
+  if (row.dataRetention === "permanent") {
+    const id = SETTLED_GATEWAY_CANARY_DOCUMENT_ID;
+    const proven = await fetchProvenDocument(world, id, [base]);
+    return result(
+      "gateway",
+      "gateway-proof",
+      base,
+      verdictGateway({ gateway: base, attempts: [{ id, result: proven }] }),
+    );
+  }
+  const discovery = await httpDiscoverProductItemIds(base, {
+    first: GATEWAY_DISCOVERY_ITEMS,
+    tags: productMetadataDiscoveryTags(),
+    timeoutMs: world.timeoutMs,
+    fetch: world.fetch,
+  });
+  const found = verdictGatewayDiscovery({ gateway: base, discovery });
+  if (discovery.kind !== "ids") {
+    return {
+      ...result("gateway", "gateway-proof", base, found.findings),
+      ...(found.notMeasured != null ? { notMeasured: found.notMeasured } : {}),
+    };
+  }
+  const attempts: GatewayAttempt[] = [];
+  for (const id of discovery.ids) {
+    const proven = await fetchProvenDocument(world, id, [base]);
+    attempts.push({ id, result: proven });
+    if (proven.doc != null) break;
+  }
+  return result("gateway", "gateway-proof", base, verdictGateway({ gateway: base, attempts }));
+}
+
 export async function runGatewayCanaries(opts: RunOptions = {}): Promise<CanaryResult[]> {
   const fetchImpl = opts.fetch ?? globalThis.fetch.bind(globalThis);
   const world = createHttpCaptureWorld(fetchImpl);
   const out: CanaryResult[] = [];
   for (const row of Object.values(STORAGE_SERVICES)) {
     for (const gateway of row.readGateways) {
-      const base = gateway.replace(/\/$/, "");
-      const id = SETTLED_GATEWAY_CANARY_DOCUMENT_ID;
-      const proven = await fetchProvenDocument(world, id, [base]);
-      out.push(
-        result(
-          "gateway",
-          "gateway-proof",
-          base,
-          verdictGateway({ gateway: base, attempts: [{ id, result: proven }] }),
-        ),
-      );
+      out.push(await runReadGatewayCanary(row, gateway, world));
     }
   }
   const empty = verdictNonEmpty("gateway", "gateway-proof", "read gateways", out.length);

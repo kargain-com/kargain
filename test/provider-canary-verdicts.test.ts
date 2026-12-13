@@ -18,6 +18,12 @@ import type {
   IssueContext,
 } from "@/lib/architecture/provider-canaries/types";
 import {
+  runReadGatewayCanary,
+  SETTLED_GATEWAY_CANARY_DOCUMENT_ID,
+} from "@/lib/architecture/provider-canaries/run";
+import type { CaptureFetch } from "@/lib/metadata-capture/world";
+import { STORAGE_SERVICES } from "@/lib/storage/storage-service-rows";
+import {
   verdictChainlinkFeed,
   verdictCoinGecko,
   verdictEvmRpc,
@@ -98,6 +104,26 @@ function assertRed(findings: readonly Finding[], needles: readonly string[]): st
 }
 
 const SANDBOX_PIN = turboFixtureInfo.addresses.ethereum!;
+
+const SANDBOX_ROW = STORAGE_SERVICES["turbo-ario-sandbox"];
+const PERMANENT_ROW = STORAGE_SERVICES["turbo-ardrive"];
+const UNSERVED_ITEM_ID = "A".repeat(43);
+
+/** Answers the product-item discovery query itself; every other request goes to `inner`. */
+function discoveryFetch(inner: CaptureFetch, ids: readonly string[]): CaptureFetch {
+  return async (input, init) => {
+    const body = typeof init?.body === "string" ? init.body : "";
+    if (body.includes("transactions(")) {
+      return new Response(
+        JSON.stringify({
+          data: { transactions: { edges: ids.map((id) => ({ node: { id } })) } },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+    return inner(input, init);
+  };
+}
 
 describe("provider canary verdicts — recorded responses are green", () => {
   it("deposit target equals the pin; checksum case does not matter", async () => {
@@ -284,6 +310,59 @@ describe("provider canary verdicts — planted drift is red with an issue body",
   it("a gateway with no document to prove is red, never green over an empty set", () => {
     const findings = verdictGateway({ gateway: "https://ar-io.dev", attempts: [] });
     assertRed(findings, ["https://ar-io.dev", "no document"]);
+  });
+
+  it("a sandbox gateway whose GraphQL discovery fails", async () => {
+    const world = {
+      ...worldWithHarnessPassport(),
+      fetch: async () => new Response("down", { status: 503 }),
+    };
+    const out = await runReadGatewayCanary(SANDBOX_ROW, HARNESS_GATEWAY_A, world);
+    assert.equal(out.notMeasured, undefined);
+    assertRed(out.findings, ["gateway-proof", HARNESS_GATEWAY_A, "status_503"]);
+  });
+
+  it("a sandbox product item with a broken header", async () => {
+    const harness = readHarnessPassport("type3");
+    const base = worldWithHarnessPassport({ brokenHeaderOnly: true });
+    const world = {
+      ...base,
+      fetch: discoveryFetch(base.fetch, [harness.id]),
+    };
+    const out = await runReadGatewayCanary(SANDBOX_ROW, HARNESS_GATEWAY_A, world);
+    assert.equal(out.notMeasured, undefined);
+    assertRed(out.findings, ["gateway-proof", HARNESS_GATEWAY_A, harness.id, "broken_header"]);
+  });
+
+  it("a sandbox with no product item is not measured and has no finding", async () => {
+    const base = worldWithHarnessPassport();
+    const world = { ...base, fetch: discoveryFetch(base.fetch, []) };
+    const out = await runReadGatewayCanary(SANDBOX_ROW, HARNESS_GATEWAY_A, world);
+    assert.deepEqual(out.findings, []);
+    assert.match(out.notMeasured ?? "", /no product item/);
+  });
+
+  it("a sandbox with a proving product item is green; newest-first falls through a failed proof", async () => {
+    const harness = readHarnessPassport("type3");
+    const base = worldWithHarnessPassport();
+    const world = {
+      ...base,
+      fetch: discoveryFetch(base.fetch, [UNSERVED_ITEM_ID, harness.id]),
+    };
+    const out = await runReadGatewayCanary(SANDBOX_ROW, HARNESS_GATEWAY_A, world);
+    assert.deepEqual(out.findings, []);
+    assert.equal(out.notMeasured, undefined);
+  });
+
+  it("a permanent row still proves the pinned settled id, not a discovered item", async () => {
+    const gateway = "https://turbo-gateway.com";
+    const base = worldWithRecordedMainnetItem({
+      gateway,
+      id: SETTLED_GATEWAY_CANARY_DOCUMENT_ID,
+    });
+    const out = await runReadGatewayCanary(PERMANENT_ROW, gateway, base);
+    assert.deepEqual(out.findings, []);
+    assert.equal(out.notMeasured, undefined);
   });
 
   it("a null or stale lastPassCompletedAt", () => {

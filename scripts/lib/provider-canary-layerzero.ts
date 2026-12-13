@@ -4,24 +4,14 @@
  * and `lib/` must not import `scripts/`; its verdict is the pure one in the
  * canary library.
  *
- * Its import graph never loads `bridge-wire.ts` or dotenv: gateways come from the
- * commercial registry, RPC URLs from their `lib/` owner, and the §7.6 asserts
- * from `layerzero-pathway.ts`. Read-only; no key and no environment variable.
+ * Its import graph never loads `bridge-wire.ts` or dotenv: pathways come from
+ * the bridge owner (hub, spokes and EIDs of `bridge-config`), gateways from the
+ * commercial registry, RPC clients from their `lib/` owner, and the §7.6 asserts
+ * from the one read-only verifier `layerzero-wire-readonly.ts` that the wire
+ * tool also runs. Read-only; no key and no environment variable of its own.
  */
 
-import { createRequire } from "node:module";
-import {
-  createPublicClient,
-  decodeAbiParameters,
-  getAddress,
-  http,
-  isHex,
-  type Abi,
-  type Address,
-  type Hex,
-  type PublicClient,
-} from "viem";
-import { baseSepolia, sepolia } from "viem/chains";
+import type { Abi } from "viem";
 
 import type { CanaryResult } from "../../lib/architecture/provider-canaries/types.js";
 import {
@@ -29,221 +19,75 @@ import {
   type LayerZeroWireObservation,
 } from "../../lib/architecture/provider-canaries/verdicts.js";
 import { KarPassportBridgeGatewayAbi } from "../../lib/contracts/abis.generated.js";
-import { bridgeGatewayAddress } from "../../lib/web3/deployment-addresses.js";
 import {
-  ETHEREUM_SEPOLIA_CHAIN_ID,
-  ETHEREUM_SEPOLIA_PUBLIC_RPC,
-  SEPOLIA_CHAIN_ID,
-  SEPOLIA_PUBLIC_RPC,
-} from "../../lib/web3/sepolia-addresses.js";
+  BRIDGE_HUB_CHAIN_ID,
+  commercialSpokeChainIds,
+  EID_BY_CHAIN,
+} from "../../lib/web3/bridge/bridge-config.js";
+import { commercialEip155Ids } from "../../lib/web3/commercial-active.js";
+import { bridgeGatewayAddress } from "../../lib/web3/deployment-addresses.js";
+import { getPublicClient } from "../../lib/web3/public-client.js";
 import {
   buildSnapshotFromMetadata,
-  EID_HUB,
-  EID_SPOKE,
   fetchLayerZeroMetadata,
   loadLayerZeroMetadataSnapshot,
   readCommittedSnapshotFile,
-  type LayerZeroMetadataSnapshot,
 } from "./layerzero-metadata.js";
+import { assertReciprocalPeers } from "./layerzero-pathway.js";
 import {
-  assertLibrariesPinned,
-  assertNoDeadDvnInRequired,
-  assertReciprocalPeers,
-  assertRequiredDvnCount,
-  buildEnforcedOptions,
-  buildExecutorConfig,
-  buildUlnConfig,
-  CONFIG_TYPE_EXECUTOR,
-  CONFIG_TYPE_ULN,
-  encodeExecutorConfig,
-  encodeUlnConfig,
-  peerToBytes32,
-  requireEvmChain,
-  requiredDvnsForPathway,
-  ulnConfirmationsForDirection,
-} from "./layerzero-pathway.js";
+  assertPathwaySideReadOnly,
+  loadEndpointMessageLibAbi,
+} from "./layerzero-wire-readonly.js";
 
-const require = createRequire(import.meta.url);
-
-function loadEndpointAbi(): Abi {
-  const json = require(
-    "@layerzerolabs/lz-evm-protocol-v2/artifacts/contracts/interfaces/IMessageLibManager.sol/IMessageLibManager.json",
-  ) as { abi: Abi };
-  return json.abi;
+function eidOf(chainId: number): number {
+  const eid = EID_BY_CHAIN[chainId];
+  if (eid == null) throw new Error(`bridge-config has no EID for chain ${chainId}`);
+  return eid;
 }
 
-type Side = {
-  label: string;
-  localEid: number;
-  remoteEid: number;
-  oapp: Address;
-  remoteOApp: Address;
-  client: PublicClient;
-};
-
-function decodeRequiredDvns(config: Hex): { count: number; required: Address[] } {
-  const [decoded] = decodeAbiParameters(
-    [
-      {
-        type: "tuple",
-        components: [
-          { name: "confirmations", type: "uint64" },
-          { name: "requiredDVNCount", type: "uint8" },
-          { name: "optionalDVNCount", type: "uint8" },
-          { name: "optionalDVNThreshold", type: "uint8" },
-          { name: "requiredDVNs", type: "address[]" },
-          { name: "optionalDVNs", type: "address[]" },
-        ],
-      },
-    ],
-    config,
-  );
-  return {
-    count: Number(decoded.requiredDVNCount),
-    required: decoded.requiredDVNs.map((a) => getAddress(a)),
-  };
-}
-
-function sameHex(a: Hex, b: Hex): boolean {
-  return a.toLowerCase() === b.toLowerCase();
-}
-
-/** Read-only counterpart of the wire tool's per-side §7.6 assertions. */
-async function sideErrors(
-  side: Side,
-  snapshot: LayerZeroMetadataSnapshot,
-  endpointAbi: Abi,
-): Promise<string[]> {
-  const errors: string[] = [];
-  const fail = (message: string): void => {
-    errors.push(`${side.label}: ${message}`);
-  };
-  const chain = requireEvmChain(snapshot, side.localEid);
-  const endpoint = getAddress(chain.endpointV2);
-  const { client, oapp, remoteEid } = side;
-  const read = <T>(
-    address: Address,
-    abi: Abi,
-    functionName: string,
-    args: readonly unknown[],
-  ): Promise<T> =>
-    client.readContract({ address, abi, functionName, args }) as Promise<T>;
-
-  const uln = buildUlnConfig({
-    confirmations: ulnConfirmationsForDirection(snapshot, side.localEid, remoteEid),
-    requiredDVNs: requiredDvnsForPathway(snapshot, side.localEid, remoteEid),
-  });
-  const expectedUln = encodeUlnConfig(uln);
-  const expectedExecutor = encodeExecutorConfig(buildExecutorConfig(chain.executor));
-
-  const peer = await read<Hex>(
-    oapp,
-    KarPassportBridgeGatewayAbi as Abi,
-    "peers",
-    [remoteEid],
-  );
-  const expectedPeer = peerToBytes32(remoteEid, side.remoteOApp);
-  if (!sameHex(peer, expectedPeer)) {
-    fail(`peer for eid ${remoteEid} not set (got ${peer})`);
-  }
-
-  const sendLibrary = getAddress(
-    await read<Address>(endpoint, endpointAbi, "getSendLibrary", [oapp, remoteEid]),
-  );
-  const isDefaultSend = await read<boolean>(endpoint, endpointAbi, "isDefaultSendLibrary", [
-    oapp,
-    remoteEid,
-  ]);
-  const [receiveRaw, isDefaultReceive] = await read<[Address, boolean]>(
-    endpoint,
-    endpointAbi,
-    "getReceiveLibrary",
-    [oapp, remoteEid],
-  );
-  const receiveLibrary = getAddress(receiveRaw);
-  errors.push(
-    ...assertLibrariesPinned(chain, {
-      sendLibrary,
-      receiveLibrary,
-      isDefaultSend,
-      isDefaultReceive,
-    }).map((e) => `${side.label}: ${e}`),
-  );
-
-  const config = (lib: Address, type: number): Promise<Hex> =>
-    read<Hex>(endpoint, endpointAbi, "getConfig", [oapp, lib, remoteEid, type]);
-  const sendUln = await config(sendLibrary, CONFIG_TYPE_ULN);
-  const sendExecutor = await config(sendLibrary, CONFIG_TYPE_EXECUTOR);
-  const receiveUln = await config(receiveLibrary, CONFIG_TYPE_ULN);
-  if (!sameHex(sendUln, expectedUln) || !sameHex(sendExecutor, expectedExecutor)) {
-    fail("send-lib ULN/Executor config not pinned to snapshot");
-  }
-  if (!sameHex(receiveUln, expectedUln)) {
-    fail("receive-lib ULN config not pinned to snapshot");
-  }
-  if (isHex(sendUln) && sendUln !== "0x") {
-    const decoded = decodeRequiredDvns(sendUln);
-    errors.push(
-      ...assertRequiredDvnCount(decoded.count).map((e) => `${side.label}: ${e}`),
-      ...assertNoDeadDvnInRequired(decoded.required, chain.deadDvn).map(
-        (e) => `${side.label}: ${e}`,
-      ),
-    );
-  } else {
-    fail("unable to read send ULN config for DVN asserts");
-  }
-
-  for (const param of buildEnforcedOptions(remoteEid)) {
-    const current = await read<Hex>(
-      oapp,
-      KarPassportBridgeGatewayAbi as Abi,
-      "enforcedOptions",
-      [param.eid, param.msgType],
-    );
-    if (!sameHex(current, param.options)) {
-      fail(`enforcedOptions msgType ${param.msgType} not set`);
-    }
-  }
-  return errors;
-}
-
+/** §7.6 errors of every hub↔spoke pathway the bridge owner defines. */
 async function wireErrors(): Promise<string[]> {
   const snapshot = loadLayerZeroMetadataSnapshot();
-  const endpointAbi = loadEndpointAbi();
-  const hubOApp = bridgeGatewayAddress(SEPOLIA_CHAIN_ID);
-  const spokeOApp = bridgeGatewayAddress(ETHEREUM_SEPOLIA_CHAIN_ID);
-  const errors = assertReciprocalPeers({
-    hubEid: EID_HUB,
-    spokeEid: EID_SPOKE,
-    hubOApp,
-    spokeOApp,
-  });
-  const sides: Side[] = [
-    {
-      label: "HUB Base Sepolia",
-      localEid: EID_HUB,
-      remoteEid: EID_SPOKE,
-      oapp: hubOApp,
-      remoteOApp: spokeOApp,
-      client: createPublicClient({
-        chain: baseSepolia,
-        transport: http(SEPOLIA_PUBLIC_RPC),
-      }) as PublicClient,
-    },
-    {
-      label: "SPOKE Ethereum Sepolia",
-      localEid: EID_SPOKE,
-      remoteEid: EID_HUB,
-      oapp: spokeOApp,
-      remoteOApp: hubOApp,
-      client: createPublicClient({
-        chain: sepolia,
-        transport: http(ETHEREUM_SEPOLIA_PUBLIC_RPC),
-      }) as PublicClient,
-    },
-  ];
-  for (const side of sides) {
-    errors.push(...(await sideErrors(side, snapshot, endpointAbi)));
+  const endpointAbi: Abi = loadEndpointMessageLibAbi();
+  const oappAbi = KarPassportBridgeGatewayAbi as Abi;
+  const chains = commercialEip155Ids();
+  const hubChain = chains.find((id) => id === BRIDGE_HUB_CHAIN_ID);
+  if (hubChain == null) throw new Error("bridge hub chain is not an EVM commercial stack");
+  const spokeIds = commercialSpokeChainIds();
+  const spokeChains = chains.filter((id) => spokeIds.includes(id));
+  if (spokeChains.length === 0) throw new Error("bridge has no EVM spoke chain");
+
+  const hubEid = eidOf(hubChain);
+  const hubOApp = bridgeGatewayAddress(hubChain);
+  const errors: string[] = [];
+  for (const spokeChain of spokeChains) {
+    const spokeEid = eidOf(spokeChain);
+    const spokeOApp = bridgeGatewayAddress(spokeChain);
+    errors.push(...assertReciprocalPeers({ hubEid, spokeEid, hubOApp, spokeOApp }));
+    errors.push(
+      ...(await assertPathwaySideReadOnly({
+        snapshot,
+        label: `HUB ${hubChain} (EID ${hubEid})`,
+        localEid: hubEid,
+        remoteEid: spokeEid,
+        oapp: hubOApp,
+        remoteOApp: spokeOApp,
+        publicClient: getPublicClient(hubChain),
+        oappAbi,
+        endpointAbi,
+      })),
+      ...(await assertPathwaySideReadOnly({
+        snapshot,
+        label: `SPOKE ${spokeChain} (EID ${spokeEid})`,
+        localEid: spokeEid,
+        remoteEid: hubEid,
+        oapp: spokeOApp,
+        remoteOApp: hubOApp,
+        publicClient: getPublicClient(spokeChain),
+        oappAbi,
+        endpointAbi,
+      })),
+    );
   }
   return errors;
 }

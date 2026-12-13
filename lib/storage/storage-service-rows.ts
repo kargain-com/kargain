@@ -12,6 +12,8 @@ export type StoragePaymentToken = "base-eth" | "ethereum" | "solana";
 
 export type StorageServiceId = "turbo-ardrive" | "turbo-ario-sandbox";
 
+export type StorageDataRetention = "permanent" | "ephemeral";
+
 /**
  * Every payment token a service accepts has a pinned deposit address —
  * required by type (no Partial).
@@ -31,6 +33,12 @@ export type StorageServiceRow = {
   paymentBase: string;
   /** Ordered read gateways; first is the service-declared gateway. */
   readGateways: readonly string[];
+  /**
+   * Whether the service keeps data for good. `ephemeral` rows purge after a
+   * retention window, so no fixed document id outlives it: provider canaries
+   * discover a current product item instead of reading a pinned id.
+   */
+  dataRetention: StorageDataRetention;
   maxSingleRequestBytes: number;
   pinnedDepositAddresses: PinnedDepositAddresses;
 };
@@ -52,6 +60,7 @@ const TURBO_ARDRIVE: StorageServiceRow = {
   uploadBase: "https://upload.ardrive.io/v1",
   paymentBase: "https://payment.ardrive.io/v1",
   readGateways: ["https://turbo-gateway.com", "https://arweave.net"],
+  dataRetention: "permanent",
   maxSingleRequestBytes: STORAGE_MAX_SINGLE_REQUEST_BYTES,
   pinnedDepositAddresses: {
     ethereum: "0x6A0A10FFD285c971B841bee8892878c0d583Bf67",
@@ -66,6 +75,7 @@ const TURBO_ARIO_SANDBOX: StorageServiceRow = {
   uploadBase: "https://upload.services.ar-io.dev/v1",
   paymentBase: "https://payment.services.ar-io.dev/v1",
   readGateways: ["https://ar-io.dev"],
+  dataRetention: "ephemeral",
   maxSingleRequestBytes: STORAGE_MAX_SINGLE_REQUEST_BYTES,
   pinnedDepositAddresses: {
     ethereum: "0x9B13eb5096264B12532b8C648Eba4A662b4078ce",

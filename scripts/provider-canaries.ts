@@ -104,8 +104,12 @@ function applyIssueAction(action: IssueAction): void {
 
 function printResults(results: readonly CanaryResult[]): void {
   for (const r of results) {
-    const status = r.findings.length === 0 ? "ok  " : "FAIL";
+    const status =
+      r.findings.length > 0 ? "FAIL" : r.notMeasured != null ? "skip" : "ok  ";
     process.stdout.write(`${status} ${r.canary} ${r.check} ${r.subject}\n`);
+    if (r.findings.length === 0 && r.notMeasured != null) {
+      process.stdout.write(`       not measured: ${r.notMeasured}\n`);
+    }
     for (const f of r.findings) {
       process.stdout.write(`       expected: ${f.expected}\n       observed: ${f.observed}\n`);
     }
@@ -119,7 +123,7 @@ async function main(): Promise<void> {
   const findings = findingsOf(results);
   printResults(results);
   process.stdout.write(
-    `\ncanaries: ${results.length}, findings: ${findings.length}\n`,
+    `\ncanaries: ${results.length}, not measured: ${results.filter((r) => r.notMeasured != null).length}, findings: ${findings.length}\n`,
   );
   if (writeIssues) {
     applyIssueAction(

@@ -6,6 +6,7 @@
 
 import type { ProviderCanaryId, ProviderEntry } from "@/lib/architecture/providers";
 import type { Finding } from "@/lib/architecture/provider-canaries/types";
+import type { CaptureDiscoveryResult } from "@/lib/metadata-capture/http-gateway";
 import type { FetchProvenResult } from "@/lib/metadata-capture/run-pass";
 import { turboAddressesEqual } from "@/lib/storage/turbo-http";
 import type {
@@ -188,6 +189,39 @@ export function verdictGateway(args: {
       observed,
     ),
   ];
+}
+
+/**
+ * Discovery of a current product item on an ephemeral gateway. A failed query
+ * is a finding; a gateway that holds no product item has nothing to measure
+ * and is reported as not measured, never as a finding.
+ */
+export function verdictGatewayDiscovery(args: {
+  gateway: string;
+  discovery: CaptureDiscoveryResult;
+}): { findings: Finding[]; notMeasured: string | null } {
+  const { discovery } = args;
+  if (discovery.kind === "none") {
+    return {
+      findings: [
+        finding(
+          "gateway",
+          "gateway-proof",
+          args.gateway,
+          "GraphQL lists the newest product items",
+          `discovery failed: ${discovery.reason}`,
+        ),
+      ],
+      notMeasured: null,
+    };
+  }
+  if (discovery.kind === "empty") {
+    return {
+      findings: [],
+      notMeasured: "no product item within retention",
+    };
+  }
+  return { findings: [], notMeasured: null };
 }
 
 // ---------------------------------------------------------- metadata status
