@@ -31,11 +31,15 @@ export const GRAPHQL_QUERY = `query MetadataItem($id: ID!) {
 }`;
 
 /**
- * Newest items matching a tag filter, newest first. Ids only: the header and
- * bytes of a found item are fetched and proven through the capture transport.
+ * Recent items matching a tag filter. Ids only: the header and bytes of a
+ * found item are fetched and proven through the capture transport.
+ *
+ * No `sort: HEIGHT_DESC`: sandbox Turbo items are never posted to Arweave, so
+ * they have no block height; height order is the wrong notion of "newest" for
+ * the ephemeral row and can miss them. The gateway's default order is used.
  */
 export const PRODUCT_ITEM_DISCOVERY_QUERY = `query ProductItems($first: Int!, $tags: [TagFilter!]) {
-  transactions(first: $first, sort: HEIGHT_DESC, tags: $tags) {
+  transactions(first: $first, tags: $tags) {
     edges { node { id } }
   }
 }`;

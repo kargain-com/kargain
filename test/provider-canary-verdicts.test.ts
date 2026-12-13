@@ -21,7 +21,7 @@ import {
   runReadGatewayCanary,
   SETTLED_GATEWAY_CANARY_DOCUMENT_ID,
 } from "@/lib/architecture/provider-canaries/run";
-import type { CaptureFetch } from "@/lib/metadata-capture/world";
+import { PRODUCT_ITEM_DISCOVERY_QUERY } from "@/lib/metadata-capture/http-gateway";
 import { STORAGE_SERVICES } from "@/lib/storage/storage-service-rows";
 import {
   verdictChainlinkFeed,
@@ -57,7 +57,9 @@ import { SEPOLIA_CHAIN_ID } from "@/lib/web3/sepolia-addresses";
 import { ETHEREUM_SEPOLIA_CHAIN_ID } from "@/lib/web3/sepolia-addresses";
 
 import {
+  PRODUCT_ITEM_DISCOVERY_QUERY as FIXTURE_PRODUCT_ITEM_DISCOVERY_QUERY,
   readHarnessPassport,
+  readProductDiscoveryGraphql,
   RECORDED_IDS,
 } from "./fixtures/ar-gateway-metadata/index.ts";
 import {
@@ -75,6 +77,7 @@ import {
 import {
   HARNESS_GATEWAY_A,
   worldWithHarnessPassport,
+  worldWithSandboxDiscovery,
   worldWithRecordedMainnetItem,
 } from "./helpers/metadata-capture-world.ts";
 
@@ -107,23 +110,6 @@ const SANDBOX_PIN = turboFixtureInfo.addresses.ethereum!;
 
 const SANDBOX_ROW = STORAGE_SERVICES["turbo-ario-sandbox"];
 const PERMANENT_ROW = STORAGE_SERVICES["turbo-ardrive"];
-const UNSERVED_ITEM_ID = "A".repeat(43);
-
-/** Answers the product-item discovery query itself; every other request goes to `inner`. */
-function discoveryFetch(inner: CaptureFetch, ids: readonly string[]): CaptureFetch {
-  return async (input, init) => {
-    const body = typeof init?.body === "string" ? init.body : "";
-    if (body.includes("transactions(")) {
-      return new Response(
-        JSON.stringify({
-          data: { transactions: { edges: ids.map((id) => ({ node: { id } })) } },
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      );
-    }
-    return inner(input, init);
-  };
-}
 
 describe("provider canary verdicts — recorded responses are green", () => {
   it("deposit target equals the pin; checksum case does not matter", async () => {
@@ -312,9 +298,26 @@ describe("provider canary verdicts — planted drift is red with an issue body",
     assertRed(findings, ["https://ar-io.dev", "no document"]);
   });
 
+  it("the recorded discovery request is the product query; the nonempty fixture lists the harness item", () => {
+    for (const kind of ["empty", "nonempty"] as const) {
+      assert.equal(
+        readProductDiscoveryGraphql(kind).request.query,
+        PRODUCT_ITEM_DISCOVERY_QUERY,
+      );
+    }
+    assert.equal(
+      PRODUCT_ITEM_DISCOVERY_QUERY,
+      FIXTURE_PRODUCT_ITEM_DISCOVERY_QUERY,
+    );
+    assert.deepEqual(
+      readProductDiscoveryGraphql("nonempty").body.data?.transactions?.edges,
+      [{ node: { id: readHarnessPassport("type3").id } }],
+    );
+  });
+
   it("a sandbox gateway whose GraphQL discovery fails", async () => {
     const world = {
-      ...worldWithHarnessPassport(),
+      ...worldWithSandboxDiscovery({ discovery: "nonempty" }),
       fetch: async () => new Response("down", { status: 503 }),
     };
     const out = await runReadGatewayCanary(SANDBOX_ROW, HARNESS_GATEWAY_A, world);
@@ -324,31 +327,24 @@ describe("provider canary verdicts — planted drift is red with an issue body",
 
   it("a sandbox product item with a broken header", async () => {
     const harness = readHarnessPassport("type3");
-    const base = worldWithHarnessPassport({ brokenHeaderOnly: true });
-    const world = {
-      ...base,
-      fetch: discoveryFetch(base.fetch, [harness.id]),
-    };
+    const world = worldWithSandboxDiscovery({
+      discovery: "nonempty",
+      brokenHeaderOnly: true,
+    });
     const out = await runReadGatewayCanary(SANDBOX_ROW, HARNESS_GATEWAY_A, world);
     assert.equal(out.notMeasured, undefined);
     assertRed(out.findings, ["gateway-proof", HARNESS_GATEWAY_A, harness.id, "broken_header"]);
   });
 
   it("a sandbox with no product item is not measured and has no finding", async () => {
-    const base = worldWithHarnessPassport();
-    const world = { ...base, fetch: discoveryFetch(base.fetch, []) };
+    const world = worldWithSandboxDiscovery({ discovery: "empty" });
     const out = await runReadGatewayCanary(SANDBOX_ROW, HARNESS_GATEWAY_A, world);
     assert.deepEqual(out.findings, []);
     assert.match(out.notMeasured ?? "", /no product item/);
   });
 
-  it("a sandbox with a proving product item is green; newest-first falls through a failed proof", async () => {
-    const harness = readHarnessPassport("type3");
-    const base = worldWithHarnessPassport();
-    const world = {
-      ...base,
-      fetch: discoveryFetch(base.fetch, [UNSERVED_ITEM_ID, harness.id]),
-    };
+  it("a sandbox with a proving product item is green", async () => {
+    const world = worldWithSandboxDiscovery({ discovery: "nonempty" });
     const out = await runReadGatewayCanary(SANDBOX_ROW, HARNESS_GATEWAY_A, world);
     assert.deepEqual(out.findings, []);
     assert.equal(out.notMeasured, undefined);

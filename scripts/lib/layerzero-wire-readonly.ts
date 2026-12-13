@@ -76,10 +76,17 @@ function sameHex(a: Hex, b: Hex): boolean {
   return a.toLowerCase() === b.toLowerCase();
 }
 
+function messageOf(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 /**
  * §7.6 errors of one side of a pathway, read from chain now. Empty array means
  * the side matches the snapshot. `remoteOApp` is an address for an EVM remote
  * and a base58 pubkey for an SVM remote (see `peerToBytes32`).
+ *
+ * A failed RPC/contract read is reported as a read failure of that call — never
+ * as a snapshot mismatch — so a public-RPC timeout cannot look like §7.6 drift.
  */
 export async function assertPathwaySideReadOnly(args: {
   snapshot: LayerZeroMetadataSnapshot;
@@ -99,8 +106,27 @@ export async function assertPathwaySideReadOnly(args: {
   };
   const chain = requireEvmChain(snapshot, localEid);
   const endpoint = getAddress(chain.endpointV2);
-  const read = <T>(address: Address, abi: Abi, functionName: string, fnArgs: readonly unknown[]): Promise<T> =>
-    publicClient.readContract({ address, abi, functionName, args: fnArgs }) as Promise<T>;
+
+  /** One rule: catch → read failure of this call; never rephrase as drift. */
+  const readOrFail = async <T>(
+    call: string,
+    address: Address,
+    abi: Abi,
+    functionName: string,
+    fnArgs: readonly unknown[],
+  ): Promise<T | null> => {
+    try {
+      return (await publicClient.readContract({
+        address,
+        abi,
+        functionName,
+        args: fnArgs,
+      })) as T;
+    } catch (err) {
+      fail(`read failed: ${call}: ${messageOf(err)}`);
+      return null;
+    }
+  };
 
   const uln = buildUlnConfig({
     confirmations: ulnConfirmationsForDirection(snapshot, localEid, remoteEid),
@@ -113,27 +139,40 @@ export async function assertPathwaySideReadOnly(args: {
   if (remoteOApp === "" || remoteOApp === zeroAddress) {
     fail("remote OApp address unavailable — cannot assert peer");
   } else {
-    const peer = await read<Hex>(oapp, args.oappAbi, "peers", [remoteEid]);
-    if (!sameHex(peer, peerToBytes32(remoteEid, remoteOApp))) {
+    const peer = await readOrFail<Hex>("peers", oapp, args.oappAbi, "peers", [remoteEid]);
+    if (peer != null && !sameHex(peer, peerToBytes32(remoteEid, remoteOApp))) {
       fail(`peer for eid ${remoteEid} not set (got ${peer})`);
     }
   }
 
   // --- libraries ---
-  const sendLibrary = getAddress(
-    await read<Address>(endpoint, args.endpointAbi, "getSendLibrary", [oapp, remoteEid]),
+  const sendLibraryRaw = await readOrFail<Address>(
+    "getSendLibrary",
+    endpoint,
+    args.endpointAbi,
+    "getSendLibrary",
+    [oapp, remoteEid],
   );
-  const isDefaultSend = await read<boolean>(endpoint, args.endpointAbi, "isDefaultSendLibrary", [
-    oapp,
-    remoteEid,
-  ]);
-  const [receiveRaw, isDefaultReceive] = await read<[Address, boolean]>(
+  const isDefaultSend = await readOrFail<boolean>(
+    "isDefaultSendLibrary",
+    endpoint,
+    args.endpointAbi,
+    "isDefaultSendLibrary",
+    [oapp, remoteEid],
+  );
+  const receivePair = await readOrFail<[Address, boolean]>(
+    "getReceiveLibrary",
     endpoint,
     args.endpointAbi,
     "getReceiveLibrary",
     [oapp, remoteEid],
   );
-  const receiveLibrary = getAddress(receiveRaw);
+  if (sendLibraryRaw == null || isDefaultSend == null || receivePair == null) {
+    return errors;
+  }
+  const sendLibrary = getAddress(sendLibraryRaw);
+  const receiveLibrary = getAddress(receivePair[0]);
+  const isDefaultReceive = receivePair[1];
   errors.push(
     ...assertLibrariesPinned(chain, {
       sendLibrary,
@@ -144,24 +183,33 @@ export async function assertPathwaySideReadOnly(args: {
   );
 
   // --- ULN + Executor config, DVN asserts ---
-  const config = (lib: Address, type: number): Promise<Hex> =>
-    read<Hex>(endpoint, args.endpointAbi, "getConfig", [oapp, lib, remoteEid, type]);
-  let sendUln: Hex | null = null;
-  try {
-    sendUln = await config(sendLibrary, CONFIG_TYPE_ULN);
-    const sendExecutor = await config(sendLibrary, CONFIG_TYPE_EXECUTOR);
+  const sendUln = await readOrFail<Hex>(
+    "getConfig(send ULN)",
+    endpoint,
+    args.endpointAbi,
+    "getConfig",
+    [oapp, sendLibrary, remoteEid, CONFIG_TYPE_ULN],
+  );
+  const sendExecutor = await readOrFail<Hex>(
+    "getConfig(send Executor)",
+    endpoint,
+    args.endpointAbi,
+    "getConfig",
+    [oapp, sendLibrary, remoteEid, CONFIG_TYPE_EXECUTOR],
+  );
+  if (sendUln != null && sendExecutor != null) {
     if (!sameHex(sendUln, expectedUln) || !sameHex(sendExecutor, expectedExecutor)) {
       fail("send-lib ULN/Executor config not pinned to snapshot");
     }
-  } catch {
-    fail("send-lib ULN/Executor config not pinned to snapshot");
   }
-  try {
-    const receiveUln = await config(receiveLibrary, CONFIG_TYPE_ULN);
-    if (!sameHex(receiveUln, expectedUln)) {
-      fail("receive-lib ULN config not pinned to snapshot");
-    }
-  } catch {
+  const receiveUln = await readOrFail<Hex>(
+    "getConfig(receive ULN)",
+    endpoint,
+    args.endpointAbi,
+    "getConfig",
+    [oapp, receiveLibrary, remoteEid, CONFIG_TYPE_ULN],
+  );
+  if (receiveUln != null && !sameHex(receiveUln, expectedUln)) {
     fail("receive-lib ULN config not pinned to snapshot");
   }
   if (sendUln != null && isHex(sendUln) && sendUln !== "0x") {
@@ -170,17 +218,18 @@ export async function assertPathwaySideReadOnly(args: {
       ...assertRequiredDvnCount(decoded.count).map((e) => `${label}: ${e}`),
       ...assertNoDeadDvnInRequired(decoded.required, chain.deadDvn).map((e) => `${label}: ${e}`),
     );
-  } else {
-    fail("unable to read send ULN config for DVN asserts");
   }
 
   // --- enforced options ---
   for (const param of buildEnforcedOptions(remoteEid)) {
-    const current = await read<Hex>(oapp, args.oappAbi, "enforcedOptions", [
-      param.eid,
-      param.msgType,
-    ]);
-    if (!sameHex(current, param.options)) {
+    const current = await readOrFail<Hex>(
+      `enforcedOptions(msgType=${param.msgType})`,
+      oapp,
+      args.oappAbi,
+      "enforcedOptions",
+      [param.eid, param.msgType],
+    );
+    if (current != null && !sameHex(current, param.options)) {
       fail(`enforcedOptions msgType ${param.msgType} not set`);
     }
   }

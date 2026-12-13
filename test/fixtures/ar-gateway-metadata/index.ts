@@ -27,6 +27,13 @@
  *   recording; owner/tags taken from the turbo capture of the same id.
  * - `harness-passport-type{3,4}.*` / `harness-passport-novin.*`: deterministic
  *   ANS-104 items minted in-repo for the current capture query. Not live captures.
+ * - `ar-io_dev__product-discovery-empty__graphql.json`: live 2026-12-13 POST
+ *   /graphql with PRODUCT_ITEM_DISCOVERY_QUERY (no HEIGHT_DESC), `app=kargain`;
+ *   edges empty although the newest sandbox item `790WJtbw…` is still served by
+ *   /raw (GraphQL had not indexed it).
+ * - `ar-io_dev__product-discovery-nonempty__graphql.json`: NOT a live recording.
+ *   The recorded shape of a discovery answer (edges of `{node:{id}}`) listing the
+ *   harness type-3 passport id, so its header/raw fixtures prove offline.
  *
  * See catalog.json for per-gateway status/bytes. No CI suite reaches a live gateway.
  */
@@ -79,6 +86,7 @@ export type GraphQlFixture = {
   body: {
     data?: {
       transaction?: Record<string, unknown> | null;
+      transactions?: { edges: Array<{ node: { id: string } }> };
     };
     parseError?: boolean;
     text?: string;
@@ -156,6 +164,26 @@ export function readConstructedBrokenHeader(): GraphQlFixture {
     ),
   );
 }
+
+/**
+ * Product-item discovery request (`PRODUCT_ITEM_DISCOVERY_QUERY`, `app=kargain`)
+ * and its answer on ar-io.dev: `empty` is live-recorded, `nonempty` is the
+ * recorded shape listing the harness type-3 passport id (see header comment).
+ */
+export function readProductDiscoveryGraphql(
+  kind: "empty" | "nonempty",
+): GraphQlFixture {
+  return JSON.parse(
+    readFileSync(
+      join(DIR, `ar-io_dev__product-discovery-${kind}__graphql.json`),
+      "utf8",
+    ),
+  );
+}
+
+/** The discovery query the fixtures answered — read from the fixture, not restated. */
+export const PRODUCT_ITEM_DISCOVERY_QUERY: string =
+  readProductDiscoveryGraphql("empty").request.query;
 
 export function readHarnessPassport(
   kind: "type3" | "type4" | "novin",

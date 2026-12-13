@@ -56,9 +56,7 @@ import {
   SVM_REFERENCE_AMOUNT_BASE_UNITS,
 } from "@/lib/storage/storage-deposit";
 import {
-  buildStorageItemTags,
   kargainStorageTags,
-  storageMetadataItemFromJson,
   type StorageTag,
 } from "@/lib/storage/storage-upload";
 import {
@@ -238,15 +236,15 @@ export async function runTurboCanaries(opts: RunOptions = {}): Promise<CanaryRes
 // ----------------------------------------------------------------- gateways
 
 /**
- * Tags every product metadata item carries — read from the upload owner, never
- * restated: `app` from the product tag set, `Content-Type` from the tags the
- * owner builds for a JSON metadata item.
+ * Product tags the discovery query filters on — the shared `app` tag from
+ * {@link kargainStorageTags} (every product item carries it). Not Content-Type:
+ * that is added by the item builder, not by the product tag owner the brief
+ * names, and would exclude non-JSON items the product also reads.
  */
-function productMetadataDiscoveryTags(): StorageTag[] {
-  const tags = buildStorageItemTags(
-    storageMetadataItemFromJson({}, kargainStorageTags({ type: "canary" })),
+function productDiscoveryTags(): StorageTag[] {
+  return kargainStorageTags({ type: "passport-metadata" }).filter(
+    (t) => t.name === "app",
   );
-  return tags.filter((t) => t.name === "app" || t.name === "Content-Type");
 }
 
 /**
@@ -272,7 +270,7 @@ export async function runReadGatewayCanary(
   }
   const discovery = await httpDiscoverProductItemIds(base, {
     first: GATEWAY_DISCOVERY_ITEMS,
-    tags: productMetadataDiscoveryTags(),
+    tags: productDiscoveryTags(),
     timeoutMs: world.timeoutMs,
     fetch: world.fetch,
   });
