@@ -248,8 +248,8 @@ export function kargainStorageTags(args: {
 }
 
 /**
- * Max signed byte length of a passport photo at the encoder ceiling — same tags
- * and signer path as {@link signPhotoItems}.
+ * Max signed byte length of a passport photo at the encoder ceiling — derived
+ * from the same {@link signPhotoItems} builder (one throwaway owner).
  */
 export async function maxSignedPassportPhotoBytes(): Promise<number> {
   const photo: StorageUploadItem = {
@@ -257,21 +257,13 @@ export async function maxSignedPassportPhotoBytes(): Promise<number> {
     contentType: "image/webp",
     tags: kargainStorageTags({ type: "passport-photo" }),
   };
-  const throwaway = await createThrowawayDataItemSigner();
-  if (!throwaway.ok) {
-    throw new StorageUploadRefusal("signing_failed", {
-      signerCause: throwaway.cause,
-    });
+  // Ceiling above any free limit: we only need the signed size of one item.
+  const { items } = await signPhotoItems([photo], Number.MAX_SAFE_INTEGER);
+  const first = items[0];
+  if (first == null) {
+    throw new StorageUploadRefusal("signing_failed");
   }
-  try {
-    const dataItem = createData(photo.data, throwaway.value.signer, {
-      tags: buildStorageItemTags(photo),
-    });
-    await signWith(() => dataItem.sign(throwaway.value.signer));
-    return dataItem.getRaw().byteLength;
-  } finally {
-    throwaway.value.dispose();
-  }
+  return first.bytes.byteLength;
 }
 
 // ---------------------------------------------------------------- item helpers
