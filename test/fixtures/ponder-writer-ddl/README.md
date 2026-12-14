@@ -1,27 +1,31 @@
 # Ponder writer DDL fixtures (ADR 0021 reader harness)
 
-Recorded for issue #133 against commit `20d02d39` (ADR 0021 merge tip).
+Recorded for issue #133 from a live Ponder schema create.
 
 ## Previous-identity shape (pre-0021)
 
-`passport` and `verifier` physical columns as Ponder creates them at that
-commit (`ponder.schema.ts`: passport has `last_metadata_change_at`; verifier
-does not).
+`passport` and `verifier` only — schema-only dump of the tables Ponder creates
+at the ADR 0021 merge tip (`20d02d39`). Bigint columns are `numeric(78,0)` as
+Ponder 0.18.2 maps `t.bigint()`.
 
 ```bash
-# 2026-12-14 — derive CREATE TABLE from ponder.schema.ts physical names at 20d02d39
-# (passport + verifier only; no live Ponder migrate). Applied under harness
-# Postgres and checked with:
-#   psql "$METADATA_CAPTURE_DATABASE_URL" -c '\d kargain.passport'
-#   psql "$METADATA_CAPTURE_DATABASE_URL" -c '\d kargain.verifier'
+# 2026-12-14 — ./scripts/record-ponder-writer-ddl.sh
+# Live Ponder on harness Postgres :55436; schema k_ccc… (40 hex).
+# pg_dump -U ponder -d kargain_ponder --schema-only \
+#   -t <schema>.passport -t <schema>.verifier
+# Triggers / Ponder-internal functions stripped; tables + primary keys kept.
 ```
 
-Files: `pre-0021-passport-verifier.sql`.
+File: `pre-0021-passport-verifier.sql` (`__SCHEMA__` placeholder).
 
 ## ADR 0021 shape (post-0021)
 
-Same tables with `verifier.last_metadata_change_at BIGINT NOT NULL DEFAULT 0`
-(typed as on `passport`). File: `post-0021-passport-verifier.sql`.
+The previous-identity dump plus `verifier.last_metadata_change_at numeric(78,0)
+DEFAULT 0 NOT NULL`, typed as Ponder types `passport.last_metadata_change_at`.
+The implementation PR (#131) re-records this from its own Ponder; the recording
+must match.
+
+File: `post-0021-passport-verifier.sql`.
 
 ## SVM projection
 

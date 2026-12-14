@@ -1,5 +1,5 @@
 /**
- * Planted ADR 0021 URI-became-current defects.
+ * Planted ADR 0021 URI-became-current defects and named checks.
  * Each plant turns its named Acceptance check red; reference stays green.
  */
 
@@ -56,6 +56,23 @@ const plantProfileAlwaysStamps: UriBecameCurrentPort = {
         category: event.category,
         name: event.name,
         lastMetadataChangeAt: event.t,
+      };
+    }
+    return referenceUriBecameCurrent.applyVerifier(row, event);
+  },
+  applyPassport: referenceUriBecameCurrent.applyPassport,
+};
+
+/** Plant: ProfileUpdated never stamps (even new URI). */
+const plantProfileNeverStamps: UriBecameCurrentPort = {
+  applyVerifier: (row, event) => {
+    if (event.kind === "ProfileUpdated" && row != null) {
+      return {
+        ...row,
+        metadataURI: event.uri,
+        category: event.category,
+        name: event.name,
+        lastMetadataChangeAt: row.lastMetadataChangeAt,
       };
     }
     return referenceUriBecameCurrent.applyVerifier(row, event);
@@ -162,6 +179,21 @@ const plantUriUpdateNewKeepsOld: UriBecameCurrentPort = {
   },
 };
 
+/** Plant: passport mint into existing row always stamps. */
+const plantMintIntoRowAlwaysStamps: UriBecameCurrentPort = {
+  applyVerifier: referenceUriBecameCurrent.applyVerifier,
+  applyPassport: (row, event) => {
+    if (event.kind === "Mint" && row != null) {
+      return {
+        ...row,
+        tokenUri: event.uri,
+        lastMetadataChangeAt: event.t,
+      };
+    }
+    return referenceUriBecameCurrent.applyPassport(row, event);
+  },
+};
+
 export type PlantedUriBecameDefect = {
   key: string;
   doc: string;
@@ -172,6 +204,16 @@ export type PlantedUriBecameDefect = {
 function timeAfterProfileSameUri(port: UriBecameCurrentPort): bigint {
   const row = foldVerifier(port, seededVerifier(), [
     { kind: "ProfileUpdated", uri: U0, category: 5, name: "b", t: 200n },
+  ]);
+  return row?.lastMetadataChangeAt ?? -1n;
+}
+
+/** Mint+join at t=100, then ProfileUpdated new URI at t=500 → expect 500. */
+function timeAfterProfileNewUri(port: UriBecameCurrentPort): bigint {
+  const row = foldVerifier(port, null, [
+    { kind: "ProPassMinted", uri: U0, category: 5, name: "a", t: 100n },
+    { kind: "VerifierJoined", t: 100n },
+    { kind: "ProfileUpdated", uri: U1, category: 5, name: "b", t: 500n },
   ]);
   return row?.lastMetadataChangeAt ?? -1n;
 }
@@ -246,6 +288,22 @@ function timeAfterUriUpdateNew(port: UriBecameCurrentPort): bigint {
   return row?.lastMetadataChangeAt ?? -1n;
 }
 
+function timeAfterMintSameUriIntoRow(port: UriBecameCurrentPort): bigint {
+  const row = foldPassport(
+    port,
+    {
+      tokenUri: U0,
+      lastMetadataChangeAt: 100n,
+      hadDispute: false,
+      status: "UNVERIFIED",
+      lastVerificationResetAt: 0n,
+      lastDisputeResolvedAt: 0n,
+    },
+    [{ kind: "Mint", uri: U0, t: 400n }],
+  );
+  return row?.lastMetadataChangeAt ?? -1n;
+}
+
 function bannerAfterPlainCrossing(port: UriBecameCurrentPort): boolean {
   const row = foldPassport(port, disputedPassport(), [
     { kind: "BridgeArrival", uri: U0, t: 500n },
@@ -260,7 +318,6 @@ function bannerAfterPlainCrossing(port: UriBecameCurrentPort): boolean {
   });
 }
 
-/** Insert mint stamps event time (no prior row). */
 function timeAfterInsertMint(port: UriBecameCurrentPort): bigint {
   const row = foldVerifier(port, null, [
     { kind: "ProPassMinted", uri: U0, category: 5, name: "a", t: 100n },
@@ -273,6 +330,11 @@ export const NAMED_URI_BECAME_CHECKS: NamedCheck[] = [
     key: "profile_same_uri_moves_time",
     doc: "a ProfileUpdated with the same URI moves the time",
     violates: (port) => timeAfterProfileSameUri(port) !== 100n,
+  },
+  {
+    key: "profile_new_uri_stamps_time",
+    doc: "a ProfileUpdated with a new URI stamps the update's block time",
+    violates: (port) => timeAfterProfileNewUri(port) !== 500n,
   },
   {
     key: "time_from_joined_at",
@@ -306,6 +368,11 @@ export const NAMED_URI_BECAME_CHECKS: NamedCheck[] = [
     violates: (port) => timeAfterUriUpdateNew(port) !== 400n,
   },
   {
+    key: "passport_mint_same_uri_into_row_restamps",
+    doc: "a passport mint into an existing row with the same URI re-stamps",
+    violates: (port) => timeAfterMintSameUriIntoRow(port) !== 100n,
+  },
+  {
     key: "fixed_after_dispute_after_plain_crossing",
     doc: '"Fixed after dispute" shown after a plain crossing',
     violates: (port) => bannerAfterPlainCrossing(port),
@@ -323,6 +390,12 @@ export const PLANTED_URI_BECAME_DEFECTS: PlantedUriBecameDefect[] = [
     doc: "a ProfileUpdated with the same URI moves the time",
     port: plantProfileAlwaysStamps,
     violates: (port) => timeAfterProfileSameUri(port) !== 100n,
+  },
+  {
+    key: "profile_new_uri_stamps_time",
+    doc: "a ProfileUpdated with a new URI stamps the update's block time",
+    port: plantProfileNeverStamps,
+    violates: (port) => timeAfterProfileNewUri(port) !== 500n,
   },
   {
     key: "time_from_joined_at",
@@ -362,6 +435,12 @@ export const PLANTED_URI_BECAME_DEFECTS: PlantedUriBecameDefect[] = [
     violates: (port) => timeAfterUriUpdateNew(port) !== 400n,
   },
   {
+    key: "passport_mint_same_uri_into_row_restamps",
+    doc: "a passport mint into an existing row with the same URI re-stamps",
+    port: plantMintIntoRowAlwaysStamps,
+    violates: (port) => timeAfterMintSameUriIntoRow(port) !== 100n,
+  },
+  {
     key: "fixed_after_dispute_after_plain_crossing",
     doc: '"Fixed after dispute" shown after a plain crossing',
     port: plantArrivalRestamps,
@@ -374,11 +453,10 @@ export const PLANTED_URI_BECAME_DEFECTS: PlantedUriBecameDefect[] = [
  * Implementation PR (#131) flips these to green.
  */
 export const PRODUCT_RED_CHECK_KEYS = [
+  "profile_new_uri_stamps_time",
   "remint_new_uri_keeps_old_time",
   "passport_arrival_same_uri_restamps",
+  "passport_mint_same_uri_into_row_restamps",
   "fixed_after_dispute_after_plain_crossing",
   "insert_mint_stamps_time",
-  // ProfileUpdated never stamps — same-URI keep is fine when seeded, but a
-  // new-URI ProfileUpdated would also fail; the named same-URI plant is green
-  // on product. Product also never stamps insert mint (above).
 ] as const;

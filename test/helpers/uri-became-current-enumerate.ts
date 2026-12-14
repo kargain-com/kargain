@@ -1,9 +1,15 @@
 /**
- * Enumerate legal verifier / passport event sequences for ADR 0021 rule checks.
- * Up to six events over three URI values; every start index of the window.
+ * Contract-legal event sequences for ADR 0021 rule enumeration.
  *
- * Verifier model matches ADR 0021 Context 7: mint establishes the row, then
- * join / profile update / leave (and burn, which keeps the URI).
+ * Verifier (KarProPass + KarProStaking):
+ * - ProPassMinted is always followed by VerifierJoined in the same transaction.
+ * - ProfileUpdated requires an active pass (NotHolder otherwise).
+ * - After burn/leave, only a remint (Minted+Joined) can restore the row.
+ *
+ * Passport: up to six events; after the first URI is set, later events choose
+ * same URI or one other of the three (covers §b without a 3^n explosion).
+ *
+ * Every start index is applied by the suite (observed window = suffix).
  */
 
 import {
@@ -12,117 +18,99 @@ import {
   type VerifierEvent,
 } from "./uri-became-current-port.ts";
 
-type RowPresence = "active" | "inactive";
+type Presence = "none" | "active" | "inactive";
 
-/** Suffix events after an initial ProPassMinted. */
-function suffixVerifierEvents(step: number): VerifierEvent[] {
+/** Mint+Join pair at one block time (same transaction). */
+function mintJoinPair(
+  uriIndex: number,
+  step: number,
+): [VerifierEvent, VerifierEvent] {
   const t = BigInt(1000 + step * 10);
+  const uri = URIS[uriIndex % URIS.length]!;
   return [
+    {
+      kind: "ProPassMinted",
+      uri,
+      category: 5,
+      name: `n${step}`,
+      t,
+    },
     { kind: "VerifierJoined", t },
-    { kind: "VerifierLeft", t },
-    { kind: "ProPassBurned", t },
-    {
-      kind: "ProfileUpdated",
-      uri: URIS[0],
-      category: 5,
-      name: `n${step}`,
-      t,
-    },
-    {
-      kind: "ProfileUpdated",
-      uri: URIS[1],
-      category: 5,
-      name: `n${step}`,
-      t,
-    },
-    {
-      kind: "ProfileUpdated",
-      uri: URIS[2],
-      category: 5,
-      name: `n${step}`,
-      t,
-    },
-    {
-      kind: "ProPassMinted",
-      uri: URIS[0],
-      category: 5,
-      name: `n${step}`,
-      t,
-    },
-    {
-      kind: "ProPassMinted",
-      uri: URIS[1],
-      category: 5,
-      name: `n${step}`,
-      t,
-    },
-    {
-      kind: "ProPassMinted",
-      uri: URIS[2],
-      category: 5,
-      name: `n${step}`,
-      t,
-    },
   ];
 }
 
-function applyPresence(
-  presence: RowPresence,
-  event: VerifierEvent,
-): RowPresence {
-  switch (event.kind) {
-    case "ProPassMinted":
-    case "VerifierJoined":
-    case "ProfileUpdated":
-      return "active";
-    case "ProPassBurned":
-    case "VerifierLeft":
-      return "inactive";
-    default: {
-      const _exhaustive: never = event;
-      return _exhaustive;
-    }
-  }
+function profileEvent(uriIndex: number, step: number): VerifierEvent {
+  return {
+    kind: "ProfileUpdated",
+    uri: URIS[uriIndex % URIS.length]!,
+    category: 5,
+    name: `n${step}`,
+    t: BigInt(1000 + step * 10),
+  };
 }
 
 /**
- * Sequences: initial mint (each of 3 URIs) + up to 5 suffix events.
- * Yields full sequences of length 1..6.
+ * Sequences of length 1..maxLen that the contracts can emit.
+ * Mint+Join counts as two events (same timestamp).
  */
 export function* legalVerifierSequences(
-  maxSuffix = 5,
+  maxLen = 6,
 ): Generator<VerifierEvent[]> {
-  for (let mintUri = 0; mintUri < 3; mintUri++) {
-    const mint: VerifierEvent = {
-      kind: "ProPassMinted",
-      uri: URIS[mintUri]!,
-      category: 5,
-      name: "mint",
-      t: 100n,
-    };
+  function* walk(
+    prefix: VerifierEvent[],
+    presence: Presence,
+  ): Generator<VerifierEvent[]> {
+    if (prefix.length > 0) yield prefix.slice();
+    if (prefix.length >= maxLen) return;
 
-    function* walk(
-      prefix: VerifierEvent[],
-      presence: RowPresence,
-    ): Generator<VerifierEvent[]> {
-      yield prefix.slice();
-      if (prefix.length >= 1 + maxSuffix) return;
+    const step = prefix.length;
 
-      const step = prefix.length;
-      for (const event of suffixVerifierEvents(step)) {
-        // Join/profile on inactive still legal (handlers no-op or conflict mint).
-        prefix.push(event);
-        yield* walk(prefix, applyPresence(presence, event));
+    if (presence === "none" || presence === "inactive") {
+      if (prefix.length + 2 > maxLen) return;
+      for (let ui = 0; ui < 3; ui++) {
+        const [mint, join] = mintJoinPair(ui, step);
+        prefix.push(mint, join);
+        yield* walk(prefix, "active");
+        prefix.pop();
         prefix.pop();
       }
+      return;
     }
 
-    yield* walk([mint], "active");
+    // active: ProfileUpdated (3 URIs), Leave, Burn — not Mint alone
+    for (let ui = 0; ui < 3; ui++) {
+      prefix.push(profileEvent(ui, step));
+      yield* walk(prefix, "active");
+      prefix.pop();
+    }
+    prefix.push({
+      kind: "VerifierLeft",
+      t: BigInt(1000 + step * 10),
+    });
+    yield* walk(prefix, "inactive");
+    prefix.pop();
+
+    prefix.push({
+      kind: "ProPassBurned",
+      t: BigInt(1000 + step * 10),
+    });
+    yield* walk(prefix, "inactive");
+    prefix.pop();
   }
+
+  yield* walk([], "none");
+}
+
+function passportUriChoices(
+  currentUriIndex: number | null,
+): number[] {
+  if (currentUriIndex == null) return [0, 1, 2];
+  // Same URI, or the next of the three (other value).
+  return [currentUriIndex, (currentUriIndex + 1) % 3];
 }
 
 export function* legalPassportSequences(
-  maxLen = 4,
+  maxLen = 6,
 ): Generator<PassportEvent[]> {
   const kinds: Array<"Mint" | "URIUpdated" | "BridgeArrival"> = [
     "Mint",
@@ -133,25 +121,21 @@ export function* legalPassportSequences(
   function* walk(
     prefix: PassportEvent[],
     hasRow: boolean,
+    currentUriIndex: number | null,
   ): Generator<PassportEvent[]> {
     if (prefix.length > 0) yield prefix.slice();
     if (prefix.length >= maxLen) return;
 
     for (const kind of kinds) {
       if (kind === "URIUpdated" && !hasRow) continue;
-      for (let ui = 0; ui < 3; ui++) {
+      for (const ui of passportUriChoices(currentUriIndex)) {
         const t = BigInt(2000 + prefix.length * 10);
-        const event: PassportEvent = {
-          kind,
-          uri: URIS[ui]!,
-          t,
-        };
-        prefix.push(event);
-        yield* walk(prefix, true);
+        prefix.push({ kind, uri: URIS[ui]!, t });
+        yield* walk(prefix, true, ui);
         prefix.pop();
       }
     }
   }
 
-  yield* walk([], false);
+  yield* walk([], false, null);
 }

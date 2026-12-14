@@ -125,6 +125,7 @@ function applyPassportProduct(
 ): PassportRowState | null {
   switch (event.kind) {
     case "Mint": {
+      // Today's owner always stamps on mint, including into an existing row.
       const fields = passportMintTrustFields(event.t);
       return {
         tokenUri: event.uri,

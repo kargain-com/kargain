@@ -2,6 +2,7 @@
  * ADR 0021 rule port: URI-became-current owner.
  * Reference green; planted Acceptance defects red; today's builders red on
  * ADR-changing checks (implementation PR #131 flips those to green).
+ * Enumeration compares every port to an independent raw-sequence oracle.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
@@ -16,15 +17,48 @@ import {
   legalVerifierSequences,
 } from "./helpers/uri-became-current-enumerate.ts";
 import {
-  oracleFoldPassport,
-  oracleFoldVerifier,
+  oraclePassportUriTime,
+  oracleVerifierUriTime,
 } from "./helpers/uri-became-current-oracle.ts";
 import {
   foldPassport,
   foldVerifier,
+  type UriBecameCurrentPort,
 } from "./helpers/uri-became-current-port.ts";
 import { productUriBecameCurrent } from "./helpers/uri-became-current-product.ts";
 import { referenceUriBecameCurrent } from "./helpers/uri-became-current-reference.ts";
+
+function verifierMatchesOracle(
+  port: UriBecameCurrentPort,
+  window: Parameters<typeof foldVerifier>[2],
+): boolean {
+  const expected = oracleVerifierUriTime(window);
+  const actual = foldVerifier(port, null, window);
+  if (expected.lastMetadataChangeAt == null) {
+    return actual == null || actual.lastMetadataChangeAt === 0n;
+  }
+  if (actual == null) return false;
+  return (
+    actual.metadataURI === expected.uri &&
+    actual.lastMetadataChangeAt === expected.lastMetadataChangeAt
+  );
+}
+
+function passportMatchesOracle(
+  port: UriBecameCurrentPort,
+  window: Parameters<typeof foldPassport>[2],
+): boolean {
+  const expected = oraclePassportUriTime(window);
+  const actual = foldPassport(port, null, window);
+  if (expected.lastMetadataChangeAt == null) {
+    return actual == null || actual.lastMetadataChangeAt === 0n;
+  }
+  if (actual == null) return false;
+  return (
+    actual.tokenUri === expected.uri &&
+    actual.lastMetadataChangeAt === expected.lastMetadataChangeAt
+  );
+}
 
 describe("ADR 0021 URI-became-current rule port", () => {
   it("Acceptance planted keys are complete", () => {
@@ -33,7 +67,9 @@ describe("ADR 0021 URI-became-current rule port", () => {
       "burn_or_leave_changes_time",
       "fixed_after_dispute_after_plain_crossing",
       "passport_arrival_same_uri_restamps",
+      "passport_mint_same_uri_into_row_restamps",
       "passport_uri_update_new_keeps_old",
+      "profile_new_uri_stamps_time",
       "profile_same_uri_moves_time",
       "remint_new_uri_keeps_old_time",
       "remint_same_uri_restamps",
@@ -74,40 +110,89 @@ describe("ADR 0021 URI-became-current rule port", () => {
     assert.equal(check.violates(referenceUriBecameCurrent), false);
   });
 
-  it("enumeration: reference matches oracle on every verifier suffix window", () => {
-    let runs = 0;
-    for (const seq of legalVerifierSequences(3)) {
-      for (let start = 0; start <= seq.length; start++) {
-        const window = seq.slice(start);
-        const expected = oracleFoldVerifier(null, window);
-        const actual = foldVerifier(referenceUriBecameCurrent, null, window);
-        assert.deepEqual(
-          actual,
-          expected,
-          `verifier start=${start} len=${seq.length}`,
-        );
-        runs += 1;
-      }
-    }
-    assert.ok(runs > 1000, `expected a dense enumeration, got ${runs}`);
-  });
+  it("enumeration: reference matches oracle; plants and product are red", () => {
+    let verifierRuns = 0;
+    let passportRuns = 0;
+    const plantFailCounts = new Map<string, number>();
+    for (const d of PLANTED_URI_BECAME_DEFECTS) plantFailCounts.set(d.key, 0);
+    let productVerifierFails = 0;
+    let productPassportFails = 0;
 
-  it("enumeration: reference matches oracle on every passport suffix window", () => {
-    let runs = 0;
-    for (const seq of legalPassportSequences(3)) {
+    for (const seq of legalVerifierSequences(6)) {
       for (let start = 0; start <= seq.length; start++) {
         const window = seq.slice(start);
-        const expected = oracleFoldPassport(null, window);
-        const actual = foldPassport(referenceUriBecameCurrent, null, window);
-        assert.deepEqual(
-          actual,
-          expected,
-          `passport start=${start} len=${seq.length}`,
+        verifierRuns += 1;
+        assert.equal(
+          verifierMatchesOracle(referenceUriBecameCurrent, window),
+          true,
+          `reference verifier start=${start} len=${seq.length}`,
         );
-        runs += 1;
+        for (const defect of PLANTED_URI_BECAME_DEFECTS) {
+          if (!verifierMatchesOracle(defect.port, window)) {
+            plantFailCounts.set(
+              defect.key,
+              (plantFailCounts.get(defect.key) ?? 0) + 1,
+            );
+          }
+        }
+        if (!verifierMatchesOracle(productUriBecameCurrent, window)) {
+          productVerifierFails += 1;
+        }
       }
     }
-    assert.ok(runs > 100, `expected passport enumeration, got ${runs}`);
+
+    for (const seq of legalPassportSequences(6)) {
+      for (let start = 0; start <= seq.length; start++) {
+        const window = seq.slice(start);
+        passportRuns += 1;
+        assert.equal(
+          passportMatchesOracle(referenceUriBecameCurrent, window),
+          true,
+          `reference passport start=${start} len=${seq.length}`,
+        );
+        for (const defect of PLANTED_URI_BECAME_DEFECTS) {
+          if (!passportMatchesOracle(defect.port, window)) {
+            plantFailCounts.set(
+              defect.key,
+              (plantFailCounts.get(defect.key) ?? 0) + 1,
+            );
+          }
+        }
+        if (!passportMatchesOracle(productUriBecameCurrent, window)) {
+          productPassportFails += 1;
+        }
+      }
+    }
+
+    assert.ok(
+      verifierRuns > 1000,
+      `expected dense verifier enumeration, got ${verifierRuns}`,
+    );
+    assert.ok(
+      passportRuns > 1000,
+      `expected dense passport enumeration, got ${passportRuns}`,
+    );
+
+    for (const defect of PLANTED_URI_BECAME_DEFECTS) {
+      const n = plantFailCounts.get(defect.key) ?? 0;
+      assert.ok(
+        n > 0,
+        `${defect.key}: plant must fail at least one enumeration run`,
+      );
+    }
+
+    console.log(
+      `ADR 0021 enumeration runs: verifier=${verifierRuns} passport=${passportRuns}`,
+    );
+    console.log(
+      "ADR 0021 plant enumeration fail counts:",
+      [...plantFailCounts.entries()]
+        .map(([k, v]) => `${k}=${v}`)
+        .join(", "),
+    );
+    console.log(
+      `ADR 0021 product enumeration fails: verifier=${productVerifierFails} passport=${productPassportFails}`,
+    );
   });
 
   it("today's builders are red on ADR-changing checks", () => {
@@ -121,10 +206,6 @@ describe("ADR 0021 URI-became-current rule port", () => {
         `expected product red on ${key}; red=[${red.join(", ")}]`,
       );
     }
-    // Evidence aid: print which named checks are red on today's builders.
-    console.log(
-      "ADR 0021 product-bound red checks:",
-      red.join(", "),
-    );
+    console.log("ADR 0021 product-bound red checks:", red.join(", "));
   });
 });

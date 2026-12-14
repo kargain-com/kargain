@@ -1,5 +1,5 @@
 /**
- * Planted ADR 0021 reader / capture-health defects.
+ * Planted ADR 0021 reader / capture-health defects and named port checks.
  */
 
 import type pg from "pg";
@@ -13,20 +13,20 @@ import {
   NS,
   OLD_SCHEMA,
   URI_A,
+  URI_BAD,
   URI_PASSPORT,
   type ReaderCheck,
   type UriBecameReaderPort,
 } from "./metadata-capture-uri-became-port.ts";
 import {
-  dedupePendingEarliest,
   referenceListPendingUris,
   referenceSummarizeHealth,
-  referenceUriBecameReader,
 } from "./metadata-capture-uri-became-reference.ts";
 import {
   seedMergeWorld,
   seedNewOnlyVerifier,
   seedOldOnlyVerifier,
+  wipeAndBuildWorld,
 } from "./metadata-capture-uri-became-world.ts";
 
 function quoteIdent(ident: string): string {
@@ -107,9 +107,7 @@ function latestWins(rows: PendingUri[]): PendingUri[] {
   return [...best.values()];
 }
 
-/** Missing time overrides known (first-wins when null arrives first). */
 function missingOverridesKnown(rows: PendingUri[]): PendingUri[] {
-  // Prefer null over known when both present (broken).
   const best = new Map<string, PendingUri>();
   for (const p of rows) {
     const key = `${p.kind}:${p.namespace}:${p.uri}`;
@@ -145,6 +143,26 @@ async function pendingByUri(
 
 export const NAMED_READER_CHECKS: ReaderCheck[] = [
   {
+    key: "listing_never_errors",
+    doc: "listing never errors across old/new/both/svm worlds",
+    violates: async (port, client) => {
+      for (const kind of [
+        "old_only",
+        "new_only",
+        "both",
+        "both_with_svm",
+      ] as const) {
+        await wipeAndBuildWorld(client, kind);
+        try {
+          await port.listPendingUris(client);
+        } catch {
+          return true;
+        }
+      }
+      return false;
+    },
+  },
+  {
     key: "reader_names_column_without_it",
     doc: "the reader names the column on a schema without it",
     violates: async (port, client) => {
@@ -158,13 +176,38 @@ export const NAMED_READER_CHECKS: ReaderCheck[] = [
     },
   },
   {
+    key: "old_shape_verifier_unaged",
+    doc: "verifier URIs from the old shape are unaged",
+    violates: async (port, client) => {
+      await seedOldOnlyVerifier(client);
+      const row = await pendingByUri(port, client, URI_A);
+      return row == null || row.becameCurrentAtSec != null;
+    },
+  },
+  {
+    key: "new_shape_verifier_uris_carry_time",
+    doc: "verifier URIs from the new shape carry their time",
+    violates: async (port, client) => {
+      await seedNewOnlyVerifier(client, 200n);
+      const row = await pendingByUri(port, client, URI_A);
+      return row?.becameCurrentAtSec !== 200;
+    },
+  },
+  {
+    key: "ar_filter_unchanged",
+    doc: "the ar:// id filter is unchanged",
+    violates: async (port, client) => {
+      await seedMergeWorld(client);
+      const list = await port.listPendingUris(client);
+      return list.some((p) => p.uri === URI_BAD);
+    },
+  },
+  {
     key: "first_row_wins_merge",
     doc: "the first row wins a merge",
     violates: async (port, client) => {
       await seedMergeWorld(client);
       const row = await pendingByUri(port, client, URI_PASSPORT);
-      // Correct: earliest known = 100. First-wins depends on schema order
-      // (k_… before kargain_svm); if first is 300, or not 100, it violates.
       return row?.becameCurrentAtSec !== 100;
     },
   },
@@ -174,7 +217,6 @@ export const NAMED_READER_CHECKS: ReaderCheck[] = [
     violates: async (port, client) => {
       await seedMergeWorld(client);
       const row = await pendingByUri(port, client, URI_A);
-      // Correct: known 200 beats none. Violate if null (missing won).
       return row?.becameCurrentAtSec == null;
     },
   },
@@ -184,9 +226,6 @@ export const NAMED_READER_CHECKS: ReaderCheck[] = [
     violates: async (port, client) => {
       await seedMergeWorld(client);
       const row = await pendingByUri(port, client, URI_PASSPORT);
-      // Correct is earliest (100). Latest-wins (300) violates the ADR rule
-      // when checking the port equals earliest — detect latest by === 300.
-      // The named plant uses latestWins; violate check for "is not earliest".
       return row?.becameCurrentAtSec !== 100;
     },
   },
@@ -197,113 +236,25 @@ export const NAMED_READER_CHECKS: ReaderCheck[] = [
       await seedNewOnlyVerifier(client, 100n);
       const pending = await port.listPendingUris(client);
       const health = port.summarizeHealth(pending, Date.now());
-      // Correct: timed kar_pro is aged (unagedPendingCount 0). Refuse → unaged.
       return health.unagedPendingCount > 0;
     },
   },
-];
-
-export const PLANTED_READER_DEFECTS: PlantedReaderDefect[] = [
   {
-    key: "reader_names_column_without_it",
-    doc: "the reader names the column on a schema without it",
-    prepare: seedOldOnlyVerifier,
-    port: {
-      listPendingUris: plantListNamesColumn,
-      summarizeHealth: referenceSummarizeHealth,
-    },
+    key: "kar_pro_without_time_unaged",
+    doc: "a kar_pro URI without a time is unaged",
     violates: async (port, client) => {
-      try {
-        await port.listPendingUris(client);
-        return false;
-      } catch {
-        return true;
-      }
-    },
-  },
-  {
-    key: "first_row_wins_merge",
-    doc: "the first row wins a merge",
-    prepare: seedMergeWorld,
-    port: {
-      listPendingUris: async (client) => {
-        // Collect without ADR dedupe, then first-wins (product shape).
-        const raw = await collectRaw(client);
-        return firstWins(raw).filter((p) => p.uri.startsWith("ar://"));
-      },
-      summarizeHealth: referenceSummarizeHealth,
-    },
-    violates: async (port, client) => {
-      const row = await pendingByUri(port, client, URI_PASSPORT);
-      return row?.becameCurrentAtSec !== 100;
-    },
-  },
-  {
-    key: "missing_time_overrides_known",
-    doc: "a missing time overrides a known one",
-    prepare: seedMergeWorld,
-    port: {
-      listPendingUris: async (client) => {
-        const raw = await collectRaw(client);
-        return missingOverridesKnown(raw).filter((p) =>
-          p.uri.startsWith("ar://"),
-        );
-      },
-      summarizeHealth: referenceSummarizeHealth,
-    },
-    violates: async (port, client) => {
-      const row = await pendingByUri(port, client, URI_A);
-      return row?.becameCurrentAtSec == null;
-    },
-  },
-  {
-    key: "latest_known_time_wins_merge",
-    doc: "the latest known time wins a merge",
-    prepare: seedMergeWorld,
-    port: {
-      listPendingUris: async (client) => {
-        const raw = await collectRaw(client);
-        return latestWins(raw).filter((p) => p.uri.startsWith("ar://"));
-      },
-      summarizeHealth: referenceSummarizeHealth,
-    },
-    violates: async (port, client) => {
-      const row = await pendingByUri(port, client, URI_PASSPORT);
-      return row?.becameCurrentAtSec === 300;
-    },
-  },
-  {
-    key: "kar_pro_refused_by_aging",
-    doc: "kar_pro refused by aging",
-    prepare: (client) => seedNewOnlyVerifier(client, 100n),
-    port: {
-      listPendingUris: referenceListPendingUris,
-      summarizeHealth: (pending, nowMs) => {
-        // Product-shaped refusal.
-        const forced = pending.map((p) =>
-          p.kind === "kar_pro"
-            ? { ...p, becameCurrentAtSec: null as number | null }
-            : p,
-        );
-        return referenceSummarizeHealth(forced, nowMs);
-      },
-    },
-    violates: async (port, client) => {
+      await seedNewOnlyVerifier(client, 0n);
       const pending = await port.listPendingUris(client);
       const health = port.summarizeHealth(pending, Date.now());
-      return health.unagedPendingCount > 0;
+      return health.unagedPendingCount < 1;
     },
   },
 ];
 
-/** Collect raw pending rows from all sources without dedupe (reference SQL). */
+/** Collect raw pending rows from all sources without dedupe. */
 async function collectRaw(
   client: pg.Pool | pg.PoolClient,
 ): Promise<PendingUri[]> {
-  // Use reference list before dedupe by re-querying through a first-wins path:
-  // pull from reference internals via ordered schemas then SVM.
-  const listed = await referenceListPendingUris(client);
-  // reference already dedupes — rebuild by reading SQL again without dedupe.
   const schemas = [NEW_SCHEMA, NEW_SCHEMA_B, OLD_SCHEMA];
   const out: PendingUri[] = [];
   for (const schema of schemas) {
@@ -393,23 +344,199 @@ async function collectRaw(
       });
     }
   }
-  void listed;
   void NS;
   return out;
 }
+
+export const PLANTED_READER_DEFECTS: PlantedReaderDefect[] = [
+  {
+    key: "listing_never_errors",
+    doc: "listing never errors across old/new/both/svm worlds",
+    prepare: async (client) => {
+      await wipeAndBuildWorld(client, "old_only");
+    },
+    port: {
+      listPendingUris: plantListNamesColumn,
+      summarizeHealth: referenceSummarizeHealth,
+    },
+    violates: async (port, client) => {
+      try {
+        await port.listPendingUris(client);
+        return false;
+      } catch {
+        return true;
+      }
+    },
+  },
+  {
+    key: "reader_names_column_without_it",
+    doc: "the reader names the column on a schema without it",
+    prepare: seedOldOnlyVerifier,
+    port: {
+      listPendingUris: plantListNamesColumn,
+      summarizeHealth: referenceSummarizeHealth,
+    },
+    violates: async (port, client) => {
+      try {
+        await port.listPendingUris(client);
+        return false;
+      } catch {
+        return true;
+      }
+    },
+  },
+  {
+    key: "old_shape_verifier_unaged",
+    doc: "verifier URIs from the old shape are unaged",
+    prepare: seedOldOnlyVerifier,
+    port: {
+      listPendingUris: async (client) => {
+        const list = await referenceListPendingUris(client);
+        return list.map((p) =>
+          p.kind === "kar_pro" ? { ...p, becameCurrentAtSec: 999 } : p,
+        );
+      },
+      summarizeHealth: referenceSummarizeHealth,
+    },
+    violates: async (port, client) => {
+      const row = await pendingByUri(port, client, URI_A);
+      return row == null || row.becameCurrentAtSec != null;
+    },
+  },
+  {
+    key: "new_shape_verifier_uris_carry_time",
+    doc: "verifier URIs from the new shape carry their time",
+    prepare: (client) => seedNewOnlyVerifier(client, 200n),
+    port: {
+      listPendingUris: async (client) => {
+        const list = await referenceListPendingUris(client);
+        return list.map((p) =>
+          p.kind === "kar_pro" ? { ...p, becameCurrentAtSec: null } : p,
+        );
+      },
+      summarizeHealth: referenceSummarizeHealth,
+    },
+    violates: async (port, client) => {
+      const row = await pendingByUri(port, client, URI_A);
+      return row?.becameCurrentAtSec !== 200;
+    },
+  },
+  {
+    key: "ar_filter_unchanged",
+    doc: "the ar:// id filter is unchanged",
+    prepare: seedMergeWorld,
+    port: {
+      listPendingUris: async (client) => {
+        const raw = await collectRaw(client);
+        return raw;
+      },
+      summarizeHealth: referenceSummarizeHealth,
+    },
+    violates: async (port, client) => {
+      const list = await port.listPendingUris(client);
+      return list.some((p) => p.uri === URI_BAD);
+    },
+  },
+  {
+    key: "first_row_wins_merge",
+    doc: "the first row wins a merge",
+    prepare: seedMergeWorld,
+    port: {
+      listPendingUris: async (client) => {
+        const raw = await collectRaw(client);
+        return firstWins(raw).filter((p) => p.uri.startsWith("ar://"));
+      },
+      summarizeHealth: referenceSummarizeHealth,
+    },
+    violates: async (port, client) => {
+      const row = await pendingByUri(port, client, URI_PASSPORT);
+      return row?.becameCurrentAtSec !== 100;
+    },
+  },
+  {
+    key: "missing_time_overrides_known",
+    doc: "a missing time overrides a known one",
+    prepare: seedMergeWorld,
+    port: {
+      listPendingUris: async (client) => {
+        const raw = await collectRaw(client);
+        return missingOverridesKnown(raw).filter((p) =>
+          p.uri.startsWith("ar://"),
+        );
+      },
+      summarizeHealth: referenceSummarizeHealth,
+    },
+    violates: async (port, client) => {
+      const row = await pendingByUri(port, client, URI_A);
+      return row?.becameCurrentAtSec == null;
+    },
+  },
+  {
+    key: "latest_known_time_wins_merge",
+    doc: "the latest known time wins a merge",
+    prepare: seedMergeWorld,
+    port: {
+      listPendingUris: async (client) => {
+        const raw = await collectRaw(client);
+        return latestWins(raw).filter((p) => p.uri.startsWith("ar://"));
+      },
+      summarizeHealth: referenceSummarizeHealth,
+    },
+    violates: async (port, client) => {
+      const row = await pendingByUri(port, client, URI_PASSPORT);
+      return row?.becameCurrentAtSec === 300;
+    },
+  },
+  {
+    key: "kar_pro_refused_by_aging",
+    doc: "kar_pro refused by aging",
+    prepare: (client) => seedNewOnlyVerifier(client, 100n),
+    port: {
+      listPendingUris: referenceListPendingUris,
+      summarizeHealth: (pending, nowMs) => {
+        const forced = pending.map((p) =>
+          p.kind === "kar_pro"
+            ? { ...p, becameCurrentAtSec: null as number | null }
+            : p,
+        );
+        return referenceSummarizeHealth(forced, nowMs);
+      },
+    },
+    violates: async (port, client) => {
+      const pending = await port.listPendingUris(client);
+      const health = port.summarizeHealth(pending, Date.now());
+      return health.unagedPendingCount > 0;
+    },
+  },
+  {
+    key: "kar_pro_without_time_unaged",
+    doc: "a kar_pro URI without a time is unaged",
+    prepare: (client) => seedNewOnlyVerifier(client, 0n),
+    port: {
+      listPendingUris: referenceListPendingUris,
+      summarizeHealth: () => ({
+        pendingUriCount: 1,
+        oldestRecoverablePendingAt: new Date(0).toISOString(),
+        lostPastRetentionCount: 0,
+        unagedPendingCount: 0,
+      }),
+    },
+    violates: async (port, client) => {
+      const pending = await port.listPendingUris(client);
+      const health = port.summarizeHealth(pending, Date.now());
+      return health.unagedPendingCount < 1;
+    },
+  },
+];
 
 /**
  * ADR-changing reader checks expected red on today's product.
  * Implementation PR (#131) flips these to green.
  */
 export const PRODUCT_READER_RED_KEYS = [
+  "new_shape_verifier_uris_carry_time",
   "first_row_wins_merge",
   "missing_time_overrides_known",
   "latest_known_time_wins_merge",
   "kar_pro_refused_by_aging",
 ] as const;
-
-void dedupePendingEarliest;
-void referenceUriBecameReader;
-void seedOldOnlyVerifier;
-void OLD_SCHEMA;

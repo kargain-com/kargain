@@ -1,5 +1,6 @@
 /**
  * ADR 0021 reader port: pending URI times + capture-health aging.
+ * Every property is a named port check on reference, plants and today's reader.
  * Requires Postgres — METADATA_CAPTURE_DATABASE_URL or harness on :55434.
  */
 import assert from "node:assert/strict";
@@ -13,20 +14,8 @@ import {
   PRODUCT_READER_RED_KEYS,
 } from "./helpers/metadata-capture-uri-became-defects.ts";
 import { productUriBecameReader } from "./helpers/metadata-capture-uri-became-product.ts";
-import {
-  NS,
-  URI_A,
-  URI_B,
-  URI_BAD,
-  URI_PASSPORT,
-} from "./helpers/metadata-capture-uri-became-port.ts";
 import { referenceUriBecameReader } from "./helpers/metadata-capture-uri-became-reference.ts";
-import {
-  seedMergeWorld,
-  seedNewOnlyVerifier,
-  seedOldOnlyVerifier,
-  wipeAndBuildWorld,
-} from "./helpers/metadata-capture-uri-became-world.ts";
+import { wipeAndBuildWorld } from "./helpers/metadata-capture-uri-became-world.ts";
 
 const DATABASE_URL =
   process.env.METADATA_CAPTURE_DATABASE_URL?.trim() ||
@@ -73,74 +62,17 @@ describe("ADR 0021 URI-became-current reader port", async () => {
   it("Acceptance planted reader keys are complete", () => {
     const keys = PLANTED_READER_DEFECTS.map((d) => d.key).sort();
     assert.deepEqual(keys, [
+      "ar_filter_unchanged",
       "first_row_wins_merge",
       "kar_pro_refused_by_aging",
+      "kar_pro_without_time_unaged",
       "latest_known_time_wins_merge",
+      "listing_never_errors",
       "missing_time_overrides_known",
+      "new_shape_verifier_uris_carry_time",
+      "old_shape_verifier_unaged",
       "reader_names_column_without_it",
     ]);
-  });
-
-  it("reference: listing never errors across worlds", async () => {
-    for (const kind of ["old_only", "new_only", "both", "both_with_svm"] as const) {
-      await wipeAndBuildWorld(pool, kind);
-      await assert.doesNotReject(() =>
-        referenceUriBecameReader.listPendingUris(pool),
-      );
-    }
-  });
-
-  it("reference: old-shape verifier URIs are unaged; new-shape carry time", async () => {
-    await seedOldOnlyVerifier(pool);
-    const oldList = await referenceUriBecameReader.listPendingUris(pool);
-    const oldRow = oldList.find((p) => p.uri === URI_A);
-    assert.ok(oldRow);
-    assert.equal(oldRow.kind, "kar_pro");
-    assert.equal(oldRow.becameCurrentAtSec, null);
-
-    await seedNewOnlyVerifier(pool, 200n);
-    const newList = await referenceUriBecameReader.listPendingUris(pool);
-    const newRow = newList.find((p) => p.uri === URI_A);
-    assert.ok(newRow);
-    assert.equal(newRow.becameCurrentAtSec, 200);
-  });
-
-  it("reference: merge known beats none; earliest known wins; ar filter", async () => {
-    await seedMergeWorld(pool);
-    const list = await referenceUriBecameReader.listPendingUris(pool);
-    assert.equal(
-      list.some((p) => p.uri === URI_BAD),
-      false,
-      "non-ar URI must be filtered",
-    );
-    const pro = list.find((p) => p.uri === URI_A);
-    assert.ok(pro);
-    assert.equal(pro.becameCurrentAtSec, 200);
-    const zero = list.find((p) => p.uri === URI_B);
-    assert.ok(zero);
-    assert.equal(zero.becameCurrentAtSec, null);
-    const pass = list.find((p) => p.uri === URI_PASSPORT);
-    assert.ok(pass);
-    assert.equal(pass.becameCurrentAtSec, 100);
-    assert.equal(pass.namespace, NS);
-  });
-
-  it("reference: kar_pro with a time ages; without time is unaged", async () => {
-    await seedNewOnlyVerifier(pool, 100n);
-    const timed = await referenceUriBecameReader.listPendingUris(pool);
-    const healthTimed = referenceUriBecameReader.summarizeHealth(
-      timed,
-      Date.now(),
-    );
-    assert.equal(healthTimed.unagedPendingCount, 0);
-
-    await seedNewOnlyVerifier(pool, 0n);
-    const untimed = await referenceUriBecameReader.listPendingUris(pool);
-    const healthUntimed = referenceUriBecameReader.summarizeHealth(
-      untimed,
-      Date.now(),
-    );
-    assert.ok(healthUntimed.unagedPendingCount >= 1);
   });
 
   it("reference is green on every named reader check", async () => {
@@ -183,11 +115,15 @@ describe("ADR 0021 URI-became-current reader port", async () => {
         `expected product red on ${key}; red=[${red.join(", ")}]`,
       );
     }
-    // Product must not error on old shape (it avoids naming the column).
     assert.equal(
       red.includes("reader_names_column_without_it"),
       false,
       "today's reader must not name the missing column",
+    );
+    assert.equal(
+      red.includes("listing_never_errors"),
+      false,
+      "today's reader must list without error",
     );
     console.log("ADR 0021 product-bound reader red checks:", red.join(", "));
   });

@@ -61,17 +61,6 @@ export type UriBecameCurrentPort = {
   ) => PassportRowState | null;
 };
 
-/** ADR §b: no row or different URI → event time; same URI → keep previous. */
-export function uriBecameCurrentAt(
-  previousUri: string | null,
-  previousTime: bigint,
-  newUri: string,
-  eventTime: bigint,
-): bigint {
-  if (previousUri == null || previousUri !== newUri) return eventTime;
-  return previousTime;
-}
-
 export function foldVerifier(
   port: UriBecameCurrentPort,
   start: VerifierRowState | null,

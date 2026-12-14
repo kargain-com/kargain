@@ -1,42 +1,50 @@
--- Previous-identity Ponder writer shape at 20d02d39 (issue #133).
--- passport has last_metadata_change_at; verifier does not.
--- Placeholders: __SCHEMA__ replaced by the harness before apply.
+-- Recorded from live Ponder via scripts/record-ponder-writer-ddl.sh
+-- Tables the capture reader reads only (passport, verifier).
 
-CREATE TABLE IF NOT EXISTS __SCHEMA__.passport (
-  id TEXT PRIMARY KEY,
-  chain_id INTEGER NOT NULL,
-  entity_origin TEXT NOT NULL DEFAULT 'minted',
-  owner TEXT NOT NULL,
-  status TEXT NOT NULL,
-  verifier TEXT NOT NULL DEFAULT '',
-  verified_at BIGINT NOT NULL DEFAULT 0,
-  token_uri TEXT NOT NULL DEFAULT '',
-  last_disputer TEXT NOT NULL DEFAULT '',
-  dispute_reason TEXT NOT NULL DEFAULT '',
-  dispute_withdrawn_at BIGINT NOT NULL DEFAULT 0,
-  last_verification_reset_at BIGINT NOT NULL DEFAULT 0,
-  last_metadata_change_at BIGINT NOT NULL DEFAULT 0,
-  verification_reset_count INTEGER NOT NULL DEFAULT 0,
-  had_dispute BOOLEAN NOT NULL DEFAULT false,
-  last_dispute_resolved_at BIGINT NOT NULL DEFAULT 0,
-  last_dispute_terminal TEXT NOT NULL DEFAULT '',
-  dispute_opened_at BIGINT NOT NULL DEFAULT 0,
-  dispute_deposit BIGINT,
-  created_at BIGINT NOT NULL DEFAULT 0,
-  updated_at BIGINT NOT NULL DEFAULT 0
+CREATE TABLE __SCHEMA__.passport (
+    id text NOT NULL,
+    chain_id integer NOT NULL,
+    entity_origin text NOT NULL,
+    owner text NOT NULL,
+    status text NOT NULL,
+    verifier text DEFAULT ''::text NOT NULL,
+    verified_at numeric(78,0) DEFAULT 0 NOT NULL,
+    token_uri text DEFAULT ''::text NOT NULL,
+    last_disputer text DEFAULT ''::text NOT NULL,
+    dispute_reason text DEFAULT ''::text NOT NULL,
+    dispute_withdrawn_at numeric(78,0) DEFAULT 0 NOT NULL,
+    last_verification_reset_at numeric(78,0) DEFAULT 0 NOT NULL,
+    last_metadata_change_at numeric(78,0) DEFAULT 0 NOT NULL,
+    verification_reset_count integer DEFAULT 0 NOT NULL,
+    had_dispute boolean DEFAULT false NOT NULL,
+    last_dispute_resolved_at numeric(78,0) DEFAULT 0 NOT NULL,
+    last_dispute_terminal text DEFAULT ''::text NOT NULL,
+    dispute_opened_at numeric(78,0) DEFAULT 0 NOT NULL,
+    dispute_deposit numeric(78,0),
+    created_at numeric(78,0) NOT NULL,
+    updated_at numeric(78,0) NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS __SCHEMA__.verifier (
-  id TEXT PRIMARY KEY,
-  chain_id INTEGER NOT NULL,
-  address TEXT NOT NULL,
-  category INTEGER NOT NULL DEFAULT 5,
-  name TEXT NOT NULL DEFAULT '',
-  metadata_uri TEXT NOT NULL DEFAULT '',
-  stake_asset TEXT NOT NULL DEFAULT '',
-  stake_amount TEXT NOT NULL DEFAULT '0',
-  verification_fee BIGINT NOT NULL DEFAULT 0,
-  active BOOLEAN NOT NULL DEFAULT false,
-  joined_at BIGINT NOT NULL DEFAULT 0,
-  left_at BIGINT NOT NULL DEFAULT 0
+
+ALTER TABLE ONLY __SCHEMA__.passport
+    ADD CONSTRAINT passport_pkey PRIMARY KEY (id);
+
+CREATE TABLE __SCHEMA__.verifier (
+    id text NOT NULL,
+    chain_id integer NOT NULL,
+    address text NOT NULL,
+    category integer DEFAULT 5 NOT NULL,
+    name text DEFAULT ''::text NOT NULL,
+    metadata_uri text DEFAULT ''::text NOT NULL,
+    stake_asset text DEFAULT '0x0000000000000000000000000000000000000000'::text NOT NULL,
+    stake_amount text DEFAULT '0'::text NOT NULL,
+    verification_fee numeric(78,0) DEFAULT 0 NOT NULL,
+    active boolean DEFAULT false NOT NULL,
+    joined_at numeric(78,0) DEFAULT 0 NOT NULL,
+    left_at numeric(78,0) DEFAULT 0 NOT NULL
 );
+
+
+ALTER TABLE ONLY __SCHEMA__.verifier
+    ADD CONSTRAINT verifier_pkey PRIMARY KEY (id);
+
