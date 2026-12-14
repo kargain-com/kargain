@@ -61,6 +61,5 @@ docs/ops/relay-strfry.md
 !docs/architecture/
 !docs/architecture/**
 **/.DS_Store
-.git
-
 test/fixtures/ponder-writer-ddl/live-post-from-ponder.sql
+.git
