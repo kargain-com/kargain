@@ -68,4 +68,4 @@ The schema and handler change makes a new indexing identity: the next Ponder dep
 
 ## Status
 
-Proposed. The maintainer's merge of the PR that adds this file is the acceptance.
+Accepted. The maintainer's merge of this ADR PR is the acceptance.
