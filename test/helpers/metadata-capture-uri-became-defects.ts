@@ -19,6 +19,11 @@ import {
   type UriBecameReaderPort,
 } from "./metadata-capture-uri-became-port.ts";
 import {
+  STORAGE_EPHEMERAL_RETENTION_MS,
+  STORAGE_SERVICES,
+} from "@/lib/storage/storage-service-rows";
+import {
+  referenceAgeAgainstService,
   referenceListPendingUris,
   referenceSummarizeHealth,
 } from "./metadata-capture-uri-became-reference.ts";
@@ -237,6 +242,71 @@ export const NAMED_READER_CHECKS: ReaderCheck[] = [
       const pending = await port.listPendingUris(client);
       const health = port.summarizeHealth(pending, Date.now());
       return health.unagedPendingCount > 0;
+    },
+  },
+  {
+    key: "kar_pro_ages_like_passport",
+    doc: "a kar_pro URI with a time ages by the same rule as a passport",
+    violates: async (port, _client) => {
+      const became = 1_700_000_000;
+      const ephemeralNs = NS; // 84532 → turbo-ario-sandbox (ephemeral)
+      const passport: PendingUri = {
+        kind: "passport",
+        namespace: ephemeralNs,
+        uri: URI_PASSPORT,
+        becameCurrentAtSec: became,
+      };
+      const karPro: PendingUri = {
+        kind: "kar_pro",
+        namespace: ephemeralNs,
+        uri: URI_A,
+        becameCurrentAtSec: became,
+      };
+      const nowInside = became * 1000 + 60_000;
+      const nowPast =
+        became * 1000 + STORAGE_EPHEMERAL_RETENTION_MS + 60_000;
+
+      const healthEqual = (
+        a: ReturnType<UriBecameReaderPort["summarizeHealth"]>,
+        b: ReturnType<UriBecameReaderPort["summarizeHealth"]>,
+      ) =>
+        a.lostPastRetentionCount === b.lostPastRetentionCount &&
+        a.unagedPendingCount === b.unagedPendingCount &&
+        a.oldestRecoverablePendingAt === b.oldestRecoverablePendingAt;
+
+      if (
+        !healthEqual(
+          port.summarizeHealth([passport], nowInside),
+          port.summarizeHealth([karPro], nowInside),
+        )
+      ) {
+        return true;
+      }
+      if (
+        !healthEqual(
+          port.summarizeHealth([passport], nowPast),
+          port.summarizeHealth([karPro], nowPast),
+        )
+      ) {
+        return true;
+      }
+
+      // Permanent service row: same time must classify the same for both kinds.
+      const permanent = STORAGE_SERVICES["turbo-ardrive"];
+      const pastAnyEphemeral = nowPast;
+      if (
+        referenceAgeAgainstService(passport, pastAnyEphemeral, permanent) !==
+        referenceAgeAgainstService(karPro, pastAnyEphemeral, permanent)
+      ) {
+        return true;
+      }
+      if (
+        referenceAgeAgainstService(passport, pastAnyEphemeral, permanent) !==
+        "recoverable"
+      ) {
+        return true;
+      }
+      return false;
     },
   },
   {
@@ -509,6 +579,57 @@ export const PLANTED_READER_DEFECTS: PlantedReaderDefect[] = [
     },
   },
   {
+    key: "kar_pro_ages_like_passport",
+    doc: "a kar_pro URI with a time ages by the same rule as a passport",
+    prepare: async () => {
+      /* pure summarizeHealth check — no DB seed */
+    },
+    port: {
+      listPendingUris: referenceListPendingUris,
+      summarizeHealth: (pending, nowMs) => {
+        // Plant: age kar_pro as permanent (never lost).
+        let lostPastRetentionCount = 0;
+        let unagedPendingCount = 0;
+        let oldestSec: number | null = null;
+        for (const p of pending) {
+          if (p.becameCurrentAtSec == null) {
+            unagedPendingCount += 1;
+            continue;
+          }
+          if (p.kind === "kar_pro") {
+            if (oldestSec == null || p.becameCurrentAtSec < oldestSec) {
+              oldestSec = p.becameCurrentAtSec;
+            }
+            continue;
+          }
+          const alone = referenceSummarizeHealth([p], nowMs);
+          lostPastRetentionCount += alone.lostPastRetentionCount;
+          unagedPendingCount += alone.unagedPendingCount;
+          if (alone.oldestRecoverablePendingAt != null) {
+            const sec = Math.trunc(
+              Date.parse(alone.oldestRecoverablePendingAt) / 1000,
+            );
+            if (oldestSec == null || sec < oldestSec) oldestSec = sec;
+          }
+        }
+        return {
+          pendingUriCount: pending.length,
+          oldestRecoverablePendingAt:
+            oldestSec == null ? null : new Date(oldestSec * 1000).toISOString(),
+          lostPastRetentionCount,
+          unagedPendingCount,
+        };
+      },
+    },
+    violates: async (port, client) => {
+      const check = NAMED_READER_CHECKS.find(
+        (c) => c.key === "kar_pro_ages_like_passport",
+      );
+      if (check == null) return true;
+      return check.violates(port, client);
+    },
+  },
+  {
     key: "kar_pro_without_time_unaged",
     doc: "a kar_pro URI without a time is unaged",
     prepare: (client) => seedNewOnlyVerifier(client, 0n),
@@ -539,4 +660,5 @@ export const PRODUCT_READER_RED_KEYS = [
   "missing_time_overrides_known",
   "latest_known_time_wins_merge",
   "kar_pro_refused_by_aging",
+  "kar_pro_ages_like_passport",
 ] as const;

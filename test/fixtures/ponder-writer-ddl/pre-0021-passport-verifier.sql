@@ -1,5 +1,6 @@
 -- Recorded from live Ponder via scripts/record-ponder-writer-ddl.sh
 -- Tables the capture reader reads only (passport, verifier).
+-- ref 20d02d3940596aba7d25d192aaf24faea59fddc7
 
 CREATE TABLE __SCHEMA__.passport (
     id text NOT NULL,
@@ -25,7 +26,6 @@ CREATE TABLE __SCHEMA__.passport (
     updated_at numeric(78,0) NOT NULL
 );
 
-
 ALTER TABLE ONLY __SCHEMA__.passport
     ADD CONSTRAINT passport_pkey PRIMARY KEY (id);
 
@@ -43,7 +43,6 @@ CREATE TABLE __SCHEMA__.verifier (
     joined_at numeric(78,0) DEFAULT 0 NOT NULL,
     left_at numeric(78,0) DEFAULT 0 NOT NULL
 );
-
 
 ALTER TABLE ONLY __SCHEMA__.verifier
     ADD CONSTRAINT verifier_pkey PRIMARY KEY (id);

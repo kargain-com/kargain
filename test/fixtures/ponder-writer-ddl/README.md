@@ -2,30 +2,34 @@
 
 Recorded for issue #133 from a live Ponder schema create.
 
-## Previous-identity shape (pre-0021)
-
-`passport` and `verifier` only — schema-only dump of the tables Ponder creates
-at the ADR 0021 merge tip (`20d02d39`). Bigint columns are `numeric(78,0)` as
-Ponder 0.18.2 maps `t.bigint()`.
+## How to (re)record
 
 ```bash
-# 2026-12-14 — ./scripts/record-ponder-writer-ddl.sh
-# Live Ponder on harness Postgres :55436; schema k_ccc… (40 hex).
-# pg_dump -U ponder -d kargain_ponder --schema-only \
-#   -t <schema>.passport -t <schema>.verifier
-# Triggers / Ponder-internal functions stripped; tables + primary keys kept.
+# Previous-identity shape + derived ADR 0021 shape (harness PR):
+./scripts/record-ponder-writer-ddl.sh --ref 20d02d39 --shape both
+
+# Implementation PR (#131): live dump of the post shape from that tree, then
+# diff against the committed post file:
+./scripts/record-ponder-writer-ddl.sh --ref HEAD --shape post
+git diff --exit-code test/fixtures/ponder-writer-ddl/post-0021-passport-verifier.sql
 ```
 
-File: `pre-0021-passport-verifier.sql` (`__SCHEMA__` placeholder).
+The script pins Ponder to the given git ref (detached worktree), dumps
+`passport` and `verifier` only, and normalizes: `__SCHEMA__` placeholder,
+strip triggers / SET / indexes, stable header. Running it must reproduce the
+committed `*.sql` files byte for byte (`git diff --exit-code` on those paths).
+
+## Previous-identity shape (pre-0021)
+
+`pre-0021-passport-verifier.sql` — schema-only dump at ref `20d02d39` (ADR 0021
+merge tip). Bigint columns are `numeric(78,0)` as Ponder 0.18.2 maps `t.bigint()`.
 
 ## ADR 0021 shape (post-0021)
 
-The previous-identity dump plus `verifier.last_metadata_change_at numeric(78,0)
-DEFAULT 0 NOT NULL`, typed as Ponder types `passport.last_metadata_change_at`.
-The implementation PR (#131) re-records this from its own Ponder; the recording
-must match.
-
-File: `post-0021-passport-verifier.sql`.
+`post-0021-passport-verifier.sql` — the previous-identity dump plus
+`verifier.last_metadata_change_at` typed as Ponder types
+`passport.last_metadata_change_at` (`numeric(78,0) DEFAULT 0 NOT NULL`).
+#131 re-records with `--shape post` from its own Ponder; the recording must match.
 
 ## SVM projection
 

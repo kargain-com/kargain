@@ -12,7 +12,10 @@ import {
 } from "@/lib/metadata-capture/pending-capture-health";
 import { AR_ID_RE, type PendingUri } from "@/lib/metadata-capture/pending-uri";
 import { METADATA_SCHEMA } from "@/lib/metadata-capture/schema-name";
-import { storageNamespaceRow } from "@/lib/storage/storage-service-rows";
+import {
+  storageNamespaceRow,
+  storageServiceRow,
+} from "@/lib/storage/storage-service-rows";
 
 import type { UriBecameReaderPort } from "./metadata-capture-uri-became-port.ts";
 
@@ -208,8 +211,32 @@ export async function referenceListPendingUris(
 
 /**
  * Capture health that ages kar_pro when a time is present (ADR 0021 §d —
- * delete the kind refusal). Independent of product canAge.
+ * delete the kind refusal). Same recoverable / lost / unaged rule as
+ * product summarizePendingCaptureHealth, without the kar_pro refusal.
+ * Independent of product canAge so a product defect cannot green the stand.
  */
+export function referenceCanAge(p: PendingUri): boolean {
+  if (p.becameCurrentAtSec == null) return false;
+  return storageNamespaceRow(p.namespace) != null;
+}
+
+/** Age outcome against an explicit storage service row (harness rule checks). */
+export type AgeOutcome = "unaged" | "recoverable" | "lost";
+
+export function referenceAgeAgainstService(
+  p: PendingUri,
+  nowMs: number,
+  row: { dataRetention: "permanent" | "ephemeral"; retentionMs: number | null },
+): AgeOutcome {
+  if (p.becameCurrentAtSec == null) return "unaged";
+  if (row.dataRetention === "permanent" || row.retentionMs == null) {
+    return "recoverable";
+  }
+  const ageMs = nowMs - p.becameCurrentAtSec * 1000;
+  if (ageMs >= row.retentionMs) return "lost";
+  return "recoverable";
+}
+
 export function referenceSummarizeHealth(
   pending: readonly PendingUri[],
   nowMs: number,
@@ -219,17 +246,28 @@ export function referenceSummarizeHealth(
   let oldestSec: number | null = null;
 
   for (const p of pending) {
-    if (p.becameCurrentAtSec == null) {
+    if (!referenceCanAge(p)) {
       unagedPendingCount += 1;
       continue;
     }
     const ns = storageNamespaceRow(p.namespace);
-    if (ns == null) {
+    const became = p.becameCurrentAtSec;
+    if (ns == null || became == null) {
       unagedPendingCount += 1;
       continue;
     }
-    // Permanent turbo rows age; treat as recoverable for harness namespaces.
-    const became = p.becameCurrentAtSec;
+    const row = storageServiceRow(ns.serviceId);
+
+    if (row.dataRetention === "permanent" || row.retentionMs == null) {
+      if (oldestSec == null || became < oldestSec) oldestSec = became;
+      continue;
+    }
+
+    const ageMs = nowMs - became * 1000;
+    if (ageMs >= row.retentionMs) {
+      lostPastRetentionCount += 1;
+      continue;
+    }
     if (oldestSec == null || became < oldestSec) oldestSec = became;
   }
 

@@ -64,6 +64,7 @@ describe("ADR 0021 URI-became-current reader port", async () => {
     assert.deepEqual(keys, [
       "ar_filter_unchanged",
       "first_row_wins_merge",
+      "kar_pro_ages_like_passport",
       "kar_pro_refused_by_aging",
       "kar_pro_without_time_unaged",
       "latest_known_time_wins_merge",
