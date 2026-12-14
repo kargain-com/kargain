@@ -8,14 +8,10 @@ Recorded for issue #133 from a live Ponder schema create.
 # Previous-identity shape + derived ADR 0021 shape (harness PR):
 ./scripts/record-ponder-writer-ddl.sh --ref 20d02d39 --shape both
 
-# Implementation PR (#131): live dump to its own path (derived fixture stays),
-# then compare whole shape via the catalog check on harness Postgres:
+# Implementation PR (#131): one step — live dump from that ref, then catalog
+# compare to the committed derived post fixture on the script's Postgres
+# (scratch dump outside the repository; exits non-zero on mismatch):
 ./scripts/record-ponder-writer-ddl.sh --ref HEAD --shape post
-# writes: test/fixtures/ponder-writer-ddl/live-post-from-ponder.sql (gitignored)
-pnpm test:metadata-capture
-# → metadata-capture-ponder-writer-ddl-shape.test.ts compares
-#   live-post-from-ponder.sql ↔ post-0021-passport-verifier.sql
-#   (both tables, every column + PK, from pg_catalog after APPLY)
 ```
 
 The script pins Ponder to the given git ref (detached worktree), refuses when
@@ -26,11 +22,12 @@ and `passport.last_metadata_change_at`'s type come from the dump/catalog —
 absence is an error. Provenance (ref, date) lives in this README and PR Evidence.
 
 Shape match is **not** a text or provenance diff. Each side is applied to a
-scratch schema on harness Postgres; the catalog is compared (`format_type`,
+scratch schema on Postgres; the catalog is compared (`format_type`,
 `pg_get_expr`, `attnotnull`, `pg_constraint`). Empty either side is red.
 `test/metadata-capture-ponder-writer-ddl-shape.test.ts` (in `test:metadata-capture`)
-proves derived post against itself green and planted mismatches red (missing /
-extra column, wrong type or default, nullable, changed primary key).
+proves the same comparison: derived post against itself green; planted
+mismatches red (missing / extra column, wrong type or default, nullable,
+changed primary key).
 
 ## Previous-identity shape (pre-0021)
 
@@ -43,9 +40,6 @@ merge tip, recorded 2026-12-14). Bigint columns are `numeric(78,0)` as Ponder
 `post-0021-passport-verifier.sql` — the previous-identity dump plus
 `verifier.last_metadata_change_at` typed as Ponder types
 `passport.last_metadata_change_at` (`numeric(78,0) DEFAULT 0 NOT NULL`).
-
-`live-post-from-ponder.sql` — #131 live recording path only; never overwrites
-the derived post fixture.
 
 ## SVM projection
 

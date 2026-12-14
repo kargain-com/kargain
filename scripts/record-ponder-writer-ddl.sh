@@ -8,17 +8,19 @@
 # --ref   Git commit whose tree supplies ponder.schema.ts (detached worktree).
 #         Previous-identity recording pins 20d02d39.
 # --shape pre   → test/fixtures/ponder-writer-ddl/pre-0021-passport-verifier.sql
-#         post  → test/fixtures/ponder-writer-ddl/live-post-from-ponder.sql
-#                 (live dump for #131; does not overwrite the derived post fixture)
+#         post  → record live dump to a scratch file outside the repository,
+#                 then catalog-compare it (on this script's Postgres) to the
+#                 committed derived post fixture; exit non-zero on mismatch.
+#                 (#131 one-step command — does not overwrite the derived fixture)
 #         both  → write pre from the dump, then derive post by adding
 #                 verifier.last_metadata_change_at typed as passport's column
 #                 → post-0021-passport-verifier.sql
 #
 # Normalization lives only here. Provenance (ref, date) belongs in the README
 # and PR Evidence — not in the SQL files. Re-running with the same ref must
-# reproduce committed pre/derived-post *.sql byte for byte. #131 records
-# --shape post to live-post-from-ponder.sql and compares that file to the
-# derived post fixture via the catalog shape check in test:metadata-capture.
+# reproduce committed pre/derived-post *.sql byte for byte. Shape match for
+# #131 is the catalog comparison owned by test/helpers/ponder-writer-ddl-shape.ts
+# (proved in test:metadata-capture via self-compare + plants).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -33,7 +35,7 @@ while [[ $# -gt 0 ]]; do
     --ref) REF="${2:-}"; shift 2 ;;
     --shape) SHAPE="${2:-}"; shift 2 ;;
     -h|--help)
-      sed -n '2,22p' "$0"
+      sed -n '2,24p' "$0"
       exit 0
       ;;
     *)
@@ -62,7 +64,9 @@ PG_PASSWORD=test
 PONDER_PORT=42136
 SCHEMA="k_cccccccccccccccccccccccccccccccccccccccc"
 OUT_DIR="${ROOT}/test/fixtures/ponder-writer-ddl"
+DERIVED_POST="${OUT_DIR}/post-0021-passport-verifier.sql"
 WORKDIR="$(mktemp -d "${TMPDIR:-/tmp}/kargain-record-ddl.XXXXXX")"
+LIVE_SCRATCH="${WORKDIR}/live-post-from-ponder.sql"
 WT="${WORKDIR}/wt"
 HARDHAT_PID=""
 PONDER_PID=""
@@ -182,7 +186,7 @@ if [[ -z "${PASSPORT_TIME_TYPE}" ]]; then
   exit 1
 fi
 
-export DUMP_RAW OUT_DIR SCHEMA PASSPORT_TIME_TYPE SHAPE
+export DUMP_RAW OUT_DIR SCHEMA PASSPORT_TIME_TYPE SHAPE LIVE_SCRATCH
 python3 - <<'PY'
 from pathlib import Path
 import os
@@ -193,6 +197,7 @@ schema = os.environ["SCHEMA"]
 out_dir = Path(os.environ["OUT_DIR"])
 shape = os.environ["SHAPE"]
 col_type = os.environ["PASSPORT_TIME_TYPE"]
+live_scratch = Path(os.environ["LIVE_SCRATCH"])
 
 normalized = dump_raw.replace(schema, "__SCHEMA__")
 
@@ -257,15 +262,14 @@ def derive_post(pre_sql: str) -> str:
 
 pre_sql = extract_tables(normalized)
 derived_post_path = out_dir / "post-0021-passport-verifier.sql"
-live_post_path = out_dir / "live-post-from-ponder.sql"
 pre_path = out_dir / "pre-0021-passport-verifier.sql"
 
 if shape in ("pre", "both"):
     pre_path.write_text(pre_sql)
     print(f"wrote {pre_path}")
 if shape == "post":
-    live_post_path.write_text(pre_sql)
-    print(f"wrote {live_post_path} (live dump; derived fixture untouched)")
+    live_scratch.write_text(pre_sql)
+    print(f"wrote scratch live dump {live_scratch}")
 if shape == "both":
     derived_post_path.write_text(derive_post(pre_sql))
     print(f"wrote {derived_post_path} (derived from pre)")
@@ -273,4 +277,53 @@ PY
 
 cd "${ROOT}"
 echo "==> passport.last_metadata_change_at type: ${PASSPORT_TIME_TYPE}"
+
+if [[ "${SHAPE}" == "post" ]]; then
+  if [[ ! -f "${DERIVED_POST}" ]]; then
+    echo "ERROR: derived post fixture missing: ${DERIVED_POST}" >&2
+    exit 1
+  fi
+  if [[ ! -f "${LIVE_SCRATCH}" ]]; then
+    echo "ERROR: live dump scratch missing after record" >&2
+    exit 1
+  fi
+  echo "==> Catalog-comparing live dump to derived post fixture…"
+  export EXPECTED_DDL="${DERIVED_POST}"
+  export ACTUAL_DDL="${LIVE_SCRATCH}"
+  # Same catalog comparison as test:metadata-capture (owner:
+  # test/helpers/ponder-writer-ddl-shape.ts). Runs on this script's Postgres.
+  node --import tsx - <<'NODE'
+import { readFileSync } from "node:fs";
+import pg from "pg";
+import { compareAppliedWriterDdl } from "./test/helpers/ponder-writer-ddl-shape.ts";
+
+const databaseUrl = process.env.DATABASE_URL;
+const expectedPath = process.env.EXPECTED_DDL;
+const actualPath = process.env.ACTUAL_DDL;
+if (!databaseUrl || !expectedPath || !actualPath) {
+  console.error("ERROR: DATABASE_URL, EXPECTED_DDL, ACTUAL_DDL required");
+  process.exit(1);
+}
+const expected = readFileSync(expectedPath, "utf8");
+const actual = readFileSync(actualPath, "utf8");
+const pool = new pg.Pool({ connectionString: databaseUrl });
+try {
+  const mismatches = await compareAppliedWriterDdl(
+    pool,
+    expected,
+    actual,
+    "ddl_post_cmp",
+  );
+  if (mismatches.length > 0) {
+    console.error("ERROR: live dump shape ≠ derived post fixture:");
+    for (const m of mismatches) console.error(`  ${m}`);
+    process.exit(1);
+  }
+  console.log("catalog shape match: live dump ≡ derived post fixture");
+} finally {
+  await pool.end();
+}
+NODE
+fi
+
 echo "==> Done (ref=${REF_SHA} shape=${SHAPE})."

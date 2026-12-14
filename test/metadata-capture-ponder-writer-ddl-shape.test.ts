@@ -2,12 +2,12 @@
  * ADR 0021 / #133: recorded writer DDL compared via the Postgres catalog.
  * Member of test:metadata-capture (real SQL on harness Postgres).
  *
- * #131: record live post to live-post-from-ponder.sql (does not overwrite the
- * derived fixture), then compare that file to post-0021-passport-verifier.sql
- * through the same catalog check.
+ * Proves the comparison that `record-ponder-writer-ddl.sh --shape post` runs:
+ * derived post against itself green; planted mismatches red. #131's step is
+ * that one script command (record + catalog-compare on the script's Postgres).
  */
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -36,12 +36,6 @@ const DATABASE_URL =
 const FIXTURE_DIR = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
   "fixtures/ponder-writer-ddl",
-);
-
-/** Path #131's `--shape post` recording writes to (gitignored). */
-export const LIVE_POST_DDL_PATH = path.join(
-  FIXTURE_DIR,
-  "live-post-from-ponder.sql",
 );
 
 const DERIVED_POST = "post-0021-passport-verifier.sql";
@@ -96,25 +90,6 @@ describe("ponder writer DDL catalog shape", async () => {
       "ddl_self",
     );
     assert.deepEqual(mismatches, [], mismatches.join("; "));
-  });
-
-  it("#131 live recording matches derived post when present", async () => {
-    if (!existsSync(LIVE_POST_DDL_PATH)) {
-      // Harness PR: no live dump yet. #131 records --shape post then this check runs.
-      return;
-    }
-    const liveSql = readFileSync(LIVE_POST_DDL_PATH, "utf8");
-    const mismatches = await compareAppliedWriterDdl(
-      pool,
-      expectedSql,
-      liveSql,
-      "ddl_live",
-    );
-    assert.deepEqual(
-      mismatches,
-      [],
-      `live-post-from-ponder.sql vs ${DERIVED_POST}: ${mismatches.join("; ")}`,
-    );
   });
 
   it("empty catalog side is red", async () => {
