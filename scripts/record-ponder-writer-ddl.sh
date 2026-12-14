@@ -8,16 +8,17 @@
 # --ref   Git commit whose tree supplies ponder.schema.ts (detached worktree).
 #         Previous-identity recording pins 20d02d39.
 # --shape pre   → test/fixtures/ponder-writer-ddl/pre-0021-passport-verifier.sql
-#         post  → test/fixtures/ponder-writer-ddl/post-0021-passport-verifier.sql
-#                 (live dump — for #131 when the column exists on that ref)
+#         post  → test/fixtures/ponder-writer-ddl/live-post-from-ponder.sql
+#                 (live dump for #131; does not overwrite the derived post fixture)
 #         both  → write pre from the dump, then derive post by adding
 #                 verifier.last_metadata_change_at typed as passport's column
+#                 → post-0021-passport-verifier.sql
 #
 # Normalization lives only here. Provenance (ref, date) belongs in the README
 # and PR Evidence — not in the SQL files. Re-running with the same ref must
-# reproduce committed *.sql byte for byte. #131 matches a live post dump to
-# the committed post fixture by shape (test/ponder-writer-ddl-shape.test.ts),
-# not by text diff.
+# reproduce committed pre/derived-post *.sql byte for byte. #131 records
+# --shape post to live-post-from-ponder.sql and compares that file to the
+# derived post fixture via the catalog shape check in test:metadata-capture.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -255,18 +256,19 @@ def derive_post(pre_sql: str) -> str:
     return pre_sql[:idx] + new_create + pre_sql[end + 3 :]
 
 pre_sql = extract_tables(normalized)
-post_path = out_dir / "post-0021-passport-verifier.sql"
+derived_post_path = out_dir / "post-0021-passport-verifier.sql"
+live_post_path = out_dir / "live-post-from-ponder.sql"
 pre_path = out_dir / "pre-0021-passport-verifier.sql"
 
 if shape in ("pre", "both"):
     pre_path.write_text(pre_sql)
     print(f"wrote {pre_path}")
 if shape == "post":
-    post_path.write_text(pre_sql)
-    print(f"wrote {post_path} (live dump)")
+    live_post_path.write_text(pre_sql)
+    print(f"wrote {live_post_path} (live dump; derived fixture untouched)")
 if shape == "both":
-    post_path.write_text(derive_post(pre_sql))
-    print(f"wrote {post_path} (derived from pre)")
+    derived_post_path.write_text(derive_post(pre_sql))
+    print(f"wrote {derived_post_path} (derived from pre)")
 PY
 
 cd "${ROOT}"

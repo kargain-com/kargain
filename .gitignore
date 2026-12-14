@@ -88,3 +88,6 @@ svm/lab/test-ledger/
 
 # OS junk — must follow docs/ops un-ignore or .DS_Store reappears as untracked
 **/.DS_Store
+
+# ADR 0021 / #131 live Ponder post dump (recording scratch; derived fixture stays)
+test/fixtures/ponder-writer-ddl/live-post-from-ponder.sql
