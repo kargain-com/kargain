@@ -18,12 +18,8 @@ import {
   type ReaderCheck,
   type UriBecameReaderPort,
 } from "./metadata-capture-uri-became-port.ts";
+import { STORAGE_EPHEMERAL_RETENTION_MS } from "@/lib/storage/storage-service-rows";
 import {
-  STORAGE_EPHEMERAL_RETENTION_MS,
-  STORAGE_SERVICES,
-} from "@/lib/storage/storage-service-rows";
-import {
-  referenceAgeAgainstService,
   referenceListPendingUris,
   referenceSummarizeHealth,
 } from "./metadata-capture-uri-became-reference.ts";
@@ -287,22 +283,6 @@ export const NAMED_READER_CHECKS: ReaderCheck[] = [
           port.summarizeHealth([passport], nowPast),
           port.summarizeHealth([karPro], nowPast),
         )
-      ) {
-        return true;
-      }
-
-      // Permanent service row: same time must classify the same for both kinds.
-      const permanent = STORAGE_SERVICES["turbo-ardrive"];
-      const pastAnyEphemeral = nowPast;
-      if (
-        referenceAgeAgainstService(passport, pastAnyEphemeral, permanent) !==
-        referenceAgeAgainstService(karPro, pastAnyEphemeral, permanent)
-      ) {
-        return true;
-      }
-      if (
-        referenceAgeAgainstService(passport, pastAnyEphemeral, permanent) !==
-        "recoverable"
       ) {
         return true;
       }

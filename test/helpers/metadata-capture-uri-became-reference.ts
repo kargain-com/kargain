@@ -220,23 +220,6 @@ export function referenceCanAge(p: PendingUri): boolean {
   return storageNamespaceRow(p.namespace) != null;
 }
 
-/** Age outcome against an explicit storage service row (harness rule checks). */
-export type AgeOutcome = "unaged" | "recoverable" | "lost";
-
-export function referenceAgeAgainstService(
-  p: PendingUri,
-  nowMs: number,
-  row: { dataRetention: "permanent" | "ephemeral"; retentionMs: number | null },
-): AgeOutcome {
-  if (p.becameCurrentAtSec == null) return "unaged";
-  if (row.dataRetention === "permanent" || row.retentionMs == null) {
-    return "recoverable";
-  }
-  const ageMs = nowMs - p.becameCurrentAtSec * 1000;
-  if (ageMs >= row.retentionMs) return "lost";
-  return "recoverable";
-}
-
 export function referenceSummarizeHealth(
   pending: readonly PendingUri[],
   nowMs: number,

@@ -5,17 +5,19 @@
 # Usage (from repo root):
 #   ./scripts/record-ponder-writer-ddl.sh --ref <git-ref> --shape pre|post|both
 #
-# --ref   Git commit/tag whose tree is used to run Ponder (worktree; not the
-#         working tree). Previous-identity recording pins 20d02d39.
+# --ref   Git commit whose tree supplies ponder.schema.ts (detached worktree).
+#         Previous-identity recording pins 20d02d39.
 # --shape pre   → test/fixtures/ponder-writer-ddl/pre-0021-passport-verifier.sql
 #         post  → test/fixtures/ponder-writer-ddl/post-0021-passport-verifier.sql
-#                 (live dump from that ref — for #131 when the column exists)
+#                 (live dump — for #131 when the column exists on that ref)
 #         both  → write pre from the dump, then derive post by adding
 #                 verifier.last_metadata_change_at typed as passport's column
 #
-# Normalization (placeholder, strip triggers/SET/indexes, stable header) lives
-# only here. Running the script must reproduce the committed SQL files byte
-# for byte (git diff --exit-code test/fixtures/ponder-writer-ddl/*.sql).
+# Normalization lives only here. Provenance (ref, date) belongs in the README
+# and PR Evidence — not in the SQL files. Re-running with the same ref must
+# reproduce committed *.sql byte for byte. #131 matches a live post dump to
+# the committed post fixture by shape (test/ponder-writer-ddl-shape.test.ts),
+# not by text diff.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -30,7 +32,7 @@ while [[ $# -gt 0 ]]; do
     --ref) REF="${2:-}"; shift 2 ;;
     --shape) SHAPE="${2:-}"; shift 2 ;;
     -h|--help)
-      sed -n '2,20p' "$0"
+      sed -n '2,22p' "$0"
       exit 0
       ;;
     *)
@@ -89,10 +91,23 @@ fi
 
 echo "==> Worktree at ${REF_SHA}…"
 git worktree add --detach "${WT}" "${REF_SHA}"
-# Install is not required when node_modules is hoisted; prefer repo root modules
-# via PATH but run ponder from the pinned tree so schema files match the ref.
+
+# The installed Ponder must match the ref's lockfile — refuse a mismatched link.
+REF_LOCK_HASH="$(git show "${REF_SHA}:pnpm-lock.yaml" | shasum -a 256 | awk '{print $1}')"
+ROOT_LOCK_HASH="$(shasum -a 256 "${ROOT}/pnpm-lock.yaml" | awk '{print $1}')"
+if [[ "${REF_LOCK_HASH}" != "${ROOT_LOCK_HASH}" ]]; then
+  echo "ERROR: pnpm-lock.yaml at ${REF_SHA} differs from the working tree lockfile." >&2
+  echo "ERROR: refusing to run Ponder from mismatched node_modules (ref must pin Ponder)." >&2
+  echo "ERROR: check out that ref (or install from its lockfile) before recording." >&2
+  exit 1
+fi
+
 cd "${WT}"
-if [[ ! -d "${WT}/node_modules" && -d "${ROOT}/node_modules" ]]; then
+if [[ ! -d "${WT}/node_modules" ]]; then
+  if [[ ! -d "${ROOT}/node_modules" ]]; then
+    echo "ERROR: no node_modules at repo root; run pnpm install first" >&2
+    exit 1
+  fi
   ln -s "${ROOT}/node_modules" "${WT}/node_modules"
 fi
 
@@ -162,10 +177,11 @@ PASSPORT_TIME_TYPE="$(
        AND a.attname = 'last_metadata_change_at' AND NOT a.attisdropped"
 )"
 if [[ -z "${PASSPORT_TIME_TYPE}" ]]; then
-  PASSPORT_TIME_TYPE="numeric(78,0)"
+  echo "ERROR: passport.last_metadata_change_at type absent from catalog" >&2
+  exit 1
 fi
 
-export DUMP_RAW OUT_DIR SCHEMA PASSPORT_TIME_TYPE REF_SHA SHAPE
+export DUMP_RAW OUT_DIR SCHEMA PASSPORT_TIME_TYPE SHAPE
 python3 - <<'PY'
 from pathlib import Path
 import os
@@ -175,7 +191,6 @@ dump_raw = Path(os.environ["DUMP_RAW"]).read_text()
 schema = os.environ["SCHEMA"]
 out_dir = Path(os.environ["OUT_DIR"])
 shape = os.environ["SHAPE"]
-ref_sha = os.environ["REF_SHA"]
 col_type = os.environ["PASSPORT_TIME_TYPE"]
 
 normalized = dump_raw.replace(schema, "__SCHEMA__")
@@ -183,12 +198,26 @@ normalized = dump_raw.replace(schema, "__SCHEMA__")
 HEADER = (
     "-- Recorded from live Ponder via scripts/record-ponder-writer-ddl.sh\n"
     "-- Tables the capture reader reads only (passport, verifier).\n"
-    f"-- ref {ref_sha}\n"
-    "\n"
 )
 
+def extract_pk(raw: str, table: str) -> str:
+    m = re.search(
+        rf"ALTER TABLE ONLY __SCHEMA__\.{table}\s+"
+        rf"ADD CONSTRAINT (\w+) PRIMARY KEY \(([^)]+)\);",
+        raw,
+        re.S,
+    )
+    if not m:
+        raise SystemExit(
+            f"primary key constraint for {table} absent from dump"
+        )
+    return (
+        f"ALTER TABLE ONLY __SCHEMA__.{table}\n"
+        f"    ADD CONSTRAINT {m.group(1)} PRIMARY KEY ({m.group(2)});\n"
+    )
+
 def extract_tables(raw: str) -> str:
-    parts = [HEADER.rstrip() + "\n"]
+    parts = [HEADER]
     for table in ("passport", "verifier"):
         m = re.search(
             rf"CREATE TABLE __SCHEMA__\.{table} \((.*?)\n\);",
@@ -199,10 +228,7 @@ def extract_tables(raw: str) -> str:
             raise SystemExit(f"missing CREATE TABLE __SCHEMA__.{table}")
         cols = m.group(1).strip("\n")
         parts.append(f"\nCREATE TABLE __SCHEMA__.{table} (\n{cols}\n);\n")
-        parts.append(
-            f"\nALTER TABLE ONLY __SCHEMA__.{table}\n"
-            f"    ADD CONSTRAINT {table}_pkey PRIMARY KEY (id);\n"
-        )
+        parts.append("\n" + extract_pk(raw, table))
     return "".join(parts) + "\n"
 
 def derive_post(pre_sql: str) -> str:
@@ -220,7 +246,6 @@ def derive_post(pre_sql: str) -> str:
             "pre shape already has verifier.last_metadata_change_at — "
             "use --shape post against the implementation ref instead of --shape both"
         )
-    # Ensure trailing comma on the last column line.
     lines = body.splitlines()
     last = lines[-1].rstrip()
     if not last.endswith(","):
@@ -237,7 +262,6 @@ if shape in ("pre", "both"):
     pre_path.write_text(pre_sql)
     print(f"wrote {pre_path}")
 if shape == "post":
-    # Live dump from a tree that already has the column.
     post_path.write_text(pre_sql)
     print(f"wrote {post_path} (live dump)")
 if shape == "both":

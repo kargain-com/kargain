@@ -1,6 +1,5 @@
 -- Recorded from live Ponder via scripts/record-ponder-writer-ddl.sh
 -- Tables the capture reader reads only (passport, verifier).
--- ref 20d02d3940596aba7d25d192aaf24faea59fddc7
 
 CREATE TABLE __SCHEMA__.passport (
     id text NOT NULL,
