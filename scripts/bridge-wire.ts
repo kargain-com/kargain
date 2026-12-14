@@ -10,12 +10,9 @@
  * Addresses from manifests + LayerZero metadata snapshot only — no hardcodes.
  * Secrets: never log private keys (DEPLOYER_PRIVATE_KEY / SOLANA_*).
  */
-import { createRequire } from "node:module";
 import { config as loadEnv } from "dotenv";
 import {
-  decodeAbiParameters,
   getAddress,
-  isHex,
   zeroAddress,
   type Abi,
   type Address,
@@ -45,10 +42,7 @@ import {
   type LayerZeroMetadataSnapshot,
 } from "./lib/layerzero-metadata.js";
 import {
-  assertLibrariesPinned,
-  assertNoDeadDvnInRequired,
   assertReciprocalPeers,
-  assertRequiredDvnCount,
   buildAppliedPathwayConfig,
   buildEnforcedOptions,
   buildExecutorConfig,
@@ -65,7 +59,6 @@ import {
   requiredDvnsForPathway,
   ulnConfirmationsForDirection,
   type PathwayPeers,
-  type UlnConfig,
 } from "./lib/layerzero-pathway.js";
 import {
   commercialDeploymentPath,
@@ -82,6 +75,10 @@ import {
   type SpokePathwayPeers,
   type SvmDevnetPathwayPeers,
 } from "./lib/load-deployment.js";
+import {
+  assertPathwaySideReadOnly,
+  loadEndpointMessageLibAbi,
+} from "./lib/layerzero-wire-readonly.js";
 import { svmGatewayOAppPeer } from "./lib/svm-oapp-peer.js";
 import {
   writeDeploymentManifest,
@@ -92,12 +89,7 @@ import { writeSvmBridgePathwayEvidence } from "./lib/svm-devnet-evidence-write.j
 loadEnv({ path: ".env.local" });
 loadEnv();
 
-const require = createRequire(import.meta.url);
-
 function loadEndpointAbi(): Abi {
-  const json = require(
-    "@layerzerolabs/lz-evm-protocol-v2/artifacts/contracts/interfaces/IMessageLibManager.sol/IMessageLibManager.json",
-  ) as { abi: Abi };
   // Endpoint also exposes delegates(address) — merge minimal view.
   const delegatesAbi = [
     {
@@ -108,7 +100,7 @@ function loadEndpointAbi(): Abi {
       outputs: [{ name: "", type: "address" }],
     },
   ] as const;
-  return [...json.abi, ...delegatesAbi] as Abi;
+  return [...loadEndpointMessageLibAbi(), ...delegatesAbi] as Abi;
 }
 
 const ENDPOINT_ABI = loadEndpointAbi();
@@ -202,33 +194,6 @@ type SideContext = {
 
 type ActionResult = { action: string; status: "skip" | "write" | "read" | "refuse"; detail: string };
 
-function decodeUlnConfig(config: Hex): UlnConfig {
-  const [decoded] = decodeAbiParameters(
-    [
-      {
-        type: "tuple",
-        components: [
-          { name: "confirmations", type: "uint64" },
-          { name: "requiredDVNCount", type: "uint8" },
-          { name: "optionalDVNCount", type: "uint8" },
-          { name: "optionalDVNThreshold", type: "uint8" },
-          { name: "requiredDVNs", type: "address[]" },
-          { name: "optionalDVNs", type: "address[]" },
-        ],
-      },
-    ],
-    config,
-  );
-  return {
-    confirmations: decoded.confirmations,
-    requiredDVNCount: Number(decoded.requiredDVNCount),
-    optionalDVNCount: Number(decoded.optionalDVNCount),
-    optionalDVNThreshold: Number(decoded.optionalDVNThreshold),
-    requiredDVNs: decoded.requiredDVNs.map((a) => getAddress(a)),
-    optionalDVNs: decoded.optionalDVNs.map((a) => getAddress(a)),
-  };
-}
-
 async function writeContract(
   side: SideContext,
   params: {
@@ -304,7 +269,6 @@ async function wireSide(
       status: "read",
       detail: "remote OApp unknown (spoke/hub manifest missing)",
     });
-    errors.push(`${side.label}: remote OApp address unavailable — cannot assert peer`);
   } else if (currentPeer.toLowerCase() === expectedPeer.toLowerCase()) {
     results.push({ action: "setPeer", status: "skip", detail: `already ${side.remoteOApp}` });
   } else if (readOnly) {
@@ -313,9 +277,6 @@ async function wireSide(
       status: "read",
       detail: `mismatch: on-chain=${currentPeer} expected=${expectedPeer}`,
     });
-    errors.push(
-      `${side.label}: peer for eid ${remoteEid} not set (got ${currentPeer})`,
-    );
   } else {
     await writeContract(side, {
       address: side.oapp,
@@ -394,7 +355,8 @@ async function wireSide(
       `${side.label}: refuse to CHANGE receive library from ${recvLib} to ${targetRecv}. ` +
       `Use explicit setReceiveLibraryTimeout procedure (SPEC §7.6; out of scope for bridge-wire).`;
     results.push({ action: "setReceiveLibrary", status: "refuse", detail: msg });
-    errors.push(msg);
+    // Read-only: the pinned-library assert reports the same drift once.
+    if (!readOnly) errors.push(msg);
   } else if (readOnly) {
     results.push({
       action: "setReceiveLibrary",
@@ -410,38 +372,6 @@ async function wireSide(
     });
     results.push({ action: "setReceiveLibrary", status: "write", detail: `→ ${targetRecv}` });
   }
-
-  // Re-read libraries after potential writes for asserts
-  const sendLibFinal = getAddress(
-    (await pc.readContract({
-      address: endpoint,
-      abi: ENDPOINT_ABI,
-      functionName: "getSendLibrary",
-      args: [side.oapp, remoteEid],
-    })) as Address,
-  );
-  const isDefaultSendFinal = (await pc.readContract({
-    address: endpoint,
-    abi: ENDPOINT_ABI,
-    functionName: "isDefaultSendLibrary",
-    args: [side.oapp, remoteEid],
-  })) as boolean;
-  const [recvLibFinalRaw, isDefaultRecvFinal] = (await pc.readContract({
-    address: endpoint,
-    abi: ENDPOINT_ABI,
-    functionName: "getReceiveLibrary",
-    args: [side.oapp, remoteEid],
-  })) as [Address, boolean];
-  const recvLibFinal = getAddress(recvLibFinalRaw);
-
-  errors.push(
-    ...assertLibrariesPinned(side.chainSnap, {
-      sendLibrary: sendLibFinal,
-      receiveLibrary: recvLibFinal,
-      isDefaultSend: isDefaultSendFinal,
-      isDefaultReceive: isDefaultRecvFinal,
-    }).map((e) => `${side.label}: ${e}`),
-  );
 
   // --- setConfig send lib (ULN + Executor) ---
   const sendParams = buildSendLibSetConfigParams(remoteEid, uln, executor);
@@ -478,9 +408,6 @@ async function wireSide(
       status: "read",
       detail: `ulnMatch=${sendUlnMatches} execMatch=${execMatches}`,
     });
-    if (!sendUlnMatches || !execMatches) {
-      errors.push(`${side.label}: send-lib ULN/Executor config not pinned to snapshot`);
-    }
   } else {
     await writeContract(side, {
       address: endpoint,
@@ -514,9 +441,6 @@ async function wireSide(
       status: "read",
       detail: `ulnMatch=${recvUlnMatches}`,
     });
-    if (!recvUlnMatches) {
-      errors.push(`${side.label}: receive-lib ULN config not pinned to snapshot`);
-    }
   } else {
     await writeContract(side, {
       address: endpoint,
@@ -525,33 +449,6 @@ async function wireSide(
       args: [side.oapp, targetRecv, recvParams],
     });
     results.push({ action: "setConfig(receive)", status: "write", detail: "ULN" });
-  }
-
-  // Read-back ULN for §7.6 DVN asserts (best-effort after write / on read)
-  try {
-    const onchainUlnHex = (await pc.readContract({
-      address: endpoint,
-      abi: ENDPOINT_ABI,
-      functionName: "getConfig",
-      args: [side.oapp, targetSend, remoteEid, CONFIG_TYPE_ULN],
-    })) as Hex;
-    if (isHex(onchainUlnHex) && onchainUlnHex !== "0x") {
-      const decoded = decodeUlnConfig(onchainUlnHex);
-      errors.push(
-        ...assertRequiredDvnCount(decoded.requiredDVNCount).map(
-          (e) => `${side.label}: ${e}`,
-        ),
-      );
-      errors.push(
-        ...assertNoDeadDvnInRequired(decoded.requiredDVNs, side.chainSnap.deadDvn).map(
-          (e) => `${side.label}: ${e}`,
-        ),
-      );
-    }
-  } catch {
-    if (readOnly) {
-      errors.push(`${side.label}: unable to read send ULN config for DVN asserts`);
-    }
   }
 
   // --- enforced options ---
@@ -574,9 +471,6 @@ async function wireSide(
         status: "read",
         detail: `on-chain=${current || "(empty)"} expected=${param.options}`,
       });
-      errors.push(
-        `${side.label}: enforcedOptions msgType ${param.msgType} not set`,
-      );
     } else {
       // set both in one call when any differs — handled below
     }
@@ -629,6 +523,22 @@ async function wireSide(
       });
     }
   }
+
+  // §7.6 asserts on the state as it is now (after any writes): one verifier,
+  // shared with the provider canary.
+  errors.push(
+    ...(await assertPathwaySideReadOnly({
+      snapshot,
+      label: side.label,
+      localEid: side.localEid,
+      remoteEid,
+      oapp: side.oapp,
+      remoteOApp: side.remoteOApp,
+      publicClient: pc,
+      oappAbi: side.oappAbi as Abi,
+      endpointAbi: ENDPOINT_ABI,
+    })),
+  );
 
   return results;
 }

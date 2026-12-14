@@ -246,6 +246,21 @@ export function kargainStorageTags(args: {
   ];
 }
 
+/**
+ * Signed byte length of one photo-shaped item through {@link signPhotoItems}
+ * (one throwaway owner). Callers supply the item from its description owner.
+ */
+export async function measureSignedStorageItemBytes(
+  item: StorageUploadItem,
+): Promise<number> {
+  const { items } = await signPhotoItems([item], Number.MAX_SAFE_INTEGER);
+  const first = items[0];
+  if (first == null) {
+    throw new StorageUploadRefusal("signing_failed");
+  }
+  return first.bytes.byteLength;
+}
+
 // ---------------------------------------------------------------- item helpers
 
 export async function storageItemFromFile(

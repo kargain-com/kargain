@@ -48,18 +48,29 @@ export function normalizeGraphqlQuery(query: string): string {
   return query.replace(/\s+/g, " ").trim();
 }
 
+function jsonDeepEqual(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a == null || b == null || typeof a !== "object" || typeof b !== "object") {
+    return false;
+  }
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((v, i) => jsonDeepEqual(v, b[i]));
+  }
+  const ao = a as Record<string, unknown>;
+  const bo = b as Record<string, unknown>;
+  const keys = Object.keys(ao).sort();
+  const other = Object.keys(bo).sort();
+  if (keys.length !== other.length) return false;
+  return keys.every((k, i) => k === other[i] && jsonDeepEqual(ao[k], bo[k]));
+}
+
+/** Variables match by deep equality (nested `tags` filters included). */
 export function graphqlVariablesMatch(
   expected: Record<string, unknown>,
   actual: Record<string, unknown>,
 ): boolean {
-  const expKeys = Object.keys(expected).sort();
-  const actKeys = Object.keys(actual).sort();
-  if (expKeys.length !== actKeys.length) return false;
-  for (let i = 0; i < expKeys.length; i++) {
-    if (expKeys[i] !== actKeys[i]) return false;
-    if (expected[expKeys[i]!] !== actual[actKeys[i]!]) return false;
-  }
-  return true;
+  return jsonDeepEqual(expected, actual);
 }
 
 /** GraphQL error body a gateway returns for an unknown / wrong field set. */

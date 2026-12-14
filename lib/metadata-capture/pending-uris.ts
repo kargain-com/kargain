@@ -1,10 +1,12 @@
 /**
  * Pending URI discovery: Ponder writer schemas (ADR 0016 owned names) and the
  * SVM projection, anti-joined against stored documents (ADR 0020 §c).
+ * Each URI carries the indexed time it became current (ADR 0020 amendment).
  */
 
 import type pg from "pg";
 
+import { summarizePendingCaptureHealth } from "@/lib/metadata-capture/pending-capture-health";
 import { AR_ID_RE, type PendingUri } from "@/lib/metadata-capture/pending-uri";
 import { METADATA_SCHEMA } from "@/lib/metadata-capture/schema-name";
 
@@ -42,13 +44,23 @@ function quoteIdent(ident: string): string {
   return `"${ident.replace(/"/g, '""')}"`;
 }
 
+/** Indexed seconds → number, or null when absent / zero / unparseable. */
+function becameCurrentAtSec(raw: string | null | undefined): number | null {
+  if (raw == null || raw === "") return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return Math.trunc(n);
+}
+
 async function listPassportUrisFromSchema(
   client: pg.Pool | pg.PoolClient,
   schema: string,
 ): Promise<PendingUri[]> {
   if (!(await schemaHasRelation(client, schema, "passport"))) return [];
   const q = `
-    SELECT p.chain_id::bigint AS namespace, p.token_uri AS uri
+    SELECT p.chain_id::bigint AS namespace,
+           p.token_uri AS uri,
+           p.last_metadata_change_at::text AS became_current_at
     FROM ${quoteIdent(schema)}.passport p
     WHERE p.token_uri <> ''
       AND NOT EXISTS (
@@ -56,11 +68,16 @@ async function listPassportUrisFromSchema(
         WHERE d.namespace = p.chain_id AND d.uri = p.token_uri
       )
   `;
-  const res = await client.query<{ namespace: string; uri: string }>(q);
+  const res = await client.query<{
+    namespace: string;
+    uri: string;
+    became_current_at: string | null;
+  }>(q);
   return res.rows.map((r) => ({
     kind: "passport" as const,
     namespace: Number(r.namespace),
     uri: r.uri,
+    becameCurrentAtSec: becameCurrentAtSec(r.became_current_at),
   }));
 }
 
@@ -69,6 +86,8 @@ async function listVerifierUrisFromSchema(
   schema: string,
 ): Promise<PendingUri[]> {
   if (!(await schemaHasRelation(client, schema, "verifier"))) return [];
+  // No URI-current time on verifier (joined_at is stake join; ProfileUpdated
+  // does not stamp). Schema addition is a separate issue.
   const q = `
     SELECT v.chain_id::bigint AS namespace, v.metadata_uri AS uri
     FROM ${quoteIdent(schema)}.verifier v
@@ -78,11 +97,15 @@ async function listVerifierUrisFromSchema(
         WHERE d.namespace = v.chain_id AND d.uri = v.metadata_uri
       )
   `;
-  const res = await client.query<{ namespace: string; uri: string }>(q);
+  const res = await client.query<{
+    namespace: string;
+    uri: string;
+  }>(q);
   return res.rows.map((r) => ({
     kind: "kar_pro" as const,
     namespace: Number(r.namespace),
     uri: r.uri,
+    becameCurrentAtSec: null,
   }));
 }
 
@@ -93,7 +116,9 @@ async function listSvmProjectionPassportUris(
     return [];
   }
   const q = `
-    SELECT p.chain_id::bigint AS namespace, p.token_uri AS uri
+    SELECT p.chain_id::bigint AS namespace,
+           p.token_uri AS uri,
+           p.last_metadata_change_at::text AS became_current_at
     FROM kargain_svm_projection.passport p
     WHERE p.token_uri <> ''
       AND NOT EXISTS (
@@ -101,11 +126,16 @@ async function listSvmProjectionPassportUris(
         WHERE d.namespace = p.chain_id AND d.uri = p.token_uri
       )
   `;
-  const res = await client.query<{ namespace: string; uri: string }>(q);
+  const res = await client.query<{
+    namespace: string;
+    uri: string;
+    became_current_at: string | null;
+  }>(q);
   return res.rows.map((r) => ({
     kind: "passport" as const,
     namespace: Number(r.namespace),
     uri: r.uri,
+    becameCurrentAtSec: becameCurrentAtSec(r.became_current_at),
   }));
 }
 
@@ -144,4 +174,13 @@ export async function countPendingUris(
 ): Promise<number> {
   const pending = await listPendingUris(client);
   return pending.length;
+}
+
+/** Capture-health aggregates for `/metadata-status` (ADR 0020 amendment). */
+export async function loadPendingCaptureHealth(
+  client: pg.Pool | pg.PoolClient,
+  nowMs: number = Date.now(),
+): Promise<ReturnType<typeof summarizePendingCaptureHealth>> {
+  const pending = await listPendingUris(client);
+  return summarizePendingCaptureHealth(pending, nowMs);
 }

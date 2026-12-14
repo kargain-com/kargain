@@ -36,6 +36,7 @@ export const POLICY_TEST = "test/storage-deposit-policy.test.ts";
 export const OWNER_FILES = [
   "lib/storage/storage-deposit.ts",
   "lib/storage/storage-deposit-ports.ts",
+  "lib/storage/turbo-http.ts",
   "lib/web3/evm-tx-confirm.ts",
 ] as const;
 
@@ -43,6 +44,7 @@ export type OwnerFile = (typeof OWNER_FILES)[number];
 
 const DEPOSIT: OwnerFile = "lib/storage/storage-deposit.ts";
 const PORTS: OwnerFile = "lib/storage/storage-deposit-ports.ts";
+const TURBO: OwnerFile = "lib/storage/turbo-http.ts";
 const CONFIRM: OwnerFile = "lib/web3/evm-tx-confirm.ts";
 
 export type Edit = {
@@ -420,12 +422,12 @@ export const CLAUSE_DEFECTS: readonly ClauseDefect[] = [
     clause: "pinned target",
     key: "targetCaseSensitive",
     doc: "compares EVM addresses as strings instead of by value",
-    files: [DEPOSIT],
+    files: [TURBO],
     patch: [
       {
-        file: DEPOSIT,
-        search: "isAddressEqual(pinned, reported)",
-        replace: "pinned === reported",
+        file: TURBO,
+        search: "isAddress(a) && isAddress(b) ? isAddressEqual(a, b) : a === b",
+        replace: "a === b",
       },
     ],
     expectedFailTest: "EVM address compare is by value, not by case",

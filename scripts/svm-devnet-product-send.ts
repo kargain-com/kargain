@@ -42,6 +42,7 @@ import {
   writeSubmissionReference,
 } from "../lib/web3/write-outcome.ts";
 import { getBase58Encoder } from "@solana/kit";
+import { PUBLIC_PONDER_ORIGIN } from "../lib/web3/ponder-public-origin.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.resolve(__dirname, "../svm/lab/package.json"));
@@ -72,8 +73,7 @@ export const PROJECTION_POLL_INTERVAL_MS = 2_000;
 export const CONFIRM_POLL_TIMEOUT_MS = 60_000;
 export const CONFIRM_POLL_INTERVAL_MS = 400;
 
-const PONDER_PASSPORT_DETAIL_BASE =
-  "https://ponder.kargain.com/passports";
+const PONDER_PASSPORT_DETAIL_BASE = `${PUBLIC_PONDER_ORIGIN}/passports`;
 
 export type ProductSendProjectionOutcome =
   | { kind: "projection_observed"; tokenUri: string }

@@ -5,6 +5,8 @@
  * Owns the request timeout policy: every call is bounded; timeout → unavailable.
  */
 
+import { isAddress, isAddressEqual } from "viem";
+
 import type { StoragePaymentToken } from "@/lib/storage/storage-upload-plan";
 
 export type TurboFetchInit = {
@@ -223,12 +225,13 @@ function parseJsonObject(text: string): Record<string, unknown> | null {
   }
 }
 
-/** Compare deposit destinations: EVM checksum-insensitive; SVM exact. */
+/**
+ * Sole Turbo address equality: well-formed EVM via viem checksum rules;
+ * otherwise exact string match (Solana base58). Malformed `0x…` input is not
+ * equal to a well-formed address.
+ */
 export function turboAddressesEqual(a: string, b: string): boolean {
-  if (a.startsWith("0x") && b.startsWith("0x")) {
-    return a.toLowerCase() === b.toLowerCase();
-  }
-  return a === b;
+  return isAddress(a) && isAddress(b) ? isAddressEqual(a, b) : a === b;
 }
 
 const SUBMIT_VARIANTS = [

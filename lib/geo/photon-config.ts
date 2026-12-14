@@ -7,3 +7,6 @@ export function resolvePhotonBaseUrl(
   const raw = (envValue ?? "").trim() || DEFAULT_PHOTON_BASE_URL;
   return raw.replace(/\/+$/, "");
 }
+
+/** Fair-use identification for public Photon (komoot ToS); the URL is a contact, not an endpoint Kargain calls. */
+export const PHOTON_USER_AGENT = "KargainGeo/1.0 (https://kargain.com)";

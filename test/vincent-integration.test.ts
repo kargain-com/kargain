@@ -29,6 +29,7 @@ import {
   clearVinDecodeCacheForTests,
   decodeVinFields,
 } from "../lib/passport/vin-decode.ts";
+import { VINCENT_CANARY_VIN } from "../lib/architecture/provider-canaries/run.ts";
 import { VINCENT_DATASET } from "../lib/passport/vincent-dataset.ts";
 
 const vincentPkg = JSON.parse(
@@ -44,7 +45,6 @@ const vincentPkg = JSON.parse(
 const LIVE = process.env.VINCENT_LIVE === "1";
 
 const NA_VIN = "1HGBH41JXMN109186"; // WMI 1HG, year best 1991
-const LIVE_VIN = "10RL00002LA123456"; // WMI 10R in Sepolia validation epoch
 
 function utf8(value: string): Uint8Array {
   return new TextEncoder().encode(value);
@@ -291,7 +291,7 @@ describe(
         getLeaf,
       });
 
-      const result = await decoder.decode(LIVE_VIN, { year: 1990 });
+      const result = await decoder.decode(VINCENT_CANARY_VIN, { year: 1990 });
       assert.equal(result.valid, true);
       assert.equal(result.errors.length, 0);
       assert.ok(result.attributes.some((a) => a.attribute === "model" && a.value));
@@ -300,7 +300,7 @@ describe(
     it("decodeVinFields default path (live Arweave) returns mapped fields", async () => {
       clearVinDecodeCacheForTests();
       // Force a unique cache key by year hint; exercises getDefaultDecode → Arweave
-      const fields = await decodeVinFields(LIVE_VIN, 1990);
+      const fields = await decodeVinFields(VINCENT_CANARY_VIN, 1990);
       assert.ok(fields);
       assert.ok(fields?.model);
     });

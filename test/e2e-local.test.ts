@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import hardhat from "hardhat";
+import pg from "pg";
 import { encodeFunctionData, getAddress, parseEther, zeroHash } from "viem";
 
 import {
@@ -35,10 +36,13 @@ import {
   AscendingConsignmentAbi,
   FixedPriceConsignmentAbi,
 } from "../lib/contracts/abis.generated.js";
+import { listPendingUris } from "../lib/metadata-capture/pending-uris.js";
 
 const URI_MINT = "ar://e2e-mint";
 const URI_EDIT_1 = "ar://e2e-edit-1";
 const URI_POST_DISPUTE = "ar://e2e-post-dispute";
+/** Well-formed ar:// id — GET /metadata-status only counts ADR 0020 §c URIs. */
+const URI_METADATA_STATUS = `ar://${"E".repeat(43)}`;
 const NATIVE = ZERO;
 const DENOM_ASSET = { kind: 0, currencyCode: zeroHash } as const;
 const PONDER_URL = process.env.PONDER_SQL_API_URL ?? "http://localhost:42069";
@@ -97,7 +101,32 @@ async function pollPonderPassport(
   return null;
 }
 
-async function optionalPonderChecks(ownerAddress: string, tokenId: bigint) {
+function assertMetadataStatusShape(
+  body: Record<string, unknown>,
+): asserts body is {
+  lastPassCompletedAt: string | null;
+  pendingUriCount: number;
+  oldestRecoverablePendingAt: string | null;
+  lostPastRetentionCount: number;
+  unagedPendingCount: number;
+} {
+  const last = body.lastPassCompletedAt;
+  const pending = body.pendingUriCount;
+  const oldest = body.oldestRecoverablePendingAt;
+  const lost = body.lostPastRetentionCount;
+  const unaged = body.unagedPendingCount;
+  assert.ok(last === null || typeof last === "string", "lastPassCompletedAt");
+  assert.equal(typeof pending, "number", "pendingUriCount");
+  assert.ok(oldest === null || typeof oldest === "string", "oldestRecoverablePendingAt");
+  assert.equal(typeof lost, "number", "lostPastRetentionCount");
+  assert.equal(typeof unaged, "number", "unagedPendingCount");
+}
+
+async function optionalPonderChecks(
+  ownerAddress: string,
+  tokenId: bigint,
+  metadataStatus?: { mintAtSec: number; uri: string },
+) {
   if (E2E_CHAIN_ONLY) {
     console.warn("\n[e2e] ═══ INDEXER ASSERTIONS SKIPPED (chain-only mode) ═══");
     console.warn("[e2e] KARGAIN_E2E_CHAIN_ONLY=1 — Ponder not started; chain lifecycle only");
@@ -145,6 +174,65 @@ async function optionalPonderChecks(ownerAddress: string, tokenId: bigint) {
 
   if (typeof row.lastDisputer === "string" && row.lastDisputer.length > 0) {
     assert.equal(getAddress(row.lastDisputer as `0x${string}`), getAddress(ownerAddress as `0x${string}`));
+  }
+
+  if (metadataStatus) {
+    // 31337 has no storage row — the route must name the pending URI unaged
+    // (never invent a commercial service for localhost).
+    const status = await pollJson("/metadata-status", (body) => {
+      try {
+        assertMetadataStatusShape(body);
+      } catch {
+        return false;
+      }
+      return (
+        body.pendingUriCount === 1 &&
+        body.unagedPendingCount === 1 &&
+        body.oldestRecoverablePendingAt === null
+      );
+    });
+    if (!status) {
+      const reason =
+        "GET /metadata-status did not show pendingUriCount=1, unagedPendingCount=1, oldestRecoverablePendingAt=null within " +
+        `${PONDER_TIMEOUT_MS}ms`;
+      if (E2E_STRICT) failPonderChecks(reason);
+      skipPonderChecks(reason);
+      return;
+    }
+    assertMetadataStatusShape(status);
+    assert.equal(status.pendingUriCount, 1);
+    assert.equal(status.unagedPendingCount, 1);
+    assert.equal(status.oldestRecoverablePendingAt, null);
+    console.log("[e2e] GET /metadata-status", JSON.stringify(status));
+
+    const databaseUrl = process.env.DATABASE_URL?.trim();
+    if (databaseUrl == null || databaseUrl === "") {
+      const reason = "DATABASE_URL required to prove listPendingUris reads last_metadata_change_at";
+      if (E2E_STRICT) failPonderChecks(reason);
+      skipPonderChecks(reason);
+      return;
+    }
+    const pool = new pg.Pool({ connectionString: databaseUrl });
+    try {
+      const pending = await listPendingUris(pool);
+      const listed = pending.find((p) => p.uri === metadataStatus.uri);
+      assert.ok(listed, `listPendingUris must include ${metadataStatus.uri}`);
+      assert.equal(
+        listed.becameCurrentAtSec,
+        metadataStatus.mintAtSec,
+        "becameCurrentAtSec is the mint block time from last_metadata_change_at",
+      );
+      console.log(
+        "[e2e] listPendingUris",
+        JSON.stringify({
+          uri: listed.uri,
+          becameCurrentAtSec: listed.becameCurrentAtSec,
+          mintAtSec: metadataStatus.mintAtSec,
+        }),
+      );
+    } finally {
+      await pool.end();
+    }
   }
 
   console.log("[e2e] Ponder assertions passed");
@@ -229,6 +317,18 @@ describeE2e("localhost 31337 passport lifecycle E2E", () => {
       assert.equal(await passport.read.nextTokenId(), firstTokenId + 1n);
       await assertChainStatus(passport, firstTokenId, 0);
 
+      const statusMintHash = await passport.write.mintPassport(
+        [owner.account.address, URI_METADATA_STATUS],
+        { account: owner.account },
+      );
+      const statusReceipt = await publicClient.waitForTransactionReceipt({
+        hash: statusMintHash,
+      });
+      const statusBlock = await publicClient.getBlock({
+        blockNumber: statusReceipt.blockNumber,
+      });
+      const metadataStatusMintAtSec = Number(statusBlock.timestamp);
+
       // 3 — verifyPassport
       await passport.write.verifyPassport([firstTokenId], { account: verifier.account });
       await assertChainStatus(passport, firstTokenId, 1);
@@ -300,7 +400,10 @@ describeE2e("localhost 31337 passport lifecycle E2E", () => {
       await assertChainStatus(passport, firstTokenId, 1);
       assert.equal(await passport.read.recordCount([firstTokenId]), 1n);
 
-      await optionalPonderChecks(owner.account.address, firstTokenId);
+      await optionalPonderChecks(owner.account.address, firstTokenId, {
+        mintAtSec: metadataStatusMintAtSec,
+        uri: URI_METADATA_STATUS,
+      });
     } finally {
       await connection?.close();
     }

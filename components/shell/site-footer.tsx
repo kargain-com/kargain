@@ -2,6 +2,7 @@ import { ExternalLinkIcon } from "@/components/ui/icons";
 import Link from "next/link";
 
 import { FooterCopyrightYear } from "@/components/shell/footer-copyright-year";
+import { KARGAIN_REPOSITORY_HTTPS_URL } from "@/lib/site/kargain-repository";
 
 const linkClassName =
   "font-sans text-sm text-text-secondary transition-colors hover:text-text-primary";
@@ -32,7 +33,7 @@ export function SiteFooter() {
               Privacy
             </Link>
             <a
-              href="https://github.com/kargain-com/kargain"
+              href={KARGAIN_REPOSITORY_HTTPS_URL}
               target="_blank"
               rel="noopener noreferrer"
               className={linkClassName}

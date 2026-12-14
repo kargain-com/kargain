@@ -46,3 +46,5 @@ export {
   placeSelectionLabel,
   type PlaceSelection,
 } from "@/lib/geo/place-selection";
+
+export { buildOsmEmbedUrl } from "@/lib/geo/osm-embed-url";

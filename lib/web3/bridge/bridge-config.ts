@@ -118,7 +118,8 @@ function isCommercialBridgeChain(chainId: number): boolean {
   return Object.prototype.hasOwnProperty.call(EID_BY_CHAIN, chainId);
 }
 
-function commercialSpokeChainIds(): number[] {
+/** Every star spoke chain id — {@link EID_BY_CHAIN} members other than the hub. */
+export function commercialSpokeChainIds(): number[] {
   return Object.keys(EID_BY_CHAIN)
     .map(Number)
     .filter((id) => id !== BRIDGE_HUB_CHAIN_ID)

@@ -48,14 +48,13 @@ import {
   assertSmokeBridgeAllowed,
 } from "./lib/smoke-bridge-policy.js";
 import { BRIDGE_HUB_CHAIN_ID } from "../lib/web3/bridge/bridge-config.js";
+import { LAYERZERO_SCAN_TESTNET_API_BASE } from "./lib/layerzero-scan-api.js";
 
 loadEnv({ path: ".env.local" });
 loadEnv();
 
 const DELIVERY_TIMEOUT_MS = 10 * 60 * 1000;
 const DELIVERY_POLL_MS = 8_000;
-const SCAN_TESTNET_BASE = "https://scan-testnet.layerzero-api.com/v1";
-
 type MessagingFee = { nativeFee: bigint; lzTokenFee: bigint };
 
 type SmokeFlags = {
@@ -236,9 +235,10 @@ async function pollUntil(
 
 async function fetchScanStatus(guid: Hex): Promise<string | null> {
   try {
-    const res = await fetch(`${SCAN_TESTNET_BASE}/messages/guid/${guid}`, {
-      signal: AbortSignal.timeout(8_000),
-    });
+    const res = await fetch(
+      `${LAYERZERO_SCAN_TESTNET_API_BASE}/messages/guid/${guid}`,
+      { signal: AbortSignal.timeout(8_000) },
+    );
     if (!res.ok) return `http_${res.status}`;
     const body = (await res.json()) as {
       data?: Array<{ status?: { name?: string; message?: string } | string }>;

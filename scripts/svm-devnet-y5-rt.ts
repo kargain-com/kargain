@@ -52,6 +52,7 @@ import {
   requireSvmPassportProgramId,
 } from "./lib/load-deployment.ts";
 import { materializeSolanaDeployer } from "./lib/svm-materialize-deployer.ts";
+import { LAYERZERO_SCAN_TESTNET_API_BASE } from "./lib/layerzero-scan-api.ts";
 
 const require = createRequire(import.meta.url);
 try {
@@ -90,8 +91,6 @@ const FREEZE_SEED = Buffer.from("freeze");
 const PEER_SEED = Buffer.from("Peer");
 const DELIVERY_TIMEOUT_MS = 15 * 60 * 1000;
 const DELIVERY_POLL_MS = 10_000;
-const SCAN_TESTNET_BASE = "https://scan-testnet.layerzero-api.com/v1";
-
 /** Real Arweave-shaped URI under declared ceiling (160). */
 const RT_URI = "ar://s4b-y5-rt-2026-08-30-n7-devnet";
 
@@ -166,9 +165,10 @@ async function pollUntil(
 
 async function fetchScanStatus(guid: Hex): Promise<string | null> {
   try {
-    const res = await fetch(`${SCAN_TESTNET_BASE}/messages/guid/${guid}`, {
-      signal: AbortSignal.timeout(8_000),
-    });
+    const res = await fetch(
+      `${LAYERZERO_SCAN_TESTNET_API_BASE}/messages/guid/${guid}`,
+      { signal: AbortSignal.timeout(8_000) },
+    );
     if (!res.ok) return `http_${res.status}`;
     const body = (await res.json()) as {
       data?: Array<{ status?: { name?: string; message?: string } | string }>;
@@ -194,9 +194,10 @@ async function nudgeHubDelivery(
 ): Promise<void> {
   for (let i = 0; i < 30; i++) {
     await new Promise((r) => setTimeout(r, 8_000));
-    const res = await fetch(`${SCAN_TESTNET_BASE}/messages/tx/${svmSendSig}`, {
-      signal: AbortSignal.timeout(12_000),
-    });
+    const res = await fetch(
+      `${LAYERZERO_SCAN_TESTNET_API_BASE}/messages/tx/${svmSendSig}`,
+      { signal: AbortSignal.timeout(12_000) },
+    );
     if (!res.ok) continue;
     const body = (await res.json()) as {
       data?: Array<{

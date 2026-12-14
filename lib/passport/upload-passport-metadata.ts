@@ -1,3 +1,4 @@
+import { PASSPORT_PHOTO_STORAGE_TAGS } from "@/lib/passport/passport-photo-item";
 import {
   formatStorageUploadError,
   kargainStorageTags,
@@ -16,8 +17,6 @@ import type { ActiveAccount } from "@/lib/web3/active-account";
 export type { StorageTag, StorageUploadWalletArgs };
 
 export type UploadProgress = StorageUploadProgress;
-
-const PHOTO_TAGS: StorageTag[] = kargainStorageTags({ type: "passport-photo" });
 
 const METADATA_TAGS: StorageTag[] = kargainStorageTags({
   type: "passport-metadata",
@@ -53,7 +52,9 @@ export async function uploadPassportToStorage(params: {
     depositPorts: params.depositPorts,
   });
   const photos = await Promise.all(
-    params.newPhotoFiles.map((file) => storageItemFromFile(file, PHOTO_TAGS)),
+    params.newPhotoFiles.map((file) =>
+      storageItemFromFile(file, PASSPORT_PHOTO_STORAGE_TAGS),
+    ),
   );
   const result = await runStorageUploadJob({
     session,

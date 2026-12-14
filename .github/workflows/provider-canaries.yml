@@ -1,0 +1,51 @@
+name: Provider canaries
+
+# Daily conformance check of the external providers in
+# lib/architecture/providers.ts. Not a gate: a red run opens or updates one
+# `maintainer` issue and a green run closes it. Read-only fetches; no key,
+# secret or repository variable is used.
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  canaries:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Enable pnpm via corepack
+        run: |
+          corepack enable
+          corepack prepare pnpm@10.6.5 --activate
+
+      - name: Install (frozen)
+        run: pnpm install --frozen-lockfile
+
+      - name: Run provider canaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: pnpm provider:canaries --write-issues=true

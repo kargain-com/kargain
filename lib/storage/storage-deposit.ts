@@ -26,7 +26,7 @@
  * Chain access (EVM + SVM) comes only from injected ports.
  */
 
-import { getAddress, isAddress, isAddressEqual } from "viem";
+import { getAddress, isAddress } from "viem";
 
 import {
   clearStorageDepositRecord,
@@ -50,6 +50,7 @@ import type { StorageUploadPlan } from "@/lib/storage/storage-upload-plan";
 import type { StoragePaymentToken } from "@/lib/storage/storage-service-rows";
 import { storageServiceRow } from "@/lib/storage/storage-service-rows";
 import {
+  turboAddressesEqual,
   turboGetBalance,
   turboGetInfo,
   turboGetPriceToken,
@@ -97,8 +98,8 @@ export const STORAGE_DEPOSIT_AMOUNT_NUMERATOR = 11n;
 export const STORAGE_DEPOSIT_AMOUNT_DENOMINATOR = 10n;
 
 /** Reference amounts for the net-rate probe (base units of the chain's native token). */
-const EVM_REFERENCE_AMOUNT_BASE_UNITS = 10n ** 15n;
-const SVM_REFERENCE_AMOUNT_BASE_UNITS = 10n ** 8n;
+export const EVM_REFERENCE_AMOUNT_BASE_UNITS = 10n ** 15n;
+export const SVM_REFERENCE_AMOUNT_BASE_UNITS = 10n ** 8n;
 
 /** Forward-quote correction rounds before the owner refuses by name. */
 const QUOTE_MAX_ROUNDS = 6;
@@ -1028,10 +1029,7 @@ async function verifyDepositTarget(
   }
   const reported = info.addresses[token];
   const same =
-    reported != null &&
-    (isAddress(pinned) && isAddress(reported)
-      ? isAddressEqual(pinned, reported)
-      : pinned === reported);
+    reported != null && turboAddressesEqual(pinned, reported);
   if (!same) {
     throw new StorageDepositRefusal("deposit_target_mismatch", {
       detail: reported == null ? "token_missing_in_info" : "address_differs",

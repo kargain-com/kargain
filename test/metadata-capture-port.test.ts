@@ -80,6 +80,7 @@ function pendingType3(): PendingUri[] {
       kind: "passport",
       namespace: HARNESS_NAMESPACE,
       uri: harnessPassportUri("type3"),
+      becameCurrentAtSec: null,
     },
   ];
 }
@@ -90,6 +91,7 @@ function pendingRqbk(): PendingUri[] {
       kind: "passport",
       namespace: HARNESS_NAMESPACE,
       uri: `ar://${RECORDED_IDS.type3Sandbox84532}`,
+      becameCurrentAtSec: null,
     },
   ];
 }
@@ -100,6 +102,7 @@ function pendingType4(): PendingUri[] {
       kind: "passport",
       namespace: HARNESS_NAMESPACE,
       uri: harnessPassportUri("type4"),
+      becameCurrentAtSec: null,
     },
   ];
 }
@@ -264,6 +267,7 @@ describe("metadata capture port", async () => {
         kind: "passport",
         namespace: HARNESS_NAMESPACE,
         uri: "https://example.invalid/meta.json",
+        becameCurrentAtSec: null,
       },
     ]);
     assert.deepEqual(result.stored, []);

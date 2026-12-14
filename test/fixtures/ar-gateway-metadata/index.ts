@@ -79,6 +79,7 @@ export type GraphQlFixture = {
   body: {
     data?: {
       transaction?: Record<string, unknown> | null;
+      transactions?: { edges: Array<{ node: { id: string } }> };
     };
     parseError?: boolean;
     text?: string;
