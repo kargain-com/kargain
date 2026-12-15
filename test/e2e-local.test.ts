@@ -10,6 +10,7 @@ import {
   DISPUTE_DEPOSIT,
   increaseTime,
   joinVerifier,
+  MIN_STAKE,
   paymentTokenField,
   receiptLogs,
   THREE_DAYS,
@@ -43,6 +44,9 @@ const URI_EDIT_1 = "ar://e2e-edit-1";
 const URI_POST_DISPUTE = "ar://e2e-post-dispute";
 /** Well-formed ar:// id — GET /metadata-status only counts ADR 0020 §c URIs. */
 const URI_METADATA_STATUS = `ar://${"E".repeat(43)}`;
+/** Kar Pro profile URIs for ADR 0021 e2e (join → same-URI rename → new URI). */
+const URI_KAR_PRO_A = `ar://${"A".repeat(43)}`;
+const URI_KAR_PRO_B = `ar://${"B".repeat(43)}`;
 const NATIVE = ZERO;
 const DENOM_ASSET = { kind: 0, currencyCode: zeroHash } as const;
 const PONDER_URL = process.env.PONDER_SQL_API_URL ?? "http://localhost:42069";
@@ -122,10 +126,82 @@ function assertMetadataStatusShape(
   assert.equal(typeof unaged, "number", "unagedPendingCount");
 }
 
+/** Poll until GET /verifiers/:address shows the expected indexed profile fields. */
+async function waitForIndexedVerifierProfile(
+  address: string,
+  chainId: number,
+  expect: { name?: string; metadataURI?: string },
+): Promise<Record<string, unknown> | null> {
+  return pollJson(
+    `/verifiers/${address}?chainId=${chainId}`,
+    (body) => {
+      const identity = body.identity as
+        | { name?: string; metadataURI?: string }
+        | undefined;
+      if (!identity) return false;
+      if (expect.name != null && identity.name !== expect.name) return false;
+      if (
+        expect.metadataURI != null &&
+        identity.metadataURI !== expect.metadataURI
+      ) {
+        return false;
+      }
+      return true;
+    },
+  );
+}
+
+/** After the row is indexed, one listPendingUris read (no poll toward the time). */
+async function assertPendingUriBecameCurrentOnce(
+  uri: string,
+  expectedAtSec: number,
+): Promise<void> {
+  if (E2E_CHAIN_ONLY) return;
+  const databaseUrl = process.env.DATABASE_URL?.trim();
+  if (databaseUrl == null || databaseUrl === "") {
+    const reason = "DATABASE_URL required for Kar Pro URI-became-current e2e";
+    if (E2E_STRICT) failPonderChecks(reason);
+    skipPonderChecks(reason);
+    return;
+  }
+  if (!(await isPonderApiReachable())) {
+    const reason = `Ponder API unreachable at ${PONDER_URL}/ready`;
+    if (E2E_STRICT) failPonderChecks(reason);
+    skipPonderChecks(reason);
+    return;
+  }
+  const pool = new pg.Pool({ connectionString: databaseUrl });
+  try {
+    const pending = await listPendingUris(pool);
+    const listed = pending.find((p) => p.uri === uri);
+    assert.ok(listed, `listPendingUris must include ${uri}`);
+    assert.equal(
+      listed.becameCurrentAtSec,
+      expectedAtSec,
+      `becameCurrentAtSec for ${uri}`,
+    );
+    console.log(
+      "[e2e] Kar Pro URI became current",
+      JSON.stringify({
+        uri,
+        becameCurrentAtSec: listed.becameCurrentAtSec,
+      }),
+    );
+  } finally {
+    await pool.end();
+  }
+}
+
 async function optionalPonderChecks(
   ownerAddress: string,
   tokenId: bigint,
-  metadataStatus?: { mintAtSec: number; uri: string },
+  metadataStatus?: {
+    mintAtSec: number;
+    uri: string;
+    /** Extra well-formed pending URIs (e.g. Kar Pro) after passport status URI. */
+    extraPendingCount?: number;
+    karPro?: { uri: string; becameCurrentAtSec: number };
+  },
 ) {
   if (E2E_CHAIN_ONLY) {
     console.warn("\n[e2e] ═══ INDEXER ASSERTIONS SKIPPED (chain-only mode) ═══");
@@ -177,8 +253,9 @@ async function optionalPonderChecks(
   }
 
   if (metadataStatus) {
-    // 31337 has no storage row — the route must name the pending URI unaged
+    // 31337 has no storage row — the route must name pending URIs unaged
     // (never invent a commercial service for localhost).
+    const expectedPending = 1 + (metadataStatus.extraPendingCount ?? 0);
     const status = await pollJson("/metadata-status", (body) => {
       try {
         assertMetadataStatusShape(body);
@@ -186,22 +263,22 @@ async function optionalPonderChecks(
         return false;
       }
       return (
-        body.pendingUriCount === 1 &&
-        body.unagedPendingCount === 1 &&
+        body.pendingUriCount === expectedPending &&
+        body.unagedPendingCount === expectedPending &&
         body.oldestRecoverablePendingAt === null
       );
     });
     if (!status) {
       const reason =
-        "GET /metadata-status did not show pendingUriCount=1, unagedPendingCount=1, oldestRecoverablePendingAt=null within " +
+        `GET /metadata-status did not show pendingUriCount=${expectedPending}, unagedPendingCount=${expectedPending}, oldestRecoverablePendingAt=null within ` +
         `${PONDER_TIMEOUT_MS}ms`;
       if (E2E_STRICT) failPonderChecks(reason);
       skipPonderChecks(reason);
       return;
     }
     assertMetadataStatusShape(status);
-    assert.equal(status.pendingUriCount, 1);
-    assert.equal(status.unagedPendingCount, 1);
+    assert.equal(status.pendingUriCount, expectedPending);
+    assert.equal(status.unagedPendingCount, expectedPending);
     assert.equal(status.oldestRecoverablePendingAt, null);
     console.log("[e2e] GET /metadata-status", JSON.stringify(status));
 
@@ -230,6 +307,26 @@ async function optionalPonderChecks(
           mintAtSec: metadataStatus.mintAtSec,
         }),
       );
+      if (metadataStatus.karPro) {
+        const karPro = pending.find((p) => p.uri === metadataStatus.karPro!.uri);
+        assert.ok(
+          karPro,
+          `listPendingUris must include Kar Pro ${metadataStatus.karPro.uri}`,
+        );
+        assert.equal(
+          karPro.becameCurrentAtSec,
+          metadataStatus.karPro.becameCurrentAtSec,
+          "Kar Pro becameCurrentAtSec is the profile URI block time",
+        );
+        console.log(
+          "[e2e] listPendingUris kar_pro",
+          JSON.stringify({
+            uri: karPro.uri,
+            becameCurrentAtSec: karPro.becameCurrentAtSec,
+            expected: metadataStatus.karPro.becameCurrentAtSec,
+          }),
+        );
+      }
     } finally {
       await pool.end();
     }
@@ -287,6 +384,7 @@ describeE2e("localhost 31337 passport lifecycle E2E", () => {
         "tokenIdOffset must equal chainId << 128",
       );
       const staking = await viem.getContractAt("KarProStaking", deployment.karProStaking);
+      const proPass = await viem.getContractAt("KarProPass", deployment.karProPass);
       assert.ok(
         deployment.fixedPriceConsignment,
         "deployments/31337.json missing fixedPriceConsignment — re-run pnpm deploy:local",
@@ -302,13 +400,78 @@ describeE2e("localhost 31337 passport lifecycle E2E", () => {
       const buyer = asWallet(wallets[2]!);
       const resolver = asWallet(wallets[3]!);
 
-      // 1 — becomeVerifierNative
-      await joinVerifier(staking, verifier, {
-        category: Category.INSPECTOR,
-        name: "E2E Verifier",
-        metadataURI: "ar://e2e-verifier",
+      // 1 — becomeVerifierNative with well-formed Kar Pro URI (ADR 0021)
+      const joinHash = await staking.write.becomeVerifierNative(
+        [Category.INSPECTOR, "E2E Verifier", URI_KAR_PRO_A],
+        { account: verifier.account, value: MIN_STAKE },
+      );
+      const joinReceipt = await publicClient.waitForTransactionReceipt({
+        hash: joinHash,
       });
+      const joinBlock = await publicClient.getBlock({
+        blockNumber: joinReceipt.blockNumber,
+      });
+      const karProJoinAtSec = Number(joinBlock.timestamp);
       assert.equal(await staking.read.isActiveVerifier([verifier.account.address]), true);
+
+      await increaseTime(publicClient, 120n);
+      const renameHash = await proPass.write.updateProfile(
+        [Category.INSPECTOR, "E2E Verifier Renamed", URI_KAR_PRO_A],
+        { account: verifier.account },
+      );
+      const renameReceipt = await publicClient.waitForTransactionReceipt({
+        hash: renameHash,
+      });
+      const renameBlock = await publicClient.getBlock({
+        blockNumber: renameReceipt.blockNumber,
+      });
+      const karProRenameAtSec = Number(renameBlock.timestamp);
+      assert.notEqual(
+        karProRenameAtSec,
+        karProJoinAtSec,
+        "rename block must differ from join for the same-URI proof",
+      );
+      const renamed = await waitForIndexedVerifierProfile(
+        verifier.account.address,
+        chainId,
+        { name: "E2E Verifier Renamed", metadataURI: URI_KAR_PRO_A },
+      );
+      if (!renamed) {
+        const reason =
+          "Ponder did not index name-only ProfileUpdated within " +
+          `${PONDER_TIMEOUT_MS}ms`;
+        if (E2E_STRICT) failPonderChecks(reason);
+        skipPonderChecks(reason);
+      } else {
+        await assertPendingUriBecameCurrentOnce(URI_KAR_PRO_A, karProJoinAtSec);
+      }
+
+      await increaseTime(publicClient, 120n);
+      const profileHash = await proPass.write.updateProfile(
+        [Category.INSPECTOR, "E2E Verifier Renamed", URI_KAR_PRO_B],
+        { account: verifier.account },
+      );
+      const profileReceipt = await publicClient.waitForTransactionReceipt({
+        hash: profileHash,
+      });
+      const profileBlock = await publicClient.getBlock({
+        blockNumber: profileReceipt.blockNumber,
+      });
+      const karProNewUriAtSec = Number(profileBlock.timestamp);
+      const uriUpdated = await waitForIndexedVerifierProfile(
+        verifier.account.address,
+        chainId,
+        { metadataURI: URI_KAR_PRO_B },
+      );
+      if (!uriUpdated) {
+        const reason =
+          "Ponder did not index ProfileUpdated new URI within " +
+          `${PONDER_TIMEOUT_MS}ms`;
+        if (E2E_STRICT) failPonderChecks(reason);
+        skipPonderChecks(reason);
+      } else {
+        await assertPendingUriBecameCurrentOnce(URI_KAR_PRO_B, karProNewUriAtSec);
+      }
 
       // 2 — mintPassport
       await passport.write.mintPassport([owner.account.address, URI_MINT], {
@@ -403,6 +566,11 @@ describeE2e("localhost 31337 passport lifecycle E2E", () => {
       await optionalPonderChecks(owner.account.address, firstTokenId, {
         mintAtSec: metadataStatusMintAtSec,
         uri: URI_METADATA_STATUS,
+        extraPendingCount: 1,
+        karPro: {
+          uri: URI_KAR_PRO_B,
+          becameCurrentAtSec: karProNewUriAtSec,
+        },
       });
     } finally {
       await connection?.close();

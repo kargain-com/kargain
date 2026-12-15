@@ -1,7 +1,7 @@
 /**
  * ADR 0021 rule port: URI-became-current owner.
- * Reference green; planted Acceptance defects red; today's builders red on
- * ADR-changing checks (implementation PR #131 flips those to green).
+ * Reference green; planted Acceptance defects red; product green on every
+ * named check with zero enumeration failures.
  * Enumeration compares every port to an independent raw-sequence oracle.
  */
 import assert from "node:assert/strict";
@@ -10,7 +10,6 @@ import { describe, it } from "node:test";
 import {
   NAMED_URI_BECAME_CHECKS,
   PLANTED_URI_BECAME_DEFECTS,
-  PRODUCT_RED_CHECK_KEYS,
 } from "./helpers/uri-became-current-defects.ts";
 import {
   legalPassportSequences,
@@ -110,7 +109,7 @@ describe("ADR 0021 URI-became-current rule port", () => {
     assert.equal(check.violates(referenceUriBecameCurrent), false);
   });
 
-  it("enumeration: reference matches oracle; plants and product are red", () => {
+  it("enumeration: reference and product match oracle; plants stay red", () => {
     let verifierRuns = 0;
     let passportRuns = 0;
     const plantFailCounts = new Map<string, number>();
@@ -181,6 +180,17 @@ describe("ADR 0021 URI-became-current rule port", () => {
       );
     }
 
+    assert.equal(
+      productVerifierFails,
+      0,
+      `product verifier enumeration fails=${productVerifierFails}`,
+    );
+    assert.equal(
+      productPassportFails,
+      0,
+      `product passport enumeration fails=${productPassportFails}`,
+    );
+
     console.log(
       `ADR 0021 enumeration runs: verifier=${verifierRuns} passport=${passportRuns}`,
     );
@@ -195,17 +205,17 @@ describe("ADR 0021 URI-became-current rule port", () => {
     );
   });
 
-  it("today's builders are red on ADR-changing checks", () => {
-    const red: string[] = [];
+  it("product is green on every named check", () => {
     for (const check of NAMED_URI_BECAME_CHECKS) {
-      if (check.violates(productUriBecameCurrent)) red.push(check.key);
-    }
-    for (const key of PRODUCT_RED_CHECK_KEYS) {
-      assert.ok(
-        red.includes(key),
-        `expected product red on ${key}; red=[${red.join(", ")}]`,
+      assert.equal(
+        check.violates(productUriBecameCurrent),
+        false,
+        `product must not violate ${check.key}: ${check.doc}`,
       );
     }
-    console.log("ADR 0021 product-bound red checks:", red.join(", "));
+    console.log(
+      "ADR 0021 product-bound named checks green:",
+      NAMED_URI_BECAME_CHECKS.length,
+    );
   });
 });

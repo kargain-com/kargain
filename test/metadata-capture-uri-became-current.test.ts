@@ -11,7 +11,6 @@ import pg from "pg";
 import {
   NAMED_READER_CHECKS,
   PLANTED_READER_DEFECTS,
-  PRODUCT_READER_RED_KEYS,
 } from "./helpers/metadata-capture-uri-became-defects.ts";
 import { productUriBecameReader } from "./helpers/metadata-capture-uri-became-product.ts";
 import { referenceUriBecameReader } from "./helpers/metadata-capture-uri-became-reference.ts";
@@ -103,29 +102,17 @@ describe("ADR 0021 URI-became-current reader port", async () => {
     }
   });
 
-  it("today's reader is red on ADR-changing checks", async () => {
-    const red: string[] = [];
+  it("product is green on every named reader check", async () => {
     for (const check of NAMED_READER_CHECKS) {
-      if (await check.violates(productUriBecameReader, pool)) {
-        red.push(check.key);
-      }
-    }
-    for (const key of PRODUCT_READER_RED_KEYS) {
-      assert.ok(
-        red.includes(key),
-        `expected product red on ${key}; red=[${red.join(", ")}]`,
+      assert.equal(
+        await check.violates(productUriBecameReader, pool),
+        false,
+        `product must not violate ${check.key}: ${check.doc}`,
       );
     }
-    assert.equal(
-      red.includes("reader_names_column_without_it"),
-      false,
-      "today's reader must not name the missing column",
+    console.log(
+      "ADR 0021 product-bound reader named checks green:",
+      NAMED_READER_CHECKS.length,
     );
-    assert.equal(
-      red.includes("listing_never_errors"),
-      false,
-      "today's reader must list without error",
-    );
-    console.log("ADR 0021 product-bound reader red checks:", red.join(", "));
   });
 });

@@ -40,6 +40,21 @@ async function schemaHasRelation(
   return (res.rowCount ?? 0) > 0;
 }
 
+async function schemaHasColumn(
+  client: pg.Pool | pg.PoolClient,
+  schema: string,
+  table: string,
+  column: string,
+): Promise<boolean> {
+  const res = await client.query(
+    `SELECT 1 FROM information_schema.columns
+     WHERE table_schema = $1 AND table_name = $2 AND column_name = $3
+     LIMIT 1`,
+    [schema, table, column],
+  );
+  return (res.rowCount ?? 0) > 0;
+}
+
 function quoteIdent(ident: string): string {
   return `"${ident.replace(/"/g, '""')}"`;
 }
@@ -86,10 +101,19 @@ async function listVerifierUrisFromSchema(
   schema: string,
 ): Promise<PendingUri[]> {
   if (!(await schemaHasRelation(client, schema, "verifier"))) return [];
-  // No URI-current time on verifier (joined_at is stake join; ProfileUpdated
-  // does not stamp). Schema addition is a separate issue.
+  // Per-schema column probe (ADR 0021 §d): schemas without the column yield
+  // unaged verifier URIs and must not error during an identity switch.
+  const hasTime = await schemaHasColumn(
+    client,
+    schema,
+    "verifier",
+    "last_metadata_change_at",
+  );
+  const timeSelect = hasTime
+    ? "v.last_metadata_change_at::text AS became_current_at"
+    : "NULL::text AS became_current_at";
   const q = `
-    SELECT v.chain_id::bigint AS namespace, v.metadata_uri AS uri
+    SELECT v.chain_id::bigint AS namespace, v.metadata_uri AS uri, ${timeSelect}
     FROM ${quoteIdent(schema)}.verifier v
     WHERE v.metadata_uri <> ''
       AND NOT EXISTS (
@@ -100,12 +124,13 @@ async function listVerifierUrisFromSchema(
   const res = await client.query<{
     namespace: string;
     uri: string;
+    became_current_at: string | null;
   }>(q);
   return res.rows.map((r) => ({
     kind: "kar_pro" as const,
     namespace: Number(r.namespace),
     uri: r.uri,
-    becameCurrentAtSec: null,
+    becameCurrentAtSec: becameCurrentAtSec(r.became_current_at),
   }));
 }
 
@@ -139,16 +164,27 @@ async function listSvmProjectionPassportUris(
   }));
 }
 
+/** Known time beats none; earliest known wins (ADR 0021 §d). */
 function dedupePending(rows: PendingUri[]): PendingUri[] {
-  const seen = new Set<string>();
-  const out: PendingUri[] = [];
+  const best = new Map<string, PendingUri>();
   for (const p of rows) {
     const key = `${p.kind}:${p.namespace}:${p.uri}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(p);
+    const prev = best.get(key);
+    if (prev == null) {
+      best.set(key, p);
+      continue;
+    }
+    const a = prev.becameCurrentAtSec;
+    const b = p.becameCurrentAtSec;
+    if (a == null && b != null) {
+      best.set(key, p);
+      continue;
+    }
+    if (a != null && b != null && b < a) {
+      best.set(key, p);
+    }
   }
-  return out;
+  return [...best.values()];
 }
 
 /**

@@ -11,9 +11,8 @@ export type PendingUri = {
   uri: string;
   /**
    * Unix seconds from the indexed row when the URI became current
-   * (`last_metadata_change_at` for passports and the SVM projection).
-   * Always `null` for verifier URIs until the indexer records that time
-   * (no column today; `joined_at` is stake join, not URI current).
+   * (`last_metadata_change_at` on passport, verifier, and the SVM projection).
+   * `null` when the schema has no column or the value is absent / zero.
    */
   becameCurrentAtSec: number | null;
 };

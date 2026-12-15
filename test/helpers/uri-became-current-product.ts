@@ -1,15 +1,13 @@
 /**
- * Today's builders bound through the ADR 0021 rule port.
- * Verifier rows have no lastMetadataChangeAt in product code — the bind keeps
- * the harness field at 0. Passport uses trust-fields as handlers do today
- * (always stamp on URI update and bridge arrival).
+ * Product builders bound through the ADR 0021 rule port.
+ * Verifier lifecycle and passport URI builders — the same modules handlers use.
  */
 
 import {
-  bridgeMintArrivalTrustFields,
-  passportMintTrustFields,
-  passportUriUpdatedTrustFields,
-} from "@/lib/passport/trust-fields";
+  passportBridgeArrivalUriFields,
+  passportMintedUriFields,
+  passportUriUpdatedUriFields,
+} from "@/lib/passport/passport-uri-current";
 import {
   proPassBurnedPatch,
   proPassMintedConflictUpdate,
@@ -36,6 +34,8 @@ function applyVerifierProduct(
 ): VerifierRowState | null {
   switch (event.kind) {
     case "ProPassMinted": {
+      const previousUri = row?.metadataURI ?? null;
+      const previousTime = row?.lastMetadataChangeAt ?? 0n;
       if (row == null) {
         const inserted = proPassMintedRow(
           CHAIN,
@@ -43,10 +43,13 @@ function applyVerifierProduct(
           event.category,
           event.name,
           event.uri,
+          event.t,
+          previousUri,
+          previousTime,
         );
         return {
           metadataURI: inserted.metadataURI,
-          lastMetadataChangeAt: 0n,
+          lastMetadataChangeAt: inserted.lastMetadataChangeAt,
           joinedAt: inserted.joinedAt,
           leftAt: inserted.leftAt,
           active: inserted.active,
@@ -60,6 +63,9 @@ function applyVerifierProduct(
         event.category,
         event.name,
         event.uri,
+        event.t,
+        previousUri,
+        previousTime,
       );
       return {
         ...row,
@@ -67,8 +73,8 @@ function applyVerifierProduct(
         category: patch.category ?? row.category,
         name: patch.name ?? row.name,
         active: patch.active ?? row.active,
-        // Product conflict path does not stamp URI-current time.
-        lastMetadataChangeAt: row.lastMetadataChangeAt,
+        lastMetadataChangeAt:
+          patch.lastMetadataChangeAt ?? row.lastMetadataChangeAt,
       };
     }
     case "VerifierJoined": {
@@ -88,14 +94,21 @@ function applyVerifierProduct(
     }
     case "ProfileUpdated": {
       if (row == null) return null;
-      const patch = proPassProfilePatch(event.category, event.name, event.uri);
+      const patch = proPassProfilePatch(
+        event.category,
+        event.name,
+        event.uri,
+        event.t,
+        row.metadataURI,
+        row.lastMetadataChangeAt,
+      );
       return {
         ...row,
         category: patch.category ?? row.category,
         name: patch.name ?? row.name,
         metadataURI: patch.metadataURI ?? row.metadataURI,
-        // Product profile patch does not stamp URI-current time.
-        lastMetadataChangeAt: row.lastMetadataChangeAt,
+        lastMetadataChangeAt:
+          patch.lastMetadataChangeAt ?? row.lastMetadataChangeAt,
       };
     }
     case "ProPassBurned": {
@@ -125,10 +138,15 @@ function applyPassportProduct(
 ): PassportRowState | null {
   switch (event.kind) {
     case "Mint": {
-      // Today's owner always stamps on mint, including into an existing row.
-      const fields = passportMintTrustFields(event.t);
+      const previous = row
+        ? {
+            tokenUri: row.tokenUri,
+            lastMetadataChangeAt: row.lastMetadataChangeAt,
+          }
+        : null;
+      const fields = passportMintedUriFields(previous, event.uri, event.t);
       return {
-        tokenUri: event.uri,
+        tokenUri: fields.tokenUri,
         lastMetadataChangeAt: fields.lastMetadataChangeAt,
         hadDispute: row?.hadDispute ?? false,
         status: row?.status ?? "UNVERIFIED",
@@ -138,18 +156,29 @@ function applyPassportProduct(
     }
     case "URIUpdated": {
       if (row == null) return null;
-      const fields = passportUriUpdatedTrustFields(event.t);
+      const fields = passportUriUpdatedUriFields(
+        row.tokenUri,
+        row.lastMetadataChangeAt,
+        event.uri,
+        event.t,
+      );
       return {
         ...row,
-        tokenUri: event.uri,
+        tokenUri: fields.tokenUri,
         lastMetadataChangeAt: fields.lastMetadataChangeAt,
       };
     }
     case "BridgeArrival": {
-      const fields = bridgeMintArrivalTrustFields(event.t);
+      const previous = row
+        ? {
+            tokenUri: row.tokenUri,
+            lastMetadataChangeAt: row.lastMetadataChangeAt,
+          }
+        : null;
+      const fields = passportBridgeArrivalUriFields(previous, event.uri, event.t);
       if (row == null) {
         return {
-          tokenUri: event.uri,
+          tokenUri: fields.tokenUri,
           lastMetadataChangeAt: fields.lastMetadataChangeAt,
           hadDispute: false,
           status: "UNVERIFIED",
@@ -159,7 +188,7 @@ function applyPassportProduct(
       }
       return {
         ...row,
-        tokenUri: event.uri,
+        tokenUri: fields.tokenUri,
         lastMetadataChangeAt: fields.lastMetadataChangeAt,
         status: "UNVERIFIED",
       };

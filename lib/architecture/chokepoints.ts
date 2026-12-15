@@ -635,6 +635,15 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
       "metadata-document-read-policy.test.ts",
     ],
   },
+  {
+    id: "uri-became-current",
+    owner: "lib/metadata/uri-became-current.ts",
+    rule: "passport.lastMetadataChangeAt and verifier.lastMetadataChangeAt only via uriBecameCurrentAt (ADR 0021 §b); trust-fields never stamp the column; burn/leave/join do not touch it",
+    guardTests: [
+      "uri-became-current-owner-policy.test.ts",
+      "ponder-uri-became-current-port.test.ts",
+    ],
+  },
 
   {
     id: "product-policy-scan",

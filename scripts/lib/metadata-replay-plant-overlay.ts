@@ -93,8 +93,7 @@ const MINT_ANCHOR = `  await context.db.insert(passport).values({
     status: "UNVERIFIED",
     verifier: "",
     verifiedAt: 0n,
-    tokenUri: uri,
-    ...passportMintTrustFields(ts),
+    ...passportMintedUriFields(null, uri, ts),
   });`;
 
 const FETCH_MINT = `  let plantedMake = "";
@@ -133,12 +132,11 @@ const FETCH_MINT = `  let plantedMake = "";
     status: "UNVERIFIED",
     verifier: "",
     verifiedAt: 0n,
-    tokenUri: uri,
     make: plantedMake,
     vin: plantedVin,
     model: plantedModel,
     year: plantedYear,
-    ...passportMintTrustFields(ts),
+    ...passportMintedUriFields(null, uri, ts),
   });`;
 
 const STORE_READ_MINT = `  let plantedMake = "";
@@ -177,12 +175,11 @@ const STORE_READ_MINT = `  let plantedMake = "";
     status: "UNVERIFIED",
     verifier: "",
     verifiedAt: 0n,
-    tokenUri: uri,
     make: plantedMake,
     vin: plantedVin,
     model: plantedModel,
     year: plantedYear,
-    ...passportMintTrustFields(ts),
+    ...passportMintedUriFields(null, uri, ts),
   });`;
 
 /** Prefer denorm columns on the passport table; skip the store join. */

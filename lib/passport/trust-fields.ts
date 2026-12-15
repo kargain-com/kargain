@@ -9,7 +9,6 @@ export function nextVerificationResetCount(current: number): number {
 
 export function passportMintTrustFields(timestamp: bigint) {
   return {
-    lastMetadataChangeAt: timestamp,
     createdAt: timestamp,
     updatedAt: timestamp,
   };
@@ -96,7 +95,6 @@ export function bridgeMintArrivalTrustFields(timestamp: bigint) {
     status: "UNVERIFIED" as const,
     verifier: "",
     verifiedAt: 0n,
-    lastMetadataChangeAt: timestamp,
     updatedAt: timestamp,
   };
 }
@@ -114,7 +112,6 @@ export function verificationResetTrustFields(existingCount: number, timestamp: b
 
 export function passportUriUpdatedTrustFields(timestamp: bigint) {
   return {
-    lastMetadataChangeAt: timestamp,
     updatedAt: timestamp,
   };
 }
