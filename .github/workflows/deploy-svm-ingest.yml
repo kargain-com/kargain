@@ -24,6 +24,7 @@ on:
       - "lib/passport/parse-metadata-json.ts"
       - "lib/passport/passport-entity-origin.ts"
       - "lib/passport/trust-fields.ts"
+      - "lib/metadata/uri-became-current.ts"
       - "lib/kar-pro/**"
       - "lib/geo/**"
       - "lib/http/read-body-with-cap.ts"

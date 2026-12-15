@@ -394,23 +394,23 @@ describe("provider canary verdicts — planted drift is red with an issue body",
 
   it("a verifier URI updated long after the join is not counted as lost", () => {
     const nowMs = Date.parse("2026-12-13T12:00:00.000Z");
-    const joinSec = Math.floor(
-      (nowMs - STORAGE_EPHEMERAL_RETENTION_MS - 60_000) / 1000,
-    );
+    // URI-current time is the profile update (recent), not the stake join
+    // (which would sit past ephemeral retention and count as lost).
+    const updateSec = Math.floor((nowMs - 60_000) / 1000);
     const health = summarizePendingCaptureHealth(
       [
         {
           kind: "kar_pro",
           namespace: SANDBOX_NS,
           uri: "ar://BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
-          becameCurrentAtSec: joinSec,
+          becameCurrentAtSec: updateSec,
         },
       ],
       nowMs,
     );
     assert.equal(health.lostPastRetentionCount, 0);
-    assert.equal(health.unagedPendingCount, 1);
-    assert.equal(health.oldestRecoverablePendingAt, null);
+    assert.equal(health.unagedPendingCount, 0);
+    assert.ok(health.oldestRecoverablePendingAt != null);
   });
 
   it("a fresh recoverable pending URI is green", () => {

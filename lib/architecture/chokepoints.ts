@@ -637,8 +637,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   },
   {
     id: "uri-became-current",
-    owner: "Indexed URI-became-current time for passport and verifier rows",
-    ownerFiles: ["lib/metadata/uri-became-current.ts"],
+    owner: "lib/metadata/uri-became-current.ts",
     rule: "passport.lastMetadataChangeAt and verifier.lastMetadataChangeAt only via uriBecameCurrentAt (ADR 0021 §b); trust-fields never stamp the column; burn/leave/join do not touch it",
     guardTests: [
       "uri-became-current-owner-policy.test.ts",
