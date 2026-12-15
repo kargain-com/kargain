@@ -17,10 +17,9 @@ export type MediaLinkProps = {
   children: ReactNode;
 };
 
-type LinkPhase =
-  | { kind: "pending" }
-  | { kind: "href"; href: string }
-  | { kind: "unavailable" };
+type Resolved =
+  | { key: string; href: string }
+  | { key: string; href: null };
 
 function referenceFromParts(
   kind: MediaReference["kind"],
@@ -47,30 +46,28 @@ export function MediaLink({
   const id = reference.kind === "arweave" ? reference.id : "";
   const reason: MediaAbsenceReason =
     reference.kind === "absent" ? reference.reason : "empty";
+  const key = `${kind}:${namespace}:${id}:${reason}`;
 
-  const [phase, setPhase] = useState<LinkPhase>({ kind: "pending" });
+  const [resolved, setResolved] = useState<Resolved | null>(null);
+  const current =
+    resolved != null && resolved.key === key ? resolved : null;
 
   useEffect(() => {
+    if (kind !== "arweave") return;
+
     let cancelled = false;
-    setPhase({ kind: "pending" });
-
     const ref = referenceFromParts(kind, namespace, id, reason);
-    if (ref.kind !== "arweave") {
-      setPhase({ kind: "unavailable" });
-      return;
-    }
-
     void resolveMediaLinkAction(ref).then((href) => {
       if (cancelled) return;
-      setPhase(href != null ? { kind: "href", href } : { kind: "unavailable" });
+      setResolved({ key, href });
     });
 
     return () => {
       cancelled = true;
     };
-  }, [kind, namespace, id, reason]);
+  }, [kind, namespace, id, reason, key]);
 
-  if (phase.kind === "unavailable") {
+  if (kind !== "arweave") {
     return (
       <span className={cn("text-text-secondary", className)}>
         {MEDIA_UNAVAILABLE_COPY}
@@ -78,7 +75,7 @@ export function MediaLink({
     );
   }
 
-  if (phase.kind === "pending") {
+  if (current == null) {
     return (
       <span className={cn("text-text-tertiary", className)} aria-busy="true">
         {children}
@@ -86,9 +83,17 @@ export function MediaLink({
     );
   }
 
+  if (current.href == null) {
+    return (
+      <span className={cn("text-text-secondary", className)}>
+        {MEDIA_UNAVAILABLE_COPY}
+      </span>
+    );
+  }
+
   return (
     <a
-      href={phase.href}
+      href={current.href}
       target="_blank"
       rel="noopener noreferrer"
       className={className}
