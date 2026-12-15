@@ -10,6 +10,7 @@ import {
 import { isDisputeWithdrawnRecord } from "@/lib/passport/dispute-withdrawn-record";
 import { encodeSvmPubkeyBytes } from "@/lib/web3/protocol-address";
 
+import { uriBecameCurrentAt } from "../metadata/uri-became-current.js";
 import {
   bridgeMintArrivalTrustFields,
   disputeExpiredTrustFields,
@@ -162,8 +163,16 @@ function applyUriToEntity(
   ts: bigint,
   state: EntityProjectionReplayState,
 ): void {
+  const previousUri = row.tokenUri === "" ? null : row.tokenUri;
+  const previousTime = row.lastMetadataChangeAt;
   row.tokenUri = uri;
   state.uriByToken.set(uriStateKey(namespace, tokenId), uri);
+  row.lastMetadataChangeAt = uriBecameCurrentAt(
+    previousUri,
+    previousTime,
+    uri,
+    ts,
+  );
   Object.assign(row, passportUriUpdatedTrustFields(ts));
 }
 

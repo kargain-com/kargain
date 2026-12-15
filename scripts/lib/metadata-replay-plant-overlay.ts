@@ -94,6 +94,7 @@ const MINT_ANCHOR = `  await context.db.insert(passport).values({
     verifier: "",
     verifiedAt: 0n,
     tokenUri: uri,
+    lastMetadataChangeAt: uriBecameCurrentAt(null, 0n, uri, ts),
     ...passportMintTrustFields(ts),
   });`;
 
@@ -138,6 +139,7 @@ const FETCH_MINT = `  let plantedMake = "";
     vin: plantedVin,
     model: plantedModel,
     year: plantedYear,
+    lastMetadataChangeAt: uriBecameCurrentAt(null, 0n, uri, ts),
     ...passportMintTrustFields(ts),
   });`;
 
@@ -182,6 +184,7 @@ const STORE_READ_MINT = `  let plantedMake = "";
     vin: plantedVin,
     model: plantedModel,
     year: plantedYear,
+    lastMetadataChangeAt: uriBecameCurrentAt(null, 0n, uri, ts),
     ...passportMintTrustFields(ts),
   });`;
 

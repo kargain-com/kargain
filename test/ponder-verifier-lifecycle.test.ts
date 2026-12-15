@@ -86,13 +86,21 @@ describe("ponder verifier lifecycle builders", () => {
     assert.equal(row.joinedAt, 100n);
   });
 
-  it("builds pro pass mint row with chainId", () => {
-    const row = proPassMintedRow(SPOKE, HOLDER, 2, "Acme Verify", "ar://meta");
+  it("builds pro pass mint row with chainId and URI-current time", () => {
+    const row = proPassMintedRow(
+      SPOKE,
+      HOLDER,
+      2,
+      "Acme Verify",
+      "ar://meta",
+      100n,
+    );
     assert.equal(row.chainId, SPOKE);
     assert.equal(row.id, `${SPOKE}-${HOLDER.toLowerCase()}`);
     assert.equal(row.category, 2);
     assert.equal(row.name, "Acme Verify");
     assert.equal(row.metadataURI, "ar://meta");
+    assert.equal(row.lastMetadataChangeAt, 100n);
     assert.ok(!("slug" in row), "slug is a document field, joined at read");
     assert.ok(!("locationPlaceId" in row), "location is a document field, joined at read");
     assert.equal(row.active, true);
@@ -105,11 +113,24 @@ describe("ponder verifier lifecycle builders", () => {
       leftAt: 200n,
     });
     assert.deepEqual(verificationFeePatch(1_000n), { verificationFee: 1_000n });
-    assert.deepEqual(proPassProfilePatch(3, "New Name", "ar://new"), {
-      category: 3,
-      name: "New Name",
-      metadataURI: "ar://new",
-    });
+    assert.deepEqual(
+      proPassProfilePatch(3, "New Name", "ar://new", 300n, "ar://old", 100n),
+      {
+        category: 3,
+        name: "New Name",
+        metadataURI: "ar://new",
+        lastMetadataChangeAt: 300n,
+      },
+    );
+    assert.deepEqual(
+      proPassProfilePatch(3, "Same URI", "ar://old", 300n, "ar://old", 100n),
+      {
+        category: 3,
+        name: "Same URI",
+        metadataURI: "ar://old",
+        lastMetadataChangeAt: 100n,
+      },
+    );
     assert.deepEqual(proPassBurnedPatch(), { active: false });
   });
 });
@@ -133,7 +154,7 @@ describe("patchVerifierIfExists", () => {
       await patchVerifierIfExists(
         db,
         id,
-        proPassProfilePatch(1, "X", "ar://x"),
+        proPassProfilePatch(1, "X", "ar://x", 1n, null, 0n),
       ),
       false,
     );
@@ -148,8 +169,17 @@ describe("patchVerifierIfExists", () => {
     const db = createMockVerifierDb();
     const id = normalizeVerifierId(HUB, HOLDER);
 
-    await upsertVerifierFromProPassMint(db, HUB, HOLDER, 1, "Shop", "ar://shop");
+    await upsertVerifierFromProPassMint(
+      db,
+      HUB,
+      HOLDER,
+      1,
+      "Shop",
+      "ar://shop",
+      50n,
+    );
     assert.equal(db.rows.get(id)?.active, true);
+    assert.equal(db.rows.get(id)?.lastMetadataChangeAt, 50n);
 
     const patched = await patchVerifierIfExists(db, id, proPassBurnedPatch());
 
@@ -184,13 +214,26 @@ describe("patchVerifierIfExists", () => {
     const db = createMockVerifierDb();
     const id = normalizeVerifierId(HUB, HOLDER);
 
-    await upsertVerifierFromProPassMint(db, HUB, HOLDER, 1, "Old", "ar://old");
-    await patchVerifierIfExists(db, id, proPassProfilePatch(2, "New", "ar://new"));
+    await upsertVerifierFromProPassMint(
+      db,
+      HUB,
+      HOLDER,
+      1,
+      "Old",
+      "ar://old",
+      10n,
+    );
+    await patchVerifierIfExists(
+      db,
+      id,
+      proPassProfilePatch(2, "New", "ar://new", 20n, "ar://old", 10n),
+    );
 
     const row = db.rows.get(id);
     assert.equal(row?.category, 2);
     assert.equal(row?.name, "New");
     assert.equal(row?.metadataURI, "ar://new");
+    assert.equal(row?.lastMetadataChangeAt, 20n);
   });
 
   it("keeps hub and spoke verifier rows distinct for the same address", async () => {
@@ -223,7 +266,7 @@ describe("patchVerifierIfExists", () => {
 describe("upsertVerifierFromProPassMint", () => {
   it("uses verifier table symbol for find compatibility", async () => {
     const db = createMockVerifierDb();
-    await upsertVerifierFromProPassMint(db, HUB, HOLDER, 1, "A", "ar://a");
+    await upsertVerifierFromProPassMint(db, HUB, HOLDER, 1, "A", "ar://a", 1n);
     const found = await db.find(verifier, {
       id: normalizeVerifierId(HUB, HOLDER),
     });

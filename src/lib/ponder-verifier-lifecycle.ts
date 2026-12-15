@@ -11,6 +11,7 @@
 
 import { getAddress } from "viem";
 
+import { uriBecameCurrentAt } from "../../lib/metadata/uri-became-current";
 import { verifier } from "../../ponder.schema";
 
 /** Checksummed EOA for `verifier.address` column (matches passport.owner writes). */
@@ -32,6 +33,7 @@ export type VerifierRow = {
   active: boolean;
   joinedAt: bigint;
   leftAt: bigint;
+  lastMetadataChangeAt: bigint;
 };
 
 export type VerifierPatch = Partial<
@@ -48,6 +50,7 @@ export type VerifierPatch = Partial<
     | "active"
     | "joinedAt"
     | "leftAt"
+    | "lastMetadataChangeAt"
   >
 >;
 
@@ -95,6 +98,7 @@ export function verifierJoinedRow(
     active: true,
     joinedAt: timestamp,
     leftAt: 0n,
+    lastMetadataChangeAt: 0n,
   };
 }
 
@@ -133,6 +137,9 @@ export function proPassMintedRow(
   category: number,
   name: string,
   metadataURI: string,
+  eventTime: bigint,
+  previousUri: string | null = null,
+  previousTime: bigint = 0n,
 ): VerifierRow {
   const id = normalizeVerifierId(chainId, holder);
   return {
@@ -148,6 +155,12 @@ export function proPassMintedRow(
     active: true,
     joinedAt: 0n,
     leftAt: 0n,
+    lastMetadataChangeAt: uriBecameCurrentAt(
+      previousUri,
+      previousTime,
+      metadataURI,
+      eventTime,
+    ),
   };
 }
 
@@ -157,6 +170,9 @@ export function proPassMintedConflictUpdate(
   category: number,
   name: string,
   metadataURI: string,
+  eventTime: bigint,
+  previousUri: string | null,
+  previousTime: bigint,
 ): VerifierPatch {
   return {
     chainId,
@@ -165,6 +181,12 @@ export function proPassMintedConflictUpdate(
     name,
     metadataURI,
     active: true,
+    lastMetadataChangeAt: uriBecameCurrentAt(
+      previousUri,
+      previousTime,
+      metadataURI,
+      eventTime,
+    ),
   };
 }
 
@@ -172,8 +194,21 @@ export function proPassProfilePatch(
   category: number,
   name: string,
   metadataURI: string,
+  eventTime: bigint,
+  previousUri: string | null,
+  previousTime: bigint,
 ): VerifierPatch {
-  return { category, name, metadataURI };
+  return {
+    category,
+    name,
+    metadataURI,
+    lastMetadataChangeAt: uriBecameCurrentAt(
+      previousUri,
+      previousTime,
+      metadataURI,
+      eventTime,
+    ),
+  };
 }
 
 export function proPassBurnedPatch(): VerifierPatch {
@@ -215,12 +250,35 @@ export async function upsertVerifierFromProPassMint(
   category: number,
   name: string,
   metadataURI: string,
+  eventTime: bigint,
 ): Promise<void> {
-  const row = proPassMintedRow(chainId, holder, category, name, metadataURI);
+  const id = normalizeVerifierId(chainId, holder);
+  const existing = await db.find(verifier, { id });
+  const previousUri = existing?.metadataURI ?? null;
+  const previousTime = existing?.lastMetadataChangeAt ?? 0n;
+  const row = proPassMintedRow(
+    chainId,
+    holder,
+    category,
+    name,
+    metadataURI,
+    eventTime,
+    previousUri,
+    previousTime,
+  );
   await db
     .insert(verifier)
     .values(row)
     .onConflictDoUpdate(
-      proPassMintedConflictUpdate(chainId, holder, category, name, metadataURI),
+      proPassMintedConflictUpdate(
+        chainId,
+        holder,
+        category,
+        name,
+        metadataURI,
+        eventTime,
+        previousUri,
+        previousTime,
+      ),
     );
 }

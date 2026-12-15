@@ -17,8 +17,9 @@ export type PendingCaptureHealth = {
   /** Pending URIs on an ephemeral row whose age is past that row's retention. */
   lostPastRetentionCount: number;
   /**
-   * Pending URIs the status cannot age: no indexed URI-current time (including
-   * every verifier URI until a schema column exists), or no storage row.
+   * Pending URIs the status cannot age: no indexed URI-current time, or no
+   * storage row (ADR 0020 amendment; ADR 0021 — same rule for passport and
+   * kar_pro).
    */
   unagedPendingCount: number;
 };
@@ -28,10 +29,6 @@ function isoFromUnixSec(sec: number): string {
 }
 
 function canAge(p: PendingUri): boolean {
-  // Verifier URIs have no recorded "URI became current" time (joined_at is
-  // stake join; ProfileUpdated does not stamp). Schema column is out of this
-  // PR — until then they cannot be aged.
-  if (p.kind === "kar_pro") return false;
   if (p.becameCurrentAtSec == null) return false;
   return storageNamespaceRow(p.namespace) != null;
 }

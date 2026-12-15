@@ -75,6 +75,8 @@ export const verifier = onchainTable("verifier", (t) => ({
   active: t.boolean().notNull().default(false),
   joinedAt: t.bigint().notNull().default(0n),
   leftAt: t.bigint().notNull().default(0n),
+  /** Block time the row's current metadata URI became current (ADR 0021). */
+  lastMetadataChangeAt: t.bigint().notNull().default(0n),
 }));
 
 /** Outstanding ClaimablePayouts balance — PK = chainId-contract-account-asset. */

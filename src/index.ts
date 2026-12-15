@@ -5,11 +5,13 @@ import {
   passportRecord,
   passportUriHistory,
   pendingClaim,
+  verifier,
 } from "ponder:schema";
 
 import { getAddress } from "viem";
 
 import { originNamespaceOf } from "../lib/custody/origin.js";
+import { uriBecameCurrentAt } from "../lib/metadata/uri-became-current";
 import { isDisputeWithdrawnRecord } from "../lib/passport/dispute-withdrawn-record";
 // Additive KarPassport `challenge` table writes — registers FixedPriceConsignment /
 // AscendingConsignment handlers as a side effect. Passport trust-field writes
@@ -101,6 +103,7 @@ ponder.on("KarPassport:PassportMinted", async ({ event, context }) => {
     verifier: "",
     verifiedAt: 0n,
     tokenUri: uri,
+    lastMetadataChangeAt: uriBecameCurrentAt(null, 0n, uri, ts),
     ...passportMintTrustFields(ts),
   });
 
@@ -137,12 +140,19 @@ ponder.on("KarPassport:PassportBridgeMinted", async ({ event, context }) => {
   const trust = passportMintTrustFields(ts);
 
   const existing = await context.db.find(passport, { id: tokenId });
+  const lastMetadataChangeAt = uriBecameCurrentAt(
+    existing?.tokenUri ?? null,
+    existing?.lastMetadataChangeAt ?? 0n,
+    uri,
+    ts,
+  );
 
   if (existing) {
     await context.db.update(passport, { id: tokenId }).set({
       entityOrigin: "minted",
       owner: getAddress(event.args.to),
       tokenUri: uri,
+      lastMetadataChangeAt,
       ...bridgeMintArrivalTrustFields(ts),
     });
   } else {
@@ -155,6 +165,7 @@ ponder.on("KarPassport:PassportBridgeMinted", async ({ event, context }) => {
       verifier: "",
       verifiedAt: 0n,
       tokenUri: uri,
+      lastMetadataChangeAt,
       ...trust,
     });
   }
@@ -330,11 +341,18 @@ ponder.on("KarPassport:PassportURIUpdated", async ({ event, context }) => {
     existing != null &&
     existing.lastVerificationResetAt === event.block.timestamp;
 
+  const ts = event.block.timestamp;
   await context.db
     .update(passport, { id: tokenId })
     .set({
       tokenUri: event.args.newURI,
-      ...passportUriUpdatedTrustFields(event.block.timestamp),
+      lastMetadataChangeAt: uriBecameCurrentAt(
+        existing?.tokenUri ?? null,
+        existing?.lastMetadataChangeAt ?? 0n,
+        event.args.newURI,
+        ts,
+      ),
+      ...passportUriUpdatedTrustFields(ts),
     });
 
   await appendUriHistory(context, {
@@ -430,17 +448,22 @@ ponder.on("KarProPass:ProPassMinted", async ({ event, context }) => {
     Number(event.args.category),
     event.args.name,
     event.args.metadataURI,
+    event.block.timestamp,
   );
 });
 
 ponder.on("KarProPass:ProfileUpdated", async ({ event, context }) => {
-  await patchVerifierIfExists(
-    context.db,
-    normalizeVerifierId(indexingChainId(context), event.args.holder),
+  const id = normalizeVerifierId(indexingChainId(context), event.args.holder);
+  const existing = await context.db.find(verifier, { id });
+  if (!existing) return;
+  await context.db.update(verifier, { id }).set(
     proPassProfilePatch(
       Number(event.args.category),
       event.args.name,
       event.args.metadataURI,
+      event.block.timestamp,
+      existing.metadataURI,
+      existing.lastMetadataChangeAt,
     ),
   );
 });
