@@ -38,6 +38,7 @@ import {
   FixedPriceConsignmentAbi,
 } from "../lib/contracts/abis.generated.js";
 import { listPendingUris } from "../lib/metadata-capture/pending-uris.js";
+import { assertListedUriBecameCurrentAt } from "./helpers/uri-became-current-e2e-assert.ts";
 
 const URI_MINT = "ar://e2e-mint";
 const URI_EDIT_1 = "ar://e2e-edit-1";
@@ -126,10 +127,35 @@ function assertMetadataStatusShape(
   assert.equal(typeof unaged, "number", "unagedPendingCount");
 }
 
-/** Poll listPendingUris until `uri` carries `becameCurrentAtSec` (ADR 0021 e2e). */
-async function assertPendingUriBecameCurrent(
+/** Poll until GET /verifiers/:address shows the expected indexed profile fields. */
+async function waitForIndexedVerifierProfile(
+  address: string,
+  chainId: number,
+  expect: { name?: string; metadataURI?: string },
+): Promise<Record<string, unknown> | null> {
+  return pollJson(
+    `/verifiers/${address}?chainId=${chainId}`,
+    (body) => {
+      const identity = body.identity as
+        | { name?: string; metadataURI?: string }
+        | undefined;
+      if (!identity) return false;
+      if (expect.name != null && identity.name !== expect.name) return false;
+      if (
+        expect.metadataURI != null &&
+        identity.metadataURI !== expect.metadataURI
+      ) {
+        return false;
+      }
+      return true;
+    },
+  );
+}
+
+/** After the row is indexed, one listPendingUris read (no poll toward the time). */
+async function assertPendingUriBecameCurrentOnce(
   uri: string,
-  becameCurrentAtSec: number,
+  expectedAtSec: number,
 ): Promise<void> {
   if (E2E_CHAIN_ONLY) return;
   const databaseUrl = process.env.DATABASE_URL?.trim();
@@ -147,23 +173,15 @@ async function assertPendingUriBecameCurrent(
   }
   const pool = new pg.Pool({ connectionString: databaseUrl });
   try {
-    const deadline = Date.now() + PONDER_TIMEOUT_MS;
-    let listed: { uri: string; becameCurrentAtSec: number | null } | undefined;
-    while (Date.now() < deadline) {
-      const pending = await listPendingUris(pool);
-      listed = pending.find((p) => p.uri === uri);
-      if (listed?.becameCurrentAtSec === becameCurrentAtSec) break;
-      await new Promise((r) => setTimeout(r, PONDER_POLL_MS));
-    }
-    assert.ok(listed, `listPendingUris must include ${uri}`);
-    assert.equal(
-      listed.becameCurrentAtSec,
-      becameCurrentAtSec,
-      `becameCurrentAtSec for ${uri}`,
-    );
+    const pending = await listPendingUris(pool);
+    const listed = pending.find((p) => p.uri === uri);
+    assertListedUriBecameCurrentAt(listed, uri, expectedAtSec);
     console.log(
       "[e2e] Kar Pro URI became current",
-      JSON.stringify({ uri, becameCurrentAtSec: listed.becameCurrentAtSec }),
+      JSON.stringify({
+        uri,
+        becameCurrentAtSec: listed?.becameCurrentAtSec ?? null,
+      }),
     );
   } finally {
     await pool.end();
@@ -393,11 +411,36 @@ describeE2e("localhost 31337 passport lifecycle E2E", () => {
       assert.equal(await staking.read.isActiveVerifier([verifier.account.address]), true);
 
       await increaseTime(publicClient, 120n);
-      await proPass.write.updateProfile(
+      const renameHash = await proPass.write.updateProfile(
         [Category.INSPECTOR, "E2E Verifier Renamed", URI_KAR_PRO_A],
         { account: verifier.account },
       );
-      await assertPendingUriBecameCurrent(URI_KAR_PRO_A, karProJoinAtSec);
+      const renameReceipt = await publicClient.waitForTransactionReceipt({
+        hash: renameHash,
+      });
+      const renameBlock = await publicClient.getBlock({
+        blockNumber: renameReceipt.blockNumber,
+      });
+      const karProRenameAtSec = Number(renameBlock.timestamp);
+      assert.notEqual(
+        karProRenameAtSec,
+        karProJoinAtSec,
+        "rename block must differ from join for the same-URI proof",
+      );
+      const renamed = await waitForIndexedVerifierProfile(
+        verifier.account.address,
+        chainId,
+        { name: "E2E Verifier Renamed", metadataURI: URI_KAR_PRO_A },
+      );
+      if (!renamed) {
+        const reason =
+          "Ponder did not index name-only ProfileUpdated within " +
+          `${PONDER_TIMEOUT_MS}ms`;
+        if (E2E_STRICT) failPonderChecks(reason);
+        skipPonderChecks(reason);
+      } else {
+        await assertPendingUriBecameCurrentOnce(URI_KAR_PRO_A, karProJoinAtSec);
+      }
 
       await increaseTime(publicClient, 120n);
       const profileHash = await proPass.write.updateProfile(
@@ -411,7 +454,20 @@ describeE2e("localhost 31337 passport lifecycle E2E", () => {
         blockNumber: profileReceipt.blockNumber,
       });
       const karProNewUriAtSec = Number(profileBlock.timestamp);
-      await assertPendingUriBecameCurrent(URI_KAR_PRO_B, karProNewUriAtSec);
+      const uriUpdated = await waitForIndexedVerifierProfile(
+        verifier.account.address,
+        chainId,
+        { metadataURI: URI_KAR_PRO_B },
+      );
+      if (!uriUpdated) {
+        const reason =
+          "Ponder did not index ProfileUpdated new URI within " +
+          `${PONDER_TIMEOUT_MS}ms`;
+        if (E2E_STRICT) failPonderChecks(reason);
+        skipPonderChecks(reason);
+      } else {
+        await assertPendingUriBecameCurrentOnce(URI_KAR_PRO_B, karProNewUriAtSec);
+      }
 
       // 2 — mintPassport
       await passport.write.mintPassport([owner.account.address, URI_MINT], {

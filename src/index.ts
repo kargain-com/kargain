@@ -11,8 +11,12 @@ import {
 import { getAddress } from "viem";
 
 import { originNamespaceOf } from "../lib/custody/origin.js";
-import { uriBecameCurrentAt } from "../lib/metadata/uri-became-current";
 import { isDisputeWithdrawnRecord } from "../lib/passport/dispute-withdrawn-record";
+import {
+  passportBridgeArrivalUriFields,
+  passportMintedUriFields,
+  passportUriUpdatedUriFields,
+} from "../lib/passport/passport-uri-current.js";
 // Additive KarPassport `challenge` table writes — registers FixedPriceConsignment /
 // AscendingConsignment handlers as a side effect. Passport trust-field writes
 // (below) are NOT touched by this import; see src/commerce-handlers.ts module doc.
@@ -22,14 +26,11 @@ import {
 } from "./commerce-handlers";
 import "./bridge-handlers";
 import {
-  bridgeMintArrivalTrustFields,
   disputeExpiredTrustFields,
   disputeOutcomeUpholdsVerification,
   disputeResolvedTrustFields,
   disputeWithdrawnTrustFields,
   passportDisputedTrustFields,
-  passportMintTrustFields,
-  passportUriUpdatedTrustFields,
   verificationResetTrustFields,
 } from "../lib/passport/trust-fields.js";
 import {
@@ -102,9 +103,7 @@ ponder.on("KarPassport:PassportMinted", async ({ event, context }) => {
     status: "UNVERIFIED",
     verifier: "",
     verifiedAt: 0n,
-    tokenUri: uri,
-    lastMetadataChangeAt: uriBecameCurrentAt(null, 0n, uri, ts),
-    ...passportMintTrustFields(ts),
+    ...passportMintedUriFields(null, uri, ts),
   });
 
   await insertCustodyDeterminingEvent(context, {
@@ -137,23 +136,23 @@ ponder.on("KarPassport:PassportBridgeMinted", async ({ event, context }) => {
   const origin = originNamespaceOf(event.args.tokenId);
   const chainId = indexingChainId(context);
   const ts = event.block.timestamp;
-  const trust = passportMintTrustFields(ts);
 
   const existing = await context.db.find(passport, { id: tokenId });
-  const lastMetadataChangeAt = uriBecameCurrentAt(
-    existing?.tokenUri ?? null,
-    existing?.lastMetadataChangeAt ?? 0n,
-    uri,
-    ts,
-  );
+  const previous = existing
+    ? {
+        tokenUri: existing.tokenUri,
+        lastMetadataChangeAt: existing.lastMetadataChangeAt,
+      }
+    : null;
+  const uriFields = passportBridgeArrivalUriFields(previous, uri, ts, {
+    existingMinted: existing != null,
+  });
 
   if (existing) {
     await context.db.update(passport, { id: tokenId }).set({
       entityOrigin: "minted",
       owner: getAddress(event.args.to),
-      tokenUri: uri,
-      lastMetadataChangeAt,
-      ...bridgeMintArrivalTrustFields(ts),
+      ...uriFields,
     });
   } else {
     await context.db.insert(passport).values({
@@ -164,9 +163,7 @@ ponder.on("KarPassport:PassportBridgeMinted", async ({ event, context }) => {
       status: "UNVERIFIED",
       verifier: "",
       verifiedAt: 0n,
-      tokenUri: uri,
-      lastMetadataChangeAt,
-      ...trust,
+      ...uriFields,
     });
   }
 
@@ -345,14 +342,12 @@ ponder.on("KarPassport:PassportURIUpdated", async ({ event, context }) => {
   await context.db
     .update(passport, { id: tokenId })
     .set({
-      tokenUri: event.args.newURI,
-      lastMetadataChangeAt: uriBecameCurrentAt(
+      ...passportUriUpdatedUriFields(
         existing?.tokenUri ?? null,
         existing?.lastMetadataChangeAt ?? 0n,
         event.args.newURI,
         ts,
       ),
-      ...passportUriUpdatedTrustFields(ts),
     });
 
   await appendUriHistory(context, {

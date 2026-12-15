@@ -10,16 +10,17 @@ import {
 import { isDisputeWithdrawnRecord } from "@/lib/passport/dispute-withdrawn-record";
 import { encodeSvmPubkeyBytes } from "@/lib/web3/protocol-address";
 
-import { uriBecameCurrentAt } from "../metadata/uri-became-current.js";
 import {
-  bridgeMintArrivalTrustFields,
+  passportBridgeArrivalUriFields,
+  passportMintedUriFields,
+  passportUriUpdatedUriFields,
+} from "../passport/passport-uri-current.js";
+import {
   disputeExpiredTrustFields,
   disputeOutcomeUpholdsVerification,
   disputeResolvedTrustFields,
   disputeWithdrawnTrustFields,
   passportDisputedTrustFields,
-  passportMintTrustFields,
-  passportUriUpdatedTrustFields,
   verificationResetTrustFields,
 } from "../passport/trust-fields.js";
 import {
@@ -165,15 +166,11 @@ function applyUriToEntity(
 ): void {
   const previousUri = row.tokenUri === "" ? null : row.tokenUri;
   const previousTime = row.lastMetadataChangeAt;
-  row.tokenUri = uri;
   state.uriByToken.set(uriStateKey(namespace, tokenId), uri);
-  row.lastMetadataChangeAt = uriBecameCurrentAt(
-    previousUri,
-    previousTime,
-    uri,
-    ts,
+  Object.assign(
+    row,
+    passportUriUpdatedUriFields(previousUri, previousTime, uri, ts),
   );
-  Object.assign(row, passportUriUpdatedTrustFields(ts));
 }
 
 const ENTITY_EVENTS = new Set([
@@ -210,8 +207,14 @@ export function projectEntityFromPayload(
       const row = existing ?? emptyEntityDefaults(tokenId, raw.namespace, ts);
       row.entityOrigin = "minted";
       row.owner = owner;
-      Object.assign(row, passportMintTrustFields(ts));
-      applyUriToEntity(row, uri, raw.namespace, tokenId, ts, state);
+      const previous = existing
+        ? {
+            tokenUri: existing.tokenUri,
+            lastMetadataChangeAt: existing.lastMetadataChangeAt,
+          }
+        : null;
+      Object.assign(row, passportMintedUriFields(previous, uri, ts));
+      state.uriByToken.set(uriStateKey(raw.namespace, tokenId), uri);
       state.entities.set(tokenId, row);
       return row;
     }
@@ -223,12 +226,19 @@ export function projectEntityFromPayload(
       const row = existing ?? emptyEntityDefaults(tokenId, raw.namespace, ts);
       row.entityOrigin = "minted";
       row.owner = owner;
-      if (existing?.entityOrigin === "minted") {
-        Object.assign(row, bridgeMintArrivalTrustFields(ts));
-      } else {
-        Object.assign(row, passportMintTrustFields(ts));
-      }
-      applyUriToEntity(row, uri, raw.namespace, tokenId, ts, state);
+      const previous = existing
+        ? {
+            tokenUri: existing.tokenUri,
+            lastMetadataChangeAt: existing.lastMetadataChangeAt,
+          }
+        : null;
+      Object.assign(
+        row,
+        passportBridgeArrivalUriFields(previous, uri, ts, {
+          existingMinted: existing?.entityOrigin === "minted",
+        }),
+      );
+      state.uriByToken.set(uriStateKey(raw.namespace, tokenId), uri);
       state.entities.set(tokenId, row);
       return row;
     }

@@ -18,12 +18,14 @@ const WRITER_REL_PATHS = [
   "src/lib/ponder-verifier-lifecycle.ts",
   "lib/svm/passport-entity-projection.ts",
   "lib/passport/trust-fields.ts",
+  "lib/passport/passport-uri-current.ts",
   "scripts/lib/metadata-replay-plant-overlay.ts",
 ] as const;
 
 /**
- * A `lastMetadataChangeAt` write whose RHS is not `uriBecameCurrentAt(...)`
- * and not the uninitialized default `0n`.
+ * A `lastMetadataChangeAt` write whose RHS is not `uriBecameCurrentAt(...)`,
+ * not the uninitialized default `0n`, and not a previous-row snapshot copy
+ * (`existing.lastMetadataChangeAt` / `row.lastMetadataChangeAt`).
  */
 export function directUriTimeWriteViolation(source: string): boolean {
   const stripped = source
@@ -37,6 +39,8 @@ export function directUriTimeWriteViolation(source: string): boolean {
     // Type annotation on VerifierRow / similar.
     if (rhs === "bigint") continue;
     if (/^uriBecameCurrentAt\s*\(/.test(rhs)) continue;
+    // Previous snapshot for the URI builders — not a time stamp write.
+    if (/\.lastMetadataChangeAt\s*$/.test(rhs)) continue;
     return true;
   }
   return false;

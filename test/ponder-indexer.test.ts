@@ -5,7 +5,11 @@ import {
   DISPUTE_WITHDRAWN_PREFIX,
   isDisputeWithdrawnRecord,
 } from "../lib/passport/dispute-withdrawn-record.ts";
-import { uriBecameCurrentAt } from "../lib/metadata/uri-became-current.ts";
+import {
+  passportBridgeArrivalUriFields,
+  passportMintedUriFields,
+  passportUriUpdatedUriFields,
+} from "../lib/passport/passport-uri-current.ts";
 import {
   bridgeMintArrivalTrustFields,
   disputeExpiredTrustFields,
@@ -82,13 +86,14 @@ describe("ponder G1 trust fields", () => {
     assert.equal(fields.lastDisputeTerminal, "withdraw");
   });
 
-  it("sets createdAt/updatedAt on mint; URI time via uriBecameCurrentAt", () => {
+  it("passport mint builder stamps URI time and mint trust fields", () => {
     const ts = 100n;
-    const fields = passportMintTrustFields(ts);
-    assert.equal("lastMetadataChangeAt" in fields, false);
+    const fields = passportMintedUriFields(null, "ar://x", ts);
+    assert.equal(fields.tokenUri, "ar://x");
+    assert.equal(fields.lastMetadataChangeAt, ts);
     assert.equal(fields.createdAt, ts);
     assert.equal(fields.updatedAt, ts);
-    assert.equal(uriBecameCurrentAt(null, 0n, "ar://x", ts), ts);
+    assert.equal("lastMetadataChangeAt" in passportMintTrustFields(ts), false);
   });
 
   it("sets hadDispute on dispute", () => {
@@ -141,11 +146,13 @@ describe("ponder G1 trust fields", () => {
     assert.equal(arrival.updatedAt, 200n);
     assert.equal("verificationResetCount" in arrival, false);
     assert.equal("lastVerificationResetAt" in arrival, false);
-    assert.equal(
-      uriBecameCurrentAt("ar://same", 100n, "ar://same", 200n),
-      100n,
-      "unchanged URI keeps prior time",
+    const sameUri = passportBridgeArrivalUriFields(
+      { tokenUri: "ar://same", lastMetadataChangeAt: 100n },
+      "ar://same",
+      200n,
+      { existingMinted: true },
     );
+    assert.equal(sameUri.lastMetadataChangeAt, 100n, "unchanged URI keeps prior time");
   });
 
   it("round trip: bridge mint then VerificationReset increments count once", () => {
@@ -168,13 +175,14 @@ describe("ponder G1 trust fields", () => {
     assert.equal(afterUnlock.verificationResetCount, 2);
   });
 
-  it("URI update trust-fields only touch updatedAt; time via uriBecameCurrentAt", () => {
+  it("URI update builder stamps new URI and keeps same-URI time", () => {
     const ts = 500n;
-    const fields = passportUriUpdatedTrustFields(ts);
-    assert.equal("lastMetadataChangeAt" in fields, false);
-    assert.equal(fields.updatedAt, ts);
-    assert.equal(uriBecameCurrentAt("ar://old", 100n, "ar://new", ts), ts);
-    assert.equal(uriBecameCurrentAt("ar://same", 100n, "ar://same", ts), 100n);
+    assert.equal("lastMetadataChangeAt" in passportUriUpdatedTrustFields(ts), false);
+    const changed = passportUriUpdatedUriFields("ar://old", 100n, "ar://new", ts);
+    assert.equal(changed.lastMetadataChangeAt, ts);
+    assert.equal(changed.tokenUri, "ar://new");
+    const same = passportUriUpdatedUriFields("ar://same", 100n, "ar://same", ts);
+    assert.equal(same.lastMetadataChangeAt, 100n);
   });
 });
 
