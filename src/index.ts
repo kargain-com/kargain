@@ -138,21 +138,18 @@ ponder.on("KarPassport:PassportBridgeMinted", async ({ event, context }) => {
   const ts = event.block.timestamp;
 
   const existing = await context.db.find(passport, { id: tokenId });
-  const previous = existing
-    ? {
-        tokenUri: existing.tokenUri,
-        lastMetadataChangeAt: existing.lastMetadataChangeAt,
-      }
-    : null;
-  const uriFields = passportBridgeArrivalUriFields(previous, uri, ts, {
-    existingMinted: existing != null,
-  });
 
   if (existing) {
+    const previous = {
+      tokenUri: existing.tokenUri,
+      lastMetadataChangeAt: existing.lastMetadataChangeAt,
+    };
     await context.db.update(passport, { id: tokenId }).set({
       entityOrigin: "minted",
       owner: getAddress(event.args.to),
-      ...uriFields,
+      ...passportBridgeArrivalUriFields(previous, uri, ts, {
+        existingMinted: true,
+      }),
     });
   } else {
     await context.db.insert(passport).values({
@@ -163,7 +160,9 @@ ponder.on("KarPassport:PassportBridgeMinted", async ({ event, context }) => {
       status: "UNVERIFIED",
       verifier: "",
       verifiedAt: 0n,
-      ...uriFields,
+      ...passportBridgeArrivalUriFields(null, uri, ts, {
+        existingMinted: false,
+      }),
     });
   }
 

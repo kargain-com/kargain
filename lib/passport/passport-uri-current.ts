@@ -51,6 +51,36 @@ export function passportBridgeArrivalUriFields(
   previous: PassportUriPrevious,
   uri: string,
   eventTime: bigint,
+  opts: { existingMinted: true },
+): {
+  tokenUri: string;
+  lastMetadataChangeAt: bigint;
+} & ReturnType<typeof bridgeMintArrivalTrustFields>;
+export function passportBridgeArrivalUriFields(
+  previous: PassportUriPrevious,
+  uri: string,
+  eventTime: bigint,
+  opts: { existingMinted: false },
+): {
+  tokenUri: string;
+  lastMetadataChangeAt: bigint;
+} & ReturnType<typeof passportMintTrustFields>;
+export function passportBridgeArrivalUriFields(
+  previous: PassportUriPrevious,
+  uri: string,
+  eventTime: bigint,
+  opts: { existingMinted: boolean },
+): {
+  tokenUri: string;
+  lastMetadataChangeAt: bigint;
+} & (
+  | ReturnType<typeof bridgeMintArrivalTrustFields>
+  | ReturnType<typeof passportMintTrustFields>
+);
+export function passportBridgeArrivalUriFields(
+  previous: PassportUriPrevious,
+  uri: string,
+  eventTime: bigint,
   opts: { existingMinted: boolean },
 ) {
   const lastMetadataChangeAt = uriBecameCurrentAt(
