@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 
+import { MediaLink } from "@/components/media/media-link";
 import { monoLink, monoLinkSm } from "@/lib/design/instrument-classes";
-import { arUriToHttp } from "@/lib/storage/ar-gateway";
+import { parseMediaReference } from "@/lib/storage/media-reference";
 import type { PonderUriHistoryEntry } from "@/lib/types/ponder";
 import { shortAddress } from "@/lib/web3/wallet-display";
 import { cn } from "@/lib/utils";
@@ -40,7 +41,7 @@ export function PassportUriHistory({ entries, chainId }: Props) {
       getItemBorder={() => "default"}
       getItemTickLabel={(entry) => formatDate(entry.timestamp) || "Unknown date"}
       renderItem={(entry) => {
-        const gatewayUrl = arUriToHttp(entry.newUri, chainId);
+        const reference = parseMediaReference(entry.newUri, chainId);
         const displayUri =
           entry.newUri.length > 48
             ? `${entry.newUri.slice(0, 28)}···${entry.newUri.slice(-16)}`
@@ -60,16 +61,14 @@ export function PassportUriHistory({ entries, chainId }: Props) {
                 {shortAddress(entry.author as `0x${string}`)}
               </Link>
             </p>
-            {entry.newUri.startsWith("ar://") && gatewayUrl ? (
-              <a
-                href={gatewayUrl}
-                target="_blank"
-                rel="noopener noreferrer"
+            {reference.kind === "arweave" ? (
+              <MediaLink
+                reference={reference}
                 className={cn(monoLinkSm, "mt-2 block break-all hover:underline")}
                 title={entry.newUri}
               >
                 {displayUri}
-              </a>
+              </MediaLink>
             ) : (
               <p
                 className="mt-2 break-all font-mono text-xs text-text-primary"

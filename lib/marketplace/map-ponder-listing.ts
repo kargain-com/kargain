@@ -3,7 +3,10 @@ import { formatPassportShortLabel } from "@/lib/passport/passport-token-id";
 import type { VinCheck } from "@/lib/passport/vin-check";
 import { normalizeListingFiatCurrency } from "@/lib/marketplace/price-normalize";
 import type { PassportStatus, PonderAgentListingRaw } from "@/lib/types/ponder";
-import { resolveUri } from "@/lib/storage/resolve-uri";
+import {
+  parseMediaReference,
+  type MediaReference,
+} from "@/lib/storage/media-reference";
 
 export type PonderListingInput = {
   id: string;
@@ -55,7 +58,8 @@ export type MarketplaceListingRow = {
   updatedAtBlock: string;
   tokenUri: string;
   title: string;
-  imageUrl: string | null;
+  /** Cover media reference (not a URL). */
+  image: MediaReference | null;
   make: string | null;
   model: string | null;
   year: number | null;
@@ -83,12 +87,12 @@ function buildTitle(listing: PonderListingInput): string {
   return `Vehicle ${formatPassportShortLabel(listing.tokenId, listing.chainId)}`;
 }
 
-function coverPhotoUrl(
+function coverMedia(
   coverPhotoUri: string | undefined,
   chainId: number,
-): string | null {
+): MediaReference | null {
   if (!coverPhotoUri?.trim()) return null;
-  return resolveUri(coverPhotoUri, chainId);
+  return parseMediaReference(coverPhotoUri, chainId);
 }
 
 export function mapPonderListingToRow(listing: PonderListingInput): MarketplaceListingRow {
@@ -119,7 +123,7 @@ export function mapPonderListingToRow(listing: PonderListingInput): MarketplaceL
     updatedAtBlock: String(listing.listedAt),
     tokenUri: listing.tokenUri ?? "",
     title: buildTitle(listing),
-    imageUrl: coverPhotoUrl(listing.coverPhotoUri, listing.chainId),
+    image: coverMedia(listing.coverPhotoUri, listing.chainId),
     make: listing.make || null,
     model: listing.model || null,
     year: listing.year && listing.year > 0 ? listing.year : null,

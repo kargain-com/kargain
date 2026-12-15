@@ -11,7 +11,7 @@
  * the storage owner (`readMetadataDocument`).
  */
 import { parseMetadataJson } from "@/lib/passport/parse-metadata-json";
-import { arUriToHttp } from "@/lib/storage/ar-gateway";
+import { parseMediaReference } from "@/lib/storage/media-reference";
 import { readMetadataDocument } from "@/lib/storage/read-metadata-document";
 import type { VincentObservation } from "@/lib/vincent-commons/derive-claims";
 import {
@@ -130,7 +130,7 @@ async function buildObservation(
   row: PonderPassportRow,
   readDocument: ReadMetadataDocumentFn,
 ): Promise<ObservationOutcome> {
-  if (arUriToHttp(row.tokenUri, row.chainId) == null) {
+  if (parseMediaReference(row.tokenUri, row.chainId).kind !== "arweave") {
     return { failure: { tokenId: row.id, reason: "unsupported-token-uri" } };
   }
 

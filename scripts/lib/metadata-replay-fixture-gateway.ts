@@ -1,6 +1,6 @@
 /**
  * Loopback HTTP gateway for the metadata-capture replay harness.
- * Serves `GET /{id}` bodies the product `arUriToHttp` path fetches
+ * Serves `GET /{id}` bodies the replay harness fixture gateway serves
  * (`{gateway}/{id}`, not `/raw`).
  *
  * Usage:

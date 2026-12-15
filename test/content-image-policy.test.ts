@@ -73,14 +73,14 @@ describe("content image policy", () => {
     assert.deepEqual(hosts, ["ar-io.dev", "arweave.net", "turbo-gateway.com"]);
   });
 
-  it("appends build-time gateway override host to remote allowlist", () => {
+  it("ignores a set gateway override for next/image hosts", () => {
     const hosts = contentImageRemoteHosts({
       NEXT_PUBLIC_ARWEAVE_GATEWAY: "https://custom.example/gateway/",
+      ARWEAVE_GATEWAY: "https://other.example/gateway/",
     });
-    assert.ok(hosts.includes("custom.example"));
-    assert.ok(hosts.includes("ar-io.dev"));
-    assert.ok(hosts.includes("turbo-gateway.com"));
-    assert.ok(hosts.includes("arweave.net"));
+    assert.deepEqual(hosts, ["ar-io.dev", "arweave.net", "turbo-gateway.com"]);
+    assert.ok(!hosts.includes("custom.example"));
+    assert.ok(!hosts.includes("other.example"));
   });
 
   it("forbids raw <img> in components outside the allowlist", () => {

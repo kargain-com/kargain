@@ -168,7 +168,7 @@ export function useAuctionDetail({
         passportStatus: status,
         verifier: "",
         title: `Vehicle #${tokenId}`,
-        imageUrl: null,
+        image: null,
         make: null,
         model: null,
         year: null,

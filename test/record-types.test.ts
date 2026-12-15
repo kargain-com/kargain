@@ -148,28 +148,37 @@ describe("getRecordDisplay", () => {
     assert.deepEqual(display.badges, []);
   });
 
-  it("builds evidence links from ar:// URIs", () => {
+  it("builds evidence references from ar:// URIs", () => {
+    const id = "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw";
     const display = getRecordDisplay(
       record({
         recordType: "service",
-        evidenceCID: "ar://evidence-123",
+        evidenceCID: `ar://${id}`,
       }),
       ctx,
     );
 
-    assert.equal(display.evidenceHref, "https://ar-io.dev/evidence-123");
+    assert.deepEqual(display.evidence, {
+      kind: "arweave",
+      namespace: 84532,
+      id,
+    });
   });
 
-  it("names no evidence link for a namespace without a storage row", () => {
+  it("names no_storage_row for a namespace without a storage row", () => {
+    const id = "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw";
     const display = getRecordDisplay(
       record({
         recordType: "service",
-        evidenceCID: "ar://evidence-123",
+        evidenceCID: `ar://${id}`,
       }),
       { ...ctx, namespace: 8453 },
     );
 
-    assert.equal(display.evidenceHref, null);
+    assert.deepEqual(display.evidence, {
+      kind: "absent",
+      reason: "no_storage_row",
+    });
   });
 });
 

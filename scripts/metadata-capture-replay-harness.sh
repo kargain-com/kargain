@@ -210,7 +210,7 @@ fi
 export KARGAIN_METADATA_REPLAY_GATEWAY_PORT="${GATEWAY_PORT}"
 export KARGAIN_METADATA_REPLAY_GATEWAY_PID="${GATEWAY_PID}"
 echo "${GATEWAY_PID}" > "${REPLAY_WORKDIR}/gateway.pid"
-export ARWEAVE_GATEWAY="http://127.0.0.1:${GATEWAY_PORT}"
+export KARGAIN_METADATA_REPLAY_FIXTURE_GATEWAY="http://127.0.0.1:${GATEWAY_PORT}"
 export KARGAIN_METADATA_REPLAY=1
 # Join-at-read: live and blocked identities must answer the same (ADR 0020 P1).
 export KARGAIN_METADATA_REPLAY_ASSERT=equality
@@ -218,7 +218,7 @@ export KARGAIN_METADATA_REPLAY_IDS_PATH="${REPLAY_WORKDIR}/ids.json"
 export KARGAIN_METADATA_REPLAY_WORKDIR="${REPLAY_WORKDIR}"
 export KARGAIN_METADATA_REPLAY_PG_NAME="${REPLAY_PG_NAME}"
 
-echo "==> Fixture gateway on ${ARWEAVE_GATEWAY}"
+echo "==> Fixture gateway on ${KARGAIN_METADATA_REPLAY_FIXTURE_GATEWAY}"
 echo "==> Running metadata-capture replay suite…"
 set +e
 pnpm test:metadata-capture:replay:suite

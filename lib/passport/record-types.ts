@@ -2,7 +2,10 @@ import {
   DISPUTE_WITHDRAWN_PREFIX,
   isDisputeWithdrawnRecord,
 } from "@/lib/passport/dispute-withdrawn-record";
-import { arUriToHttp } from "@/lib/storage/ar-gateway";
+import {
+  parseMediaReference,
+  type MediaReference,
+} from "@/lib/storage/media-reference";
 import type { ProtocolOwner } from "@/lib/web3/protocol-address";
 import type { PonderPassportRecord } from "@/lib/types/ponder";
 
@@ -62,7 +65,7 @@ export type RecordDisplay = {
   severity: RecordSeverity;
   badges: string[];
   description: string;
-  evidenceHref: string | null;
+  evidence: MediaReference | null;
 };
 
 function normalizeAddress(addr: string): string {
@@ -145,12 +148,11 @@ export function getRecordDisplay(
     label = record.recordType.replace(/-/g, " ");
   }
 
-  const evidenceHref = record.evidenceCID.trim()
-    ? arUriToHttp(record.evidenceCID, ctx.namespace) ??
-      (record.evidenceCID.startsWith("http") ? record.evidenceCID : null)
+  const evidence = record.evidenceCID.trim()
+    ? parseMediaReference(record.evidenceCID, ctx.namespace)
     : null;
 
-  return { label, severity, badges, description, evidenceHref };
+  return { label, severity, badges, description, evidence };
 }
 
 export function getDisputeBannerText(ctx: {

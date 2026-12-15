@@ -103,7 +103,7 @@ const FETCH_MINT = `  let plantedMake = "";
   {
     // planted fetch_inside_handler: network fetch during index
     const id = uri.startsWith("ar://") ? uri.slice("ar://".length) : uri;
-    const base = (process.env.ARWEAVE_GATEWAY ?? "").replace(/\\/$/, "");
+    const base = (process.env.KARGAIN_METADATA_REPLAY_FIXTURE_GATEWAY ?? "").replace(/\\/$/, "");
     if (base !== "") {
       try {
         const res = await fetch(\`\${base}/\${id}\`);

@@ -1,3 +1,5 @@
+import type { MediaReference } from "@/lib/storage/media-reference";
+import { parseMediaReference } from "@/lib/storage/media-reference";
 import {
   storageNamespaceRow,
   storageServiceRow,
@@ -6,40 +8,15 @@ import {
 
 /**
  * Gateways follow the record's service row (ADR 0017 Decision 7).
- * Env override keeps working; empty trimmed public env does not hide ARWEAVE_GATEWAY.
+ * Storage rows are the only source of read gateways — no env override.
  */
 
-function firstNonEmpty(...values: Array<string | undefined>): string | null {
-  for (const v of values) {
-    if (v == null) continue;
-    const t = v.trim();
-    if (t.length > 0) return t;
-  }
-  return null;
-}
-
-export function arweaveGatewayOverride(
-  env: NodeJS.ProcessEnv = process.env,
-): string | null {
-  const override = firstNonEmpty(
-    env.NEXT_PUBLIC_ARWEAVE_GATEWAY,
-    env.ARWEAVE_GATEWAY,
-  );
-  if (override == null) return null;
-  return override.replace(/\/$/, "");
-}
-
 export function readGatewaysForNamespace(namespace: number): string[] {
-  const override = arweaveGatewayOverride();
-  if (override != null) return [override];
-
   const row = storageNamespaceRow(namespace);
-  if (row != null) {
-    return [...storageServiceRow(row.serviceId).readGateways].map((g) =>
-      g.replace(/\/$/, ""),
-    );
-  }
-  return [];
+  if (row == null) return [];
+  return [...storageServiceRow(row.serviceId).readGateways].map((g) =>
+    g.replace(/\/$/, ""),
+  );
 }
 
 export function arweaveGatewayForNamespace(namespace: number): string | null {
@@ -54,13 +31,27 @@ export function serviceIdForNamespace(
 }
 
 /**
- * `ar://` → HTTP. Requires the commercial namespace where the URI was written.
- * No default-pin overload — callers must pass the namespace (ADR Decision 7).
+ * Ordered HTTP URLs for an Arweave media item (row gateway order).
+ * Empty when the reference is an absence.
+ */
+export function gatewayUrlsForMedia(ref: MediaReference): string[] {
+  if (ref.kind !== "arweave") return [];
+  return readGatewaysForNamespace(ref.namespace).map(
+    (gateway) => `${gateway}/${ref.id}`,
+  );
+}
+
+/** First row gateway URL, or null. Used by edit thumbs and metadata-document read. */
+export function firstGatewayUrlForMedia(ref: MediaReference): string | null {
+  return gatewayUrlsForMedia(ref)[0] ?? null;
+}
+
+/**
+ * `ar://` → first row gateway HTTP URL. Requires the commercial namespace where
+ * the URI was written. No default pin. Prefer {@link gatewayUrlsForMedia} for
+ * ordered fallback; this keeps the single-URL contract for metadata-document read.
  */
 export function arUriToHttp(uri: string, namespace: number): string | null {
-  const u = uri.trim();
-  if (!u.startsWith("ar://")) return null;
-  const gateway = arweaveGatewayForNamespace(namespace);
-  if (gateway == null) return null;
-  return `${gateway}/${u.slice("ar://".length)}`;
+  const ref = parseMediaReference(uri, namespace);
+  return firstGatewayUrlForMedia(ref);
 }

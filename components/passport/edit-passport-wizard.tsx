@@ -77,7 +77,8 @@ import {
 } from "@/lib/passport/upload-passport-metadata";
 import { processPassportPhotoFiles } from "@/lib/passport/process-passport-photo-files";
 import { reorderArrayItem } from "@/lib/reorder-array";
-import { resolveUri } from "@/lib/storage/resolve-uri";
+import { firstGatewayUrlForMedia } from "@/lib/storage/ar-gateway";
+import { parseMediaReference } from "@/lib/storage/media-reference";
 import { commercialNetworkLabel } from "@/lib/web3/chain-selector-state";
 import { txWriteAvailability } from "@/lib/web3/tx-write-availability";
 
@@ -158,7 +159,9 @@ export function EditPassportWizard({
     () =>
       photos.map((item) =>
         item.kind === "existing"
-          ? resolveUri(item.uri, chainId)
+          ? (firstGatewayUrlForMedia(
+              parseMediaReference(item.uri, chainId),
+            ) ?? "")
           : URL.createObjectURL(item.file),
       ),
     [photos, chainId],

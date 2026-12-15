@@ -93,9 +93,9 @@ export function ListingCard({ row, index }: Props) {
         )}
       >
         <div className={LISTING_CARD_IMAGE_FRAME}>
-          {row.imageUrl ? (
+          {row.image ? (
             <ContentImage
-              src={row.imageUrl}
+              reference={row.image}
               alt={row.title}
               sizes={LISTING_CARD_IMAGE_SIZES}
               priority={priority}

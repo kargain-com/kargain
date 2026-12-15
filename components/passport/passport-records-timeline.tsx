@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 
+import { MediaLink } from "@/components/media/media-link";
 import {
   getRecordDisplay,
   type RecordSeverity,
@@ -179,16 +180,14 @@ export function PassportRecordsTimeline({
                 {display.description}
               </p>
             )}
-            {display.evidenceHref && (
+            {display.evidence && (
               <p className="mt-2">
-                <a
-                  href={display.evidenceHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
+                <MediaLink
+                  reference={display.evidence}
                   className="font-sans text-sm link-underline"
                 >
                   View evidence
-                </a>
+                </MediaLink>
               </p>
             )}
           </>

@@ -7,12 +7,12 @@
 
 import { readBodyBytesWithCap } from "@/lib/http/read-body-with-cap";
 import type { SignatureHeader } from "@/lib/metadata-capture/signature-header";
-import { captureReadGatewaysForNamespace } from "@/lib/metadata-capture/storage-gateways";
 import {
   createWallClock,
   type CaptureFetch,
   type CaptureWorld,
 } from "@/lib/metadata-capture/world";
+import { readGatewaysForNamespace } from "@/lib/storage/ar-gateway";
 import { METADATA_DOCUMENT_MAX_BYTES } from "@/lib/storage/read-metadata-document";
 
 export const METADATA_CAPTURE_TIMEOUT_MS = 5_000;
@@ -216,6 +216,6 @@ export function createHttpCaptureWorld(
     maxBytes: METADATA_DOCUMENT_MAX_BYTES,
     timeoutMs: METADATA_CAPTURE_TIMEOUT_MS,
     fetch: fetchImpl,
-    gatewaysForNamespace: captureReadGatewaysForNamespace,
+    gatewaysForNamespace: readGatewaysForNamespace,
   };
 }

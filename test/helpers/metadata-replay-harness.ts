@@ -67,9 +67,12 @@ export function requireReplayEnv(): {
   const idsPath = process.env.KARGAIN_METADATA_REPLAY_IDS_PATH;
   const workdir = process.env.KARGAIN_METADATA_REPLAY_WORKDIR;
   const databaseUrl = process.env.DATABASE_URL;
-  const gatewayBase = process.env.ARWEAVE_GATEWAY?.replace(/\/$/, "");
+  const gatewayBase =
+    process.env.KARGAIN_METADATA_REPLAY_FIXTURE_GATEWAY?.replace(/\/$/, "");
   if (!idsPath || !workdir || !databaseUrl || !gatewayBase) {
-    throw new Error("replay harness env incomplete (need ARWEAVE_GATEWAY)");
+    throw new Error(
+      "replay harness env incomplete (need KARGAIN_METADATA_REPLAY_FIXTURE_GATEWAY)",
+    );
   }
   const ponderPort = replayPonderPort();
   const ids = JSON.parse(readFileSync(idsPath, "utf8")) as ReplayIds;
@@ -218,7 +221,9 @@ export async function startPonder(args: {
         PONDER_SQL_API_URL: `http://127.0.0.1:${port}`,
         KARGAIN_METADATA_REPLAY_PONDER_PORT: String(port),
         ...(args.arweaveGateway
-          ? { ARWEAVE_GATEWAY: args.arweaveGateway }
+          ? {
+              KARGAIN_METADATA_REPLAY_FIXTURE_GATEWAY: args.arweaveGateway,
+            }
           : {}),
       },
       stdio: ["ignore", "pipe", "pipe"],

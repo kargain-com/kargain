@@ -66,7 +66,7 @@ Failure mode: *fail-closed for money* means the flow refuses; *fail-soft for rea
 
 ## Recorded debt
 
-The (file, base) pairs where a registered base still appears outside its owner are listed in `PROVIDER_HOST_DEBT` in the registry. The set can only shrink: network entries belong to the tooling network table (#34); the two `arweave.net` profile literals belong to the gateway resolver (#102).
+The (file, base) pairs where a registered base still appears outside its owner are listed in `PROVIDER_HOST_DEBT` in the registry. The set can only shrink: network entries belong to the tooling network table (#34).
 
 ## Env-configured endpoints
 

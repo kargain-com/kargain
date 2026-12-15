@@ -5,7 +5,7 @@
  * give a namespace two gateways without a fixture storage row.
  */
 
-import { captureReadGatewaysForNamespace } from "@/lib/metadata-capture/storage-gateways";
+import { readGatewaysForNamespace } from "@/lib/storage/ar-gateway";
 import { METADATA_DOCUMENT_MAX_BYTES } from "@/lib/storage/read-metadata-document";
 
 import {
@@ -45,7 +45,7 @@ export function twoGatewayMap(
 ): (namespace: number) => readonly string[] {
   return (namespace: number) => {
     if (namespace === HARNESS_NAMESPACE) return bases;
-    return captureReadGatewaysForNamespace(namespace);
+    return readGatewaysForNamespace(namespace);
   };
 }
 
@@ -55,7 +55,7 @@ export function singleGatewayMap(
 ): (namespace: number) => readonly string[] {
   return (namespace: number) => {
     if (namespace === HARNESS_NAMESPACE) return [base];
-    return captureReadGatewaysForNamespace(namespace);
+    return readGatewaysForNamespace(namespace);
   };
 }
 

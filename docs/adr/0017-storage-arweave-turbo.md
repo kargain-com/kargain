@@ -185,9 +185,10 @@ Measured on `28a57c9` (`master`, 2026-11-20). Upstream facts were checked on 27 
 7. **Gateways follow the record's service row, not a global chain pin.**
    - The resolver takes the namespace where the URI was written and returns that row's ordered read gateways.
    - `MAINNET_CHAIN_IDS` and the default-pin overload of `arUriToHttp` are deleted.
-   - The env override `NEXT_PUBLIC_ARWEAVE_GATEWAY` / `ARWEAVE_GATEWAY` keeps working, with D7 fixed.
    - `next/image` hosts are generated from the plan's read gateways.
    - Ordered fallback and the "media unavailable" state are #102.
+
+**Correction (15 Dec 2026, #102):** The env override `NEXT_PUBLIC_ARWEAVE_GATEWAY` / `ARWEAVE_GATEWAY` is removed. Storage service rows are the only source of read gateways for the app, indexer capture, and `next/image` hosts. A replay harness may still bind its own fixture gateway under a harness-owned variable.
 
 8. **Single-request limit.**
    - A job item larger than the row's `maxSingleRequestBytes` (10 MiB) is refused before signing with a named cause. This covers evidence files, which have no cap today.

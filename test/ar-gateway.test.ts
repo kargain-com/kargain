@@ -4,16 +4,22 @@ import { afterEach, describe, it } from "node:test";
 import {
   arUriToHttp,
   arweaveGatewayForNamespace,
+  gatewayUrlsForMedia,
   readGatewaysForNamespace,
   serviceIdForNamespace,
 } from "../lib/storage/ar-gateway.ts";
+import { contentImageRemoteHosts } from "../lib/storage/next-image-config.ts";
+import { parseMediaReference } from "../lib/storage/media-reference.ts";
 import {
   STORAGE_SOLANA_DEVNET_NAMESPACE,
   storageServiceRow,
 } from "../lib/storage/storage-service-rows.ts";
 
-const TX = "FUxumruhy44a2RRToEgpKrZ9J1Xv2VecKJXWzuRk6wC3";
-const SANDBOX_GATEWAY = storageServiceRow("turbo-ario-sandbox").readGateways[0];
+const TX = "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw";
+const SANDBOX_GATEWAY = storageServiceRow("turbo-ario-sandbox").readGateways[0]!.replace(
+  /\/$/,
+  "",
+);
 
 const OVERRIDE_KEYS = ["NEXT_PUBLIC_ARWEAVE_GATEWAY", "ARWEAVE_GATEWAY"] as const;
 const saved = new Map<string, string | undefined>(
@@ -39,6 +45,9 @@ describe("ar-gateway", () => {
       assert.equal(serviceIdForNamespace(namespace), "turbo-ario-sandbox");
       assert.equal(arweaveGatewayForNamespace(namespace), SANDBOX_GATEWAY);
       assert.equal(arUriToHttp(`ar://${TX}`, namespace), `${SANDBOX_GATEWAY}/${TX}`);
+      assert.deepEqual(gatewayUrlsForMedia(parseMediaReference(`ar://${TX}`, namespace)), [
+        `${SANDBOX_GATEWAY}/${TX}`,
+      ]);
     }
   });
 
@@ -54,13 +63,18 @@ describe("ar-gateway", () => {
     assert.equal(arUriToHttp("https://example.invalid/x", 84532), null);
   });
 
-  it("env override wins; empty trimmed public env does not hide ARWEAVE_GATEWAY", () => {
+  it("a set env override changes neither gateways nor next/image hosts", () => {
     clearOverrides();
-    process.env.NEXT_PUBLIC_ARWEAVE_GATEWAY = "   ";
-    process.env.ARWEAVE_GATEWAY = "https://gateway.example.invalid/";
-    assert.equal(
-      arUriToHttp(`ar://${TX}`, 84532),
-      `https://gateway.example.invalid/${TX}`,
-    );
+    const beforeGateways = readGatewaysForNamespace(84532);
+    const beforeHosts = contentImageRemoteHosts({});
+
+    process.env.NEXT_PUBLIC_ARWEAVE_GATEWAY = "https://custom.example/gateway/";
+    process.env.ARWEAVE_GATEWAY = "https://other.example/gateway/";
+
+    assert.deepEqual(readGatewaysForNamespace(84532), beforeGateways);
+    assert.equal(arUriToHttp(`ar://${TX}`, 84532), `${SANDBOX_GATEWAY}/${TX}`);
+    assert.deepEqual(contentImageRemoteHosts(process.env), beforeHosts);
+    assert.ok(!contentImageRemoteHosts(process.env).includes("custom.example"));
+    assert.ok(!contentImageRemoteHosts(process.env).includes("other.example"));
   });
 });

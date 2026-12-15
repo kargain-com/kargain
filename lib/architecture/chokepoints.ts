@@ -339,10 +339,23 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: ["provider-scope-policy.test.ts"],
   },
   {
+    id: "media-reference",
+    owner:
+      "lib/storage/media-reference.ts · lib/storage/ar-gateway.ts · lib/storage/storage-service-rows.ts",
+    rule: "Stored media strings parse once into MediaReference (Arweave item or named absence); ordered read gateways come only from the storage row for the record namespace — no env override",
+    guardTests: ["media-reference.test.ts", "ar-gateway.test.ts"],
+  },
+  {
+    id: "media-link",
+    owner: "lib/storage/media-link.ts · components/media/media-link.tsx · app/actions/media-link.ts",
+    rule: "Sole evidence / metadata-document link owner: first answering row gateway within a per-attempt timeout, else unavailable text — never invent a gateway URL",
+    guardTests: ["media-link.test.ts"],
+  },
+  {
     id: "content-image",
-    owner: "components/media/content-image.tsx",
-    rule: "Content photos render only through ContentImage / next/image config",
-    guardTests: ["content-image-policy.test.ts"],
+    owner: "components/media/content-image.tsx · lib/storage/content-image-state.ts · lib/storage/next-image-config.ts",
+    rule: "Content photos render only through ContentImage; ordered gateway fallback on load error; Media unavailable for absences and all-fail; next/image hosts from storage rows only",
+    guardTests: ["content-image-policy.test.ts", "content-image-state.test.ts"],
   },
   {
     id: "personal-sign-identity",

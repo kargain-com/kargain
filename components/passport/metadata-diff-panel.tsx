@@ -12,7 +12,8 @@ import {
   pickMetadataDiffUris,
   recommendsReInspection,
 } from "@/lib/passport/metadata-diff";
-import { resolveUri } from "@/lib/storage/resolve-uri";
+import { firstGatewayUrlForMedia } from "@/lib/storage/ar-gateway";
+import { parseMediaReference } from "@/lib/storage/media-reference";
 import type { PonderUriHistoryEntry } from "@/lib/types/ponder";
 
 type UriPair = NonNullable<ReturnType<typeof pickMetadataDiffUris>>;
@@ -61,10 +62,13 @@ function MetadataDiffComparison({
     const diff = diffPassportMetadata(beforeMetadata, currentMetadata);
     return formatMetadataDiffForDisplay(diff, {
       photoContext: {
-        resolveThumb: (uri, index) => ({
-          src: resolveUri(uri, chainId),
-          alt: `Photo ${index + 1}`,
-        }),
+        resolveThumb: (uri, index) => {
+          const src = firstGatewayUrlForMedia(
+            parseMediaReference(uri, chainId),
+          );
+          if (src == null) return null;
+          return { src, alt: `Photo ${index + 1}` };
+        },
       },
     });
   }, [beforeMetadata, currentMetadata, chainId]);

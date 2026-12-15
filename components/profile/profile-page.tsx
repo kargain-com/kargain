@@ -62,7 +62,8 @@ import {
   subscribeBridgeTransit,
 } from "@/lib/passport/bridge-transit-store";
 import { isEvmHexAddress } from "@/lib/passport/passport-owner";
-import { arUriToHttp } from "@/lib/storage/ar-gateway";
+import { MediaLink } from "@/components/media/media-link";
+import { parseMediaReference } from "@/lib/storage/media-reference";
 import {
   profileSectionRefusalCopy,
   type ProfileSectionId,
@@ -216,18 +217,6 @@ function formatAttestationDate(timestampSec: string): string {
   }).format(new Date(sec * 1000));
 }
 
-function evidenceHref(
-  evidenceCID: string,
-  namespace: number,
-): string | null {
-  const trimmed = evidenceCID.trim();
-  if (!trimmed) return null;
-  return (
-    arUriToHttp(trimmed, namespace) ??
-    (trimmed.startsWith("http") ? trimmed : `https://arweave.net/${trimmed}`)
-  );
-}
-
 function normalizeWebsiteHref(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -290,7 +279,9 @@ function AttestationRow({
   attestation: PonderVerifierAttestation;
   chainId: number;
 }) {
-  const href = evidenceHref(attestation.evidenceCID, chainId);
+  const evidence = attestation.evidenceCID.trim()
+    ? parseMediaReference(attestation.evidenceCID, chainId)
+    : null;
   const date = formatAttestationDate(attestation.timestamp);
 
   return (
@@ -314,15 +305,13 @@ function AttestationRow({
       {date && (
         <p className="mt-1 font-mono text-xs text-text-tertiary tabular-nums">{date}</p>
       )}
-      {href && (
-        <a
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
+      {evidence && (
+        <MediaLink
+          reference={evidence}
           className={cn(sansLink, "mt-1 inline-block text-xs hover:underline")}
         >
           View evidence →
-        </a>
+        </MediaLink>
       )}
     </li>
   );
@@ -623,7 +612,7 @@ export function ProfilePage({
                           model={p.model}
                           year={p.year}
                           vin={p.vin}
-                          imageUrl={p.imageUrl}
+                          image={p.image}
                           transitBadge={transit?.badge}
                           hrefChainId={transit?.hrefChainId}
                           index={index}
@@ -667,7 +656,7 @@ export function ProfilePage({
                         model={l.model}
                         year={l.year}
                         vin={l.vin}
-                        imageUrl={l.imageUrl}
+                        image={l.image}
                         index={index}
                       />
                     </li>
@@ -721,7 +710,7 @@ export function ProfilePage({
                         model={p.model}
                         year={p.year}
                         vin={p.vin}
-                        imageUrl={p.imageUrl}
+                        image={p.image}
                         index={index}
                       />
                     </li>
