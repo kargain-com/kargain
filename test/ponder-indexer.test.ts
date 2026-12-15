@@ -150,9 +150,30 @@ describe("ponder G1 trust fields", () => {
       { tokenUri: "ar://same", lastMetadataChangeAt: 100n },
       "ar://same",
       200n,
-      { existingMinted: true },
     );
     assert.equal(sameUri.lastMetadataChangeAt, 100n, "unchanged URI keeps prior time");
+  });
+
+  it("bridge arrival onto an existing non-minted row uses arrival trust fields", () => {
+    const ontoExisting = passportBridgeArrivalUriFields(
+      { tokenUri: "ar://prior", lastMetadataChangeAt: 50n },
+      "ar://arrived",
+      200n,
+    );
+    assert.equal(ontoExisting.status, "UNVERIFIED");
+    assert.equal(ontoExisting.verifier, "");
+    assert.equal(ontoExisting.verifiedAt, 0n);
+    assert.equal(ontoExisting.lastMetadataChangeAt, 200n);
+    assert.equal(ontoExisting.updatedAt, 200n);
+    assert.equal("createdAt" in ontoExisting, false);
+    const firstRepresentation = passportBridgeArrivalUriFields(
+      null,
+      "ar://first",
+      100n,
+    );
+    assert.equal(firstRepresentation.createdAt, 100n);
+    assert.equal(firstRepresentation.lastMetadataChangeAt, 100n);
+    assert.equal("status" in firstRepresentation, false);
   });
 
   it("round trip: bridge mint then VerificationReset increments count once", () => {

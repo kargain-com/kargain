@@ -175,9 +175,7 @@ function applyPassportProduct(
             lastMetadataChangeAt: row.lastMetadataChangeAt,
           }
         : null;
-      const fields = passportBridgeArrivalUriFields(previous, event.uri, event.t, {
-        existingMinted: row != null,
-      });
+      const fields = passportBridgeArrivalUriFields(previous, event.uri, event.t);
       if (row == null) {
         return {
           tokenUri: fields.tokenUri,

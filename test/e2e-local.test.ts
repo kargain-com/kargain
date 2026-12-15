@@ -38,7 +38,6 @@ import {
   FixedPriceConsignmentAbi,
 } from "../lib/contracts/abis.generated.js";
 import { listPendingUris } from "../lib/metadata-capture/pending-uris.js";
-import { assertListedUriBecameCurrentAt } from "./helpers/uri-became-current-e2e-assert.ts";
 
 const URI_MINT = "ar://e2e-mint";
 const URI_EDIT_1 = "ar://e2e-edit-1";
@@ -175,12 +174,17 @@ async function assertPendingUriBecameCurrentOnce(
   try {
     const pending = await listPendingUris(pool);
     const listed = pending.find((p) => p.uri === uri);
-    assertListedUriBecameCurrentAt(listed, uri, expectedAtSec);
+    assert.ok(listed, `listPendingUris must include ${uri}`);
+    assert.equal(
+      listed.becameCurrentAtSec,
+      expectedAtSec,
+      `becameCurrentAtSec for ${uri}`,
+    );
     console.log(
       "[e2e] Kar Pro URI became current",
       JSON.stringify({
         uri,
-        becameCurrentAtSec: listed?.becameCurrentAtSec ?? null,
+        becameCurrentAtSec: listed.becameCurrentAtSec,
       }),
     );
   } finally {

@@ -232,12 +232,7 @@ export function projectEntityFromPayload(
             lastMetadataChangeAt: existing.lastMetadataChangeAt,
           }
         : null;
-      Object.assign(
-        row,
-        passportBridgeArrivalUriFields(previous, uri, ts, {
-          existingMinted: existing?.entityOrigin === "minted",
-        }),
-      );
+      Object.assign(row, passportBridgeArrivalUriFields(previous, uri, ts));
       state.uriByToken.set(uriStateKey(raw.namespace, tokenId), uri);
       state.entities.set(tokenId, row);
       return row;

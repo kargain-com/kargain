@@ -44,23 +44,21 @@ export function passportMintedUriFields(
 }
 
 /**
- * Bridge arrival. `existingMinted` selects arrival trust clear vs mint trust
- * (first representation on this writer).
+ * Bridge arrival. A previous row means arrival trust clear; none means first
+ * representation on this writer (mint trust fields).
  */
 export function passportBridgeArrivalUriFields(
-  previous: PassportUriPrevious,
+  previous: NonNullable<PassportUriPrevious>,
   uri: string,
   eventTime: bigint,
-  opts: { existingMinted: true },
 ): {
   tokenUri: string;
   lastMetadataChangeAt: bigint;
 } & ReturnType<typeof bridgeMintArrivalTrustFields>;
 export function passportBridgeArrivalUriFields(
-  previous: PassportUriPrevious,
+  previous: null,
   uri: string,
   eventTime: bigint,
-  opts: { existingMinted: false },
 ): {
   tokenUri: string;
   lastMetadataChangeAt: bigint;
@@ -69,7 +67,6 @@ export function passportBridgeArrivalUriFields(
   previous: PassportUriPrevious,
   uri: string,
   eventTime: bigint,
-  opts: { existingMinted: boolean },
 ): {
   tokenUri: string;
   lastMetadataChangeAt: bigint;
@@ -81,7 +78,6 @@ export function passportBridgeArrivalUriFields(
   previous: PassportUriPrevious,
   uri: string,
   eventTime: bigint,
-  opts: { existingMinted: boolean },
 ) {
   const lastMetadataChangeAt = uriBecameCurrentAt(
     previousUriOf(previous),
@@ -89,7 +85,7 @@ export function passportBridgeArrivalUriFields(
     uri,
     eventTime,
   );
-  if (opts.existingMinted) {
+  if (previous != null) {
     return {
       tokenUri: uri,
       lastMetadataChangeAt,
