@@ -1,0 +1,16 @@
+{
+  "baseSepolia": {
+    "id": 84532,
+    "block": {
+      "number": 45470826,
+      "timestamp": 1765910400
+    }
+  },
+  "ethereumSepolia": {
+    "id": 11155111,
+    "block": {
+      "number": 11487147,
+      "timestamp": 1765910412
+    }
+  }
+}

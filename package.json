@@ -53,6 +53,7 @@
     "ponder:config": "node --import tsx scripts/ponder-config.ts",
     "ponder:rpc-probe": "node --import tsx scripts/ponder-rpc-probe.ts",
     "provider:canaries": "node --import tsx scripts/provider-canaries.ts",
+    "indexer:liveness": "node --import tsx scripts/indexer-liveness.ts",
     "vincent:derive": "node --import tsx scripts/vincent-derive.ts",
     "vincent:assemble": "node --import tsx scripts/vincent-assemble.ts",
     "vincent:confirm": "node --import tsx scripts/vincent-confirm.ts",

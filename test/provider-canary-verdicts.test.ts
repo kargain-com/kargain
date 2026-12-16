@@ -5,10 +5,15 @@
  */
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   CANARY_ISSUE_TITLE,
+  INDEXER_LIVENESS_ISSUE_COPY,
+  LIVENESS_ISSUE_TITLE,
   findingsFingerprint,
   planIssueAction,
   renderIssueBody,
@@ -18,6 +23,7 @@ import type {
   IssueContext,
 } from "@/lib/architecture/provider-canaries/types";
 import {
+  runIndexerLivenessCanary,
   runMetadataStatusCanary,
   runReadGatewayCanary,
   SETTLED_GATEWAY_CANARY_DOCUMENT_ID,
@@ -29,6 +35,7 @@ import {
   verdictEvmRpcRegistry,
   verdictGateway,
   verdictHttpProbe,
+  verdictIndexerLiveness,
   verdictLayerZeroWire,
   verdictMetadataStatus,
   verdictNonEmpty,
@@ -61,6 +68,8 @@ import {
   turboGetUploadInfo,
   type TurboFetch,
 } from "@/lib/storage/turbo-http";
+import { commercialEip155Ids } from "@/lib/web3/commercial-active";
+import { INDEXER_STATUS_FRESHNESS_MS } from "@/lib/web3/ponder-indexer-liveness";
 import { SEPOLIA_CHAIN_ID } from "@/lib/web3/sepolia-addresses";
 import { ETHEREUM_SEPOLIA_CHAIN_ID } from "@/lib/web3/sepolia-addresses";
 
@@ -73,6 +82,7 @@ import {
   providerFixtureEthChainId,
   providerFixtureMetadataStatus,
   providerFixtureMetadataStatusLocal,
+  providerFixturePonderStatusHealthy,
 } from "./fixtures/providers/index.ts";
 import {
   turboFixtureInfo,
@@ -660,5 +670,188 @@ describe("provider canary issue lifecycle", () => {
     const body = renderIssueBody([finding], CTX);
     assert.equal(/\b\d{1,3}(\.\d{1,3}){3}\b/.test(body), false);
     assert.equal(/\.env|private key|secret/i.test(body), false);
+  });
+
+  it("indexer liveness uses a distinct maintainer issue title", () => {
+    const finding: Finding = {
+      canary: "indexer-liveness",
+      check: "indexer-ready",
+      subject: "GET /ready",
+      expected: "GET /ready answers HTTP 200",
+      observed: "HTTP 502",
+    };
+    const created = planIssueAction({
+      findings: [finding],
+      ctx: CTX,
+      open: null,
+      copy: INDEXER_LIVENESS_ISSUE_COPY,
+    });
+    assert.equal(created.kind, "create");
+    if (created.kind === "create") {
+      assert.equal(created.title, LIVENESS_ISSUE_TITLE);
+      assert.notEqual(created.title, CANARY_ISSUE_TITLE);
+    }
+  });
+});
+
+describe("indexer liveness verdicts", () => {
+  const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  const requiredChainIds = commercialEip155Ids().map((id) => Number(id));
+
+  function healthyStatusChains() {
+    return Object.entries(providerFixturePonderStatusHealthy).map(
+      ([name, entry]) => ({
+        name,
+        id: entry.id,
+        blockTimestampSec: entry.block.timestamp,
+      }),
+    );
+  }
+
+  const tipTs = Math.max(
+    ...Object.values(providerFixturePonderStatusHealthy).map(
+      (e) => e.block.timestamp,
+    ),
+  );
+  const nowFresh = tipTs * 1000 + 60_000;
+
+  it("a recorded healthy /ready and /status response is green", () => {
+    assert.deepEqual(
+      verdictIndexerLiveness({
+        ready: { kind: "ready", status: 200 },
+        status: { kind: "status", chains: healthyStatusChains() },
+        requiredChainIds,
+        nowMs: nowFresh,
+        freshnessMs: INDEXER_STATUS_FRESHNESS_MS,
+      }),
+      [],
+    );
+  });
+
+  it("red when /ready answers non-200, does not answer, a chain is missing, or a timestamp is stale", () => {
+    assertRed(
+      verdictIndexerLiveness({
+        ready: { kind: "ready", status: 503 },
+        status: { kind: "status", chains: healthyStatusChains() },
+        requiredChainIds,
+        nowMs: nowFresh,
+        freshnessMs: INDEXER_STATUS_FRESHNESS_MS,
+      }),
+      ["indexer-ready", "HTTP 503"],
+    );
+
+    assertRed(
+      verdictIndexerLiveness({
+        ready: { kind: "unavailable", detail: "fetch failed" },
+        status: { kind: "status", chains: healthyStatusChains() },
+        requiredChainIds,
+        nowMs: nowFresh,
+        freshnessMs: INDEXER_STATUS_FRESHNESS_MS,
+      }),
+      ["unavailable: fetch failed"],
+    );
+
+    assertRed(
+      verdictIndexerLiveness({
+        ready: { kind: "ready", status: 200 },
+        status: {
+          kind: "status",
+          chains: healthyStatusChains().filter((c) => c.id !== 84532),
+        },
+        requiredChainIds,
+        nowMs: nowFresh,
+        freshnessMs: INDEXER_STATUS_FRESHNESS_MS,
+      }),
+      ["chain missing from /status", "84532"],
+    );
+
+    assertRed(
+      verdictIndexerLiveness({
+        ready: { kind: "ready", status: 200 },
+        status: { kind: "status", chains: healthyStatusChains() },
+        requiredChainIds,
+        nowMs: tipTs * 1000 + INDEXER_STATUS_FRESHNESS_MS + 60_000,
+        freshnessMs: INDEXER_STATUS_FRESHNESS_MS,
+      }),
+      ["block.timestamp", "min ago"],
+    );
+  });
+
+  it("live runner is green on recorded healthy responses", async () => {
+    const statusBody = providerFixturePonderStatusHealthy;
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.endsWith("/ready")) {
+        return new Response("", { status: 200 });
+      }
+      if (url.endsWith("/status")) {
+        return new Response(JSON.stringify(statusBody), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    };
+    const results = await runIndexerLivenessCanary({
+      fetch: fetchImpl,
+      nowMs: () => nowFresh,
+    });
+    assert.equal(results.length, 1);
+    assert.deepEqual(results[0]!.findings, []);
+  });
+
+  it("the planted case (freshness check removed) is red", () => {
+    const runSrc = fs.readFileSync(
+      path.join(ROOT, "lib/architecture/provider-canaries/run.ts"),
+      "utf8",
+    );
+    const verdictSrc = fs.readFileSync(
+      path.join(ROOT, "lib/architecture/provider-canaries/verdicts.ts"),
+      "utf8",
+    );
+    const ownerSrc = fs.readFileSync(
+      path.join(ROOT, "lib/web3/ponder-indexer-liveness.ts"),
+      "utf8",
+    );
+
+    function freshnessWiringDefects(
+      run: string,
+      verdict: string,
+      owner: string,
+    ): string[] {
+      const defects: string[] = [];
+      if (!owner.includes("INDEXER_STATUS_FRESHNESS_MS = 600_000")) {
+        defects.push("owner does not export INDEXER_STATUS_FRESHNESS_MS = 600_000");
+      }
+      if (!run.includes("INDEXER_STATUS_FRESHNESS_MS")) {
+        defects.push("run path does not pass INDEXER_STATUS_FRESHNESS_MS");
+      }
+      if (!run.includes("freshnessMs: INDEXER_STATUS_FRESHNESS_MS")) {
+        defects.push("run path does not wire freshnessMs to the owner constant");
+      }
+      if (
+        !verdict.includes("ageMs > args.freshnessMs") ||
+        !verdict.includes("blockTimestampSec")
+      ) {
+        defects.push("verdict does not apply freshnessMs to block.timestamp");
+      }
+      return defects;
+    }
+
+    assert.deepEqual(
+      freshnessWiringDefects(runSrc, verdictSrc, ownerSrc),
+      [],
+    );
+
+    const plantedVerdict = verdictSrc.replace(
+      "ageMs > args.freshnessMs",
+      "false /* planted: freshness check removed */",
+    );
+    const planted = freshnessWiringDefects(runSrc, plantedVerdict, ownerSrc);
+    assert.ok(planted.length > 0, "removing the freshness check must be red");
+    assert.ok(
+      planted.some((d) => d.includes("does not apply freshnessMs")),
+      planted.join("; "),
+    );
   });
 });

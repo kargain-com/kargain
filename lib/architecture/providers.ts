@@ -26,6 +26,7 @@ export const PROVIDER_CANARY_IDS = [
   "turbo-upload",
   "gateway",
   "metadata-status",
+  "indexer-liveness",
   "vincent",
   "evm-rpc",
   "chainlink",
@@ -214,7 +215,7 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     base: "https://ponder.kargain.com",
     ownerModule: "lib/web3/ponder-public-origin.ts",
     class: "first-party",
-    canary: "metadata-status",
+    canary: "indexer-liveness",
   },
   {
     id: "kargain-repository",

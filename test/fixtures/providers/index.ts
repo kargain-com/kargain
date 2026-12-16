@@ -16,6 +16,15 @@
  * - chainlink-native-usd-base-sepolia.json — on-chain reads for namespace 84532:
  *   FixedPriceConsignment.nativeUsdFeed / nativeUsdStalenessTolerance, the feed's
  *   latestRoundData (answer, updatedAt) and the latest block timestamp.
+ *
+ * Provenance (synthesized 2026-12-16 for #142 — public origin answered 502):
+ * - ponder-status-healthy.json — shape of GET /status from Ponder
+ *   `server/index.ts` (chainName → { id, block: { number, timestamp } });
+ *   tip numbers from docs/indexer/OPERATIONS.md smoke table; timestamps are
+ *   Unix seconds chosen so offline tests can pin `nowMs` inside the freshness
+ *   bound.
+ * - ponder-ready-healthy.txt — empty body of GET /ready HTTP 200 (Ponder
+ *   `c.text("", 200)` when caught up).
  */
 
 import { readFileSync } from "node:fs";
@@ -26,6 +35,10 @@ const DIR = dirname(fileURLToPath(import.meta.url));
 
 function readJson<T>(name: string): T {
   return JSON.parse(readFileSync(join(DIR, name), "utf8")) as T;
+}
+
+function readText(name: string): string {
+  return readFileSync(join(DIR, name), "utf8");
 }
 
 export const providerFixtureMetadataStatus = readJson<{
@@ -55,3 +68,14 @@ export const providerFixtureChainlinkNative = readJson<{
   updatedAt: string;
   blockTimestamp: string;
 }>("chainlink-native-usd-base-sepolia.json");
+
+export const providerFixturePonderStatusHealthy = readJson<
+  Record<
+    string,
+    { id: number; block: { number: number; timestamp: number } }
+  >
+>("ponder-status-healthy.json");
+
+export const providerFixturePonderReadyHealthy = readText(
+  "ponder-ready-healthy.txt",
+);
