@@ -347,8 +347,8 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   },
   {
     id: "media-link",
-    owner: "lib/storage/media-link.ts · components/media/media-link.tsx · app/actions/media-link.ts",
-    rule: "Sole evidence / metadata-document link owner: first answering row gateway within a per-attempt timeout, else unavailable text — never invent a gateway URL",
+    owner: "lib/storage/media-link.ts · components/media/media-link.tsx",
+    rule: "Sole evidence / metadata-document link owner: browser probe of first answering row gateway within a per-attempt timeout, else unavailable text — never invent a gateway URL; no server action / open fetch endpoint",
     guardTests: ["media-link.test.ts"],
   },
   {

@@ -23,9 +23,7 @@ function hostnameFromGatewayBase(base: string): string | null {
  * Kept free of runtime-only deps beyond the plan module so `next.config.ts`
  * can load this at build.
  */
-export function contentImageRemoteHosts(
-  _env: NodeJS.ProcessEnv = process.env,
-): string[] {
+export function contentImageRemoteHosts(): string[] {
   const hosts = new Set<string>();
   for (const base of allStorageReadGatewayBases()) {
     const host = hostnameFromGatewayBase(base);
@@ -34,10 +32,12 @@ export function contentImageRemoteHosts(
   return [...hosts].sort();
 }
 
-export function contentImageRemotePatterns(
-  env: NodeJS.ProcessEnv = process.env,
-): Array<{ protocol: "https"; hostname: string; pathname: string }> {
-  return contentImageRemoteHosts(env).map((hostname) => ({
+export function contentImageRemotePatterns(): Array<{
+  protocol: "https";
+  hostname: string;
+  pathname: string;
+}> {
+  return contentImageRemoteHosts().map((hostname) => ({
     protocol: "https" as const,
     hostname,
     pathname: "/**",

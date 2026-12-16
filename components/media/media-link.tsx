@@ -2,10 +2,10 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 
-import { resolveMediaLinkAction } from "@/app/actions/media-link";
+import { resolveMediaLinkHref } from "@/lib/storage/media-link";
 import {
   MEDIA_UNAVAILABLE_COPY,
-  type MediaAbsenceReason,
+  mediaReferenceKey,
   type MediaReference,
 } from "@/lib/storage/media-reference";
 import { cn } from "@/lib/utils";
@@ -21,19 +21,10 @@ type Resolved =
   | { key: string; href: string }
   | { key: string; href: null };
 
-function referenceFromParts(
-  kind: MediaReference["kind"],
-  namespace: number,
-  id: string,
-  reason: MediaAbsenceReason,
-): MediaReference {
-  if (kind === "arweave") return { kind: "arweave", namespace, id };
-  return { kind: "absent", reason };
-}
-
 /**
- * Sole evidence / metadata-document link surface. Probes row gateways via
- * the media-link owner; shows unavailable text instead of a dead link.
+ * Sole evidence / metadata-document link surface. Probes row gateways in the
+ * browser via the media-link owner (parallel across instances); shows
+ * unavailable text instead of a dead link.
  */
 export function MediaLink({
   reference,
@@ -41,23 +32,24 @@ export function MediaLink({
   title,
   children,
 }: MediaLinkProps) {
-  const kind = reference.kind;
-  const namespace = reference.kind === "arweave" ? reference.namespace : 0;
-  const id = reference.kind === "arweave" ? reference.id : "";
-  const reason: MediaAbsenceReason =
-    reference.kind === "absent" ? reference.reason : "empty";
-  const key = `${kind}:${namespace}:${id}:${reason}`;
+  const key = mediaReferenceKey(reference);
+  const namespace =
+    reference.kind === "arweave" ? reference.namespace : null;
+  const id = reference.kind === "arweave" ? reference.id : null;
 
   const [resolved, setResolved] = useState<Resolved | null>(null);
   const current =
     resolved != null && resolved.key === key ? resolved : null;
 
   useEffect(() => {
-    if (kind !== "arweave") return;
+    if (namespace == null || id == null) return;
 
     let cancelled = false;
-    const ref = referenceFromParts(kind, namespace, id, reason);
-    void resolveMediaLinkAction(ref).then((href) => {
+    void resolveMediaLinkHref({
+      kind: "arweave",
+      namespace,
+      id,
+    }).then((href) => {
       if (cancelled) return;
       setResolved({ key, href });
     });
@@ -65,9 +57,9 @@ export function MediaLink({
     return () => {
       cancelled = true;
     };
-  }, [kind, namespace, id, reason, key]);
+  }, [key, namespace, id]);
 
-  if (kind !== "arweave") {
+  if (reference.kind !== "arweave") {
     return (
       <span className={cn("text-text-secondary", className)}>
         {MEDIA_UNAVAILABLE_COPY}

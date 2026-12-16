@@ -1,5 +1,6 @@
 import { formatMileage } from "@/lib/passport/format-mileage";
 import type { FieldChange, PassportMetadataDiff } from "@/lib/passport/metadata-diff";
+import type { MediaReference } from "@/lib/storage/media-reference";
 
 const DESCRIPTION_PREVIEW_LENGTH = 80;
 
@@ -27,9 +28,11 @@ export const METADATA_FIELD_LABELS: Record<string, string> = {
 };
 
 export type PhotoThumb = {
-  src: string;
   alt: string;
-};
+} & (
+  | { kind: "blob"; src: string }
+  | { kind: "remote"; reference: MediaReference }
+);
 
 export type PhotoDisplayContext = {
   resolveThumb: (uri: string, index: number) => PhotoThumb | null;

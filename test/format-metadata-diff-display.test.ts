@@ -63,6 +63,7 @@ describe("formatMetadataDiffForDisplay", () => {
     const display = formatMetadataDiffForDisplay(diff, {
       photoContext: {
         resolveThumb: (_uri, index) => ({
+          kind: "blob",
           src: `blob:preview-${index}`,
           alt: `Photo ${index + 1}`,
         }),

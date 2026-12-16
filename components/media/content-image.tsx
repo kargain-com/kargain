@@ -1,16 +1,15 @@
 "use client";
 
 import Image from "next/image";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import {
-  contentImageAfterError,
-  contentImageInitialPhase,
-  type ContentImagePhase,
+  contentImageNextGatewayIndex,
+  contentImagePhaseAt,
 } from "@/lib/storage/content-image-state";
 import {
   MEDIA_UNAVAILABLE_COPY,
-  type MediaAbsenceReason,
+  mediaReferenceKey,
   type MediaReference,
 } from "@/lib/storage/media-reference";
 import { cn } from "@/lib/utils";
@@ -42,16 +41,6 @@ function UnavailablePlate({ className }: { className?: string }) {
   );
 }
 
-function referenceFromParts(
-  kind: MediaReference["kind"],
-  namespace: number,
-  id: string,
-  reason: MediaAbsenceReason,
-): MediaReference {
-  if (kind === "arweave") return { kind: "arweave", namespace, id };
-  return { kind: "absent", reason };
-}
-
 /**
  * Sole renderer for content-addressed passport/listing photos.
  * Tries the record's row gateways in order; shows a neutral unavailable
@@ -66,23 +55,19 @@ export function ContentImage({
   fit = "cover",
   className,
 }: ContentImageProps) {
-  const kind = reference.kind;
-  const namespace = reference.kind === "arweave" ? reference.namespace : 0;
-  const id = reference.kind === "arweave" ? reference.id : "";
-  const reason: MediaAbsenceReason =
-    reference.kind === "absent" ? reference.reason : "empty";
+  const key = mediaReferenceKey(reference);
+  const [gatewayIndex, setGatewayIndex] = useState(0);
+  const [activeKey, setActiveKey] = useState(key);
 
-  const [phase, setPhase] = useState<ContentImagePhase>(() =>
-    contentImageInitialPhase(reference),
-  );
+  // Adjust state during render when the reference identity changes so the
+  // previous reference's URL never paints (React docs: adjust state while rendering).
+  if (activeKey !== key) {
+    setActiveKey(key);
+    setGatewayIndex(0);
+  }
 
-  useEffect(() => {
-    setPhase(
-      contentImageInitialPhase(
-        referenceFromParts(kind, namespace, id, reason),
-      ),
-    );
-  }, [kind, namespace, id, reason]);
+  const index = activeKey === key ? gatewayIndex : 0;
+  const phase = contentImagePhaseAt(reference, index);
 
   if (phase.kind === "absent" || phase.kind === "unavailable") {
     return <UnavailablePlate className={className} />;
@@ -95,7 +80,15 @@ export function ContentImage({
       fill
       sizes={sizes}
       priority={priority}
-      onError={() => setPhase((current) => contentImageAfterError(current))}
+      onError={() => {
+        const next = contentImageNextGatewayIndex(phase);
+        if (next == null) {
+          // Force unavailable by advancing past the last gateway.
+          setGatewayIndex(phase.urls.length);
+          return;
+        }
+        setGatewayIndex(next);
+      }}
       className={cn(
         fit === "cover" ? "object-cover" : "object-contain",
         className,

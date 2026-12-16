@@ -3,7 +3,6 @@ import { parseMediaReference } from "@/lib/storage/media-reference";
 import {
   storageNamespaceRow,
   storageServiceRow,
-  type StorageServiceId,
 } from "@/lib/storage/storage-service-rows";
 
 /**
@@ -19,17 +18,6 @@ export function readGatewaysForNamespace(namespace: number): string[] {
   );
 }
 
-export function arweaveGatewayForNamespace(namespace: number): string | null {
-  const gateways = readGatewaysForNamespace(namespace);
-  return gateways[0] ?? null;
-}
-
-export function serviceIdForNamespace(
-  namespace: number,
-): StorageServiceId | null {
-  return storageNamespaceRow(namespace)?.serviceId ?? null;
-}
-
 /**
  * Ordered HTTP URLs for an Arweave media item (row gateway order).
  * Empty when the reference is an absence.
@@ -41,17 +29,11 @@ export function gatewayUrlsForMedia(ref: MediaReference): string[] {
   );
 }
 
-/** First row gateway URL, or null. Used by edit thumbs and metadata-document read. */
-export function firstGatewayUrlForMedia(ref: MediaReference): string | null {
-  return gatewayUrlsForMedia(ref)[0] ?? null;
-}
-
 /**
- * `ar://` → first row gateway HTTP URL. Requires the commercial namespace where
- * the URI was written. No default pin. Prefer {@link gatewayUrlsForMedia} for
- * ordered fallback; this keeps the single-URL contract for metadata-document read.
+ * `ar://` → first row gateway HTTP URL. Sole remaining single-URL path —
+ * used only by {@link readMetadataDocument} until #136 deletes it.
  */
 export function arUriToHttp(uri: string, namespace: number): string | null {
   const ref = parseMediaReference(uri, namespace);
-  return firstGatewayUrlForMedia(ref);
+  return gatewayUrlsForMedia(ref)[0] ?? null;
 }

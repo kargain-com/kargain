@@ -52,3 +52,14 @@ export function isArweaveMedia(
 ): ref is Extract<MediaReference, { kind: "arweave" }> {
   return ref != null && ref.kind === "arweave";
 }
+
+/**
+ * Sole identity string for a media reference. Components key state on this —
+ * never invent placeholder namespace / id / reason for the other arm.
+ */
+export function mediaReferenceKey(ref: MediaReference): string {
+  if (ref.kind === "arweave") {
+    return `ar:${ref.namespace}:${ref.id}`;
+  }
+  return `abs:${ref.reason}`;
+}

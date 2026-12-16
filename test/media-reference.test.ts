@@ -6,6 +6,7 @@ import { describe, it } from "node:test";
 import { ContentImage } from "../components/media/content-image.tsx";
 import {
   MEDIA_UNAVAILABLE_COPY,
+  mediaReferenceKey,
   parseMediaReference,
 } from "../lib/storage/media-reference.ts";
 import { STORAGE_SOLANA_DEVNET_NAMESPACE } from "../lib/storage/storage-service-rows.ts";
@@ -52,6 +53,23 @@ describe("parseMediaReference", () => {
       namespace: STORAGE_SOLANA_DEVNET_NAMESPACE,
       id: TX,
     });
+  });
+});
+
+describe("mediaReferenceKey", () => {
+  it("is the sole identity string for arweave and absence arms", () => {
+    assert.equal(
+      mediaReferenceKey({ kind: "arweave", namespace: 84532, id: TX }),
+      `ar:84532:${TX}`,
+    );
+    assert.equal(
+      mediaReferenceKey({ kind: "absent", reason: "empty" }),
+      "abs:empty",
+    );
+    assert.notEqual(
+      mediaReferenceKey({ kind: "arweave", namespace: 84532, id: TX }),
+      mediaReferenceKey({ kind: "arweave", namespace: 11155111, id: TX }),
+    );
   });
 });
 

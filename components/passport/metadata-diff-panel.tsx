@@ -12,7 +12,6 @@ import {
   pickMetadataDiffUris,
   recommendsReInspection,
 } from "@/lib/passport/metadata-diff";
-import { firstGatewayUrlForMedia } from "@/lib/storage/ar-gateway";
 import { parseMediaReference } from "@/lib/storage/media-reference";
 import type { PonderUriHistoryEntry } from "@/lib/types/ponder";
 
@@ -62,13 +61,11 @@ function MetadataDiffComparison({
     const diff = diffPassportMetadata(beforeMetadata, currentMetadata);
     return formatMetadataDiffForDisplay(diff, {
       photoContext: {
-        resolveThumb: (uri, index) => {
-          const src = firstGatewayUrlForMedia(
-            parseMediaReference(uri, chainId),
-          );
-          if (src == null) return null;
-          return { src, alt: `Photo ${index + 1}` };
-        },
+        resolveThumb: (uri, index) => ({
+          kind: "remote",
+          reference: parseMediaReference(uri, chainId),
+          alt: `Photo ${index + 1}`,
+        }),
       },
     });
   }, [beforeMetadata, currentMetadata, chainId]);
