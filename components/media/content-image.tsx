@@ -6,6 +6,7 @@ import { useState } from "react";
 import {
   contentImageAfterError,
   contentImagePhaseAt,
+  type ContentImagePhase,
 } from "@/lib/storage/content-image-state";
 import {
   MEDIA_UNAVAILABLE_COPY,
@@ -56,38 +57,33 @@ export function ContentImage({
   className,
 }: ContentImageProps) {
   const key = mediaReferenceKey(reference);
-  const [gatewayIndex, setGatewayIndex] = useState(0);
+  const [phase, setPhase] = useState<ContentImagePhase>(() =>
+    contentImagePhaseAt(reference),
+  );
   const [activeKey, setActiveKey] = useState(key);
 
   // Adjust state during render when the reference identity changes so the
   // previous reference's URL never paints (React docs: adjust state while rendering).
   if (activeKey !== key) {
     setActiveKey(key);
-    setGatewayIndex(0);
+    setPhase(contentImagePhaseAt(reference));
   }
 
-  const index = activeKey === key ? gatewayIndex : 0;
-  const phase = contentImagePhaseAt(reference, index);
+  const current = activeKey === key ? phase : contentImagePhaseAt(reference);
 
-  if (phase.kind === "absent" || phase.kind === "unavailable") {
+  if (current.kind === "absent" || current.kind === "unavailable") {
     return <UnavailablePlate className={className} />;
   }
 
   return (
     <Image
-      src={phase.url}
+      src={current.url}
       alt={alt}
       fill
       sizes={sizes}
       priority={priority}
       onError={() => {
-        const next = contentImageAfterError(phase);
-        if (next.kind === "loading") {
-          setGatewayIndex(next.index);
-          return;
-        }
-        // Past the last gateway → contentImagePhaseAt yields unavailable.
-        setGatewayIndex(phase.urls.length);
+        setPhase(contentImageAfterError(current));
       }}
       className={cn(
         fit === "cover" ? "object-cover" : "object-contain",

@@ -2,8 +2,8 @@ import { gatewayUrlsForMedia } from "@/lib/storage/ar-gateway";
 import type { MediaReference } from "@/lib/storage/media-reference";
 
 /**
- * Pure gateway-index machine for ContentImage. Product UI owns rendering;
- * tests assert advancement and unavailable without a DOM harness.
+ * Pure phase machine for ContentImage. Product UI stores and renders the phase
+ * the owner returns — no parallel index mapping. Tests drive the same calls.
  */
 
 export type ContentImagePhase =
@@ -12,30 +12,26 @@ export type ContentImagePhase =
   | { kind: "unavailable" };
 
 /**
- * Derive the display phase from the reference and the current gateway index.
- * A new reference always starts at index 0 — never keeps a previous URL.
+ * Initial phase for a reference (first row gateway, or absent / unavailable).
+ * A new reference always starts here — never keeps a previous URL.
  */
 export function contentImagePhaseAt(
   reference: MediaReference,
-  gatewayIndex: number,
 ): ContentImagePhase {
   if (reference.kind !== "arweave") return { kind: "absent" };
   const urls = gatewayUrlsForMedia(reference);
   if (urls.length === 0) return { kind: "unavailable" };
-  if (gatewayIndex < 0 || gatewayIndex >= urls.length) {
-    return { kind: "unavailable" };
-  }
   return {
     kind: "loading",
-    url: urls[gatewayIndex]!,
-    index: gatewayIndex,
+    url: urls[0]!,
+    index: 0,
     urls,
   };
 }
 
 /**
  * Sole transition after a load error: next gateway, or unavailable when every
- * gateway has failed. ContentImage must call this — no parallel path in the UI.
+ * gateway has failed. ContentImage stores and renders this return value as-is.
  */
 export function contentImageAfterError(
   phase: ContentImagePhase,

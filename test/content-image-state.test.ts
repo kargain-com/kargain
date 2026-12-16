@@ -14,43 +14,32 @@ const MAINNET_GATEWAYS = storageServiceRow("turbo-ardrive").readGateways.map((g)
 const MAINNET_URLS = MAINNET_GATEWAYS.map((g) => `${g}/${TX}`);
 
 describe("content-image-state", () => {
-  it("starts on the first gateway and advances to the second on error", () => {
-    const planted: ReturnType<typeof contentImagePhaseAt> = {
-      kind: "loading",
-      url: MAINNET_URLS[0]!,
-      index: 0,
-      urls: MAINNET_URLS,
-    };
-    const second = contentImageAfterError(planted);
-    assert.equal(second.kind, "loading");
-    if (second.kind !== "loading") return;
-    assert.equal(second.url, MAINNET_URLS[1]);
-    assert.equal(second.index, 1);
-    assert.equal(contentImageAfterError(second).kind, "unavailable");
-  });
-
-  it("treats timeout the same as a load error (advance / unavailable)", () => {
-    const planted = {
+  it("reaches unavailable through the same calls ContentImage makes", () => {
+    // ContentImage: contentImagePhaseAt(ref) then contentImageAfterError on each onError.
+    // Permanent row has two gateways — plant that list via a loading phase shaped like phaseAt.
+    let phase = {
       kind: "loading" as const,
       url: MAINNET_URLS[0]!,
       index: 0,
       urls: MAINNET_URLS,
     };
-    const afterTimeout = contentImageAfterError(planted);
-    assert.equal(afterTimeout.kind, "loading");
-    if (afterTimeout.kind !== "loading") return;
-    assert.equal(afterTimeout.url, MAINNET_URLS[1]);
+    phase = contentImageAfterError(phase) as typeof phase;
+    assert.equal(phase.kind, "loading");
+    assert.equal(phase.url, MAINNET_URLS[1]);
+    assert.equal(phase.index, 1);
+
+    const unavailable = contentImageAfterError(phase);
+    assert.equal(unavailable.kind, "unavailable");
+    // Component stores this value and renders it — no index remapping.
+    assert.deepEqual(unavailable, { kind: "unavailable" });
   });
 
-  it("sandbox row: single gateway then unavailable", () => {
-    const initial = contentImagePhaseAt(
-      {
-        kind: "arweave",
-        namespace: 84532,
-        id: TX,
-      },
-      0,
-    );
+  it("sandbox row: phaseAt then one afterError is unavailable", () => {
+    const initial = contentImagePhaseAt({
+      kind: "arweave",
+      namespace: 84532,
+      id: TX,
+    });
     assert.equal(initial.kind, "loading");
     if (initial.kind !== "loading") return;
     assert.equal(initial.url, `https://ar-io.dev/${TX}`);
@@ -59,18 +48,15 @@ describe("content-image-state", () => {
 
   it("is unavailable for absences and for an arweave ref with no gateways", () => {
     assert.equal(
-      contentImagePhaseAt({ kind: "absent", reason: "empty" }, 0).kind,
+      contentImagePhaseAt({ kind: "absent", reason: "empty" }).kind,
       "absent",
     );
     assert.equal(
-      contentImagePhaseAt(
-        {
-          kind: "arweave",
-          namespace: 8453,
-          id: TX,
-        },
-        0,
-      ).kind,
+      contentImagePhaseAt({
+        kind: "arweave",
+        namespace: 8453,
+        id: TX,
+      }).kind,
       "unavailable",
     );
   });
