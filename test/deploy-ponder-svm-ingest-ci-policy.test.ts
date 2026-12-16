@@ -77,6 +77,7 @@ const PINNED_USES =
   /^(?:\.\/\S+|[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+@[0-9a-f]{40}\s+#\s+v\d+\.\d+\.\d+)$/;
 
 const PROVIDER_CANARIES_WF = join(WORKFLOWS_DIR, "provider-canaries.yml");
+const INDEXER_LIVENESS_WF = join(WORKFLOWS_DIR, "indexer-liveness.yml");
 
 /** Per-job `permissions:` blocks (4-space job indent, 6-space entries), in file order. */
 function jobPermissionBlocks(
@@ -2156,21 +2157,33 @@ it("maps unreachable", async (t) => {
     }
   });
 
-  it("only provider-canaries.yml grants a job write, and only issues: write", () => {
+  it("only canary workflows grant a job write, and only issues: write", () => {
     const granted = workflowYamlFiles().filter((file) =>
       /^\s{6,}(?!contents:)\w[\w-]*: write\s*$/m.test(
         readFileSync(join(WORKFLOWS_DIR, file), "utf8"),
       ),
     );
-    assert.deepEqual(granted, ["provider-canaries.yml"]);
-    const yaml = readFileSync(PROVIDER_CANARIES_WF, "utf8");
-    assert.deepEqual(jobPermissionBlocks(yaml), [
+    assert.deepEqual(granted, [
+      "indexer-liveness.yml",
+      "provider-canaries.yml",
+    ]);
+    const providerYaml = readFileSync(PROVIDER_CANARIES_WF, "utf8");
+    assert.deepEqual(jobPermissionBlocks(providerYaml), [
       { job: "canaries", permissions: ["contents: read", "issues: write"] },
     ]);
-    assert.equal(lacksTopLevelContentsRead(yaml), false);
+    assert.equal(lacksTopLevelContentsRead(providerYaml), false);
     assert.ok(
-      yaml.includes("pnpm provider:canaries --write-issues=true"),
-      "the workflow runs the canaries with issue writing",
+      providerYaml.includes("pnpm provider:canaries --write-issues=true"),
+      "the provider canaries workflow runs with issue writing",
+    );
+    const livenessYaml = readFileSync(INDEXER_LIVENESS_WF, "utf8");
+    assert.deepEqual(jobPermissionBlocks(livenessYaml), [
+      { job: "liveness", permissions: ["contents: read", "issues: write"] },
+    ]);
+    assert.equal(lacksTopLevelContentsRead(livenessYaml), false);
+    assert.ok(
+      livenessYaml.includes("pnpm indexer:liveness --write-issues=true"),
+      "the indexer liveness workflow runs with issue writing",
     );
   });
 
