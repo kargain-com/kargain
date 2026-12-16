@@ -17,14 +17,16 @@
  *   FixedPriceConsignment.nativeUsdFeed / nativeUsdStalenessTolerance, the feed's
  *   latestRoundData (answer, updatedAt) and the latest block timestamp.
  *
- * Provenance (synthesized 2026-12-16 for #142 — public origin answered 502):
- * - ponder-status-healthy.json — shape of GET /status from Ponder
- *   `server/index.ts` (chainName → { id, block: { number, timestamp } });
- *   tip numbers from docs/indexer/OPERATIONS.md smoke table; timestamps are
- *   Unix seconds chosen so offline tests can pin `nowMs` inside the freshness
- *   bound.
- * - ponder-ready-healthy.txt — empty body of GET /ready HTTP 200 (Ponder
- *   `c.text("", 200)` when caught up).
+ * Provenance (live Ponder 0.18.2, 2026-12-16, local Docker harness):
+ * - ponder-ready-200.txt — GET http://127.0.0.1:42069/ready → HTTP 200 empty body
+ *   after `PONDER_ENABLE_LOCAL=1 PONDER_LOCAL_ONLY=1` catch-up on Hardhat 31337
+ *   (own Postgres `kargain-record-liveness-pg`).
+ * - ponder-ready-503.txt — GET /ready → HTTP 503 body
+ *   `Historical indexing is not complete.` with `PONDER_START_BLOCK_31337=999999999`
+ *   so historical indexing never completes (same Ponder 0.18.2 binary).
+ * - ponder-status-local.json — GET /status after ready 200 (localhost chain only).
+ *   Commercial-chain liveness cases build `/status` observations in the test from
+ *   the commercial registry; they are not presented as a production response file.
  */
 
 import { readFileSync } from "node:fs";
@@ -69,13 +71,16 @@ export const providerFixtureChainlinkNative = readJson<{
   blockTimestamp: string;
 }>("chainlink-native-usd-base-sepolia.json");
 
-export const providerFixturePonderStatusHealthy = readJson<
+/** Recorded GET /ready HTTP 200 body (empty). */
+export const providerFixturePonderReady200 = readText("ponder-ready-200.txt");
+
+/** Recorded GET /ready HTTP 503 body. */
+export const providerFixturePonderReady503 = readText("ponder-ready-503.txt");
+
+/** Recorded GET /status from local-only Ponder (localhost chain). */
+export const providerFixturePonderStatusLocal = readJson<
   Record<
     string,
     { id: number; block: { number: number; timestamp: number } }
   >
->("ponder-status-healthy.json");
-
-export const providerFixturePonderReadyHealthy = readText(
-  "ponder-ready-healthy.txt",
-);
+>("ponder-status-local.json");

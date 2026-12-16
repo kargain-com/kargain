@@ -78,8 +78,8 @@ import {
 } from "@/lib/web3/commercial-active";
 import { networkIconUrl } from "@/lib/web3/chain-icon-url";
 import { getPublicClient } from "@/lib/web3/public-client";
+import { INDEXER_STATUS_FRESHNESS_MS } from "@/lib/architecture/provider-canaries/indexer-liveness-bound";
 import { routeById } from "@/lib/web3/ponder-endpoints";
-import { INDEXER_STATUS_FRESHNESS_MS } from "@/lib/web3/ponder-indexer-liveness";
 import { PUBLIC_PONDER_ORIGIN } from "@/lib/web3/ponder-public-origin";
 import {
   ETHEREUM_SEPOLIA_CHAIN_ID,

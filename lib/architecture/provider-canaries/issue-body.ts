@@ -20,7 +20,7 @@ export type IssueCopy = {
   closeVerb: string;
 };
 
-/** Daily provider canaries — default issue copy. */
+/** Daily provider canaries. */
 export const PROVIDER_CANARY_ISSUE_COPY: IssueCopy = {
   title: CANARY_ISSUE_TITLE,
   intro:
@@ -68,7 +68,7 @@ function code(value: string): string {
 export function renderIssueBody(
   findings: readonly Finding[],
   ctx: IssueContext,
-  copy: IssueCopy = PROVIDER_CANARY_ISSUE_COPY,
+  copy: IssueCopy,
 ): string {
   const lines: string[] = [];
   lines.push(
@@ -106,10 +106,9 @@ export function planIssueAction(args: {
   findings: readonly Finding[];
   ctx: IssueContext;
   open: OpenCanaryIssue | null;
-  copy?: IssueCopy;
+  copy: IssueCopy;
 }): IssueAction {
-  const { findings, ctx, open } = args;
-  const copy = args.copy ?? PROVIDER_CANARY_ISSUE_COPY;
+  const { findings, ctx, open, copy } = args;
   if (findings.length === 0) {
     if (open == null) return { kind: "none" };
     const run = ctx.runUrl == null ? "a local run" : ctx.runUrl;
