@@ -11,12 +11,6 @@ export type ContentImagePhase =
   | { kind: "loading"; url: string; index: number; urls: readonly string[] }
   | { kind: "unavailable" };
 
-export function contentImageInitialPhase(
-  reference: MediaReference,
-): ContentImagePhase {
-  return contentImagePhaseAt(reference, 0);
-}
-
 /**
  * Derive the display phase from the reference and the current gateway index.
  * A new reference always starts at index 0 — never keeps a previous URL.
@@ -39,24 +33,16 @@ export function contentImagePhaseAt(
   };
 }
 
-/** Next gateway index after a load error, or null when every gateway has failed. */
-export function contentImageNextGatewayIndex(
-  phase: ContentImagePhase,
-): number | null {
-  if (phase.kind !== "loading") return null;
-  const next = phase.index + 1;
-  if (next >= phase.urls.length) return null;
-  return next;
-}
-
-/** Advance after a load error; unavailable when every gateway has failed. */
+/**
+ * Sole transition after a load error: next gateway, or unavailable when every
+ * gateway has failed. ContentImage must call this — no parallel path in the UI.
+ */
 export function contentImageAfterError(
   phase: ContentImagePhase,
 ): ContentImagePhase {
-  const next = contentImageNextGatewayIndex(phase);
-  if (next == null || phase.kind !== "loading") {
-    return { kind: "unavailable" };
-  }
+  if (phase.kind !== "loading") return { kind: "unavailable" };
+  const next = phase.index + 1;
+  if (next >= phase.urls.length) return { kind: "unavailable" };
   return {
     kind: "loading",
     url: phase.urls[next]!,

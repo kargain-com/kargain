@@ -4,7 +4,7 @@ import Image from "next/image";
 import { useState } from "react";
 
 import {
-  contentImageNextGatewayIndex,
+  contentImageAfterError,
   contentImagePhaseAt,
 } from "@/lib/storage/content-image-state";
 import {
@@ -81,13 +81,13 @@ export function ContentImage({
       sizes={sizes}
       priority={priority}
       onError={() => {
-        const next = contentImageNextGatewayIndex(phase);
-        if (next == null) {
-          // Force unavailable by advancing past the last gateway.
-          setGatewayIndex(phase.urls.length);
+        const next = contentImageAfterError(phase);
+        if (next.kind === "loading") {
+          setGatewayIndex(next.index);
           return;
         }
-        setGatewayIndex(next);
+        // Past the last gateway → contentImagePhaseAt yields unavailable.
+        setGatewayIndex(phase.urls.length);
       }}
       className={cn(
         fit === "cover" ? "object-cover" : "object-contain",

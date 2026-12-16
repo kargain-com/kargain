@@ -46,13 +46,6 @@ export function parseMediaReference(
   return { kind: "arweave", namespace, id };
 }
 
-/** True when the reference names an Arweave item (gateways may still fail). */
-export function isArweaveMedia(
-  ref: MediaReference | null | undefined,
-): ref is Extract<MediaReference, { kind: "arweave" }> {
-  return ref != null && ref.kind === "arweave";
-}
-
 /**
  * Sole identity string for a media reference. Components key state on this —
  * never invent placeholder namespace / id / reason for the other arm.
