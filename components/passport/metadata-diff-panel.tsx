@@ -12,7 +12,7 @@ import {
   pickMetadataDiffUris,
   recommendsReInspection,
 } from "@/lib/passport/metadata-diff";
-import { resolveUri } from "@/lib/storage/resolve-uri";
+import { parseMediaReference } from "@/lib/storage/media-reference";
 import type { PonderUriHistoryEntry } from "@/lib/types/ponder";
 
 type UriPair = NonNullable<ReturnType<typeof pickMetadataDiffUris>>;
@@ -62,7 +62,8 @@ function MetadataDiffComparison({
     return formatMetadataDiffForDisplay(diff, {
       photoContext: {
         resolveThumb: (uri, index) => ({
-          src: resolveUri(uri, chainId),
+          kind: "remote",
+          reference: parseMediaReference(uri, chainId),
           alt: `Photo ${index + 1}`,
         }),
       },

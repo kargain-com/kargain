@@ -77,7 +77,7 @@ import {
 } from "@/lib/passport/upload-passport-metadata";
 import { processPassportPhotoFiles } from "@/lib/passport/process-passport-photo-files";
 import { reorderArrayItem } from "@/lib/reorder-array";
-import { resolveUri } from "@/lib/storage/resolve-uri";
+import { parseMediaReference } from "@/lib/storage/media-reference";
 import { commercialNetworkLabel } from "@/lib/web3/chain-selector-state";
 import { txWriteAvailability } from "@/lib/web3/tx-write-availability";
 
@@ -154,23 +154,21 @@ export function EditPassportWizard({
   const [showSuccess, setShowSuccess] = useState(false);
   const [hadVerificationReset, setHadVerificationReset] = useState(false);
 
-  const previewSrcs = useMemo(
+  const blobPreviewSrcs = useMemo(
     () =>
       photos.map((item) =>
-        item.kind === "existing"
-          ? resolveUri(item.uri, chainId)
-          : URL.createObjectURL(item.file),
+        item.kind === "new" ? URL.createObjectURL(item.file) : null,
       ),
-    [photos, chainId],
+    [photos],
   );
 
   useEffect(() => {
     return () => {
-      for (const [index, item] of photos.entries()) {
-        if (item.kind === "new") URL.revokeObjectURL(previewSrcs[index]!);
+      for (const src of blobPreviewSrcs) {
+        if (src != null) URL.revokeObjectURL(src);
       }
     };
-  }, [photos, previewSrcs]);
+  }, [blobPreviewSrcs]);
 
   const clearSuccessState = useCallback(() => {
     setShowSuccess(false);
@@ -248,15 +246,19 @@ export function EditPassportWizard({
   const photoDisplayContext = useMemo((): PhotoDisplayContext => ({
     resolveThumb: (_uri, index) => {
       const item = photos[index];
-      const src = previewSrcs[index];
-      if (!item || !src) return null;
+      if (!item) return null;
       if (item.kind === "existing") {
-        return { src, alt: "Existing photo" };
+        return {
+          kind: "remote",
+          reference: parseMediaReference(item.uri, chainId),
+          alt: "Existing photo",
+        };
       }
-      return { src, alt: item.file.name };
+      const src = blobPreviewSrcs[index];
+      if (src == null) return null;
+      return { kind: "blob", src, alt: item.file.name };
     },
-  }), [photos, previewSrcs]);
-
+  }), [photos, blobPreviewSrcs, chainId]);
   const computeVerificationReset = useCallback((): boolean => {
     const previewPhotoUris = photos.map((item) =>
       item.kind === "existing" ? item.uri : `new:${item.id}`,
@@ -504,11 +506,21 @@ export function EditPassportWizard({
                 Use arrows to reorder.
               </p>
               <PhotoThumbGrid
-                items={photos.map((item, index) => ({
-                  id: item.id,
-                  src: previewSrcs[index]!,
-                  alt: item.kind === "existing" ? "Existing photo" : item.file.name,
-                }))}
+                items={photos.map((item, index) =>
+                  item.kind === "existing"
+                    ? {
+                        id: item.id,
+                        kind: "remote" as const,
+                        reference: parseMediaReference(item.uri, chainId),
+                        alt: "Existing photo",
+                      }
+                    : {
+                        id: item.id,
+                        kind: "blob" as const,
+                        src: blobPreviewSrcs[index]!,
+                        alt: item.file.name,
+                      },
+                )}
                 disabled={isBusy}
                 onRemove={removePhoto}
                 onReorder={reorderPhoto}

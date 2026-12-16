@@ -1,11 +1,13 @@
 "use client";
 
+import { ContentImage } from "@/components/media/content-image";
 import type {
   DisplayChange,
   MetadataDiffDisplay,
   PhotosDisplayChange,
   ScalarDisplayChange,
 } from "@/lib/passport/format-metadata-diff-display";
+import { mediaReferenceKey } from "@/lib/storage/media-reference";
 
 type Props = {
   display: MetadataDiffDisplay;
@@ -40,10 +42,26 @@ function PhotoChangeRow({ change }: { change: PhotosDisplayChange }) {
         <div className="flex flex-wrap gap-2">
           {summary.addedThumbs.map((thumb, index) => (
             <div
-              key={`${thumb.src}-${index}`}
+              key={
+                thumb.kind === "remote"
+                  ? `${mediaReferenceKey(thumb.reference)}-${index}`
+                  : `${thumb.src}-${index}`
+              }
               className="relative h-16 w-16 shrink-0 overflow-hidden rounded-md border border-border-default bg-bg-surface"
             >
-              <img src={thumb.src} alt={thumb.alt} className="h-full w-full object-cover" />
+              {thumb.kind === "remote" ? (
+                <ContentImage
+                  reference={thumb.reference}
+                  alt={thumb.alt}
+                  sizes="64px"
+                />
+              ) : (
+                <img
+                  src={thumb.src}
+                  alt={thumb.alt}
+                  className="h-full w-full object-cover"
+                />
+              )}
             </div>
           ))}
         </div>

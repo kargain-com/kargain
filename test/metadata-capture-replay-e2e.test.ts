@@ -325,7 +325,7 @@ run("metadata capture replay (Hardhat + Postgres + Ponder)", () => {
 
       await ponderA.stop();
 
-      // Process-boundary block: stop fixture gateway; keep ARWEAVE_GATEWAY URL.
+      // Process-boundary block: stop fixture gateway; keep fixture gateway URL.
       stopFixtureGateway(env);
       await new Promise((r) => setTimeout(r, 500));
 

@@ -17,7 +17,7 @@ import {
   resetCaptureAttempts,
 } from "@/lib/metadata-capture/run-pass";
 import { applyMetadataCaptureSchema as applyProductSchema } from "@/lib/metadata-capture/schema";
-import { captureReadGatewaysForNamespace } from "@/lib/metadata-capture/storage-gateways";
+import { readGatewaysForNamespace } from "@/lib/storage/ar-gateway";
 import { METADATA_DOCUMENT_MAX_BYTES } from "@/lib/storage/read-metadata-document";
 
 import {
@@ -154,7 +154,7 @@ describe("metadata capture port", async () => {
     const world = createHttpCaptureWorld();
     assert.deepEqual(
       world.gatewaysForNamespace(84532),
-      captureReadGatewaysForNamespace(84532),
+      readGatewaysForNamespace(84532),
     );
     assert.deepEqual(world.gatewaysForNamespace(84532), ["https://ar-io.dev"]);
     assert.deepEqual(world.gatewaysForNamespace(999999), []);

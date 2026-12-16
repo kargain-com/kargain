@@ -2,7 +2,10 @@ import type { KarProVerifierProfile } from "@/lib/verifier/verifier-profile-type
 import type { VerifierPassportRow } from "@/app/actions/marketplace-listings";
 import { fetchVerifierDetail } from "@/lib/passport/fetch-passport-detail";
 import type { PassportStatus, PonderVerifierAttestation } from "@/lib/types/ponder";
-import { resolveUri } from "@/lib/storage/resolve-uri";
+import {
+  parseMediaReference,
+  type MediaReference,
+} from "@/lib/storage/media-reference";
 import {
   buildVerifierAttestationsUrl,
   buildVerifierPassportsUrl,
@@ -28,8 +31,8 @@ export type VerifierPublicPassportRow = VerifierPassportRow & {
   chainId: number;
   /** Where the token lives — detail links use this. */
   custodyChain: number;
-  /** Resolved cover HTTP URL, or null when absent. */
-  imageUrl: string | null;
+  /** Cover media reference (not a URL). */
+  image: MediaReference | null;
   vin: string | null;
 };
 
@@ -47,12 +50,12 @@ function parsePositiveChainId(value: unknown): number | null {
   return n;
 }
 
-function coverImageUrl(
+function coverMedia(
   coverPhotoUri: unknown,
   chainId: number,
-): string | null {
+): MediaReference | null {
   if (typeof coverPhotoUri !== "string" || !coverPhotoUri.trim()) return null;
-  return resolveUri(coverPhotoUri, chainId);
+  return parseMediaReference(coverPhotoUri, chainId);
 }
 
 function mapVerifierPassportRow(
@@ -72,7 +75,7 @@ function mapVerifierPassportRow(
     verifiedAt: p.verifiedAt != null ? String(p.verifiedAt) : "0",
     chainId,
     custodyChain,
-    imageUrl: coverImageUrl(p.coverPhotoUri, chainId),
+    image: coverMedia(p.coverPhotoUri, chainId),
     vin: vinRaw || null,
   };
 }

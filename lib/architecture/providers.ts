@@ -399,13 +399,9 @@ export const PROVIDER_IDS: readonly string[] = PROVIDERS.map((p) => p.id);
 
 /**
  * Recorded (file, base) pairs where a registered base appears outside its
- * owner. The set can only shrink: #34 owns the network entries, #102 owns the
- * two `arweave.net` profile literals.
+ * owner. The set can only shrink: #34 owns the network entries.
  */
 export const PROVIDER_HOST_DEBT: readonly { file: string; base: string }[] = [
-  // #102 — profile links to the gateway
-  { file: "app/(identity)/pro/[slug]/page.tsx", base: "https://arweave.net" },
-  { file: "components/profile/profile-page.tsx", base: "https://arweave.net" },
   // #34 — tooling network table
   { file: "lib/web3/sepolia-addresses.ts", base: "https://ethereum-sepolia-rpc.publicnode.com" },
   { file: "scripts/assert-on-chain-bytecode.ts", base: "https://ethereum-sepolia-rpc.publicnode.com" },

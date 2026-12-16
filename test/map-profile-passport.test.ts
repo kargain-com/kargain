@@ -65,7 +65,8 @@ describe("mapProfilePassport", () => {
       make: "Honda",
       model: "Civic",
       year: 2020,
-      coverPhotoUri: "ar://covertxid",
+      coverPhotoUri:
+        "ar://2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw",
       chainId: 84532,
       custodyChain: 11155111,
     });
@@ -78,8 +79,11 @@ describe("mapProfilePassport", () => {
     assert.equal(row.make, "Honda");
     assert.equal(row.model, "Civic");
     assert.equal(row.year, 2020);
-    assert.ok(row.imageUrl);
-    assert.match(row.imageUrl, /covertxid/);
+    assert.deepEqual(row.image, {
+      kind: "arweave",
+      namespace: 84532,
+      id: "2Z3INhBsgBNz-T11vUFmeFW1KhPz_FLSJgwPm0VfOMw",
+    });
   });
 
   it("nulls empty cover and trims empty vin", () => {
@@ -96,7 +100,7 @@ describe("mapProfilePassport", () => {
     });
     assert.ok(row);
     assert.equal(row.vin, null);
-    assert.equal(row.imageUrl, null);
+    assert.equal(row.image, null);
     assert.equal(row.year, 0);
   });
 
@@ -162,7 +166,10 @@ describe("mapProfileListingFromConsignment", () => {
     assert.equal(row.make, "Honda");
     assert.equal(row.year, 2019);
     assert.equal(row.vin, "1HGBH41JXMN109186");
-    assert.equal(row.imageUrl, "https://example.com/a.jpg");
+    assert.deepEqual(row.image, {
+      kind: "absent",
+      reason: "unsupported_form",
+    });
     assert.equal(row.passportStatus, "VERIFIED");
   });
 
@@ -186,7 +193,7 @@ describe("mapProfileListingFromConsignment", () => {
     assert.ok(row);
     assert.equal(row.passportStatus, "UNVERIFIED");
     assert.equal(row.make, "");
-    assert.equal(row.imageUrl, null);
+    assert.equal(row.image, null);
     assert.equal(row.vin, null);
   });
 });

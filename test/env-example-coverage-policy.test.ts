@@ -213,12 +213,12 @@ describe("env-example-coverage-policy", () => {
         "NEXT_PUBLIC_APP_URL=http://localhost:3000",
         "# NEXT_PUBLIC_RPC_<chainId>=https://example.invalid",
         "# PONDER_RPC_URLS_<chainId>=",
-        "# ARWEAVE_GATEWAY=https://ar-io.dev",
+        "# DATABASE_URL=postgres://localhost/kargain",
       ].join("\n"),
     );
     const ids = decls.map((d) => (d.prefix ? `${d.key}*` : d.key)).sort();
     assert.deepEqual(ids, [
-      "ARWEAVE_GATEWAY",
+      "DATABASE_URL",
       "NEXT_PUBLIC_APP_URL",
       "NEXT_PUBLIC_RPC_*",
       "NODE_ENV",

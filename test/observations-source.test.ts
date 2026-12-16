@@ -20,12 +20,22 @@ type Row = {
   verifier?: string;
 };
 
+/** Valid 43-char Arweave id that embeds the fixture row id. */
+function fixtureArUri(id: string): string {
+  return `ar://${id.padStart(43, "0")}`;
+}
+
+function fixtureIdFromUri(uri: string): string {
+  const body = uri.startsWith("ar://") ? uri.slice("ar://".length) : uri;
+  return body.replace(/^0+/, "") || "0";
+}
+
 function row(id: string, overrides: Partial<Row> = {}): Row {
   return {
     id,
     chainId: 84532,
     status: "VERIFIED",
-    tokenUri: `ar://tx-${id}`,
+    tokenUri: fixtureArUri(id),
     vin: `VIN-${id}`,
     make: "RowMake",
     model: "RowModel",
@@ -75,7 +85,7 @@ function fixtureFetches(options: FixtureOptions) {
   ): Promise<string | null> => {
     requestedUrls.push(uri);
     await options.onFetch?.(uri);
-    const tokenId = uri.match(/^ar:\/\/tx-(.+)$/)?.[1] ?? "";
+    const tokenId = fixtureIdFromUri(uri);
     if (options.failFetchFor?.has(tokenId)) {
       throw new Error("network down");
     }

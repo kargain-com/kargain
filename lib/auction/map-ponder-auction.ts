@@ -4,7 +4,10 @@ import {
 } from "@/lib/auction/owner-min-asset";
 import { formatPassportShortLabel } from "@/lib/passport/passport-token-id";
 import type { VinCheck } from "@/lib/passport/vin-check";
-import { resolveUri } from "@/lib/storage/resolve-uri";
+import {
+  parseMediaReference,
+  type MediaReference,
+} from "@/lib/storage/media-reference";
 import type { PassportStatus } from "@/lib/types/ponder";
 
 /** Ponder `auction.phase` values (no ENDED — derived in UI). */
@@ -117,7 +120,8 @@ export type AuctionRow = {
   passportStatus: PassportStatus;
   verifier: string;
   title: string;
-  imageUrl: string | null;
+  /** Cover media reference (not a URL). */
+  image: MediaReference | null;
   make: string | null;
   model: string | null;
   year: number | null;
@@ -230,12 +234,12 @@ function buildTitle(raw: PonderAuctionRaw, chainId: number): string {
   return `Vehicle ${formatPassportShortLabel(raw.tokenId, chainId)}`;
 }
 
-function coverPhotoUrl(
+function coverMedia(
   coverPhotoUri: string | undefined,
   chainId: number,
-): string | null {
+): MediaReference | null {
   if (!coverPhotoUri?.trim()) return null;
-  return resolveUri(coverPhotoUri, chainId);
+  return parseMediaReference(coverPhotoUri, chainId);
 }
 
 function mapSettlement(raw: PonderSettlementRaw | null | undefined): AuctionSettlement | null {
@@ -286,7 +290,7 @@ export function mapPonderAuctionRow(raw: PonderAuctionRaw): AuctionRow {
     passportStatus: (raw.passportStatus ?? "UNVERIFIED") as PassportStatus,
     verifier: String(raw.verifier ?? ""),
     title: buildTitle(raw, chainId),
-    imageUrl: coverPhotoUrl(raw.coverPhotoUri, chainId),
+    image: coverMedia(raw.coverPhotoUri, chainId),
     make: raw.make ?? null,
     model: raw.model ?? null,
     year: raw.year ?? null,

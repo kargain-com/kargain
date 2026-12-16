@@ -23,7 +23,7 @@ import {
 import { formatRelativeTime } from "@/lib/format/relative-time";
 import { formatReturnCountdown } from "@/lib/marketplace/return-cooldown";
 import { buildVehicleLabel } from "@/lib/passport/vehicle-label";
-import { resolveUri } from "@/lib/storage/resolve-uri";
+import { parseMediaReference } from "@/lib/storage/media-reference";
 import { cn } from "@/lib/utils";
 import { shortAddress } from "@/lib/web3/wallet-display";
 import { useNow } from "@/hooks/use-now";
@@ -55,8 +55,8 @@ export function ChallengeRow({
     nowSec,
   );
   const href = challengeSubjectHref(challenge);
-  const coverUri = challenge.coverPhotoUri
-    ? resolveUri(challenge.coverPhotoUri, challenge.chainId)
+  const cover = challenge.coverPhotoUri?.trim()
+    ? parseMediaReference(challenge.coverPhotoUri, challenge.chainId)
     : null;
   const statusIsOpen = challenge.status === "open";
 
@@ -68,9 +68,9 @@ export function ChallengeRow({
       )}
     >
       <div className="flex gap-0 sm:gap-4">
-        {coverUri && (
+        {cover && (
           <div className="relative hidden w-28 shrink-0 self-stretch sm:block">
-            <ContentImage src={coverUri} alt="" sizes="112px" />
+            <ContentImage reference={cover} alt="" sizes="112px" />
           </div>
         )}
 

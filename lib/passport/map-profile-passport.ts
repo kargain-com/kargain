@@ -4,7 +4,10 @@ import {
 } from "@/lib/commerce/ponder-consignment";
 import type { CustodyUnresolvedCause, PassportStatus } from "@/lib/types/ponder";
 import { parseCustodyUnresolvedCause } from "@/lib/custody/normalized-event";
-import { resolveUri } from "@/lib/storage/resolve-uri";
+import {
+  parseMediaReference,
+  type MediaReference,
+} from "@/lib/storage/media-reference";
 
 export type ProfilePassportRow = {
   tokenId: string;
@@ -13,8 +16,8 @@ export type ProfilePassportRow = {
   make: string;
   model: string;
   year: number;
-  /** Resolved cover HTTP URL, or null when absent. */
-  imageUrl: string | null;
+  /** Cover media reference (not a URL). */
+  image: MediaReference | null;
   /** Origin / mint home. */
   chainId: number;
   /** Where the token lives now — detail links use this when resolved. */
@@ -29,7 +32,7 @@ export type ProfileListingRow = {
   model: string;
   year: number;
   vin: string | null;
-  imageUrl: string | null;
+  image: MediaReference | null;
   /** Commerce chain for detail links when custody resolved. */
   custodyChain: number | null;
   custodyUnresolved?: CustodyUnresolvedCause | null;
@@ -60,12 +63,12 @@ function parseVin(value: unknown): string | null {
   return v ? v : null;
 }
 
-function coverImageUrl(
+function coverMedia(
   coverPhotoUri: unknown,
   chainId: number,
-): string | null {
+): MediaReference | null {
   if (typeof coverPhotoUri !== "string" || !coverPhotoUri.trim()) return null;
-  return resolveUri(coverPhotoUri, chainId);
+  return parseMediaReference(coverPhotoUri, chainId);
 }
 
 /** True when the passport lives off its origin chain. */
@@ -118,7 +121,7 @@ export function mapProfilePassport(raw: unknown): ProfilePassportRow | null {
     make: parseOptionalString(obj.make),
     model: parseOptionalString(obj.model),
     year: parseYear(obj.year),
-    imageUrl: coverImageUrl(obj.coverPhotoUri, chainId),
+    image: coverMedia(obj.coverPhotoUri, chainId),
     chainId,
     custodyChain: hasResolved ? custodyChain : null,
     custodyUnresolved: hasUnresolved ? custodyUnresolved : null,
@@ -145,7 +148,7 @@ export function mapProfileListingFromConsignment(
     model: row.model?.trim() ?? "",
     year: parseYear(row.year),
     vin: parseVin(row.vin),
-    imageUrl: coverImageUrl(row.coverPhotoUri, row.chainId),
+    image: coverMedia(row.coverPhotoUri, row.chainId),
     custodyChain: row.custodyChain,
     custodyUnresolved: row.custodyUnresolved ?? null,
     originChainId: row.originChainId,

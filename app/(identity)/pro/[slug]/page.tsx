@@ -16,7 +16,8 @@ import { categoryIndexToLabel } from "@/lib/kar-pro/kar-pro-metadata";
 import { karProNetworkInstrumentLine } from "@/lib/kar-pro/membership-roster";
 import { proConsignmentsHref, proShowroomHref } from "@/lib/kar-pro/pro-showroom-href";
 import { categoryLabel, instrumentReadoutPanel, monoLink, monoLinkSm, sansLink, sansLinkUnderline } from "@/lib/design/instrument-classes";
-import { arUriToHttp } from "@/lib/storage/ar-gateway";
+import { MediaLink } from "@/components/media/media-link";
+import { parseMediaReference } from "@/lib/storage/media-reference";
 import { formatPassportTitle, parsePassportTokenId } from "@/lib/passport/passport-token-id";
 import type { PonderVerifierAttestation } from "@/lib/types/ponder";
 import { parseOptionalChainParam } from "@/lib/web3/chain-context";
@@ -51,18 +52,6 @@ function formatChainDate(timestampSec: string): string {
   }).format(new Date(sec * 1000));
 }
 
-function evidenceHref(
-  evidenceCID: string,
-  namespace: number,
-): string | null {
-  const trimmed = evidenceCID.trim();
-  if (!trimmed) return null;
-  return (
-    arUriToHttp(trimmed, namespace) ??
-    (trimmed.startsWith("http") ? trimmed : `https://arweave.net/${trimmed}`)
-  );
-}
-
 function truncateDescription(text: string, maxLen: number): string {
   const trimmed = text.trim();
   if (trimmed.length <= maxLen) return trimmed;
@@ -91,7 +80,9 @@ function AttestationRow({
     chainId != null
       ? `/marketplace/${attestation.tokenId}?chain=${chainId}`
       : `/marketplace/${attestation.tokenId}`;
-  const href = evidenceHref(attestation.evidenceCID, membershipChainId);
+  const evidence = attestation.evidenceCID.trim()
+    ? parseMediaReference(attestation.evidenceCID, membershipChainId)
+    : null;
   const date = formatChainDate(attestation.timestamp);
 
   return (
@@ -113,15 +104,13 @@ function AttestationRow({
         </p>
       )}
       {date && <p className="font-mono text-xs text-text-secondary">{date}</p>}
-      {href && (
-        <a
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
+      {evidence && (
+        <MediaLink
+          reference={evidence}
           className={cn(sansLink, "text-xs hover:underline")}
         >
           Evidence ↗
-        </a>
+        </MediaLink>
       )}
     </div>
   );

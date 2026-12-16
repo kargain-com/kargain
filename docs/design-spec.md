@@ -1157,6 +1157,7 @@ Decorative icons: `aria-hidden="true"`. Meaningful icon-only controls: `aria-lab
 - **Reduced motion:** All Framer Motion sequences must call `useReducedMotion()` and skip or shorten transforms.
 - **Language:** `lang="en"` on `<html>` in [`app/layout.tsx`](../app/layout.tsx). English-only copy throughout (no locale routing or `lib/i18n/`).
 - **Images:** Meaningful `alt` text; decorative images `alt=""`. Brand logo uses CSS mask (`KargainLogo`), not `next/image`. Favicon is SVG (`/kargain-logo.svg`); OG image via `app/opengraph-image.tsx`. **Content photos** (listing/auction/profile covers, passport gallery, challenge covers) render only via [`ContentImage`](../components/media/content-image.tsx) (`next/image` + gateway `remotePatterns`). Avatars, QR plates, chain icons, edit-local thumbs, and OG keep native `<img>` — `@next/next/no-img-element` stays off in `eslint.config.mjs`; `test/content-image-policy.test.ts` bans raw `<img>` for content photos.
+- **Media unavailable:** When a listed photo or evidence/metadata link has a typed media reference but every row gateway fails (or the reference is a named absence: unsupported form / no storage row), the surface shows the neutral copy **Media unavailable** (`text-text-secondary` on `bg-bg-surface`, no error chroma). An empty photo list still reads **No photos** / **No image** — that means no reference was listed, not a failed fetch. Evidence and metadata-document links use the same unavailable copy as text instead of a dead href ([`MediaLink`](../components/media/media-link.tsx)).
 
 ---
 

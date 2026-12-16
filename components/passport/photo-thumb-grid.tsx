@@ -5,14 +5,18 @@ import {
   ChevronRightIcon,
   CloseIcon,
 } from "@/components/ui/icons";
+import { ContentImage } from "@/components/media/content-image";
 
+import type { MediaReference } from "@/lib/storage/media-reference";
 import { cn } from "@/lib/utils";
 
 export type PhotoThumbItem = {
   id: string;
-  src: string;
   alt: string;
-};
+} & (
+  | { kind: "blob"; src: string }
+  | { kind: "remote"; reference: MediaReference }
+);
 
 type PhotoThumbGridProps = {
   items: PhotoThumbItem[];
@@ -38,11 +42,19 @@ export function PhotoThumbGrid({
           key={item.id}
           className="relative aspect-square overflow-hidden rounded-md border border-border-default bg-bg-surface"
         >
-          <img
-            src={item.src}
-            alt={item.alt}
-            className="h-full w-full object-cover"
-          />
+          {item.kind === "remote" ? (
+            <ContentImage
+              reference={item.reference}
+              alt={item.alt}
+              sizes="160px"
+            />
+          ) : (
+            <img
+              src={item.src}
+              alt={item.alt}
+              className="h-full w-full object-cover"
+            />
+          )}
 
           {index === 0 && (
             <span className="absolute left-1.5 top-1.5 rounded-sm bg-bg-primary/80 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-text-secondary">

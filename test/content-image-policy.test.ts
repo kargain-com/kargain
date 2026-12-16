@@ -69,18 +69,15 @@ describe("content image policy", () => {
       "https://arweave.net",
       "https://turbo-gateway.com",
     ]);
-    const hosts = contentImageRemoteHosts({});
+    const hosts = contentImageRemoteHosts();
     assert.deepEqual(hosts, ["ar-io.dev", "arweave.net", "turbo-gateway.com"]);
   });
 
-  it("appends build-time gateway override host to remote allowlist", () => {
-    const hosts = contentImageRemoteHosts({
-      NEXT_PUBLIC_ARWEAVE_GATEWAY: "https://custom.example/gateway/",
-    });
-    assert.ok(hosts.includes("custom.example"));
-    assert.ok(hosts.includes("ar-io.dev"));
-    assert.ok(hosts.includes("turbo-gateway.com"));
-    assert.ok(hosts.includes("arweave.net"));
+  it("ignores a set gateway override for next/image hosts", () => {
+    const hosts = contentImageRemoteHosts();
+    assert.deepEqual(hosts, ["ar-io.dev", "arweave.net", "turbo-gateway.com"]);
+    assert.ok(!hosts.includes("custom.example"));
+    assert.ok(!hosts.includes("other.example"));
   });
 
   it("forbids raw <img> in components outside the allowlist", () => {
@@ -140,7 +137,7 @@ describe("content image policy", () => {
   });
 
   it("contentImageRemotePatterns admits every service-row gateway and refuses others", () => {
-    const patterns = contentImageRemotePatterns({});
+    const patterns = contentImageRemotePatterns();
     const admitted = new Set(patterns.map((p) => p.hostname));
     for (const row of Object.values(STORAGE_SERVICES)) {
       for (const base of row.readGateways) {

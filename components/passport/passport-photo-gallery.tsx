@@ -17,7 +17,7 @@ import {
 import { ContentImage } from "@/components/media/content-image";
 import { EmptyState } from "@/components/ui/empty-state";
 import { InstrumentFrame } from "@/components/ui/instrument-frame";
-import { resolveUri } from "@/lib/storage/resolve-uri";
+import { parseMediaReference } from "@/lib/storage/media-reference";
 import { cn } from "@/lib/utils";
 
 const SWIPE_THRESHOLD_PX = 40;
@@ -151,15 +151,15 @@ export function PassportPhotoGallery({ photos, chainId, verified = false }: Prop
   const [selected, setSelected] = useState(0);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const heroButtonRef = useRef<HTMLButtonElement>(null);
-  const urls = photos.map((uri) => resolveUri(uri, chainId));
+  const references = photos.map((uri) => parseMediaReference(uri, chainId));
 
   const goPrev = useCallback(() => {
-    setSelected((i) => (i <= 0 ? urls.length - 1 : i - 1));
-  }, [urls.length]);
+    setSelected((i) => (i <= 0 ? references.length - 1 : i - 1));
+  }, [references.length]);
 
   const goNext = useCallback(() => {
-    setSelected((i) => (i >= urls.length - 1 ? 0 : i + 1));
-  }, [urls.length]);
+    setSelected((i) => (i >= references.length - 1 ? 0 : i + 1));
+  }, [references.length]);
 
   const swipe = useSwipeNavigation(goPrev, goNext);
 
@@ -190,7 +190,7 @@ export function PassportPhotoGallery({ photos, chainId, verified = false }: Prop
     };
   }, [lightboxOpen, closeLightbox, goPrev, goNext]);
 
-  if (urls.length === 0) {
+  if (references.length === 0) {
     return (
       <div className="flex aspect-[4/3] w-full max-w-3xl items-center justify-center rounded-md border border-border-default bg-bg-surface md:aspect-[16/10] md:max-w-4xl">
         <EmptyState variant="content" level="B" title="No photos" />
@@ -198,8 +198,8 @@ export function PassportPhotoGallery({ photos, chainId, verified = false }: Prop
     );
   }
 
-  const mainUrl = urls[selected] ?? urls[0];
-  const hasMultiple = urls.length > 1;
+  const mainRef = references[selected] ?? references[0]!;
+  const hasMultiple = references.length > 1;
 
   const openLightbox = () => setLightboxOpen(true);
 
@@ -228,7 +228,7 @@ export function PassportPhotoGallery({ photos, chainId, verified = false }: Prop
             aria-label="View full screen"
           >
             <ContentImage
-              src={mainUrl}
+              reference={mainRef}
               alt=""
               sizes="(max-width: 768px) 100vw, 56rem"
               priority
@@ -249,9 +249,13 @@ export function PassportPhotoGallery({ photos, chainId, verified = false }: Prop
               />
               <div className="pointer-events-none absolute inset-x-0 bottom-2 flex items-center justify-between px-2">
                 <div className="pointer-events-auto">
-                  <PhotoDots total={urls.length} selected={selected} onSelect={setSelected} />
+                  <PhotoDots
+                    total={references.length}
+                    selected={selected}
+                    onSelect={setSelected}
+                  />
                 </div>
-                <PhotoCounter index={selected} total={urls.length} />
+                <PhotoCounter index={selected} total={references.length} />
               </div>
             </>
           )}
@@ -260,9 +264,9 @@ export function PassportPhotoGallery({ photos, chainId, verified = false }: Prop
 
       {hasMultiple && (
         <div className="flex gap-2 overflow-x-auto pb-1">
-          {urls.map((url, index) => (
+          {references.map((ref, index) => (
             <button
-              key={`${url}-${index}`}
+              key={`${ref.kind === "arweave" ? ref.id : ref.reason}-${index}`}
               type="button"
               onClick={() => setSelected(index)}
               className={cn(
@@ -274,7 +278,7 @@ export function PassportPhotoGallery({ photos, chainId, verified = false }: Prop
               aria-label={`Photo ${index + 1}`}
               aria-current={index === selected ? "true" : undefined}
             >
-              <ContentImage src={url} alt="" sizes="64px" />
+              <ContentImage reference={ref} alt="" sizes="64px" />
             </button>
           ))}
         </div>
@@ -290,7 +294,7 @@ export function PassportPhotoGallery({ photos, chainId, verified = false }: Prop
           <div className="flex shrink-0 items-center justify-between px-5 py-4">
             <PhotoCounter
               index={selected}
-              total={urls.length}
+              total={references.length}
               className="bg-bg-primary/20 text-text-secondary"
             />
             <button
@@ -311,7 +315,7 @@ export function PassportPhotoGallery({ photos, chainId, verified = false }: Prop
           >
             <div className="relative h-full w-full min-h-[50vh]">
               <ContentImage
-                src={mainUrl}
+                reference={mainRef}
                 alt=""
                 sizes="100vw"
                 fit="contain"

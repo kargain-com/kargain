@@ -105,6 +105,7 @@ export function PhotoUploadZone({
           <PhotoThumbGrid
             items={photos.map((file, index) => ({
               id: `${file.name}-${file.size}-${file.lastModified}-${index}`,
+              kind: "blob" as const,
               src: previewUrls[index]!,
               alt: file.name,
             }))}

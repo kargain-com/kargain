@@ -19,6 +19,7 @@ import {
   type PassportPresence,
 } from "@/lib/passport/presence";
 import { buildProfilePassportTitle } from "@/lib/passport/vehicle-label";
+import type { MediaReference } from "@/lib/storage/media-reference";
 import type { PassportStatus } from "@/lib/types/ponder";
 import { cn } from "@/lib/utils";
 import { commercialNetworkLabel } from "@/lib/web3/chain-selector-state";
@@ -35,7 +36,7 @@ export type ProfilePassportCardProps = {
   model?: string | null;
   year?: number | null;
   vin?: string | null;
-  imageUrl?: string | null;
+  image?: MediaReference | null;
   /** Own-profile bridge transit overlay. */
   transitBadge?: string | null;
   hrefChainId?: number;
@@ -62,7 +63,7 @@ export function ProfilePassportCard({
   model,
   year,
   vin,
-  imageUrl,
+  image,
   transitBadge,
   hrefChainId,
   index,
@@ -128,9 +129,9 @@ export function ProfilePassportCard({
   const body = (
     <>
       <div className={LISTING_CARD_IMAGE_FRAME}>
-        {imageUrl ? (
+        {image ? (
           <ContentImage
-            src={imageUrl}
+            reference={image}
             alt={title}
             sizes={LISTING_CARD_IMAGE_SIZES_NARROW}
             priority={priority}
