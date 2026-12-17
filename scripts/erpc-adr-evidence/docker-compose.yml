@@ -1,0 +1,75 @@
+# Disposable evidence stack for ADR 0022. Owned by scripts/erpc-adr-evidence.sh
+# (Compose project kargain-erpc-adr). Not the developer `kargain` project.
+name: kargain-erpc-adr
+
+services:
+  mock-history:
+    image: node:24.22.1-alpine
+    working_dir: /work
+    volumes:
+      - ../..:/work:ro
+      - ${HIT_LOG_DIR}:/hits
+    command: ["node", "scripts/erpc-adr-evidence/mock-upstream.mjs", "history"]
+    environment:
+      PORT: "18545"
+      HIT_LOG: /hits/erpc-hits.jsonl
+      HEAD_FLOOR: "59000000"
+    networks: [erpc-adr]
+
+  mock-head-refuse:
+    image: node:24.22.1-alpine
+    working_dir: /work
+    volumes:
+      - ../..:/work:ro
+      - ${HIT_LOG_DIR}:/hits
+    command: ["node", "scripts/erpc-adr-evidence/mock-upstream.mjs", "head_refuse"]
+    environment:
+      PORT: "18546"
+      HIT_LOG: /hits/erpc-hits.jsonl
+      HEAD_FLOOR: "59000000"
+    networks: [erpc-adr]
+
+  mock-head-null:
+    image: node:24.22.1-alpine
+    working_dir: /work
+    volumes:
+      - ../..:/work:ro
+      - ${HIT_LOG_DIR}:/hits
+    command: ["node", "scripts/erpc-adr-evidence/mock-upstream.mjs", "head_null"]
+    environment:
+      PORT: "18547"
+      HIT_LOG: /hits/erpc-hits.jsonl
+      HEAD_FLOOR: "59000000"
+    networks: [erpc-adr]
+
+  mock-rate-limited:
+    image: node:24.22.1-alpine
+    working_dir: /work
+    volumes:
+      - ../..:/work:ro
+      - ${HIT_LOG_DIR}:/hits
+    command: ["node", "scripts/erpc-adr-evidence/mock-upstream.mjs", "rate_limited"]
+    environment:
+      PORT: "18548"
+      HIT_LOG: /hits/erpc-hits.jsonl
+      HEAD_FLOOR: "59000000"
+    networks: [erpc-adr]
+
+  erpc:
+    image: ${ERPC_IMAGE:?set ERPC_IMAGE from lib/architecture/erpc-pin.ts}
+    volumes:
+      - ./erpc.yaml:/erpc.yaml:ro
+    # Distroless image: binary only.
+    command: ["/erpc-server", "--config", "/erpc.yaml"]
+    depends_on:
+      - mock-history
+      - mock-head-refuse
+      - mock-head-null
+      - mock-rate-limited
+    ports:
+      - "127.0.0.1:14000:4000"
+    networks: [erpc-adr]
+
+networks:
+  erpc-adr:
+    driver: bridge

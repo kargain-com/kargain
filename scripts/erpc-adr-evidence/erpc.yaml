@@ -1,0 +1,68 @@
+# ADR 0022 evidence config — recorded mock upstreams only (no public RPC).
+# Floors match Context 4 / commercial Base Sepolia start vs head-only providers.
+# Null-answering shapes are exercised by the evidence script against mocks directly.
+logLevel: warn
+server:
+  httpHostV4: 0.0.0.0
+  httpPortV4: 4000
+  maxTimeout: 30s
+metrics:
+  enabled: false
+database:
+  evmJsonRpcCache:
+    connectors:
+      - id: mem
+        driver: memory
+        memory:
+          maxItems: 10000
+    policies:
+      - connector: mem
+        network: "*"
+        method: "*"
+        finality: finalized
+        ttl: 0
+      - connector: mem
+        network: "*"
+        method: "*"
+        finality: unfinalized
+        ttl: 5s
+rateLimiters:
+  budgets:
+    - id: history-budget
+      rules:
+        - method: "*"
+          maxCount: 5000
+          period: 1s
+    - id: head-budget
+      rules:
+        - method: "*"
+          maxCount: 5000
+          period: 1s
+projects:
+  - id: main
+    networks:
+      - architecture: evm
+        evm:
+          chainId: 84532
+          getLogsMaxAllowedRange: 20000000
+          getLogsSplitOnError: true
+          getLogsSplitConcurrency: 4
+    upstreams:
+      - id: history
+        endpoint: http://mock-history:18545
+        rateLimitBudget: history-budget
+        evm:
+          chainId: 84532
+          getLogsAutoSplittingRangeThreshold: 100000
+          blockAvailability:
+            lower:
+              exactBlock: 0
+      - id: head_refuse
+        endpoint: http://mock-head-refuse:18546
+        rateLimitBudget: head-budget
+        evm:
+          chainId: 84532
+          getLogsAutoSplittingRangeThreshold: 100000
+          blockAvailability:
+            lower:
+              exactBlock: 59000000

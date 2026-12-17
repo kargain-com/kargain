@@ -126,6 +126,13 @@ export const DOCKER_OWNED_SCRIPTS: readonly DockerOwnedScript[] = [
     ],
   },
   {
+    script: "scripts/erpc-adr-evidence.sh",
+    class: "harness",
+    composeProject: "kargain-erpc-adr",
+    containerNames: [],
+    imageRepositories: [],
+  },
+  {
     script: "scripts/dev-local.sh",
     class: "developer_stack",
     composeProject: DEVELOPER_STACK_PROJECT,
