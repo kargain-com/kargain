@@ -1,6 +1,7 @@
 /**
  * Policy: eRPC container mounts are owned once (erpc-config-mounts.ts) and
- * equal the static-import closure of the evidence TypeScript configs.
+ * equal the static-import closure of the evidence TypeScript configs plus the
+ * production entry.
  */
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -20,7 +21,6 @@ const COMPOSE = path.join(
   ROOT,
   "scripts/erpc-adr-evidence/docker-compose.yml",
 );
-const CONFIG_DIR = path.join(ROOT, "scripts/erpc-adr-evidence/config");
 
 function resolveLocalImport(
   fromRepoRel: string,
@@ -40,11 +40,16 @@ function resolveLocalImport(
   return rel;
 }
 
-/** Static-import closure of every evidence config entry, as repo-relative paths. */
-function evidenceConfigImportClosure(): Set<string> {
-  const entries = ERPC_CONFIG_MOUNT_PATHS.filter((p) =>
-    p.startsWith("scripts/erpc-adr-evidence/config/") &&
-    !p.endsWith("/shared.ts"),
+/**
+ * Static-import closure of every evidence profile entry and the production
+ * entry, as repo-relative paths.
+ */
+function erpcConfigImportClosure(): Set<string> {
+  const entries = ERPC_CONFIG_MOUNT_PATHS.filter(
+    (p) =>
+      (p.startsWith("scripts/erpc-adr-evidence/config/") &&
+        !p.endsWith("/harness-tables.ts")) ||
+      p === "scripts/erpc/config/production.ts",
   );
   const seen = new Set<string>();
   const queue: string[] = [...entries];
@@ -77,8 +82,8 @@ describe("eRPC config mounts policy (ADR 0022 §h)", () => {
     }
   });
 
-  it("mount owner equals the evidence config static-import closure", () => {
-    const closure = evidenceConfigImportClosure();
+  it("mount owner equals evidence + production static-import closure", () => {
+    const closure = erpcConfigImportClosure();
     const owned = new Set<string>(ERPC_CONFIG_MOUNT_PATHS);
     assert.deepEqual(
       [...owned].sort(),

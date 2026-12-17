@@ -66,20 +66,28 @@ describe("eRPC writer-transport policy (ADR 0022)", () => {
     assert.doesNotMatch(src, /from\s+["'][^"']*commercial-active/);
   });
 
-  it("evidence TypeScript configs import getLogsMaxAllowedRange from the owner", () => {
-    const shared = readFileSync(path.join(CONFIG_DIR, "shared.ts"), "utf8");
-    assert.match(shared, /commercialErpcGetLogsMaxAllowedRange/);
-    assert.match(shared, /getLogsMaxAllowedRange: RANGE/);
+  it("evidence profiles use the production builder; ranges come from this owner", () => {
     const expected = commercialErpcGetLogsMaxAllowedRange(84532);
     assert.equal(expected, 10_000);
+    const builder = readFileSync(
+      path.join(ROOT, "lib/architecture/erpc-upstream-config.ts"),
+      "utf8",
+    );
+    assert.match(builder, /commercialErpcGetLogsMaxAllowedRange/);
+    assert.match(builder, /getLogsMaxAllowedRange/);
     const profiles = readdirSync(CONFIG_DIR).filter(
-      (f) => f.endsWith(".ts") && f !== "shared.ts",
+      (f) => f.endsWith(".ts") && f !== "harness-tables.ts",
     );
     assert.ok(profiles.includes("design.ts"));
     for (const f of profiles) {
       const src = readFileSync(path.join(CONFIG_DIR, f), "utf8");
       assert.match(src, /export default/, `${f} default-exports config`);
-      assert.match(src, /from ["']\.\/shared["']/, `${f} uses shared builder`);
+      assert.match(
+        src,
+        /from ["']\.\.\/\.\.\/\.\.\/lib\/architecture\/erpc-upstream-config["']/,
+        `${f} uses production builder`,
+      );
+      assert.match(src, /buildErpcConfig/, `${f} calls buildErpcConfig`);
     }
     assert.doesNotMatch(
       readFileSync(

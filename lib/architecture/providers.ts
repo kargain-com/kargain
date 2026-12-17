@@ -330,6 +330,7 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     id: "rpc-base-sepolia-publicnode",
     base: "https://base-sepolia-rpc.publicnode.com",
     ownerModule: "lib/web3/sepolia-addresses.ts",
+    ownerFiles: ["lib/architecture/erpc-upstream-config.ts"],
     class: "network",
     canary: "evm-rpc",
   },
@@ -357,7 +358,49 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     ownerModule: "scripts/lib/ponder-env.ts",
     class: "network",
     canary: null,
-    noCanaryReason: "Ponder RPCs are env-only; no URL in the repository.",
+    noCanaryReason:
+      "Writer commercial RPC URLs remain env-only until #145; eRPC upstreams are owned by erpc-upstream-config.",
+    coveredBy: "pnpm ponder:rpc-probe",
+  },
+  // --- eRPC commercial upstreams (ADR 0022 / #144) ---
+  {
+    id: "rpc-erpc-base-sepolia-thirdweb",
+    base: "https://84532.rpc.thirdweb.com",
+    ownerModule: "lib/architecture/erpc-upstream-config.ts",
+    class: "network",
+    canary: null,
+    noCanaryReason:
+      "Admitted by pnpm ponder:rpc-probe against the production eRPC upstream table.",
+    coveredBy: "pnpm ponder:rpc-probe",
+  },
+  {
+    id: "rpc-erpc-base-sepolia-tenderly",
+    base: "https://base-sepolia.gateway.tenderly.co",
+    ownerModule: "lib/architecture/erpc-upstream-config.ts",
+    class: "network",
+    canary: null,
+    noCanaryReason:
+      "Admitted by pnpm ponder:rpc-probe against the production eRPC upstream table.",
+    coveredBy: "pnpm ponder:rpc-probe",
+  },
+  {
+    id: "rpc-erpc-ethereum-sepolia-tenderly",
+    base: "https://sepolia.gateway.tenderly.co",
+    ownerModule: "lib/architecture/erpc-upstream-config.ts",
+    class: "network",
+    canary: null,
+    noCanaryReason:
+      "Admitted by pnpm ponder:rpc-probe against the production eRPC upstream table.",
+    coveredBy: "pnpm ponder:rpc-probe",
+  },
+  {
+    id: "rpc-erpc-ethereum-sepolia-drpc",
+    base: "https://sepolia.drpc.org",
+    ownerModule: "lib/architecture/erpc-upstream-config.ts",
+    class: "network",
+    canary: null,
+    noCanaryReason:
+      "Admitted by pnpm ponder:rpc-probe against the production eRPC upstream table.",
     coveredBy: "pnpm ponder:rpc-probe",
   },
   // --- Explorers and explorer API (network class) ---

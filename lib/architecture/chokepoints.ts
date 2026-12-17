@@ -1122,6 +1122,12 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: ["erpc-config-mounts-policy.test.ts"],
   },
   {
+    id: "erpc-upstream-config",
+    owner: "lib/architecture/erpc-upstream-config.ts",
+    rule: "ADR 0022 §g/#144: sole commercial eRPC upstream table + config builder; production and harness differ only by the table; builder imports only erpc-writer-transport; never imported by the writer",
+    guardTests: ["erpc-upstream-config-policy.test.ts"],
+  },
+  {
     id: "deploy-ponder-svm-ingest-ci",
     owner:
       ".github/workflows/ci.yml · .github/workflows/deploy-ponder.yml · .github/workflows/deploy-svm-ingest.yml · lib/architecture/ci-verify-partition.ts · scripts/ci-affected-areas.ts · scripts/ci-gates-aggregate.ts · scripts/ci-exclude-docs-area.ts · scripts/lib/workflow-push-paths.ts · scripts/ponder-deploy.sh · scripts/lib/svm-ingest-readiness-probe.ts",
@@ -1236,11 +1242,12 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "ponder-rpc-capability",
     owner:
-      "scripts/lib/ponder-rpc-probe.ts · scripts/lib/ponder-env.ts",
-    rule: "Commercial Ponder RPC is PONDER_RPC_URLS_<chainId> (https list) plus required PONDER_GETLOGS_BLOCK_RANGE_<chainId>; no URL defaults; capability probed by ponder-rpc-probe before .env change; no maxRequestsPerSecond",
+      "scripts/lib/ponder-rpc-probe.ts · scripts/lib/ponder-env.ts · lib/architecture/erpc-upstream-config.ts",
+    rule: "eRPC upstream admission reads the production upstream table (ADR 0022 §b: history vs head_only; null/empty never admitted); writer commercial RPC remains PONDER_RPC_URLS_<chainId> + PONDER_GETLOGS_BLOCK_RANGE_<chainId> until #145; no URL defaults; no maxRequestsPerSecond",
     guardTests: [
       "ponder-rpc-probe.test.ts",
       "ponder-rpc-runtime-policy.test.ts",
+      "erpc-upstream-config-policy.test.ts",
     ],
   },
   {

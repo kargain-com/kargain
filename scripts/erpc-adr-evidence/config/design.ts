@@ -1,7 +1,5 @@
-/**
- * ADR 0022 evidence — design profile (production-shaped).
- * Loaded by the pinned eRPC image as TypeScript (no YAML generation).
- */
-import { buildEvidenceConfig, designOpts } from "./shared";
+/** Design profile: production builder + harness design table. */
+import { buildErpcConfig } from "../../../lib/architecture/erpc-upstream-config";
+import { harnessDesignTable } from "./harness-tables";
 
-export default buildEvidenceConfig(designOpts());
+export default buildErpcConfig(harnessDesignTable());

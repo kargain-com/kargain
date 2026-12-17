@@ -1,9 +1,5 @@
 /** P3: cache disabled — start after history stop must fail. */
-import { buildEvidenceConfig, designOpts } from "./shared";
+import { buildErpcConfig } from "../../../lib/architecture/erpc-upstream-config";
+import { harnessPlantCacheDisabledTable } from "./harness-tables";
 
-export default buildEvidenceConfig(
-  designOpts({
-    profile: "plant-cache-disabled",
-    cacheEnabled: false,
-  }),
-);
+export default buildErpcConfig(harnessPlantCacheDisabledTable());

@@ -12,7 +12,7 @@
 const ERPC = process.env.ERPC_URL || "http://127.0.0.1:14000/main/evm/84532";
 const MODE = process.env.EVIDENCE_MODE || "design";
 const START = 46_119_704;
-const FLOOR = 59_000_000;
+const FLOOR = 59_500_000;
 const HEAD = 60_000_100;
 const START_HASH =
   "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
