@@ -74,4 +74,4 @@ The (file, base) pairs where a registered base still appears outside its owner a
 
 ## Env-configured endpoints
 
-Ponder RPCs are covered by `pnpm ponder:rpc-probe`. The product and ingest Solana RPC are env-only and have no in-repository URL to probe.
+Commercial eRPC upstreams live in `lib/architecture/erpc-upstream-config.ts` and are admitted by `pnpm ponder:rpc-probe`. Writer commercial RPC URLs remain env-only until #145. The product and ingest Solana RPC are env-only and have no in-repository URL to probe.
