@@ -6,7 +6,7 @@
  *
  * Modes via EVIDENCE_MODE:
  *   design | failover-tip | cache-warm | cache-after-history-stop |
- *   budget-exhaust | plant-low-floor | plant-empty-logs |
+ *   budget-exhaust | poller-idle | plant-low-floor | plant-empty-logs |
  *   plant-cache-disabled-after-history-stop
  */
 const ERPC = process.env.ERPC_URL || "http://127.0.0.1:14000/main/evm/84532";
@@ -134,12 +134,15 @@ async function design() {
     `catchup upstream must be history (got ${catchup.upstream}; ${catchup.upstreams})`,
   );
 
+  // Tip polls with full transactions (writer pattern) — must prefer head.
+  await mockReset(18545);
+  await mockReset(18546);
   let headTip = 0;
   let historyTip = 0;
   for (let i = 0; i < 10; i++) {
     const tip = await rpc("eth_getBlockByNumber", [
       `0x${(HEAD + i).toString(16)}`,
-      false,
+      true,
     ]);
     assert(tip.ok && tip.result != null, `tip ${i}: ${JSON.stringify(tip.error)}`);
     if (tip.upstream === "head_refuse") headTip += 1;
@@ -147,6 +150,19 @@ async function design() {
   }
   assert(headTip >= 8, `head tip hits expected ≥8, got ${headTip}`);
   assert(historyTip <= 2, `history tip hits expected ≤2, got ${historyTip}`);
+
+  const historyC = await mockCounters(18545);
+  const headC = await mockCounters(18546);
+  assert(
+    Number(historyC.fullTxTip || 0) === 0,
+    `history must receive 0 full-tx tip hits while head healthy (got ${historyC.fullTxTip})`,
+  );
+  assert(
+    Number(headC.fullTxTip || 0) >= 8,
+    `head must serve full-tx tip hits (got ${headC.fullTxTip})`,
+  );
+  const historyFullTxHits = Number(historyC.fullTxTip || 0);
+  const headFullTxHits = Number(headC.fullTxTip || 0);
 
   const byHash = await rpc("eth_getBlockByHash", [START_HASH, false]);
   assert(
@@ -188,6 +204,10 @@ async function design() {
         mode: "design",
         ok: true,
         tip: { head: headTip, history: historyTip },
+        tip_full_tx_hits: {
+          head: headFullTxHits,
+          history: historyFullTxHits,
+        },
         by_hash: {
           upstream: byHash.upstream,
           upstreams: byHash.upstreams,
@@ -196,6 +216,44 @@ async function design() {
       null,
       2,
     ),
+  );
+}
+
+/**
+ * After a quiet window with no client traffic, history should not see a
+ * 30s-default poller cadence (production history uses statePollerInterval 5m).
+ * Count only latest/finalized block polls (evm_state_poller.go shape).
+ */
+async function mockCounters(port) {
+  const res = await fetch(`http://127.0.0.1:${port}/counters`);
+  assert(res.ok, `counters ${port}: HTTP ${res.status}`);
+  return res.json();
+}
+
+async function mockReset(port) {
+  const res = await fetch(`http://127.0.0.1:${port}/reset`, { method: "POST" });
+  assert(res.ok, `reset ${port}: HTTP ${res.status}`);
+  return res.json();
+}
+
+async function pollerIdle() {
+  // Counters were reset by the harness before the quiet window.
+  const history = await mockCounters(18545);
+  const head = await mockCounters(18546);
+  const historyPolls = Number(history.latest || 0) + Number(history.finalized || 0);
+  // At default 30s: ≥2 ticks × 2 methods over ~45s (≥4). At 5m: 0 after sync.
+  assert(
+    historyPolls === 0,
+    `history latest+finalized idle polls expected 0 at 5m interval (got latest=${history.latest} finalized=${history.finalized})`,
+  );
+  console.log(
+    JSON.stringify({
+      mode: "poller-idle",
+      ok: true,
+      history: { latest: history.latest, finalized: history.finalized },
+      head_refuse: { latest: head.latest, finalized: head.finalized },
+      window_note: "45s quiet; 5m statePollerInterval on history → 0 latest/finalized",
+    }),
   );
 }
 
@@ -399,6 +457,9 @@ async function main() {
   switch (MODE) {
     case "design":
       await design();
+      break;
+    case "poller-idle":
+      await pollerIdle();
       break;
     case "failover-tip":
       await failoverTip();

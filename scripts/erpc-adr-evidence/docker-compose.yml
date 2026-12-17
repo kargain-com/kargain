@@ -1,4 +1,6 @@
 # Disposable evidence stack for ADR 0022. Owned by scripts/erpc-adr-evidence.sh
+# eRPC loads a TypeScript config that imports lib/architecture/erpc-writer-transport
+# (same path as production — no YAML generation).
 name: kargain-erpc-adr
 
 services:
@@ -13,6 +15,8 @@ services:
       PORT: "18545"
       HIT_LOG: /hits/erpc-hits.jsonl
       HEAD_FLOOR: "59000000"
+    ports:
+      - "127.0.0.1:18545:18545"
     networks: [erpc-adr]
 
   mock-head-refuse:
@@ -26,6 +30,8 @@ services:
       PORT: "18546"
       HIT_LOG: /hits/erpc-hits.jsonl
       HEAD_FLOOR: "59000000"
+    ports:
+      - "127.0.0.1:18546:18546"
     networks: [erpc-adr]
 
   mock-head-empty:
@@ -43,9 +49,22 @@ services:
 
   erpc:
     image: ${ERPC_IMAGE:?set ERPC_IMAGE from lib/architecture/erpc-pin.ts}
+    working_dir: /work
+    environment:
+      ERPC_PROFILE: ${ERPC_PROFILE:-design}
     volumes:
-      - ${ERPC_CONFIG_FILE}:/erpc.yaml:ro
-    command: ["/erpc-server", "--config", "/erpc.yaml"]
+      # Minimal closure for the TS config + owner import graph (ADR 0022 §h):
+      # scripts/erpc-adr-evidence/config/*.ts
+      # lib/architecture/erpc-writer-transport.ts
+      # lib/web3/commercial-active.ts and its four leaf modules
+      # (repo root mount keeps relative imports resolvable under bare esbuild)
+      - ../..:/work:ro
+    command:
+      [
+        "/erpc-server",
+        "--config",
+        "/work/scripts/erpc-adr-evidence/config/${ERPC_PROFILE:-design}.ts",
+      ]
     depends_on:
       mock-history:
         condition: service_started

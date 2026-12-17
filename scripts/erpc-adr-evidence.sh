@@ -2,6 +2,8 @@
 # ADR 0022 local Docker evidence on the pinned eRPC image.
 # Sole executable model: design properties green; planted config defects red.
 # Owns Compose project kargain-erpc-adr only.
+# eRPC starts with TypeScript configs under scripts/erpc-adr-evidence/config/
+# (imports erpc-writer-transport — no YAML generation).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -11,7 +13,6 @@ PROJECT=kargain-erpc-adr
 COMPOSE_FILE=scripts/erpc-adr-evidence/docker-compose.yml
 COMPOSE=(docker compose -p "$PROJECT" -f "$COMPOSE_FILE")
 HIT_LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kargain-erpc-adr-hits.XXXXXX")"
-CONFIG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kargain-erpc-adr-cfg.XXXXXX")"
 export HIT_LOG_DIR
 : >"${HIT_LOG_DIR}/erpc-hits.jsonl"
 
@@ -22,6 +23,7 @@ export ERPC_IMAGE
 
 ERPC_URL="http://127.0.0.1:14000/main/evm/84532"
 HIT_LOG="${HIT_LOG_DIR}/erpc-hits.jsonl"
+export ERPC_PROFILE=design
 
 cleaned=0
 cleanup() {
@@ -29,11 +31,10 @@ cleanup() {
   trap - EXIT INT TERM
   if [[ "$cleaned" == "0" ]]; then
     cleaned=1
-    HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" \
-      ERPC_CONFIG_FILE="${ERPC_CONFIG_FILE:-$CONFIG_DIR/design.yaml}" \
+    HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="${ERPC_PROFILE:-design}" \
       "${COMPOSE[@]}" down -v --remove-orphans --timeout 5 \
       >/dev/null 2>&1 || true
-    rm -rf "$HIT_LOG_DIR" "$CONFIG_DIR" >/dev/null 2>&1 || true
+    rm -rf "$HIT_LOG_DIR" >/dev/null 2>&1 || true
   fi
   exit "$status"
 }
@@ -50,25 +51,14 @@ docker buildx imagetools inspect ghcr.io/erpc/erpc:0.6.0 | head -20
 echo "==> pull pinned eRPC ${ERPC_IMAGE}"
 docker pull "$ERPC_IMAGE"
 
-render_profile() {
-  local profile="$1"
-  local out="$CONFIG_DIR/${profile}.yaml"
-  node --import tsx scripts/erpc-adr-evidence/render-config.ts "$profile" "$out" >&2
-  printf '%s' "$out"
-}
-
 up_with_profile() {
   local profile="$1"
-  local cfg
-  cfg="$(render_profile "$profile")"
-  export ERPC_CONFIG_FILE="$cfg"
-  echo "==> up with profile ${profile}"
-  HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" \
-    ERPC_CONFIG_FILE="$ERPC_CONFIG_FILE" \
+  export ERPC_PROFILE="$profile"
+  echo "==> up with profile ${profile} (TS config)"
+  HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
     "${COMPOSE[@]}" down -v --remove-orphans --timeout 5 >/dev/null 2>&1 || true
   # Literal `docker compose up` for local-docker policy (flags between break the scan).
-  HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" \
-    ERPC_CONFIG_FILE="$ERPC_CONFIG_FILE" \
+  HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
     COMPOSE_PROJECT_NAME="$PROJECT" COMPOSE_FILE="$COMPOSE_FILE" \
     docker compose up -d --force-recreate
   local ready=0
@@ -85,8 +75,7 @@ up_with_profile() {
   done
   if [[ "$ready" != "1" ]]; then
     echo "ERROR: eRPC not ready with profile ${profile}" >&2
-    HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" \
-      ERPC_CONFIG_FILE="$ERPC_CONFIG_FILE" \
+    HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
       "${COMPOSE[@]}" logs >&2 || true
     exit 1
   fi
@@ -101,23 +90,30 @@ run_writer() {
 
 echo "==> DESIGN path"
 up_with_profile design
+
+echo "==> DESIGN poller-idle: history latest/finalized with no client traffic (5m interval; before writer traffic)"
+# After bootstrap sync, reset and measure with no client requests (avoids residual Ask noise).
+sleep 3
+curl -sf -X POST http://127.0.0.1:18545/reset >/dev/null
+curl -sf -X POST http://127.0.0.1:18546/reset >/dev/null
+sleep 45
+run_writer poller-idle
+echo "design_property: poller_idle_quiet_at_5m"
+
 run_writer design
 
 echo "==> DESIGN failover: stop head_refuse; tip must reach history within budget"
-HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" \
-  ERPC_CONFIG_FILE="$ERPC_CONFIG_FILE" \
+HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
   "${COMPOSE[@]}" stop mock-head-refuse
 : >"$HIT_LOG"
 run_writer failover-tip
-HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" \
-  ERPC_CONFIG_FILE="$ERPC_CONFIG_FILE" \
+HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
   "${COMPOSE[@]}" start mock-head-refuse
 sleep 2
 
 echo "==> DESIGN cache: warm → stop history → start still served"
 run_writer cache-warm
-HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" \
-  ERPC_CONFIG_FILE="$ERPC_CONFIG_FILE" \
+HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
   "${COMPOSE[@]}" stop mock-history
 run_writer cache-after-history-stop
 echo "design_property: cache_serves_start_while_history_stopped"
@@ -150,8 +146,7 @@ echo "P2: RED as expected"
 echo "==> P3 plant-cache-disabled (must RED)"
 up_with_profile plant-cache-disabled
 run_writer cache-warm
-HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" \
-  ERPC_CONFIG_FILE="$ERPC_CONFIG_FILE" \
+HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
   "${COMPOSE[@]}" stop mock-history
 out3="$(run_writer plant-cache-disabled-after-history-stop)"
 echo "$out3"
@@ -162,6 +157,6 @@ echo "$out3" | grep -qE '"red"[[:space:]]*:[[:space:]]*true' || {
 echo "P3: RED as expected"
 
 echo "==> numbers"
-echo 'adr_numbers: {"design_properties":["tip_prefer_head","by_hash_failopen","unsplit_catchup","failover_tip","cache_serves_start_while_history_stopped","budget_exhaust_refuses"],"design":"green","planted":3,"planted_red":3,"P1":"low_floor","P2":"empty_logs","P3":"cache_disabled"}'
+echo 'adr_numbers: {"design_properties":["tip_prefer_head","by_hash_failopen","unsplit_catchup","failover_tip","history_byte_share_near_zero","poller_idle_quiet_at_5m","cache_serves_start_while_history_stopped","budget_exhaust_refuses"],"design":"green","planted":3,"planted_red":3,"P1":"low_floor","P2":"empty_logs","P3":"cache_disabled"}'
 
 echo "==> ADR 0022 evidence OK"

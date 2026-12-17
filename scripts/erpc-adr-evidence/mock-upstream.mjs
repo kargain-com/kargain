@@ -33,6 +33,23 @@ const FIX = {
   rate: load("erpc-rate-limited.json"),
 };
 
+/** In-memory counters (hit-log bind mounts are unreliable on Desktop shares). */
+const counters = {
+  latest: 0,
+  finalized: 0,
+  fullTxTip: 0,
+  bytes: 0,
+  resetAt: Date.now(),
+};
+
+function resetCounters() {
+  counters.latest = 0;
+  counters.finalized = 0;
+  counters.fullTxTip = 0;
+  counters.bytes = 0;
+  counters.resetAt = Date.now();
+}
+
 /** Distinctive log so empty-for-missing can be detected against history. */
 const HISTORY_MARKER_LOG = {
   address: "0x00000000000000000000000000000000000000aa",
@@ -54,7 +71,7 @@ function hexToNum(h) {
   return Number.parseInt(h, 16);
 }
 
-function record(body) {
+function record(body, responseBytes) {
   mkdirSync(dirname(LOG), { recursive: true });
   const method = body?.method ?? "?";
   const params = body?.params ?? [];
@@ -62,7 +79,19 @@ function record(body) {
   let to;
   let block;
   let hash;
-  if (method === "eth_getBlockByNumber") block = hexToNum(params[0]);
+  let fullTx;
+  let blockRef;
+  if (method === "eth_getBlockByNumber") {
+    blockRef = params[0];
+    block = hexToNum(params[0]);
+    fullTx = params[1] === true;
+    if (blockRef === "latest") counters.latest += 1;
+    if (blockRef === "finalized") counters.finalized += 1;
+    if (fullTx === true && typeof block === "number" && block >= FLOOR) {
+      counters.fullTxTip += 1;
+    }
+  }
+  counters.bytes += responseBytes;
   if (method === "eth_getBlockByHash") hash = params[0];
   if (method === "eth_getLogs" && params[0] && typeof params[0] === "object") {
     from = hexToNum(params[0].fromBlock);
@@ -70,7 +99,18 @@ function record(body) {
   }
   appendFileSync(
     LOG,
-    `${JSON.stringify({ kind: KIND, method, block, from, to, hash, at: Date.now() })}\n`,
+    `${JSON.stringify({
+      kind: KIND,
+      method,
+      block,
+      blockRef,
+      fullTx,
+      from,
+      to,
+      hash,
+      bytes: responseBytes,
+      at: Date.now(),
+    })}\n`,
   );
 }
 
@@ -172,6 +212,17 @@ function handle(body) {
 }
 
 createServer((req, res) => {
+  if (req.method === "GET" && req.url === "/counters") {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ kind: KIND, ...counters }));
+    return;
+  }
+  if (req.method === "POST" && req.url === "/reset") {
+    resetCounters();
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true, kind: KIND, resetAt: counters.resetAt }));
+    return;
+  }
   let raw = "";
   req.on("data", (c) => {
     raw += c;
@@ -183,8 +234,8 @@ createServer((req, res) => {
     } catch {
       body = {};
     }
-    record(body);
     const out = handle(body);
+    record(body, Buffer.byteLength(out, "utf8"));
     res.writeHead(200, { "content-type": "application/json" });
     res.end(out);
   });

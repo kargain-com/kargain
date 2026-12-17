@@ -6,21 +6,22 @@ Measured on `f1cc0bc` (incident of 16 Dec 2026) and re-measured on this ADR PR h
 
 1. **A single-provider list takes the whole indexer down.** Ponder `0.18.2` retries a request up to 10 times (~64 s), re-picks the same provider list each attempt, deactivates on 429/timeout, then exits 75; Compose restarts; every start checks `eth_chainId` before the HTTP server exists, so a refusing provider keeps the public API down. By the evening of 16 Dec 2026 the writer had restarted 324 times since its recreate on 15 Dec.
 2. **Every start reads the chain's start block from RPC**, not from Ponder's RPC cache (`ponder/dist/esm/runtime/index.js:39–56`). A provider without the start block cannot serve any start.
-3. **The quota is per client address.** The only Base Sepolia history-serving public gateway answered `rate limit exceeded` from the server for hours while answering the same request from another network. Sustained load of a few requests per second exhausted that quota within hours.
-4. **Probe of public keyless candidates** (`scripts/lib/ponder-rpc-probe.ts`, windows 100 / 1000 / 10000; verdicts identical across windows unless stated). Re-measured 2026-12-17 on this PR:
+3. **The quota is per client address, and the binding limit is bytes.** On 16–17 Dec the Base Sepolia gateway (`base-sepolia.gateway.tenderly.co`) answered `rate limit exceeded` from the server for hours while answering the same request from another network. Corrected on 17 Dec (#140 Context 3): response headers show `x-tdly-limit: 20` per second and `x-tdly-egress-limit: 1000000000` (1 GB of response bytes per client address per day). The 429s match an exhausted **egress** budget, not a request-rate ceiling. A tip measurement with the writer at the tip (#140, 17 Dec) saw `x-tdly-egress-remaining` fall ~8.0 MB in 10 min (~48 MB/h ≈ 1.15 GB/day) when the gateway shared Base Sepolia traffic — above the daily budget if unchecked. Writer tip polls use `eth_getBlockByNumber(["latest"], true)` (full transactions).
+4. **Probe of public keyless candidates** (`scripts/lib/ponder-rpc-probe.ts`, windows 100 / 1000 / 10000; verdicts identical across windows unless stated). Re-measured 2026-12-17 on this PR (includes both Base Sepolia history sources):
 
    | Chain (start block) | Provider | Verdict (2026-12-17) |
    |---|---|---|
-   | Base Sepolia (46 119 704) | `base-sepolia.gateway.tenderly.co` | `ok` at 100 / 1000 / 10000 (was `rate_limited` from the server on 16 Dec) |
+   | Base Sepolia (46 119 704) | `84532.rpc.thirdweb.com` | `ok` at window 1000 |
+   | | `base-sepolia.gateway.tenderly.co` | `ok` at window 1000 (was `rate_limited` from the server on 16 Dec; answers again after daily egress reset) |
    | | `base-sepolia.drpc.org` | `history_pruned`: `eth_getBlockByNumber(46119704)` returned `null` |
-   | | `base-sepolia-rpc.publicnode.com` | `history_pruned`: earliest available 59 000 000 |
-   | | `sepolia.base.org` | `history_pruned`: earliest available 59 000 000 |
-   | Ethereum Sepolia (11 591 966) | `sepolia.gateway.tenderly.co` | `ok` at 100 / 1000; `rpc_error` (`invalid params`) at 10000 |
-   | | `sepolia.drpc.org` | `ok` at 100; `window_rejected` above 100 (free plan) |
+   | | `base-sepolia-rpc.publicnode.com` | `history_pruned`: earliest available 59 500 000 |
+   | | `sepolia.base.org` | `history_pruned`: earliest available 59 500 000 |
+   | Ethereum Sepolia (11 591 966) | `sepolia.gateway.tenderly.co` | `ok` at window 100 |
+   | | `sepolia.drpc.org` | `ok` at window 100 |
    | | `ethereum-sepolia-rpc.publicnode.com` | `history_pruned` |
 
 5. **Two refusal shapes.** Some providers refuse a range they do not hold with an explicit error; one answers `null` instead. Ponder retries non-protocol errors and retries a `null` block (`retryNullBlockRequest`).
-6. **Mixing is not safe as is.** If k of n providers lack a range, a request for it fails all 10 attempts with probability (k/n)^10. The current admission rule requires every provider to serve the start block, which leaves Base Sepolia with one provider.
+6. **Mixing is not safe as is.** If k of n providers lack a range, a request for it fails all 10 attempts with probability (k/n)^10. The admission rule requires every provider to serve the start block. Head-only peers pruned at 59 000 000 cannot join a raw Ponder list; with eRPC they can sit above that floor. Base Sepolia history below that floor has **two** public keyless sources (thirdweb + Tenderly gateway) as of the Context 4 re-measure.
 7. **Executable model = Docker harness on the pinned image** (`pnpm erpc:adr-evidence`). Design properties green. Planted configuration defects each turn the harness red: (P1) head-only `blockAvailability` floor set below the true floor; (P2) an upstream that answers empty `eth_getLogs` below its floor is admitted; (P3) cache disabled — start fails after history stop. Numbers on the PR head go in Evidence; design properties and planted defects are reported separately.
 
 Today commercial transport is owned by `PONDER_RPC_URLS_<chainId>` (https list) plus `PONDER_GETLOGS_BLOCK_RANGE_<chainId>` ([ADR 0011](./0011-ponder-0-18-upgrade.md), [0012](./0012-deploy-preflight.md), [0013](./0013-preflight-rate-limited.md), choke-point `ponder-rpc-capability`). That model cannot admit head-only providers without risking Context 6.
@@ -55,33 +56,48 @@ The Docker harness sends a below-floor request by hash through eRPC: the head-on
 
 ### d. Budgets and head preference
 
-A rate budget alone does not keep tip traffic off history: history has no upper `blockAvailability` bound, so it remains a candidate for every head request.
+A rate budget alone does not keep tip traffic off history: history has no upper `blockAvailability` bound, so it remains a candidate for every head request. eRPC rate-limit rules count **requests** (`maxCount` + `period`, `common/config.go` L2813–2822); there is **no byte-budget primitive**. The gateway’s binding limit is bytes (Context 3). Protection is traffic shape + a request budget sized from measured sizes.
 
-**Mechanism:** both history and head-only upstreams stay in the selection set. Head-only upstreams carry `routing.scoreMultipliers.overall: 2`; history carries `overall: 0.2`. eRPC exposes those weights to the selection policy as `u.scoreMultipliers`; `sortByScore` merges them over the base weights (`common/config.go` L1053–1115: `overall` >1 prefers, <1 avoids). The default policy ranks by score (`internal/policy/default_policy.js` L54: `.sortByScore(PREFER_FASTEST)` after health excludes), so tip traffic prefers head-only while they are healthy. When head-only is skipped for a block (`ErrUpstreamBlockUnavailable`) or fails health, the next ordered upstream is history — `tier:fallback` is **not** used for history, because `preferTag('!tier:fallback', …)` (`internal/policy/default_policy.js` L52) would drop history from the candidate set whenever any primary is healthy, and below-floor numeric requests would then exhaust with no history attempt.
+**Mechanism (head preference):** both history and head-only upstreams stay in the selection set. Head-only upstreams carry `routing.scoreMultipliers.overall: 2`; history carries `overall: 0.2`. eRPC exposes those weights to the selection policy as `u.scoreMultipliers`; `sortByScore` merges them over the base weights (`common/config.go` L1053–1115: `overall` >1 prefers, <1 avoids). The default policy ranks by score (`internal/policy/default_policy.js` L54: `.sortByScore(PREFER_FASTEST)` after health excludes), so tip traffic prefers head-only while they are healthy. When head-only is skipped for a block (`ErrUpstreamBlockUnavailable`) or fails health, the next ordered upstream is history — `tier:fallback` is **not** used for history, because `preferTag('!tier:fallback', …)` (`internal/policy/default_policy.js` L52) would drop history from the candidate set whenever any primary is healthy, and below-floor numeric requests would then exhaust with no history attempt.
 
-**History budget** (period enum `common/config.go` L2813–2822):
+**Which requests may reach a history upstream**
+
+| May | Must not (while head peers are healthy) |
+|---|---|
+| Start-block / below-floor reads | Writer tip polls `eth_getBlockByNumber(..., true)` (full transactions) — Context 3’s egress driver |
+| Failover tip when head peers fail | — |
+| Planned backfill under the hour budget | — |
+
+eRPC’s own state poller on history uses `eth_getBlockByNumber` with `params:["…", false]` (header only — `architecture/evm/evm_state_poller.go` L2817), not full transactions.
+
+**State poller tax (from source):** each poll tick asks for **latest and finalized concurrently**, and checks `eth_syncing` until `FullySyncedThreshold` (4) consecutive synced answers (`architecture/evm/evm_state_poller.go` L502–~600; threshold at L29). After sync, steady tax is **2 requests per tick**. Default interval is 30 s (`common/defaults.go` L2175–2179) → **≥240 req/h from the poller alone**, which would exhaust a 240/h budget before failover or backfill.
+
+**Decision — history `statePollerInterval: 5m`** (`common/config.go` L1496). Steady poller tax: `2 × 12 ticks/h = 24/h`. **Cost:** history’s observed tip/finalized can lag up to ~5 m. Acceptable: tip preference is score-based on head peers; history `blockAvailability.lower` is a static floor; history is not the primary head vote. **`skipStatePoller` is not used** on history — that would drop known-block state entirely (`common/config.go` L1528–1535).
+
+**History request budget** (still required so exhaust refuses rather than forwarding):
 
 | Component | Count |
 |---|---|
-| State poller tax (default `StatePollerInterval` 30 s — `common/defaults.go` L2175–2179; eRPC polls **every** upstream regardless of score) | ≤2 polls / 30 s ≈ **120 / h** |
+| State poller tax at 5 m (2 req/tick) | **24 / h** |
 | Failover tip room | **60 / h** |
 | Planned backfill room | **60 / h** |
-| **Budget** | **`maxCount: 240`, `period: 1h`** (≈0.067 RPS) |
+| **Budget** | **`maxCount: 144`, `period: 1h`** |
 
-That average is an order of magnitude below the Dec 16 sustained few-RPS exhaustion (Context 3). Head-only budgets stay high (match free-plan ceilings after probe).
+This budget protects the history sources in Context 4 (thirdweb + Tenderly gateway), especially the gateway’s daily **byte** budget: tip full-tx traffic stays on head peers; poller headers are small; failover is capped at 60 req/h. Using Context 3’s tip measurement (~8 MB / 10 min ≈ 1.15 GB/day if tip egress hits one address unchecked), keeping full-tx tip off history is what keeps that source under 1 GB/day; the hour request cap bounds worst-case failover bytes. Head-only budgets stay high (match free-plan ceilings after probe).
 
-**When the budget is spent:** eRPC returns `ErrUpstreamRateLimitRuleExceeded` (HTTP 429). The writer’s existing retry then exit-75 behaviour applies; the public API stays down until the budget window recovers or an operator acts. The Docker harness shows an exhausted history budget refuses rather than forwarding.
+**When the budget is spent:** eRPC returns `ErrUpstreamRateLimitRuleExceeded` (HTTP 429). The writer’s existing retry then exit-75 behaviour applies; the public API stays down until the budget window recovers or an operator acts. The Docker harness shows an exhausted history budget refuses rather than forwarding; idle history hits stay quiet at the 5 m interval; full-tx tip bytes on history are zero while head peers are healthy.
 
 ### e. Cache
 
-- **Store:** in-process `memory` connector only (`common/defaults.go` L1225–1233). Bounded by `maxItems` and `maxTotalSize`. **No Postgres (or any) cache credential** — #140 requires that eRPC adds no secret. Postgres is not used by eRPC.
+- **Store:** in-process `memory` connector only (`common/defaults.go` L1225–1233). Bounded by `maxItems: 10000` and `maxTotalSize: "64MB"`. **No Postgres (or any) cache credential** — #140 requires that eRPC adds no secret. Postgres is not used by eRPC.
 - **Policies (transport-needed only):**
-  - finalized `eth_getBlockByNumber|eth_getBlockByHash`, `ttl: 24h` — covers the start-block read across **writer** restart loops while the eRPC process stays up (Context 2 / 16 Dec loop). Not `method: "*"` and not permanent unbounded growth beside `ponder_rpc_cache_1`.
+  - finalized `eth_getBlockByNumber|eth_getBlockByHash`, **`ttl: 0`** (no expiry). Finalized blocks are immutable; a TTL would make “writer restart: yes” time-bounded. Growth is bounded only by `maxItems` / `maxTotalSize`.
 - **What survives:**
-  - Writer restart while eRPC keeps running: **yes** (memory cache still holds the start block).
+  - Writer restart while eRPC keeps running: **yes**, for as long as the entry is not size-evicted.
+  - Size eviction of the start block: **costs one history re-read** for that block.
   - eRPC process restart (deploy or host reboot): **costs one history read per chain** to re-warm.
 - **Residual:** an eRPC restart while the history provider refuses → start/preflight fail until history recovers.
-- **Ponder** keeps `ponder_rpc_cache_1` ([ADR 0011](./0011-ponder-0-18-upgrade.md)) as the indexer's pipeline cache — sole owner of that fact. eRPC memory cache is a short-lived transport edge; never a second permanent history copy.
+- **Ponder** keeps `ponder_rpc_cache_1` ([ADR 0011](./0011-ponder-0-18-upgrade.md)) as the indexer's pipeline cache — sole owner of that fact. eRPC memory cache is a transport edge for the process lifetime; never a second permanent history store on disk.
 - **One owner per fact:** eRPC memory owns transport-edge answers for the process lifetime; Ponder owns indexer-pipeline caching. Neither replaces the other; never drop `ponder_rpc_cache_1`.
 
 The Docker harness warms the start block, stops the history upstream, and shows the start read still served from cache. Planted defect: cache disabled → the same sequence is red.
@@ -100,8 +116,8 @@ What eRPC *does* split is a range larger than an upstream's `getLogsAutoSplittin
 
 ### g. Ownership
 
-- **Writer-facing facts (in the indexing identity once wired):** [`lib/architecture/erpc-writer-transport.ts`](../../lib/architecture/erpc-writer-transport.ts) — Compose service, port, project id, `commercialErpcRpcUrl(chainId)`, `commercialErpcGetLogsMaxAllowedRange(chainId)`. Imported by the writer (`ponder-env` at #145) and by the eRPC TypeScript config (`cmd/erpc/main.go` accepts TypeScript — L78, L282–283). **No generated file.**
-- **eRPC-only (never imported by the writer):** upstream HTTPS endpoints, `blockAvailability` floors, rate budgets, score multipliers, cache connector, split thresholds. A **provider change never changes the indexing identity** ([ADR 0016](./0016-one-writer-schema-per-indexing-identity.md) §b; [`scripts/lib/ponder-executable-fingerprint.ts`](../../scripts/lib/ponder-executable-fingerprint.ts)).
+- **Writer-facing facts (in the indexing identity once wired):** [`lib/architecture/erpc-writer-transport.ts`](../../lib/architecture/erpc-writer-transport.ts) — Compose service, port, project id, `commercialErpcRpcUrl(chainId)`, `commercialErpcGetLogsMaxAllowedRange(chainId)`. Imported by the writer (`ponder-env` at #145) and by the eRPC TypeScript config (`cmd/erpc/main.go` accepts TypeScript — L78, L282–283; bundled by `common/compiler.go` L10–40). **No generated file.** The owner’s import closure uses **relative** imports (no `@/`): eRPC’s esbuild has no tsconfig path aliases.
+- **eRPC-only (never imported by the writer):** upstream HTTPS endpoints, `blockAvailability` floors, rate budgets, score multipliers, cache connector, split thresholds, `statePollerInterval`. A **provider change never changes the indexing identity** ([ADR 0016](./0016-one-writer-schema-per-indexing-identity.md) §b; [`scripts/lib/ponder-executable-fingerprint.ts`](../../scripts/lib/ponder-executable-fingerprint.ts)).
 - **Commercial URL:** derived as `http://erpc:<port>/main/evm/<chainId>` — **no `PONDER_RPC_URLS_*` in the server `.env`.** Local Hardhat stays local-only.
 - **Probe:** admits *upstreams* (floors, refusal shape, chain id). Deploy preflight checks eRPC end-to-end under [ADR 0013](./0013-preflight-rate-limited.md).
 - **Chain-id refusal:** eRPC refuses a configured `evm.chainId` mismatch at bootstrap (`upstream/upstream.go` L1528–1537, `ErrUpstreamChainIdMismatch`, `NewTaskFatal`).
@@ -112,12 +128,13 @@ What eRPC *does* split is a range larger than an upstream's `getLogsAutoSplittin
 
 - Compose service on the internal `kargain` network only; no host publish of eRPC. Healthcheck + `depends_on` so Ponder starts after eRPC is serving. eRPC does **not** depend on Postgres.
 - When every upstream of a chain refuses (or the history budget is spent), eRPC fails the request; Ponder's existing retry/exit-75 behaviour remains. Preflight must refuse a deploy whose admitted upstream set cannot serve the registry start block through eRPC.
+- **eRPC TypeScript config mounts (read-only, minimal):** the config entrypoint under `scripts/erpc-adr-evidence/config/*.ts` (production: the #145 Compose config path) plus the owner import closure — `lib/architecture/erpc-writer-transport.ts`, `lib/web3/commercial-active.ts`, `lib/web3/kargain-namespace.ts`, `lib/web3/commercial-native-unit.ts`, `lib/web3/explorer-origin.ts`, `lib/web3/wallet-standard-chain.ts`. The evidence harness mounts the repository root read-only at `/work` so those relative imports resolve under eRPC’s bare esbuild; no secrets. **No YAML generation** — `render-config.ts` is deleted; the pinned image loads `.ts` directly (`--config /work/scripts/erpc-adr-evidence/config/<profile>.ts`).
 - Evidence harness project: `kargain-erpc-adr` ([`scripts/erpc-adr-evidence.sh`](../../scripts/erpc-adr-evidence.sh)).
 
 ### i. Scope
 
-- Same design on mainnet and a third EVM network: add upstreams + floors in eRPC-only config; add the chain’s writer range on `erpc-writer-transport`; derivation picks up the new chain id. At 10× traffic, raise head peer count and head budgets; history stays low-score under its hour budget.
-- Residual: below block 59 000 000 on Base Sepolia, public keyless history has one source — planned backfills below that floor stay bound to it under the history budget. Recovering history without RPC remains **#115**.
+- Same design on mainnet and a third EVM network: add upstreams + floors in eRPC-only config; add the chain’s writer range on `erpc-writer-transport`; derivation picks up the new chain id. At 10× traffic, raise head peer count and head budgets; history stays low-score under its hour budget and traffic-shape rules.
+- Below block 59 000 000 on Base Sepolia, public keyless history has **two** sources (Context 4: thirdweb + Tenderly gateway). Planned backfills below the head-only floor stay bound to those sources under the history budget and byte-egress rules in §d. Choosing a replacement source is out of scope for this ADR. Recovering history without RPC remains **#115**.
 
 ### j. Rollout
 
@@ -132,8 +149,8 @@ What eRPC *does* split is a range larger than an upstream's `getLogsAutoSplittin
 
 - Head-only public providers can join above their measured floor; tip traffic prefers them via score multipliers while history stays in the set for below-floor and failover; hash requests that fail-open still fail closed on admitted refusal shapes.
 - Cross-floor `eth_getLogs` is served whole by a covering upstream; per-upstream splitting only addresses provider window limits.
-- In-process cache covers writer restarts; eRPC restart re-warms from history once per chain; no eRPC secret; no second permanent history store.
-- History budget (240/h) keeps Dec 16–class exhaustion from becoming the default path; spent budget → refuse → writer exit-75.
+- In-process cache (`ttl: 0`, size-bounded) covers writer restarts for the process lifetime; eRPC restart re-warms from history once per chain; no eRPC secret; no second permanent history store.
+- History `statePollerInterval: 5m` and budget (144/h) leave room after poller tax; score routing keeps full-tx tip off history while head peers are healthy so gateway byte egress stays under Context 3’s daily budget; spent request budget → refuse → writer exit-75.
 - Commercial RPC URLs and writer ranges leave `.env` via one git owner; provider churn stays outside the indexing identity; cutover is one reindex.
 - **This ADR PR** ships the decision, the pin owner, the writer-transport owner, and the Docker harness (sole executable model). It does not cut over production Compose — that is #145.
 - Follow-up work in Decision §j is out of scope for this ADR PR.

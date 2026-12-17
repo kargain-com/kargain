@@ -20,26 +20,28 @@
  * `isCommercialEip155Id` ≠ `isCommercialNamespace` — audit call sites by name.
  */
 
+// Relative imports so the eRPC TypeScript config can bundle this closure
+// without `@/` path aliases (eRPC esbuild has no tsconfig — ADR 0022 §g/§h).
 import {
   isReservedNonEvmNamespace,
   mintKargainNamespace,
   namespaceFromLayerZeroEid,
   NON_EVM_NAMESPACE_MIN,
   type KargainNamespace,
-} from "@/lib/web3/kargain-namespace";
+} from "./kargain-namespace";
 import {
   mintCommercialNativeUnit,
   type CommercialNativeUnit,
-} from "@/lib/web3/commercial-native-unit";
-import { mintExplorerOrigin, type ExplorerOrigin } from "@/lib/web3/explorer-origin";
+} from "./commercial-native-unit";
+import { mintExplorerOrigin, type ExplorerOrigin } from "./explorer-origin";
 import {
   mintWalletStandardChain,
   type WalletStandardChain,
-} from "@/lib/web3/wallet-standard-chain";
+} from "./wallet-standard-chain";
 
-export type { CommercialNativeUnit } from "@/lib/web3/commercial-native-unit";
-export type { ExplorerOrigin } from "@/lib/web3/explorer-origin";
-export type { WalletStandardChain } from "@/lib/web3/wallet-standard-chain";
+export type { CommercialNativeUnit } from "./commercial-native-unit";
+export type { ExplorerOrigin } from "./explorer-origin";
+export type { WalletStandardChain } from "./wallet-standard-chain";
 
 export type CommercialActiveBlocks = {
   timelock?: number;

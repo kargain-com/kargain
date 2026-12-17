@@ -5,7 +5,8 @@
  * the writer's import closure — a provider change never moves the indexing identity.
  */
 
-import { commercialEip155Ids } from "@/lib/web3/commercial-active";
+// Relative import: eRPC's esbuild has no `@/` paths (common/compiler.go).
+import { commercialEip155Ids } from "../web3/commercial-active";
 
 /** Compose service name on the internal kargain network. */
 export const ERPC_COMPOSE_SERVICE = "erpc" as const;
