@@ -13,7 +13,9 @@ and does not restate it.
 
 ## How work flows
 
-1. Open or pick a GitHub issue.
+1. Open or pick a GitHub issue. Opening proposes work; implementing an
+   issue never opens further issues — see
+   [`AGENTS.md` § How work flows](AGENTS.md#how-work-flows).
 2. Follow the branch and PR rules in
    [`AGENTS.md` § How work flows](AGENTS.md#how-work-flows).
 3. CI runs every `CI_JOBS` member (always-on plus path-filtered toolchain
