@@ -1,11 +1,5 @@
 /** P2: admit an upstream that answers empty eth_getLogs below its floor. */
-import { buildEvidenceConfig, designOpts } from "./shared";
+import { buildErpcConfig } from "../../../lib/architecture/erpc-upstream-config";
+import { harnessPlantEmptyLogsTable } from "./harness-tables";
 
-export default buildEvidenceConfig(
-  designOpts({
-    profile: "plant-empty-logs",
-    includeHeadRefuse: false,
-    includeHeadEmpty: true,
-    headFloor: 0,
-  }),
-);
+export default buildErpcConfig(harnessPlantEmptyLogsTable());

@@ -1,10 +1,10 @@
 # Disposable evidence stack for ADR 0022. Owned by scripts/erpc-adr-evidence.sh
-# eRPC loads TypeScript configs that import lib/architecture/erpc-writer-transport
-# (data-only owner). Mount list: lib/architecture/erpc-config-mounts.ts — file by file.
+# eRPC loads TypeScript configs that import the production builder
+# (erpc-upstream-config) with harness tables. Mount list: erpc-config-mounts.ts.
 name: kargain-erpc-adr
 
 services:
-  mock-history:
+  mock-primary-a:
     image: node:24.22.1-alpine
     working_dir: /work
     volumes:
@@ -14,12 +14,12 @@ services:
     environment:
       PORT: "18545"
       HIT_LOG: /hits/erpc-hits.jsonl
-      HEAD_FLOOR: "59000000"
+      HEAD_FLOOR: "59500000"
     ports:
       - "127.0.0.1:18545:18545"
     networks: [erpc-adr]
 
-  mock-head-refuse:
+  mock-primary-b:
     image: node:24.22.1-alpine
     working_dir: /work
     volumes:
@@ -29,9 +29,24 @@ services:
     environment:
       PORT: "18546"
       HIT_LOG: /hits/erpc-hits.jsonl
-      HEAD_FLOOR: "59000000"
+      HEAD_FLOOR: "59500000"
     ports:
       - "127.0.0.1:18546:18546"
+    networks: [erpc-adr]
+
+  mock-protected:
+    image: node:24.22.1-alpine
+    working_dir: /work
+    volumes:
+      - ../..:/work:ro
+      - ${HIT_LOG_DIR}:/hits
+    command: ["node", "scripts/erpc-adr-evidence/mock-upstream.mjs", "history"]
+    environment:
+      PORT: "18547"
+      HIT_LOG: /hits/erpc-hits.jsonl
+      HEAD_FLOOR: "59500000"
+    ports:
+      - "127.0.0.1:18547:18547"
     networks: [erpc-adr]
 
   mock-head-empty:
@@ -44,7 +59,7 @@ services:
     environment:
       PORT: "18549"
       HIT_LOG: /hits/erpc-hits.jsonl
-      HEAD_FLOOR: "59000000"
+      HEAD_FLOOR: "59500000"
     networks: [erpc-adr]
 
   erpc:
@@ -56,7 +71,9 @@ services:
       # Exact closure from lib/architecture/erpc-config-mounts.ts (ADR 0022 §h).
       # Never mount the repository root — .env and keypairs must stay invisible.
       - ../../lib/architecture/erpc-writer-transport.ts:/work/lib/architecture/erpc-writer-transport.ts:ro
-      - ./config/shared.ts:/work/scripts/erpc-adr-evidence/config/shared.ts:ro
+      - ../../lib/architecture/erpc-upstream-config.ts:/work/lib/architecture/erpc-upstream-config.ts:ro
+      - ../../scripts/erpc/config/production.ts:/work/scripts/erpc/config/production.ts:ro
+      - ./config/harness-tables.ts:/work/scripts/erpc-adr-evidence/config/harness-tables.ts:ro
       - ./config/design.ts:/work/scripts/erpc-adr-evidence/config/design.ts:ro
       - ./config/budget-exhaust.ts:/work/scripts/erpc-adr-evidence/config/budget-exhaust.ts:ro
       - ./config/plant-low-floor.ts:/work/scripts/erpc-adr-evidence/config/plant-low-floor.ts:ro
@@ -69,9 +86,11 @@ services:
         "/work/scripts/erpc-adr-evidence/config/${ERPC_PROFILE:-design}.ts",
       ]
     depends_on:
-      mock-history:
+      mock-primary-a:
         condition: service_started
-      mock-head-refuse:
+      mock-primary-b:
+        condition: service_started
+      mock-protected:
         condition: service_started
       mock-head-empty:
         condition: service_started

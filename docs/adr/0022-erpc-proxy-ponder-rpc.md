@@ -41,7 +41,13 @@ The Ponder writer reaches public keyless RPC providers through a self-hosted [eR
 
 - Public keyless providers only. No paid or keyed endpoints. No secrets.
 - Each upstream declares `evm.blockAvailability` floors from probe measurements (Context 4).
-- A provider that answers `null` or empty for a range it does not hold is **never admitted** (Context 5). The probe verdict `history_pruned` with `returned null` (or empty-for-missing) refuses admission; only explicit refusal-with-error head-only providers may join above their measured floor.
+- A provider that answers `null` or empty for a range it does not hold is **never admitted** (Context 5). The probe verdict `history_pruned` with `returned null` (or empty-for-missing) refuses admission; only explicit refusal-with-error providers may join above a measured floor greater than 0.
+
+**Correction (2026-12-17):** Roles are about **quota**, not history depth. A full-history provider with a usable tip quota is a *primary*, not a protected history peer.
+
+- **Primary** — carries tip traffic and failover. Floor is 0 when the provider holds full history, otherwise the measured head floor (explicit refuse below it). Score `overall: 2`.
+- **Protected** — tight quota: low score (`overall: 0.2`), start-block / below-floor history and planned backfill only. Never sized for steady tip.
+- **Each chain has at least two primaries from different vendors.** Where that is not available today, this ADR states so for that chain and the consequence (tip falls onto the protected budget when the sole primary fails → writer exit-75 until recovery). As of 2026-12-17: Base Sepolia has two primaries (thirdweb + publicnode); Ethereum Sepolia has one primary (drpc) until a second vendor is admitted.
 
 ### c. Routing proof
 
@@ -49,43 +55,45 @@ For requests whose block number eRPC can resolve, an upstream whose configured `
 
 **Exception:** when the request does not yield a positive block number (for example `eth_getBlockByHash` for a hash eRPC has not mapped), the gate fail-opens and the upstream is tried (`erpc/networks.go` L4879–4895, fail-open return at L4893–4894). Safety for those requests is not the availability gate. It is:
 
-1. **Admission:** only explicit refusal-with-error head-only providers are admitted — never `null` or empty-for-missing (Decision §b).
+1. **Admission:** only explicit refusal-with-error providers may sit above a floor >0 — never `null` or empty-for-missing (Decision §b).
 2. **Classification:** eRPC treats numeric-block `null` as missing data (`architecture/evm/eth_getBlockByNumber.go` L263–275) and matches pruned-history error text (`architecture/evm/util.go` `IsMissingDataError`, L52–54), so the attempt fails closed on that upstream and the network retries another.
 
-The Docker harness sends a below-floor request by hash through eRPC: the head-only upstream refuses; the history upstream answers.
+The Docker harness sends a below-floor request by hash through eRPC: a primary with a head floor refuses; a covering primary or protected upstream answers.
 
-### d. Budgets and head preference
+### d. Budgets and primary preference
 
-A rate budget alone does not keep tip traffic off history: history has no upper `blockAvailability` bound, so it remains a candidate for every head request. eRPC rate-limit rules count **requests** (`maxCount` + `period`, `common/config.go` L2813–2822); there is **no byte-budget primitive**. The gateway’s binding limit is bytes (Context 3). Protection is traffic shape + a request budget sized from measured sizes.
+A rate budget alone does not keep tip traffic off a full-history peer: that peer has no upper `blockAvailability` bound, so it remains a candidate for every head request unless score + role separate tip from protected quota. eRPC rate-limit rules count **requests** (`maxCount` + `period`, `common/config.go` L2813–2822); there is **no byte-budget primitive**. Rules can only be scoped per IP, per user or per network (`common/config.go` L2715–2717 at `0.6.0`) — **not per upstream**. One budget id is therefore one counter for every upstream that references it. The gateway’s binding limit is bytes (Context 3). Protection is traffic shape + request budgets sized from the writer’s real rate and each provider’s quota scope.
 
-**Mechanism (head preference):** both history and head-only upstreams stay in the selection set. Head-only upstreams carry `routing.scoreMultipliers.overall: 2`; history carries `overall: 0.2`. eRPC exposes those weights to the selection policy as `u.scoreMultipliers`; `sortByScore` merges them over the base weights (`common/config.go` L1053–1115: `overall` >1 prefers, <1 avoids). The default policy ranks by score (`internal/policy/default_policy.js` L54: `.sortByScore(PREFER_FASTEST)` after health excludes), so tip traffic prefers head-only while they are healthy. When head-only is skipped for a block (`ErrUpstreamBlockUnavailable`) or fails health, the next ordered upstream is history — `tier:fallback` is **not** used for history, because `preferTag('!tier:fallback', …)` (`internal/policy/default_policy.js` L52) would drop history from the candidate set whenever any primary is healthy, and below-floor numeric requests would then exhaust with no history attempt.
+**Correction (2026-12-17) — budgets match the provider’s quota scope.** Upstreams that draw on one vendor quota share one budget id. The Tenderly gateway’s per-address egress covers both commercial chains, so its two upstreams share one protected budget. Every other provider has its own budget. A budget that tip traffic can reach must carry tip.
 
-**Which requests may reach a history upstream**
+**Correction (2026-12-17) — roles drive score, not “history vs head-only”.** Primaries carry `routing.scoreMultipliers.overall: 2`; protected carry `overall: 0.2`. eRPC exposes those weights as `u.scoreMultipliers`; `sortByScore` merges them over the base weights (`common/config.go` L1053–1115: `overall` >1 prefers, <1 avoids). The default policy ranks by score (`internal/policy/default_policy.js` L54: `.sortByScore(PREFER_FASTEST)` after health excludes). Tip prefers primaries while any are healthy. Failover tip is **primary → primary**. Protected is not tip failover. `tier:fallback` is **not** used for protected, because `preferTag('!tier:fallback', …)` (`internal/policy/default_policy.js` L52) would drop it from the candidate set whenever any primary is healthy, and below-floor numeric requests would then exhaust with no protected attempt.
 
-| May | Must not (while head peers are healthy) |
+**Which requests may reach a protected upstream**
+
+| May | Must not (while any primary is healthy) |
 |---|---|
-| Start-block / below-floor reads | Writer tip polls `eth_getBlockByNumber(..., true)` (full transactions) — Context 3’s egress driver |
-| Failover tip when head peers fail | — |
-| Planned backfill under the hour budget | — |
+| Start-block / below-floor reads (when no primary covers the block) | Writer tip polls `eth_getBlockByNumber(..., true)` (full transactions) — Context 3’s egress driver |
+| Planned backfill under the hour budget | Failover tip (that is primary → primary) |
 
-eRPC’s own state poller on history uses `eth_getBlockByNumber` with `params:["…", false]` (header only — `architecture/evm/evm_state_poller.go` L2817), not full transactions.
+eRPC’s own state poller uses `eth_getBlockByNumber` with `params:["…", false]` (header only — `architecture/evm/evm_state_poller.go` L2817), not full transactions.
 
-**State poller tax (from source):** each poll tick asks for **latest and finalized concurrently**, and checks `eth_syncing` until `FullySyncedThreshold` (4) consecutive synced answers (`architecture/evm/evm_state_poller.go` L502–~600; threshold at L29). After sync, steady tax is **2 requests per tick**. Default interval is 30 s (`common/defaults.go` L2175–2179) → **≥240 req/h from the poller alone**, which would exhaust a 240/h budget before failover or backfill.
+**State poller tax (from source):** each poll tick asks for **latest and finalized concurrently**, and checks `eth_syncing` until `FullySyncedThreshold` (4) consecutive synced answers (`architecture/evm/evm_state_poller.go` L502–~600; threshold at L29). After sync, steady tax is **2 requests per tick**. Default interval is 30 s (`common/defaults.go` L2175–2179) → **240 req/h per upstream with the default interval**.
 
-**Decision — history `statePollerInterval: 5m`** (`common/config.go` L1496). Steady poller tax: `2 × 12 ticks/h = 24/h`. **Cost:** history’s observed tip/finalized can lag up to ~5 m. Acceptable: tip preference is score-based on head peers; history `blockAvailability.lower` is a static floor; history is not the primary head vote. **`skipStatePoller` is not used** on history — that would drop known-block state entirely (`common/config.go` L1528–1535).
+**Correction (2026-12-17) — tip path sized.** Writer tip ≈ **3600 req/h per chain** (1 s poll, #140 / #141). Each **primary** budget must carry tip + that upstream’s poller tax: `3600 + 240 + margin` → **`maxCount: 10000`, `period: 1h`**. Primaries keep the default state-poller interval (tip vote must be fresh).
 
-**History request budget** (still required so exhaust refuses rather than forwarding):
+**Decision — protected `statePollerInterval: 5m`** (`common/config.go` L1496). Steady poller tax: `2 × 12 ticks/h = 24/h`. **Cost:** protected’s observed tip/finalized can lag up to ~5 m. Acceptable: tip preference is score-based on primaries; protected `blockAvailability.lower` is a static floor; protected is not the tip vote. **`skipStatePoller` is not used** on protected — that would drop known-block state entirely (`common/config.go` L1528–1535).
+
+**Protected request budget** (no tip room — correction 2026-12-17; the former “failover tip room 60/h” cannot carry tip at 3600/h and is removed):
 
 | Component | Count |
 |---|---|
 | State poller tax at 5 m (2 req/tick) | **24 / h** |
-| Failover tip room | **60 / h** |
 | Planned backfill room | **60 / h** |
-| **Budget** | **`maxCount: 144`, `period: 1h`** |
+| **Budget** | **`maxCount: 84`, `period: 1h`** |
 
-This budget protects the history sources in Context 4 (thirdweb + Tenderly gateway), especially the gateway’s daily **byte** budget: tip full-tx traffic stays on head peers; poller headers are small; failover is capped at 60 req/h. Using Context 3’s tip measurement (~8 MB / 10 min ≈ 1.15 GB/day if tip egress hits one address unchecked), keeping full-tx tip off history is what keeps that source under 1 GB/day; the hour request cap bounds worst-case failover bytes. Head-only budgets stay high (match free-plan ceilings after probe).
+This protects the Tenderly gateway’s daily **byte** budget (Context 3): tip full-tx stays on primaries; poller headers are small; there is no tip allocation on the protected counter. Using Context 3’s tip measurement (~8 MB / 10 min ≈ 1.15 GB/day if tip egress hits one address unchecked), keeping full-tx tip off the gateway is what keeps that source under 1 GB/day.
 
-**When the budget is spent:** eRPC returns `ErrUpstreamRateLimitRuleExceeded` (HTTP 429). The writer’s existing retry then exit-75 behaviour applies; the public API stays down until the budget window recovers or an operator acts. The Docker harness shows an exhausted history budget refuses rather than forwarding; idle history hits stay quiet at the 5 m interval; full-tx tip bytes on history are zero while head peers are healthy.
+**When a primary budget is spent or every primary of a chain refuses:** tip may reach protected and spend its tight budget quickly → eRPC returns `ErrUpstreamRateLimitRuleExceeded` (HTTP 429) → writer exit-75. On Ethereum Sepolia (one primary today) that is the stated consequence of §b until a second primary is admitted. The Docker harness shows tip on primaries only while healthy, primary→primary failover, and a protected budget that sees no tip reads while any primary is healthy; planted: remove one primary, tip still served from the other.
 
 ### e. Cache
 
@@ -147,10 +155,10 @@ What eRPC *does* split is a range larger than an upstream's `getLogsAutoSplittin
 
 ## Consequences
 
-- Head-only public providers can join above their measured floor; tip traffic prefers them via score multipliers while history stays in the set for below-floor and failover; hash requests that fail-open still fail closed on admitted refusal shapes.
+- Primaries (full-history or head-floor) carry tip under budgets sized for 3600/h + poller; protected peers stay low-score under an 84/h budget with no tip room; hash requests that fail-open still fail closed on admitted refusal shapes.
 - Cross-floor `eth_getLogs` is served whole by a covering upstream; per-upstream splitting only addresses provider window limits.
-- In-process cache (`ttl: 0`, size-bounded) covers writer restarts for the process lifetime; eRPC restart re-warms from history once per chain; no eRPC secret; no second permanent history store.
-- History `statePollerInterval: 5m` and budget (144/h) leave room after poller tax; score routing keeps full-tx tip off history while head peers are healthy so gateway byte egress stays under Context 3’s daily budget; spent request budget → refuse → writer exit-75.
+- In-process cache (`ttl: 0`, size-bounded) covers writer restarts for the process lifetime; eRPC restart re-warms from a covering upstream once per chain; no eRPC secret; no second permanent history store.
+- Protected `statePollerInterval: 5m` and budget (84/h) leave room after poller tax without tip; score routing keeps full-tx tip on primaries while any are healthy so gateway byte egress stays under Context 3’s daily budget; spent request budget → refuse → writer exit-75.
 - Commercial RPC URLs and writer ranges leave `.env` via one git owner; provider churn stays outside the indexing identity; cutover is one reindex.
 - **This ADR PR** ships the decision, the pin owner, the writer-transport owner, and the Docker harness (sole executable model). It does not cut over production Compose — that is #145.
 - Follow-up work in Decision §j is out of scope for this ADR PR.

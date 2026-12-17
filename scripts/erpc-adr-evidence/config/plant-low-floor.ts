@@ -1,9 +1,5 @@
 /** P1: head_refuse floor configured below its true floor. */
-import { buildEvidenceConfig, designOpts } from "./shared";
+import { buildErpcConfig } from "../../../lib/architecture/erpc-upstream-config";
+import { harnessPlantLowFloorTable } from "./harness-tables";
 
-export default buildEvidenceConfig(
-  designOpts({
-    profile: "plant-low-floor",
-    headFloor: 0,
-  }),
-);
+export default buildErpcConfig(harnessPlantLowFloorTable());

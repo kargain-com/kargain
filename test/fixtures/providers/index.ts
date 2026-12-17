@@ -32,6 +32,7 @@
  * - erpc-eth-chain-id-84532.json — eth_chainId result 0x14a34 (84532)
  * - erpc-get-block-start-84532.json — eth_getBlockByNumber at registry start
  * - erpc-get-block-null.json — null block (head-only provider missing history)
+ * - erpc-get-block-pruned-error.json — explicit prune error below floor
  * - erpc-get-logs-empty.json — empty eth_getLogs result
  * - erpc-rate-limited.json — JSON-RPC rate limit error (-32005)
  */
@@ -112,6 +113,13 @@ export const providerFixtureErpcGetBlockNull = readJson<{
   result: null;
   id: number;
 }>("erpc-get-block-null.json");
+
+/** ADR 0022: explicit prune error below a head-only floor. */
+export const providerFixtureErpcGetBlockPrunedError = readJson<{
+  jsonrpc: string;
+  id: number;
+  error: { code: number; message: string };
+}>("erpc-get-block-pruned-error.json");
 
 /** ADR 0022: empty eth_getLogs. */
 export const providerFixtureErpcGetLogsEmpty = readJson<{

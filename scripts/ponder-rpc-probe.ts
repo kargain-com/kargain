@@ -1,7 +1,12 @@
 /**
- * CLI: probe every commercial Ponder RPC provider at the configured getLogs window.
- * Exit 0 only when every provider returns verdict `ok`.
- * Human diagnostics on stderr; one JSON summary line on stdout.
+ * CLI: probe every commercial Ponder RPC provider in the writer's env lists
+ * (`PONDER_RPC_URLS_*` + getLogs windows). Exit 0 only when every provider
+ * returns verdict `ok`. Human diagnostics on stderr; one JSON summary line on
+ * stdout.
+ *
+ * Until #145 the writer still reads these env keys — this command remains the
+ * ops check for `.env` changes. The eRPC upstream table has its own command:
+ * `pnpm erpc:upstream-probe`.
  */
 import {
   commercialPonderProbeChainIds,

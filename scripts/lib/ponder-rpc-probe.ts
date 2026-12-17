@@ -1,7 +1,18 @@
 /**
  * Sole owner of Ponder RPC capability probing.
- * Maintainer runs this before any commercial `.env` RPC / getLogs window change.
+ *
+ * - Env path (`probePonderRpcCapability`): writer commercial URLs until #145.
+ * - Table path (`probeErpcUpstreamTable`): ADR 0022 §b admission of the
+ *   production eRPC upstream table (primary vs protected; null/empty never admitted).
  */
+import {
+  type ErpcConfigTable,
+  type ErpcUpstreamRole,
+  type ErpcUpstreamRow,
+  PRODUCTION_ERPC_UPSTREAM_TABLE,
+  productionErpcUpstreamChainIds,
+} from "../../lib/architecture/erpc-upstream-config.js";
+import { commercialErpcGetLogsMaxAllowedRange } from "../../lib/architecture/erpc-writer-transport.js";
 import {
   commercialIndexFromBlock,
   commercialPonderRegistryAddresses,
@@ -22,7 +33,9 @@ export type PonderRpcProbeVerdict =
   | "log_set_mismatch"
   | "unreachable"
   | "rpc_error"
-  | "empty_reference";
+  | "empty_reference"
+  /** Head-only (or candidate) answered empty/null below its floor — never admit. */
+  | "silent_prune";
 
 /**
  * Sole owner of ADR 0013 deploy-refusal classification for probe verdicts.
@@ -40,6 +53,7 @@ export function ponderRpcProbeVerdictRefusesDeploy(
     case "window_rejected":
     case "log_set_mismatch":
     case "empty_reference":
+    case "silent_prune":
     case "unreachable":
     case "rpc_error":
       return true;
@@ -69,6 +83,39 @@ export type PonderRpcProbeResult = {
 export type PonderRpcProbeDeps = {
   fetch?: typeof globalThis.fetch;
   env?: NodeJS.ProcessEnv;
+};
+
+export type ErpcUpstreamProbeResult = {
+  id: string;
+  url: string;
+  chainId: number;
+  role: ErpcUpstreamRole;
+  configuredFloor: number;
+  measuredFloor?: number;
+  verdict: PonderRpcProbeVerdict;
+  /** True when the upstream may sit in the production table under its role. */
+  admitted: boolean;
+  detail?: string;
+};
+
+export type ErpcUpstreamTableProbeResult = {
+  chainId: number;
+  startBlock: number;
+  window: number;
+  addresses: `0x${string}`[];
+  upstreams: ErpcUpstreamProbeResult[];
+  ok: boolean;
+};
+
+export type ErpcUpstreamProbeDeps = {
+  fetch?: typeof globalThis.fetch;
+  table?: ErpcConfigTable;
+  /** Override start block (tests). */
+  startBlock?: number;
+  /** Override getLogs window (tests). */
+  window?: number;
+  /** Override registry addresses (tests). */
+  addresses?: `0x${string}`[];
 };
 
 type JsonRpcResponse = {
@@ -105,8 +152,19 @@ const WINDOW_REJECTED_PATTERNS = [
   /ranges over .+ not supported/i,
 ] as const;
 
+const EARLIEST_AVAILABLE_RE =
+  /earliest available(?:\s+block)?\s*[:=]?\s*(\d+)/i;
+
 export function isWindowRejectedMessage(message: string): boolean {
   return WINDOW_REJECTED_PATTERNS.some((re) => re.test(message));
+}
+
+/** Parse an explicit prune message for a numeric earliest-available floor. */
+export function parseEarliestAvailableFloor(message: string): number | undefined {
+  const m = EARLIEST_AVAILABLE_RE.exec(message);
+  if (!m) return undefined;
+  const n = Number.parseInt(m[1]!, 10);
+  return Number.isFinite(n) ? n : undefined;
 }
 
 async function jsonRpc(
@@ -142,7 +200,7 @@ function classifyRpcFailure(
   body: JsonRpcResponse,
 ): Exclude<
   PonderRpcProbeVerdict,
-  "ok" | "log_set_mismatch" | "chain_mismatch" | "empty_reference"
+  "ok" | "log_set_mismatch" | "chain_mismatch" | "empty_reference" | "silent_prune"
 > {
   const msg = body.error?.message ?? "";
   const msgLower = msg.toLowerCase();
@@ -160,7 +218,8 @@ function classifyRpcFailure(
     msgLower.includes("history") ||
     msgLower.includes("missing trie") ||
     msgLower.includes("not available") ||
-    msgLower.includes("first available")
+    msgLower.includes("first available") ||
+    msgLower.includes("earliest available")
   ) {
     return "history_pruned";
   }
@@ -177,6 +236,7 @@ export function commercialPonderProbeChainIds(): readonly number[] {
 /**
  * Probe every provider in `PONDER_RPC_URLS_<chainId>` at the configured
  * getLogs window against all commercial Ponder registry addresses.
+ * Kept for deploy-preflight until #145 wires preflight through eRPC.
  */
 export async function probePonderRpcCapability(
   chainId: number,
@@ -307,6 +367,316 @@ export async function probeAllCommercialPonderRpcs(
   const out: PonderRpcProbeResult[] = [];
   for (const chainId of commercialPonderProbeChainIds()) {
     out.push(await probePonderRpcCapability(chainId, deps));
+  }
+  return out;
+}
+
+/** Full-history admission (primary floor 0 or protected): must serve start + logs. */
+async function probeFullHistoryUpstream(
+  row: ErpcUpstreamRow,
+  startBlock: number,
+  _networkWindow: number,
+  addresses: `0x${string}`[],
+  fetchFn: typeof globalThis.fetch,
+): Promise<ErpcUpstreamProbeResult> {
+  // Admit at the upstream's own split threshold (ADR 0022 Context 4).
+  // The network getLogsMaxAllowedRange is what Ponder asks eRPC; eRPC splits.
+  const window = row.getLogsAutoSplittingRangeThreshold;
+  const toBlock = startBlock + window - 1;
+  let verdict: PonderRpcProbeVerdict = "ok";
+  let detail: string | undefined;
+
+  try {
+    const chainRes = await jsonRpc(fetchFn, row.endpoint, "eth_chainId", []);
+    if (chainRes.httpStatus === 429 || chainRes.body.error) {
+      verdict = classifyRpcFailure(chainRes.httpStatus, chainRes.body);
+      detail = chainRes.body.error?.message ?? `http ${chainRes.httpStatus}`;
+    } else {
+      const reported = Number.parseInt(String(chainRes.body.result), 16);
+      if (reported !== row.chainId) {
+        verdict = "chain_mismatch";
+        detail = `reported_chain_id=${reported}`;
+      }
+    }
+
+    if (verdict === "ok") {
+      const blockRes = await jsonRpc(fetchFn, row.endpoint, "eth_getBlockByNumber", [
+        toHexBlock(startBlock),
+        false,
+      ]);
+      if (blockRes.httpStatus === 429) {
+        verdict = "rate_limited";
+        detail = `http ${blockRes.httpStatus}`;
+      } else if (blockRes.body.error) {
+        verdict = classifyRpcFailure(blockRes.httpStatus, blockRes.body);
+        detail = blockRes.body.error.message;
+      } else if (blockRes.body.result == null) {
+        verdict = "history_pruned";
+        detail = `eth_getBlockByNumber(${startBlock}) returned null`;
+      } else {
+        const block = blockRes.body.result as { number?: string };
+        const got = Number.parseInt(String(block.number), 16);
+        if (got !== startBlock) {
+          verdict = "history_pruned";
+          detail = `block_number_mismatch got=${got} want=${startBlock}`;
+        }
+      }
+    }
+
+    if (verdict === "ok") {
+      const logsRes = await jsonRpc(fetchFn, row.endpoint, "eth_getLogs", [
+        {
+          fromBlock: toHexBlock(startBlock),
+          toBlock: toHexBlock(toBlock),
+          address: addresses,
+        },
+      ]);
+      if (logsRes.httpStatus === 429) {
+        verdict = "rate_limited";
+        detail = `http ${logsRes.httpStatus}`;
+      } else if (logsRes.body.error) {
+        verdict = classifyRpcFailure(logsRes.httpStatus, logsRes.body);
+        detail = logsRes.body.error.message;
+      } else if (!Array.isArray(logsRes.body.result)) {
+        verdict = "rpc_error";
+        detail = "eth_getLogs result is not an array";
+      } else if (logsRes.body.result.length === 0) {
+        verdict = "empty_reference";
+        detail = "eth_getLogs returned no logs for registry addresses";
+      }
+    }
+  } catch (err) {
+    verdict = "unreachable";
+    detail = err instanceof Error ? err.message : String(err);
+  }
+
+  return {
+    id: row.id,
+    url: row.endpoint,
+    chainId: row.chainId,
+    role: row.role,
+    configuredFloor: row.blockAvailabilityLower,
+    verdict,
+    admitted: verdict === "ok",
+    ...(detail ? { detail } : {}),
+  };
+}
+
+/**
+ * Head-floor primary admission (ADR 0022 §b): below the floor must be an explicit error.
+ * Null block or empty logs → never admitted (`silent_prune`).
+ */
+async function probeHeadFloorUpstream(
+  row: ErpcUpstreamRow,
+  startBlock: number,
+  fetchFn: typeof globalThis.fetch,
+): Promise<ErpcUpstreamProbeResult> {
+  const floor = row.blockAvailabilityLower;
+  const below = Math.max(0, floor > 0 ? floor - 1 : startBlock);
+  let verdict: PonderRpcProbeVerdict = "ok";
+  let detail: string | undefined;
+  let measuredFloor: number | undefined;
+
+  try {
+    const chainRes = await jsonRpc(fetchFn, row.endpoint, "eth_chainId", []);
+    if (chainRes.httpStatus === 429 || chainRes.body.error) {
+      verdict = classifyRpcFailure(chainRes.httpStatus, chainRes.body);
+      detail = chainRes.body.error?.message ?? `http ${chainRes.httpStatus}`;
+    } else {
+      const reported = Number.parseInt(String(chainRes.body.result), 16);
+      if (reported !== row.chainId) {
+        verdict = "chain_mismatch";
+        detail = `reported_chain_id=${reported}`;
+      }
+    }
+
+    if (verdict === "ok") {
+      const blockRes = await jsonRpc(fetchFn, row.endpoint, "eth_getBlockByNumber", [
+        toHexBlock(below),
+        false,
+      ]);
+      if (blockRes.httpStatus === 429) {
+        verdict = "rate_limited";
+        detail = `http ${blockRes.httpStatus}`;
+      } else if (blockRes.body.result == null && !blockRes.body.error) {
+        verdict = "silent_prune";
+        detail = `eth_getBlockByNumber(${below}) returned null — never admit`;
+      } else if (blockRes.body.error) {
+        const classified = classifyRpcFailure(blockRes.httpStatus, blockRes.body);
+        if (classified === "history_pruned") {
+          measuredFloor =
+            parseEarliestAvailableFloor(blockRes.body.error.message ?? "") ??
+            floor;
+          detail = blockRes.body.error.message;
+          // Explicit refuse is required for admission; keep verdict ok for now.
+        } else if (classified === "rate_limited") {
+          verdict = "rate_limited";
+          detail = blockRes.body.error.message;
+        } else {
+          verdict = classified;
+          detail = blockRes.body.error.message;
+        }
+      } else {
+        // Provider answered a block below the configured floor — floor is wrong.
+        verdict = "rpc_error";
+        detail = `eth_getBlockByNumber(${below}) succeeded below configured floor ${floor}`;
+      }
+    }
+
+    if (verdict === "ok") {
+      const logsRes = await jsonRpc(fetchFn, row.endpoint, "eth_getLogs", [
+        {
+          fromBlock: toHexBlock(below),
+          toBlock: toHexBlock(below),
+        },
+      ]);
+      if (logsRes.httpStatus === 429) {
+        verdict = "rate_limited";
+        detail = `http ${logsRes.httpStatus}`;
+      } else if (Array.isArray(logsRes.body.result) && !logsRes.body.error) {
+        // Empty or non-empty array without error below floor = silent skip.
+        verdict = "silent_prune";
+        detail = `eth_getLogs below floor returned array (len=${logsRes.body.result.length}) — never admit`;
+      } else if (logsRes.body.error) {
+        const classified = classifyRpcFailure(logsRes.httpStatus, logsRes.body);
+        if (classified === "history_pruned") {
+          measuredFloor =
+            measuredFloor ??
+            parseEarliestAvailableFloor(logsRes.body.error.message ?? "") ??
+            floor;
+          if (!detail) detail = logsRes.body.error.message;
+        } else if (classified === "rate_limited") {
+          verdict = "rate_limited";
+          detail = logsRes.body.error.message;
+        } else if (classified === "window_rejected") {
+          // Range limit is not a prune shape; still not an explicit history refuse.
+          verdict = "window_rejected";
+          detail = logsRes.body.error.message;
+        } else {
+          verdict = classified;
+          detail = logsRes.body.error.message;
+        }
+      } else {
+        verdict = "rpc_error";
+        detail = "eth_getLogs below floor returned neither error nor array";
+      }
+    }
+
+    // Confirm the configured floor (or measured) is served.
+    if (verdict === "ok") {
+      const checkFloor = measuredFloor ?? floor;
+      if (checkFloor <= 0) {
+        verdict = "rpc_error";
+        detail = "head-floor primary floor must be a positive block number";
+      } else {
+        const atFloor = await jsonRpc(
+          fetchFn,
+          row.endpoint,
+          "eth_getBlockByNumber",
+          [toHexBlock(checkFloor), false],
+        );
+        if (atFloor.httpStatus === 429) {
+          verdict = "rate_limited";
+          detail = `http ${atFloor.httpStatus}`;
+        } else if (atFloor.body.error) {
+          verdict = classifyRpcFailure(atFloor.httpStatus, atFloor.body);
+          detail = atFloor.body.error.message;
+        } else if (atFloor.body.result == null) {
+          verdict = "silent_prune";
+          detail = `eth_getBlockByNumber(${checkFloor}) returned null at configured floor`;
+        }
+      }
+    }
+  } catch (err) {
+    verdict = "unreachable";
+    detail = err instanceof Error ? err.message : String(err);
+  }
+
+  const admitted = verdict === "ok";
+  return {
+    id: row.id,
+    url: row.endpoint,
+    chainId: row.chainId,
+    role: row.role,
+    configuredFloor: floor,
+    ...(measuredFloor != null ? { measuredFloor } : {}),
+    verdict,
+    admitted,
+    ...(detail ? { detail } : {}),
+  };
+}
+
+/**
+ * Probe every upstream in the eRPC table for one chain (ADR 0022 §b).
+ * Floor 0 (primary or protected): must serve start. Floor >0 primary: explicit refuse below.
+ */
+export async function probeErpcUpstreamTableForChain(
+  chainId: number,
+  deps?: ErpcUpstreamProbeDeps,
+): Promise<ErpcUpstreamTableProbeResult> {
+  const table = deps?.table ?? PRODUCTION_ERPC_UPSTREAM_TABLE;
+  const fetchFn = deps?.fetch ?? globalThis.fetch.bind(globalThis);
+  const startBlock = deps?.startBlock ?? commercialIndexFromBlock(chainId);
+  const window =
+    deps?.window ?? commercialErpcGetLogsMaxAllowedRange(chainId);
+  const addresses =
+    deps?.addresses ?? commercialPonderRegistryAddresses(chainId);
+  const rows = table.upstreams.filter((r) => r.chainId === chainId);
+
+  const upstreams: ErpcUpstreamProbeResult[] = [];
+  for (const row of rows) {
+    if (row.blockAvailabilityLower > 0) {
+      if (row.role !== "primary") {
+        upstreams.push({
+          id: row.id,
+          url: row.endpoint,
+          chainId: row.chainId,
+          role: row.role,
+          configuredFloor: row.blockAvailabilityLower,
+          verdict: "rpc_error",
+          admitted: false,
+          detail: "protected upstream must have floor 0 (full history)",
+        });
+        continue;
+      }
+      upstreams.push(await probeHeadFloorUpstream(row, startBlock, fetchFn));
+    } else {
+      upstreams.push(
+        await probeFullHistoryUpstream(
+          row,
+          startBlock,
+          window,
+          addresses,
+          fetchFn,
+        ),
+      );
+    }
+  }
+
+  return {
+    chainId,
+    startBlock,
+    window,
+    addresses,
+    upstreams,
+    ok: upstreams.length > 0 && upstreams.every((u) => u.admitted),
+  };
+}
+
+/** Probe the production (or injected) eRPC upstream table for every chain. */
+export async function probeErpcUpstreamTable(
+  deps?: ErpcUpstreamProbeDeps,
+): Promise<ErpcUpstreamTableProbeResult[]> {
+  const table = deps?.table ?? PRODUCTION_ERPC_UPSTREAM_TABLE;
+  const chainIds =
+    deps?.table != null
+      ? [
+          ...new Set(table.upstreams.map((r) => r.chainId)),
+        ].sort((a, b) => a - b)
+      : productionErpcUpstreamChainIds();
+  const out: ErpcUpstreamTableProbeResult[] = [];
+  for (const chainId of chainIds) {
+    out.push(await probeErpcUpstreamTableForChain(chainId, deps));
   }
   return out;
 }

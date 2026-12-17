@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const KIND = process.argv[2] || "history";
 const PORT = Number(process.env.PORT || "18545");
-const FLOOR = Number(process.env.HEAD_FLOOR || "59000000");
+const FLOOR = Number(process.env.HEAD_FLOOR || "59500000");
 const START = 46_119_704;
 const START_HASH =
   "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
