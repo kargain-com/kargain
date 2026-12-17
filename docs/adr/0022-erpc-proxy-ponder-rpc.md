@@ -47,7 +47,7 @@ The Ponder writer reaches public keyless RPC providers through a self-hosted [eR
 
 - **Primary** — carries tip traffic and failover. Floor is 0 when the provider holds full history, otherwise the measured head floor (explicit refuse below it). Score `overall: 2`.
 - **Protected** — tight quota: low score (`overall: 0.2`), start-block / below-floor history and planned backfill only. Never sized for steady tip.
-- **Each chain has at least two primaries from different vendors.** Where that is not available today, this ADR states so for that chain and the consequence (tip falls onto the protected budget when the sole primary fails → writer exit-75 until recovery). As of 2026-12-17: Base Sepolia has two primaries (thirdweb + publicnode); Ethereum Sepolia has one primary (drpc) until a second vendor is admitted.
+- **Each chain has at least two primaries from different vendors.** Where that is not available today, this ADR states so for that chain and the consequence (tip falls onto the protected budget when the sole primary fails → writer exit-75 until recovery). As of 2026-12-17 (cutover #145): Base Sepolia has two primaries (thirdweb + publicnode); Ethereum Sepolia has two primaries (drpc + thirdweb).
 
 ### c. Routing proof
 
@@ -93,7 +93,7 @@ eRPC’s own state poller uses `eth_getBlockByNumber` with `params:["…", false
 
 This protects the Tenderly gateway’s daily **byte** budget (Context 3): tip full-tx stays on primaries; poller headers are small; there is no tip allocation on the protected counter. Using Context 3’s tip measurement (~8 MB / 10 min ≈ 1.15 GB/day if tip egress hits one address unchecked), keeping full-tx tip off the gateway is what keeps that source under 1 GB/day.
 
-**When a primary budget is spent or every primary of a chain refuses:** tip may reach protected and spend its tight budget quickly → eRPC returns `ErrUpstreamRateLimitRuleExceeded` (HTTP 429) → writer exit-75. On Ethereum Sepolia (one primary today) that is the stated consequence of §b until a second primary is admitted. The Docker harness shows tip on primaries only while healthy, primary→primary failover, and a protected budget that sees no tip reads while any primary is healthy; planted: remove one primary, tip still served from the other.
+**When a primary budget is spent or every primary of a chain refuses:** tip may reach protected and spend its tight budget quickly → eRPC returns `ErrUpstreamRateLimitRuleExceeded` (HTTP 429) → writer exit-75. With two primaries per commercial chain (Base: thirdweb + publicnode; Eth: drpc + thirdweb), tip failover is primary→primary while any primary remains healthy. The Docker harness shows tip on primaries only while healthy, primary→primary failover, and a protected budget that sees no tip reads while any primary is healthy; planted: remove one primary, tip still served from the other.
 
 ### e. Cache
 

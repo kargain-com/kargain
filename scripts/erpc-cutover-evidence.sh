@@ -127,52 +127,67 @@ ERPC_IMAGE="$ERPC_IMAGE" PONDER_IMAGE="$PONDER_IMAGE" POSTGRES_PASSWORD="$POSTGR
   ERPC_CONFIG_PATH=scripts/erpc/config/production.ts \
   "${COMPOSE[@]}" up -d --force-recreate ponder
 
-echo "==> wait for ponder /status (both chains near tip)"
+echo "==> wait for ponder tip (both chains; OPERATIONS tip check)"
 # Full backfill from registry start blocks; bound so a hang is named.
+# Tip = /ready 200, or /status block numbers within TIP_LAG_MAX of public RPC.
 TIP_DEADLINE_SECS="${TIP_DEADLINE_SECS:-21600}" # 6h
+TIP_LAG_MAX="${TIP_LAG_MAX:-30}"
 started=$SECONDS
 tip_ok=0
 while (( SECONDS - started < TIP_DEADLINE_SECS )); do
+  ready_code="$(curl -sf -o /dev/null -w "%{http_code}" "${PONDER_HTTP}/ready" 2>/dev/null || echo 000)"
   if status_json="$(curl -sf "${PONDER_HTTP}/status" 2>/dev/null)"; then
     printf '%s\n' "$status_json" >"${EVIDENCE_DIR}/status-latest.json"
-    # Ponder /status is an array of per-chain objects with ready / block info.
     if node --import tsx -e '
 const fs = await import("node:fs");
 const raw = fs.readFileSync(process.argv[1], "utf8");
+const lagMax = Number(process.argv[2]);
+const readyCode = process.argv[3];
 let data;
 try { data = JSON.parse(raw); } catch { process.exit(2); }
-const rows = Array.isArray(data) ? data : (data.chains ?? data.status ?? [data]);
-if (!Array.isArray(rows) || rows.length < 2) process.exit(3);
-let ok = 0;
-for (const row of rows) {
-  const id = Number(row.chainId ?? row.id ?? row.networkId);
-  const ready = row.ready === true || row.status === "ready";
-  const lag = row.block?.lag ?? row.lag ?? row.blockLag;
-  const nearTip = lag == null || Number(lag) <= 30;
-  if ((id === 84532 || id === 11155111) && ready && nearTip) ok++;
-  console.log(`status_row chain=${id} ready=${ready} lag=${lag}`);
+// Ponder /status: { baseSepolia: { id, block: { number } }, ethereumSepolia: { … } }
+const rows = [];
+if (data && typeof data === "object" && !Array.isArray(data)) {
+  for (const [name, row] of Object.entries(data)) {
+    if (row && typeof row === "object" && "id" in row) {
+      rows.push({ name, id: Number(row.id), number: Number(row.block?.number) });
+    }
+  }
 }
-process.exit(ok >= 2 ? 0 : 1);
-' "${EVIDENCE_DIR}/status-latest.json"; then
+async function tip(chainId) {
+  const urls = {
+    84532: "https://base-sepolia-rpc.publicnode.com",
+    11155111: "https://sepolia.drpc.org",
+  };
+  const url = urls[chainId];
+  if (!url) return null;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] }),
+  });
+  const body = await res.json();
+  return parseInt(body.result, 16);
+}
+let near = 0;
+for (const row of rows) {
+  if (row.id !== 84532 && row.id !== 11155111) continue;
+  if (!Number.isFinite(row.number)) {
+    console.log(`status_row chain=${row.id} name=${row.name} number=missing`);
+    continue;
+  }
+  const rpcTip = await tip(row.id);
+  const lag = rpcTip == null ? null : rpcTip - row.number;
+  const ok = lag != null && lag >= 0 && lag <= lagMax;
+  if (ok) near++;
+  console.log(`status_row chain=${row.id} name=${row.name} indexed=${row.number} rpcTip=${rpcTip} lag=${lag} near=${ok}`);
+}
+if (readyCode === "200" && near >= 2) process.exit(0);
+if (near >= 2) process.exit(0);
+process.exit(1);
+' "${EVIDENCE_DIR}/status-latest.json" "$TIP_LAG_MAX" "$ready_code"; then
       tip_ok=1
       break
-    fi
-  fi
-  # Also accept /ready 200 once both tips are live.
-  if curl -sf -o /dev/null -w "%{http_code}" "${PONDER_HTTP}/ready" 2>/dev/null | grep -q 200; then
-    if status_json="$(curl -sf "${PONDER_HTTP}/status" 2>/dev/null)"; then
-      printf '%s\n' "$status_json" >"${EVIDENCE_DIR}/status-latest.json"
-      if node --import tsx -e '
-const fs = await import("node:fs");
-const raw = fs.readFileSync(process.argv[1], "utf8");
-let data; try { data = JSON.parse(raw); } catch { process.exit(2); }
-const rows = Array.isArray(data) ? data : (data.chains ?? [data]);
-const ids = new Set(rows.map((r) => Number(r.chainId ?? r.id)));
-process.exit(ids.has(84532) && ids.has(11155111) ? 0 : 1);
-' "${EVIDENCE_DIR}/status-latest.json"; then
-        tip_ok=1
-        break
-      fi
     fi
   fi
   sleep 30

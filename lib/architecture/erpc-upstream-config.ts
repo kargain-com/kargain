@@ -112,6 +112,14 @@ function scoreFor(row: ErpcUpstreamRow): number {
   return row.role === "primary" ? PRIMARY_SCORE : PROTECTED_SCORE;
 }
 
+/**
+ * eRPC’s default outbound User-Agent is `erpc (…)` (`clients/http_json_rpc_client.go`).
+ * Cloudflare on thirdweb (and similar edges) returns 403 for that token → eRPC maps it
+ * to `ErrEndpointUnauthorized` and the primary never carries history. Override on every
+ * upstream so public keyless peers stay reachable from Compose egress.
+ */
+export const ERPC_UPSTREAM_USER_AGENT = "kargain-indexer/1";
+
 function buildUpstream(row: ErpcUpstreamRow, table: ErpcConfigTable): Record<string, unknown> {
   const isProtected = row.role === "protected";
   const evm: Record<string, unknown> = {
@@ -138,6 +146,12 @@ function buildUpstream(row: ErpcUpstreamRow, table: ErpcConfigTable): Record<str
           overall: scoreFor(row),
         },
       ],
+    },
+    // Per-upstream jsonRpc (not upstreamDefaults): explicit block disables default merge.
+    jsonRpc: {
+      headers: {
+        "User-Agent": ERPC_UPSTREAM_USER_AGENT,
+      },
     },
     evm,
   };
@@ -209,7 +223,8 @@ export function buildErpcConfig(table: ErpcConfigTable): Record<string, unknown>
             chainId,
             getLogsMaxAllowedRange: commercialErpcGetLogsMaxAllowedRange(chainId),
             getLogsSplitOnError: true,
-            getLogsSplitConcurrency: 4,
+            // Keep low: public keyless peers cordon on burst (thirdweb capacity).
+            getLogsSplitConcurrency: 1,
           },
         })),
         upstreams: table.upstreams.map((row) => buildUpstream(row, table)),
@@ -265,6 +280,7 @@ function protectedBudget(id: string): ErpcBudgetSpec {
  */
 export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
   budgets: [
+    // Shared across both thirdweb upstreams (same Cloudflare edge / client IP).
     primaryBudget("budget-thirdweb"),
     primaryBudget("budget-publicnode-84532"),
     primaryBudget("budget-drpc-11155111"),
@@ -300,8 +316,7 @@ export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
       blockAvailabilityLower: 0,
       getLogsAutoSplittingRangeThreshold: 10_000,
     },
-    // Ethereum Sepolia — one primary today (drpc); second primary not yet
-    // admitted (ADR §b correction). Protected Tenderly shares the gateway budget.
+    // Ethereum Sepolia — two primaries (drpc + thirdweb) + protected Tenderly.
     {
       id: "11155111-drpc",
       endpoint: "https://sepolia.drpc.org",
@@ -310,6 +325,15 @@ export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
       rateLimitBudget: "budget-drpc-11155111",
       blockAvailabilityLower: 0,
       getLogsAutoSplittingRangeThreshold: 100,
+    },
+    {
+      id: "11155111-thirdweb",
+      endpoint: "https://11155111.rpc.thirdweb.com",
+      chainId: 11155111,
+      role: "primary",
+      rateLimitBudget: "budget-thirdweb",
+      blockAvailabilityLower: 0,
+      getLogsAutoSplittingRangeThreshold: 1_000,
     },
     {
       id: "11155111-tenderly",
