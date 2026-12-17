@@ -2,6 +2,9 @@
  * Sole owner of commercial eRPC upstream tables and the config builder (ADR 0022 §g).
  * Production and the Docker harness differ only by the table they pass — no other switch.
  * Imports only erpc-writer-transport (data-only ranges). Never imported by the writer.
+ *
+ * Roles (ADR 0022 §b correction 2026-12-17): primary vs protected are about quota,
+ * not history depth. Primaries carry tip; protected stay on a tight budget.
  */
 
 import {
@@ -11,8 +14,19 @@ import {
   ERPC_PROJECT_ID,
 } from "./erpc-writer-transport";
 
-/** History serves the start block; head_only sits above a measured floor. */
-export type ErpcUpstreamRole = "history" | "head_only";
+/**
+ * Routing role (ADR 0022 §b correction 2026-12-17).
+ * - primary: tip + failover; floor 0 when full history, else measured head floor.
+ * - protected: tight quota; start / below-floor / planned backfill only.
+ */
+export type ErpcUpstreamRole = "primary" | "protected";
+
+/** One rate-limit budget id. Shared when upstreams draw on one vendor quota. */
+export type ErpcBudgetSpec = {
+  id: string;
+  maxCount: number;
+  period: string;
+};
 
 /** One admitted upstream row (probe owns admission; this table records the result). */
 export type ErpcUpstreamRow = {
@@ -20,38 +34,51 @@ export type ErpcUpstreamRow = {
   endpoint: string;
   chainId: number;
   role: ErpcUpstreamRole;
+  /** Budget id — upstreams that share a vendor quota share this id (§d correction). */
+  rateLimitBudget: string;
   /** `evm.blockAvailability.lower.exactBlock`. */
   blockAvailabilityLower: number;
   /** Per-upstream getLogs auto-split threshold (probe window). */
   getLogsAutoSplittingRangeThreshold: number;
   /**
-   * Optional score override. Default: history 0.2, head_only 2 (ADR 0022 §d).
+   * Optional score override. Default: primary 2, protected 0.2 (ADR 0022 §d).
    * Harness plants may raise this (e.g. empty peer).
    */
   scoreOverall?: number;
 };
 
 /**
- * Input to {@link buildErpcConfig}. Upstream list is required; other fields are
- * production defaults unless a harness plant mutates them.
+ * Input to {@link buildErpcConfig}. Upstream list and budgets are required;
+ * other fields are production defaults unless a harness plant mutates them.
  */
 export type ErpcConfigTable = {
   upstreams: readonly ErpcUpstreamRow[];
+  budgets: readonly ErpcBudgetSpec[];
   /** Finalized block memory cache (ADR 0022 §e). Default true. */
   cacheEnabled?: boolean;
-  /** History request budget maxCount (ADR 0022 §d). Default 144. */
-  historyBudgetMaxCount?: number;
-  /** History request budget period. Default "1h". */
-  historyBudgetPeriod?: string;
-  /** History state poller interval. Default "5m". */
-  historyStatePollerInterval?: string;
+  /** Protected-upstream state poller interval. Default "5m". */
+  protectedStatePollerInterval?: string;
   logLevel?: string;
 };
 
-const HISTORY_SCORE = 0.2;
-const HEAD_SCORE = 2;
-const HISTORY_BUDGET_ID = "history-budget";
-const HEAD_BUDGET_ID = "head-budget";
+const PRIMARY_SCORE = 2;
+const PROTECTED_SCORE = 0.2;
+
+/**
+ * Writer tip poll ≈ 1/s per chain → 3600/h (#140 / #141).
+ * eRPC primary state poller at default 30 s → 2 req/tick × 120 = 240/h
+ * (`architecture/evm/evm_state_poller.go` L502–~600; `common/defaults.go` L2175–2179).
+ * Primary budget must carry tip: 3600 + 240 + margin.
+ */
+export const ERPC_PRIMARY_BUDGET_MAX_COUNT = 10_000;
+export const ERPC_PRIMARY_BUDGET_PERIOD = "1h";
+
+/**
+ * Protected budget without tip (§d correction 2026-12-17):
+ * state poller at 5 m (2×12=24/h) + planned backfill 60/h = 84/h.
+ */
+export const ERPC_PROTECTED_BUDGET_MAX_COUNT = 84;
+export const ERPC_PROTECTED_BUDGET_PERIOD = "1h";
 
 function memoryCache(): Record<string, unknown> {
   return {
@@ -82,11 +109,11 @@ function memoryCache(): Record<string, unknown> {
 
 function scoreFor(row: ErpcUpstreamRow): number {
   if (row.scoreOverall != null) return row.scoreOverall;
-  return row.role === "history" ? HISTORY_SCORE : HEAD_SCORE;
+  return row.role === "primary" ? PRIMARY_SCORE : PROTECTED_SCORE;
 }
 
 function buildUpstream(row: ErpcUpstreamRow, table: ErpcConfigTable): Record<string, unknown> {
-  const isHistory = row.role === "history";
+  const isProtected = row.role === "protected";
   const evm: Record<string, unknown> = {
     chainId: row.chainId,
     getLogsAutoSplittingRangeThreshold: row.getLogsAutoSplittingRangeThreshold,
@@ -94,14 +121,14 @@ function buildUpstream(row: ErpcUpstreamRow, table: ErpcConfigTable): Record<str
       lower: { exactBlock: row.blockAvailabilityLower },
     },
   };
-  if (isHistory) {
+  if (isProtected) {
     evm.statePollerInterval =
-      table.historyStatePollerInterval ?? "5m";
+      table.protectedStatePollerInterval ?? "5m";
   }
   return {
     id: row.id,
     endpoint: row.endpoint,
-    rateLimitBudget: isHistory ? HISTORY_BUDGET_ID : HEAD_BUDGET_ID,
+    rateLimitBudget: row.rateLimitBudget,
     rateLimitAutoTune: { enabled: false },
     routing: {
       scoreMultipliers: [
@@ -130,6 +157,17 @@ export function buildErpcConfig(table: ErpcConfigTable): Record<string, unknown>
   if (table.upstreams.length === 0) {
     throw new Error("buildErpcConfig: upstream table is empty");
   }
+  if (table.budgets.length === 0) {
+    throw new Error("buildErpcConfig: budget list is empty");
+  }
+  const budgetIds = new Set(table.budgets.map((b) => b.id));
+  for (const row of table.upstreams) {
+    if (!budgetIds.has(row.rateLimitBudget)) {
+      throw new Error(
+        `buildErpcConfig: upstream ${row.id} references unknown budget ${row.rateLimitBudget}`,
+      );
+    }
+  }
   const chainIds = chainIdsInTable(table);
   for (const chainId of chainIds) {
     // Refuse unknown chains rather than inventing a range.
@@ -146,28 +184,16 @@ export function buildErpcConfig(table: ErpcConfigTable): Record<string, unknown>
     },
     metrics: { enabled: false },
     rateLimiters: {
-      budgets: [
-        {
-          id: HISTORY_BUDGET_ID,
-          rules: [
-            {
-              method: "*",
-              maxCount: table.historyBudgetMaxCount ?? 144,
-              period: table.historyBudgetPeriod ?? "1h",
-            },
-          ],
-        },
-        {
-          id: HEAD_BUDGET_ID,
-          rules: [
-            {
-              method: "*",
-              maxCount: 5000,
-              period: "1s",
-            },
-          ],
-        },
-      ],
+      budgets: table.budgets.map((b) => ({
+        id: b.id,
+        rules: [
+          {
+            method: "*",
+            maxCount: b.maxCount,
+            period: b.period,
+          },
+        ],
+      })),
     },
     projects: [
       {
@@ -207,59 +233,88 @@ export function productionErpcUpstreamChainIds(): number[] {
   return chainIdsInTable(PRODUCTION_ERPC_UPSTREAM_TABLE);
 }
 
+function primaryBudget(id: string): ErpcBudgetSpec {
+  return {
+    id,
+    maxCount: ERPC_PRIMARY_BUDGET_MAX_COUNT,
+    period: ERPC_PRIMARY_BUDGET_PERIOD,
+  };
+}
+
+function protectedBudget(id: string): ErpcBudgetSpec {
+  return {
+    id,
+    maxCount: ERPC_PROTECTED_BUDGET_MAX_COUNT,
+    period: ERPC_PROTECTED_BUDGET_PERIOD,
+  };
+}
+
 /**
- * Production upstream table (ADR 0022 Context 4 / #144).
+ * Production upstream table (ADR 0022 §b/§d correction 2026-12-17 / #144).
  * Floors and thresholds from probe admission; no secrets; public keyless only.
- * Never admits a provider that answers null/empty below its floor (ADR 0022 §b).
+ * Never admits a provider that answers null/empty below its floor.
+ *
+ * Budgets match vendor quota scope: Tenderly gateway egress is per client
+ * address across both chains → one shared protected budget. Every other
+ * provider has its own primary budget sized for tip (3600/h + poller).
  */
 export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
+  budgets: [
+    primaryBudget("budget-thirdweb"),
+    primaryBudget("budget-publicnode-84532"),
+    primaryBudget("budget-drpc-11155111"),
+    // Shared across both Tenderly gateway upstreams (per-address egress).
+    protectedBudget("budget-tenderly-gateway"),
+  ],
   upstreams: [
-    // Base Sepolia (84532) — history (two vendors)
+    // Base Sepolia — two primaries (different vendors) + protected Tenderly
     {
       id: "84532-thirdweb",
       endpoint: "https://84532.rpc.thirdweb.com",
       chainId: 84532,
-      role: "history",
+      role: "primary",
+      rateLimitBudget: "budget-thirdweb",
       blockAvailabilityLower: 0,
+      getLogsAutoSplittingRangeThreshold: 1_000,
+    },
+    {
+      id: "84532-publicnode",
+      endpoint: "https://base-sepolia-rpc.publicnode.com",
+      chainId: 84532,
+      role: "primary",
+      rateLimitBudget: "budget-publicnode-84532",
+      blockAvailabilityLower: 59_500_000,
       getLogsAutoSplittingRangeThreshold: 1_000,
     },
     {
       id: "84532-tenderly",
       endpoint: "https://base-sepolia.gateway.tenderly.co",
       chainId: 84532,
-      role: "history",
+      role: "protected",
+      rateLimitBudget: "budget-tenderly-gateway",
       blockAvailabilityLower: 0,
       getLogsAutoSplittingRangeThreshold: 10_000,
     },
-    // Base Sepolia — head-only (measured floor 2026-12-17: earliest available 59_500_000)
-    {
-      id: "84532-publicnode",
-      endpoint: "https://base-sepolia-rpc.publicnode.com",
-      chainId: 84532,
-      role: "head_only",
-      blockAvailabilityLower: 59_500_000,
-      getLogsAutoSplittingRangeThreshold: 1_000,
-    },
-    // sepolia.base.org: getLogs below floor returned a non-error array (silent) — never admit.
-    // Ethereum Sepolia (11155111) — history (two vendors; not the same sole vendor as 84532)
-    {
-      id: "11155111-tenderly",
-      endpoint: "https://sepolia.gateway.tenderly.co",
-      chainId: 11155111,
-      role: "history",
-      blockAvailabilityLower: 0,
-      getLogsAutoSplittingRangeThreshold: 100,
-    },
+    // Ethereum Sepolia — one primary today (drpc); second primary not yet
+    // admitted (ADR §b correction). Protected Tenderly shares the gateway budget.
     {
       id: "11155111-drpc",
       endpoint: "https://sepolia.drpc.org",
       chainId: 11155111,
-      role: "history",
+      role: "primary",
+      rateLimitBudget: "budget-drpc-11155111",
       blockAvailabilityLower: 0,
       getLogsAutoSplittingRangeThreshold: 100,
     },
-    // Ethereum Sepolia head-only: publicnode is history_pruned on Context 4;
-    // admit only after probe shows explicit refuse (not null/empty). Omitted until then.
+    {
+      id: "11155111-tenderly",
+      endpoint: "https://sepolia.gateway.tenderly.co",
+      chainId: 11155111,
+      role: "protected",
+      rateLimitBudget: "budget-tenderly-gateway",
+      blockAvailabilityLower: 0,
+      getLogsAutoSplittingRangeThreshold: 100,
+    },
   ],
 };
 

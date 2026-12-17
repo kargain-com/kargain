@@ -1243,7 +1243,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     id: "ponder-rpc-capability",
     owner:
       "scripts/lib/ponder-rpc-probe.ts · scripts/lib/ponder-env.ts · lib/architecture/erpc-upstream-config.ts",
-    rule: "eRPC upstream admission reads the production upstream table (ADR 0022 §b: history vs head_only; null/empty never admitted); writer commercial RPC remains PONDER_RPC_URLS_<chainId> + PONDER_GETLOGS_BLOCK_RANGE_<chainId> until #145; no URL defaults; no maxRequestsPerSecond",
+    rule: "eRPC upstream admission reads the production upstream table (ADR 0022 §b: primary vs protected; null/empty never admitted) via pnpm erpc:upstream-probe; writer commercial RPC remains PONDER_RPC_URLS_<chainId> + PONDER_GETLOGS_BLOCK_RANGE_<chainId> until #145 and stays probed by pnpm ponder:rpc-probe; no URL defaults; no maxRequestsPerSecond",
     guardTests: [
       "ponder-rpc-probe.test.ts",
       "ponder-rpc-runtime-policy.test.ts",

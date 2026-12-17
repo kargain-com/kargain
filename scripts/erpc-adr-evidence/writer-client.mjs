@@ -5,9 +5,9 @@
  * hit logs (unreliable on Docker Desktop file shares).
  *
  * Modes via EVIDENCE_MODE:
- *   design | failover-tip | cache-warm | cache-after-history-stop |
- *   budget-exhaust | poller-idle | plant-low-floor | plant-empty-logs |
- *   plant-cache-disabled-after-history-stop
+ *   design | failover-tip | failover-primary-removed | cache-warm |
+ *   cache-after-covering-stop | budget-exhaust | poller-idle |
+ *   plant-low-floor | plant-empty-logs | plant-cache-disabled-after-covering-stop
  */
 const ERPC = process.env.ERPC_URL || "http://127.0.0.1:14000/main/evm/84532";
 const MODE = process.env.EVIDENCE_MODE || "design";
@@ -17,6 +17,10 @@ const HEAD = 60_000_100;
 const START_HASH =
   "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const MARKER = "0x00000000000000000000000000000000000000aa";
+
+const PORT_PRIMARY_A = 18545;
+const PORT_PRIMARY_B = 18546;
+const PORT_PROTECTED = 18547;
 
 /**
  * @returns {Promise<{ ok: boolean, result: unknown, error: unknown, upstream: string, upstreams: string, status: number }>}
@@ -98,11 +102,47 @@ function hasMarker(result) {
   );
 }
 
+async function mockCounters(port) {
+  const res = await fetch(`http://127.0.0.1:${port}/counters`);
+  assert(res.ok, `counters ${port}: HTTP ${res.status}`);
+  return res.json();
+}
+
+async function mockReset(port) {
+  const res = await fetch(`http://127.0.0.1:${port}/reset`, { method: "POST" });
+  assert(res.ok, `reset ${port}: HTTP ${res.status}`);
+  return res.json();
+}
+
 async function design() {
   await waitReady();
 
   const chain = await rpc("eth_chainId", []);
   assert(chain.ok, `eth_chainId: ${JSON.stringify(chain.error)}`);
+
+  // By-hash BEFORE any numeric start fetch so eRPC has not mapped the hash
+  // (ADR §c fail-open). primary_b refuses; a covering primary answers.
+  const byHash = await rpc("eth_getBlockByHash", [START_HASH, false]);
+  assert(
+    byHash.ok && byHash.result != null,
+    `by-hash: ${JSON.stringify(byHash.error)}`,
+  );
+  assert(
+    byHash.result.hash === START_HASH ||
+      byHash.result.number === `0x${START.toString(16)}`,
+    "by-hash result must be the start block",
+  );
+  assert(
+    byHash.upstream === "primary_a" ||
+      byHash.upstream === "protected" ||
+      byHash.upstreams.includes("primary_a") ||
+      byHash.upstreams.includes("protected"),
+    `by-hash must be answered by a covering upstream (upstream=${byHash.upstream}; ${byHash.upstreams})`,
+  );
+  assert(
+    byHash.upstreams.includes("primary_b"),
+    `by-hash fail-open must try primary_b (got ${byHash.upstreams})`,
+  );
 
   const startBlock = await rpc("eth_getBlockByNumber", [
     `0x${START.toString(16)}`,
@@ -112,10 +152,11 @@ async function design() {
     startBlock.ok && startBlock.result != null,
     `start block: ${JSON.stringify(startBlock.error)}`,
   );
+  // Floor-0 primary preferred over protected for start.
   assert(
-    startBlock.upstream === "history" ||
-      startBlock.upstreams.includes("history"),
-    `start must come from history (upstream=${startBlock.upstream})`,
+    startBlock.upstream === "primary_a" ||
+      startBlock.upstreams.includes("primary_a"),
+    `start must come from primary_a (upstream=${startBlock.upstream})`,
   );
 
   const crossFrom = FLOOR - 50;
@@ -128,61 +169,44 @@ async function design() {
     },
   ]);
   assert(catchup.ok, `unsplit catchup: ${JSON.stringify(catchup.error)}`);
-  assert(hasMarker(catchup.result), "catchup must carry history marker log");
+  assert(hasMarker(catchup.result), "catchup must carry covering marker log");
   assert(
-    catchup.upstream === "history",
-    `catchup upstream must be history (got ${catchup.upstream}; ${catchup.upstreams})`,
+    catchup.upstream === "primary_a" || catchup.upstream === "protected",
+    `catchup must be a covering upstream (got ${catchup.upstream}; ${catchup.upstreams})`,
   );
 
-  // Tip polls with full transactions (writer pattern) — must prefer head.
-  await mockReset(18545);
-  await mockReset(18546);
-  let headTip = 0;
-  let historyTip = 0;
+  // Tip polls with full transactions — must stay on primaries; protected = 0.
+  await mockReset(PORT_PRIMARY_A);
+  await mockReset(PORT_PRIMARY_B);
+  await mockReset(PORT_PROTECTED);
+  let primaryTip = 0;
+  let protectedTip = 0;
   for (let i = 0; i < 10; i++) {
     const tip = await rpc("eth_getBlockByNumber", [
       `0x${(HEAD + i).toString(16)}`,
       true,
     ]);
     assert(tip.ok && tip.result != null, `tip ${i}: ${JSON.stringify(tip.error)}`);
-    if (tip.upstream === "head_refuse") headTip += 1;
-    if (tip.upstream === "history") historyTip += 1;
+    if (tip.upstream === "primary_a" || tip.upstream === "primary_b") {
+      primaryTip += 1;
+    }
+    if (tip.upstream === "protected") protectedTip += 1;
   }
-  assert(headTip >= 8, `head tip hits expected ≥8, got ${headTip}`);
-  assert(historyTip <= 2, `history tip hits expected ≤2, got ${historyTip}`);
+  assert(primaryTip >= 8, `primary tip hits expected ≥8, got ${primaryTip}`);
+  assert(protectedTip === 0, `protected tip hits expected 0, got ${protectedTip}`);
 
-  const historyC = await mockCounters(18545);
-  const headC = await mockCounters(18546);
+  const protectedC = await mockCounters(PORT_PROTECTED);
+  const primaryAC = await mockCounters(PORT_PRIMARY_A);
+  const primaryBC = await mockCounters(PORT_PRIMARY_B);
   assert(
-    Number(historyC.fullTxTip || 0) === 0,
-    `history must receive 0 full-tx tip hits while head healthy (got ${historyC.fullTxTip})`,
+    Number(protectedC.fullTxTip || 0) === 0,
+    `protected must receive 0 full-tx tip hits while primaries healthy (got ${protectedC.fullTxTip})`,
   );
+  const primaryFullTx =
+    Number(primaryAC.fullTxTip || 0) + Number(primaryBC.fullTxTip || 0);
   assert(
-    Number(headC.fullTxTip || 0) >= 8,
-    `head must serve full-tx tip hits (got ${headC.fullTxTip})`,
-  );
-  const historyFullTxHits = Number(historyC.fullTxTip || 0);
-  const headFullTxHits = Number(headC.fullTxTip || 0);
-
-  const byHash = await rpc("eth_getBlockByHash", [START_HASH, false]);
-  assert(
-    byHash.ok && byHash.result != null,
-    `by-hash: ${JSON.stringify(byHash.error)}`,
-  );
-  assert(
-    byHash.result.hash === START_HASH ||
-      byHash.result.number === `0x${START.toString(16)}`,
-    "by-hash result must be the start block",
-  );
-  assert(
-    byHash.upstream === "history" ||
-      byHash.upstreams.includes("history=sweep:success"),
-    `by-hash must be answered by history (upstream=${byHash.upstream}; ${byHash.upstreams})`,
-  );
-  assert(
-    byHash.upstreams.includes("head_refuse") &&
-      byHash.upstreams.includes("history"),
-    `by-hash must try head_refuse then history (got ${byHash.upstreams})`,
+    primaryFullTx >= 8,
+    `primaries must serve full-tx tip hits (got ${primaryFullTx})`,
   );
 
   const frag = await rpc("eth_getLogs", [
@@ -194,8 +218,8 @@ async function design() {
   ]);
   assert(frag.ok, `fragment: ${JSON.stringify(frag.error)}`);
   assert(
-    frag.upstream === "history",
-    `fragment upstream must be history (got ${frag.upstream})`,
+    frag.upstream === "primary_a" || frag.upstream === "protected",
+    `fragment upstream must cover below floor (got ${frag.upstream})`,
   );
 
   console.log(
@@ -203,10 +227,10 @@ async function design() {
       {
         mode: "design",
         ok: true,
-        tip: { head: headTip, history: historyTip },
+        tip: { primary: primaryTip, protected: protectedTip },
         tip_full_tx_hits: {
-          head: headFullTxHits,
-          history: historyFullTxHits,
+          primary: primaryFullTx,
+          protected: Number(protectedC.fullTxTip || 0),
         },
         by_hash: {
           upstream: byHash.upstream,
@@ -220,43 +244,32 @@ async function design() {
 }
 
 /**
- * After a quiet window with no client traffic, history should not see a
- * 30s-default poller cadence (production history uses statePollerInterval 5m).
- * Count only latest/finalized block polls (evm_state_poller.go shape).
+ * Protected uses statePollerInterval 5m — no latest/finalized during a 45s quiet.
+ * Primaries keep the default 30s poller.
  */
-async function mockCounters(port) {
-  const res = await fetch(`http://127.0.0.1:${port}/counters`);
-  assert(res.ok, `counters ${port}: HTTP ${res.status}`);
-  return res.json();
-}
-
-async function mockReset(port) {
-  const res = await fetch(`http://127.0.0.1:${port}/reset`, { method: "POST" });
-  assert(res.ok, `reset ${port}: HTTP ${res.status}`);
-  return res.json();
-}
-
 async function pollerIdle() {
-  // Counters were reset by the harness before the quiet window.
-  const history = await mockCounters(18545);
-  const head = await mockCounters(18546);
-  const historyPolls = Number(history.latest || 0) + Number(history.finalized || 0);
-  // At default 30s: ≥2 ticks × 2 methods over ~45s (≥4). At 5m: 0 after sync.
+  const protectedC = await mockCounters(PORT_PROTECTED);
+  const protectedPolls =
+    Number(protectedC.latest || 0) + Number(protectedC.finalized || 0);
   assert(
-    historyPolls === 0,
-    `history latest+finalized idle polls expected 0 at 5m interval (got latest=${history.latest} finalized=${history.finalized})`,
+    protectedPolls === 0,
+    `protected latest+finalized idle polls expected 0 at 5m interval (got latest=${protectedC.latest} finalized=${protectedC.finalized})`,
   );
   console.log(
     JSON.stringify({
       mode: "poller-idle",
       ok: true,
-      history: { latest: history.latest, finalized: history.finalized },
-      head_refuse: { latest: head.latest, finalized: head.finalized },
-      window_note: "45s quiet; 5m statePollerInterval on history → 0 latest/finalized",
+      protected: {
+        latest: protectedC.latest,
+        finalized: protectedC.finalized,
+      },
+      window_note:
+        "45s quiet; 5m statePollerInterval on protected → 0 latest/finalized",
     }),
   );
 }
 
+/** Stop primary_b; tip must fail over to primary_a (not protected). */
 async function failoverTip() {
   await waitReady();
   const tipHeight = HEAD + 50;
@@ -264,9 +277,9 @@ async function failoverTip() {
   for (let attempt = 0; attempt < 20; attempt++) {
     tip = await rpc("eth_getBlockByNumber", [
       `0x${tipHeight.toString(16)}`,
-      false,
+      true,
     ]);
-    if (tip.ok && tip.result != null && tip.upstream === "history") break;
+    if (tip.ok && tip.result != null && tip.upstream === "primary_a") break;
     await new Promise((r) => setTimeout(r, 500));
   }
   assert(
@@ -274,12 +287,47 @@ async function failoverTip() {
     `failover tip: ${JSON.stringify(tip?.error)}`,
   );
   assert(
-    tip.upstream === "history",
-    `failover tip must use history (got ${tip.upstream}; ${tip.upstreams})`,
+    tip.upstream === "primary_a",
+    `failover tip must use primary_a (got ${tip.upstream}; ${tip.upstreams})`,
+  );
+  assert(
+    tip.upstream !== "protected",
+    "failover tip must not use protected while another primary is healthy",
   );
   console.log(
     JSON.stringify({
       mode: "failover-tip",
+      ok: true,
+      upstream: tip.upstream,
+      upstreams: tip.upstreams,
+    }),
+  );
+}
+
+/** Stop primary_a; tip must still be served by primary_b. */
+async function failoverPrimaryRemoved() {
+  await waitReady();
+  const tipHeight = HEAD + 80;
+  let tip = null;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    tip = await rpc("eth_getBlockByNumber", [
+      `0x${tipHeight.toString(16)}`,
+      true,
+    ]);
+    if (tip.ok && tip.result != null && tip.upstream === "primary_b") break;
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  assert(
+    tip != null && tip.ok && tip.result != null,
+    `primary-removed tip: ${JSON.stringify(tip?.error)}`,
+  );
+  assert(
+    tip.upstream === "primary_b",
+    `with primary_a removed tip must use primary_b (got ${tip.upstream}; ${tip.upstreams})`,
+  );
+  console.log(
+    JSON.stringify({
+      mode: "failover-primary-removed",
       ok: true,
       upstream: tip.upstream,
       upstreams: tip.upstreams,
@@ -303,7 +351,7 @@ async function cacheWarm() {
   );
 }
 
-async function cacheAfterHistoryStop() {
+async function cacheAfterCoveringStop() {
   await waitReady();
   const r = await rpc("eth_getBlockByNumber", [
     `0x${START.toString(16)}`,
@@ -311,7 +359,7 @@ async function cacheAfterHistoryStop() {
   ]);
   assert(
     r.ok && r.result != null,
-    `start after history stop must be cache-served: ${JSON.stringify(r.error)}`,
+    `start after covering stop must be cache-served: ${JSON.stringify(r.error)}`,
   );
   const cache = await fetch(ERPC, {
     method: "POST",
@@ -329,18 +377,18 @@ async function cacheAfterHistoryStop() {
   assert(
     cacheHdr.toUpperCase().includes("HIT") ||
       (cache.headers.get("x-erpc-upstream") ?? "") === "",
-    `expected cache HIT after history stop (x-erpc-cache=${cacheHdr})`,
+    `expected cache HIT after covering stop (x-erpc-cache=${cacheHdr})`,
   );
   console.log(
     JSON.stringify({
-      mode: "cache-after-history-stop",
+      mode: "cache-after-covering-stop",
       ok: true,
       cache: cacheHdr,
     }),
   );
 }
 
-async function plantCacheDisabledAfterHistoryStop() {
+async function plantCacheDisabledAfterCoveringStop() {
   await waitReady();
   const r = await rpc("eth_getBlockByNumber", [
     `0x${START.toString(16)}`,
@@ -352,11 +400,11 @@ async function plantCacheDisabledAfterHistoryStop() {
     (typeof r.error === "object" && r.error != null);
   expectRed(
     failed,
-    `cache-disabled must fail start after history stop (ok=${r.ok}; upstream=${r.upstream})`,
+    `cache-disabled must fail start after covering stop (ok=${r.ok}; upstream=${r.upstream})`,
   );
   console.log(
     JSON.stringify({
-      mode: "plant-cache-disabled-after-history-stop",
+      mode: "plant-cache-disabled-after-covering-stop",
       red: true,
       ok: r.ok,
       error: r.error,
@@ -366,7 +414,6 @@ async function plantCacheDisabledAfterHistoryStop() {
 
 async function budgetExhaust() {
   await waitReady();
-  // Tight harness budget (2/min on history-only). Unique below-floor blocks.
   let refused = 0;
   let okCount = 0;
   for (let i = 0; i < 8; i++) {
@@ -391,7 +438,7 @@ async function budgetExhaust() {
   }
   assert(
     refused >= 1,
-    `expected history budget refuse after burst (ok=${okCount}; refused=${refused})`,
+    `expected protected budget refuse after burst (ok=${okCount}; refused=${refused})`,
   );
   console.log(
     JSON.stringify({
@@ -410,10 +457,10 @@ async function plantLowFloor() {
     false,
   ]);
   const headTried =
-    r.upstream === "head_refuse" || r.upstreams.includes("head_refuse");
+    r.upstream === "primary_b" || r.upstreams.includes("primary_b");
   expectRed(
     headTried,
-    `head_refuse must be tried for start when floor is wrong (upstream=${r.upstream}; ${r.upstreams}; ok=${r.ok})`,
+    `primary_b must be tried for start when floor is wrong (upstream=${r.upstream}; ${r.upstreams}; ok=${r.ok})`,
   );
   console.log(
     JSON.stringify({
@@ -464,11 +511,14 @@ async function main() {
     case "failover-tip":
       await failoverTip();
       break;
+    case "failover-primary-removed":
+      await failoverPrimaryRemoved();
+      break;
     case "cache-warm":
       await cacheWarm();
       break;
-    case "cache-after-history-stop":
-      await cacheAfterHistoryStop();
+    case "cache-after-covering-stop":
+      await cacheAfterCoveringStop();
       break;
     case "budget-exhaust":
       await budgetExhaust();
@@ -479,8 +529,8 @@ async function main() {
     case "plant-empty-logs":
       await plantEmptyLogs();
       break;
-    case "plant-cache-disabled-after-history-stop":
-      await plantCacheDisabledAfterHistoryStop();
+    case "plant-cache-disabled-after-covering-stop":
+      await plantCacheDisabledAfterCoveringStop();
       break;
     default:
       throw new Error(`unknown EVIDENCE_MODE=${MODE}`);

@@ -4,7 +4,7 @@
 name: kargain-erpc-adr
 
 services:
-  mock-history:
+  mock-primary-a:
     image: node:24.22.1-alpine
     working_dir: /work
     volumes:
@@ -19,7 +19,7 @@ services:
       - "127.0.0.1:18545:18545"
     networks: [erpc-adr]
 
-  mock-head-refuse:
+  mock-primary-b:
     image: node:24.22.1-alpine
     working_dir: /work
     volumes:
@@ -32,6 +32,21 @@ services:
       HEAD_FLOOR: "59500000"
     ports:
       - "127.0.0.1:18546:18546"
+    networks: [erpc-adr]
+
+  mock-protected:
+    image: node:24.22.1-alpine
+    working_dir: /work
+    volumes:
+      - ../..:/work:ro
+      - ${HIT_LOG_DIR}:/hits
+    command: ["node", "scripts/erpc-adr-evidence/mock-upstream.mjs", "history"]
+    environment:
+      PORT: "18547"
+      HIT_LOG: /hits/erpc-hits.jsonl
+      HEAD_FLOOR: "59500000"
+    ports:
+      - "127.0.0.1:18547:18547"
     networks: [erpc-adr]
 
   mock-head-empty:
@@ -71,9 +86,11 @@ services:
         "/work/scripts/erpc-adr-evidence/config/${ERPC_PROFILE:-design}.ts",
       ]
     depends_on:
-      mock-history:
+      mock-primary-a:
         condition: service_started
-      mock-head-refuse:
+      mock-primary-b:
+        condition: service_started
+      mock-protected:
         condition: service_started
       mock-head-empty:
         condition: service_started

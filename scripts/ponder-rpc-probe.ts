@@ -1,25 +1,30 @@
 /**
- * CLI: probe the production eRPC upstream table (ADR 0022 §b / #144).
- * Exit 0 only when every table upstream is admitted under its role.
- * Human diagnostics on stderr; one JSON summary line on stdout.
+ * CLI: probe every commercial Ponder RPC provider in the writer's env lists
+ * (`PONDER_RPC_URLS_*` + getLogs windows). Exit 0 only when every provider
+ * returns verdict `ok`. Human diagnostics on stderr; one JSON summary line on
+ * stdout.
  *
- * Writer env URL probing remains available via probePonderRpcCapability for
- * deploy-preflight until #145.
+ * Until #145 the writer still reads these env keys — this command remains the
+ * ops check for `.env` changes. The eRPC upstream table has its own command:
+ * `pnpm erpc:upstream-probe`.
  */
 import {
-  probeErpcUpstreamTable,
-  type ErpcUpstreamTableProbeResult,
+  commercialPonderProbeChainIds,
+  probePonderRpcCapability,
+  type PonderRpcProbeResult,
 } from "./lib/ponder-rpc-probe.js";
 
 async function main(): Promise<void> {
-  const results: ErpcUpstreamTableProbeResult[] = await probeErpcUpstreamTable();
+  const results: PonderRpcProbeResult[] = [];
   let allOk = true;
-  for (const result of results) {
-    for (const u of result.upstreams) {
+  for (const chainId of commercialPonderProbeChainIds()) {
+    const result = await probePonderRpcCapability(chainId);
+    results.push(result);
+    for (const p of result.providers) {
       process.stderr.write(
-        `ponder-rpc-probe chain=${result.chainId} id=${u.id} role=${u.role} url=${u.url} verdict=${u.verdict} admitted=${u.admitted}${
-          u.measuredFloor != null ? ` measuredFloor=${u.measuredFloor}` : ""
-        }${u.detail ? ` detail=${u.detail}` : ""}\n`,
+        `ponder-rpc-probe chain=${chainId} url=${p.url} verdict=${p.verdict}${
+          p.detail ? ` detail=${p.detail}` : ""
+        }\n`,
       );
     }
     if (!result.ok) allOk = false;

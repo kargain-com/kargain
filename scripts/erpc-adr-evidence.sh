@@ -3,7 +3,7 @@
 # Sole executable model: design properties green; planted config defects red.
 # Owns Compose project kargain-erpc-adr only.
 # eRPC starts with TypeScript configs under scripts/erpc-adr-evidence/config/
-# (imports erpc-writer-transport — no YAML generation).
+# (imports erpc-upstream-config builder — no YAML generation).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -91,34 +91,47 @@ run_writer() {
 echo "==> DESIGN path"
 up_with_profile design
 
-echo "==> DESIGN poller-idle: history latest/finalized with no client traffic (5m interval; before writer traffic)"
-# After bootstrap sync, reset and measure with no client requests (avoids residual Ask noise).
+echo "==> DESIGN poller-idle: protected latest/finalized with no client traffic (5m interval)"
 sleep 3
-curl -sf -X POST http://127.0.0.1:18545/reset >/dev/null
-curl -sf -X POST http://127.0.0.1:18546/reset >/dev/null
+curl -sf -X POST http://127.0.0.1:18547/reset >/dev/null
 sleep 45
 run_writer poller-idle
 echo "design_property: poller_idle_quiet_at_5m"
 
 run_writer design
+echo "design_property: tip_on_primaries_only"
 
-echo "==> DESIGN failover: stop head_refuse; tip must reach history within budget"
+echo "==> DESIGN failover: stop primary_b; tip must reach primary_a (not protected)"
 HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
-  "${COMPOSE[@]}" stop mock-head-refuse
+  "${COMPOSE[@]}" stop mock-primary-b
 : >"$HIT_LOG"
 run_writer failover-tip
+echo "design_property: failover_primary_to_primary"
 HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
-  "${COMPOSE[@]}" start mock-head-refuse
+  "${COMPOSE[@]}" start mock-primary-b
 sleep 2
 
-echo "==> DESIGN cache: warm → stop history → start still served"
+echo "==> DESIGN planted shape: stop primary_a; tip still from primary_b"
+HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
+  "${COMPOSE[@]}" stop mock-primary-a
+: >"$HIT_LOG"
+run_writer failover-primary-removed
+echo "design_property: tip_survives_one_primary_removed"
+HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
+  "${COMPOSE[@]}" start mock-primary-a
+sleep 2
+
+echo "==> DESIGN cache: warm → stop covering floor-0 peers → start still served"
 run_writer cache-warm
 HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
-  "${COMPOSE[@]}" stop mock-history
-run_writer cache-after-history-stop
-echo "design_property: cache_serves_start_while_history_stopped"
+  "${COMPOSE[@]}" stop mock-primary-a mock-protected
+run_writer cache-after-covering-stop
+echo "design_property: cache_serves_start_while_covering_stopped"
+HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
+  "${COMPOSE[@]}" start mock-primary-a mock-protected
+sleep 2
 
-echo "==> DESIGN budget-exhaust: exhausted history budget refuses"
+echo "==> DESIGN budget-exhaust: exhausted protected budget refuses"
 up_with_profile budget-exhaust
 run_writer budget-exhaust
 echo "design_property: budget_exhaust_refuses"
@@ -147,8 +160,8 @@ echo "==> P3 plant-cache-disabled (must RED)"
 up_with_profile plant-cache-disabled
 run_writer cache-warm
 HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
-  "${COMPOSE[@]}" stop mock-history
-out3="$(run_writer plant-cache-disabled-after-history-stop)"
+  "${COMPOSE[@]}" stop mock-primary-a mock-protected
+out3="$(run_writer plant-cache-disabled-after-covering-stop)"
 echo "$out3"
 echo "$out3" | grep -qE '"red"[[:space:]]*:[[:space:]]*true' || {
   echo "ERROR: P3 planted cache-disabled stayed green" >&2
@@ -157,6 +170,6 @@ echo "$out3" | grep -qE '"red"[[:space:]]*:[[:space:]]*true' || {
 echo "P3: RED as expected"
 
 echo "==> numbers"
-echo 'adr_numbers: {"design_properties":["tip_prefer_head","by_hash_failopen","unsplit_catchup","failover_tip","history_byte_share_near_zero","poller_idle_quiet_at_5m","cache_serves_start_while_history_stopped","budget_exhaust_refuses"],"design":"green","planted":3,"planted_red":3,"P1":"low_floor","P2":"empty_logs","P3":"cache_disabled"}'
+echo 'adr_numbers: {"design_properties":["tip_on_primaries_only","by_hash_failopen","unsplit_catchup","failover_primary_to_primary","tip_survives_one_primary_removed","protected_no_tip_while_primary_healthy","poller_idle_quiet_at_5m","cache_serves_start_while_covering_stopped","budget_exhaust_refuses"],"design":"green","planted":3,"planted_red":3,"P1":"low_floor","P2":"empty_logs","P3":"cache_disabled"}'
 
 echo "==> ADR 0022 evidence OK"

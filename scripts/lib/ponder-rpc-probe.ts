@@ -3,7 +3,7 @@
  *
  * - Env path (`probePonderRpcCapability`): writer commercial URLs until #145.
  * - Table path (`probeErpcUpstreamTable`): ADR 0022 §b admission of the
- *   production eRPC upstream table (history vs head_only; null/empty never admitted).
+ *   production eRPC upstream table (primary vs protected; null/empty never admitted).
  */
 import {
   type ErpcConfigTable,
@@ -371,7 +371,8 @@ export async function probeAllCommercialPonderRpcs(
   return out;
 }
 
-async function probeHistoryUpstream(
+/** Full-history admission (primary floor 0 or protected): must serve start + logs. */
+async function probeFullHistoryUpstream(
   row: ErpcUpstreamRow,
   startBlock: number,
   _networkWindow: number,
@@ -462,10 +463,10 @@ async function probeHistoryUpstream(
 }
 
 /**
- * Head-only admission (ADR 0022 §b): below the floor must be an explicit error.
- * Null block or empty logs → never admitted (`silent_prune` / `history_pruned`).
+ * Head-floor primary admission (ADR 0022 §b): below the floor must be an explicit error.
+ * Null block or empty logs → never admitted (`silent_prune`).
  */
-async function probeHeadOnlyUpstream(
+async function probeHeadFloorUpstream(
   row: ErpcUpstreamRow,
   startBlock: number,
   fetchFn: typeof globalThis.fetch,
@@ -566,7 +567,7 @@ async function probeHeadOnlyUpstream(
       const checkFloor = measuredFloor ?? floor;
       if (checkFloor <= 0) {
         verdict = "rpc_error";
-        detail = "head_only floor must be a positive block number";
+        detail = "head-floor primary floor must be a positive block number";
       } else {
         const atFloor = await jsonRpc(
           fetchFn,
@@ -607,7 +608,7 @@ async function probeHeadOnlyUpstream(
 
 /**
  * Probe every upstream in the eRPC table for one chain (ADR 0022 §b).
- * History must serve the start block; head_only must explicit-refuse below floor.
+ * Floor 0 (primary or protected): must serve start. Floor >0 primary: explicit refuse below.
  */
 export async function probeErpcUpstreamTableForChain(
   chainId: number,
@@ -624,12 +625,31 @@ export async function probeErpcUpstreamTableForChain(
 
   const upstreams: ErpcUpstreamProbeResult[] = [];
   for (const row of rows) {
-    if (row.role === "history") {
-      upstreams.push(
-        await probeHistoryUpstream(row, startBlock, window, addresses, fetchFn),
-      );
+    if (row.blockAvailabilityLower > 0) {
+      if (row.role !== "primary") {
+        upstreams.push({
+          id: row.id,
+          url: row.endpoint,
+          chainId: row.chainId,
+          role: row.role,
+          configuredFloor: row.blockAvailabilityLower,
+          verdict: "rpc_error",
+          admitted: false,
+          detail: "protected upstream must have floor 0 (full history)",
+        });
+        continue;
+      }
+      upstreams.push(await probeHeadFloorUpstream(row, startBlock, fetchFn));
     } else {
-      upstreams.push(await probeHeadOnlyUpstream(row, startBlock, fetchFn));
+      upstreams.push(
+        await probeFullHistoryUpstream(
+          row,
+          startBlock,
+          window,
+          addresses,
+          fetchFn,
+        ),
+      );
     }
   }
 

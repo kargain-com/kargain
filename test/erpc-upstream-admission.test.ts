@@ -69,6 +69,8 @@ function hexToNum(h: unknown): number {
   return Number.parseInt(h, 16);
 }
 
+const BUDGET = "budget-test";
+
 describe("eRPC upstream admission (ADR 0022 §b)", () => {
   it("parseEarliestAvailableFloor reads explicit prune messages", () => {
     assert.equal(
@@ -79,15 +81,17 @@ describe("eRPC upstream admission (ADR 0022 §b)", () => {
     );
   });
 
-  it("history ok on recorded start-block fixture", async () => {
-    const url = "https://history.example";
+  it("primary floor 0 ok on recorded start-block fixture", async () => {
+    const url = "https://primary-full.example";
     const table: ErpcConfigTable = {
+      budgets: [{ id: BUDGET, maxCount: 10_000, period: "1h" }],
       upstreams: [
         {
-          id: "hist",
+          id: "prim",
           endpoint: url,
           chainId: CHAIN,
-          role: "history",
+          role: "primary",
+          rateLimitBudget: BUDGET,
           blockAvailabilityLower: 0,
           getLogsAutoSplittingRangeThreshold: WINDOW,
         },
@@ -130,15 +134,17 @@ describe("eRPC upstream admission (ADR 0022 §b)", () => {
     assert.equal(result.upstreams[0]?.admitted, true);
   });
 
-  it("head_only admitted on explicit refusal below the floor", async () => {
-    const url = "https://head-refuse.example";
+  it("head-floor primary admitted on explicit refusal below the floor", async () => {
+    const url = "https://primary-head.example";
     const table: ErpcConfigTable = {
+      budgets: [{ id: BUDGET, maxCount: 10_000, period: "1h" }],
       upstreams: [
         {
           id: "head",
           endpoint: url,
           chainId: CHAIN,
-          role: "head_only",
+          role: "primary",
+          rateLimitBudget: BUDGET,
           blockAvailabilityLower: FLOOR,
           getLogsAutoSplittingRangeThreshold: 1000,
         },
@@ -182,12 +188,14 @@ describe("eRPC upstream admission (ADR 0022 §b)", () => {
   it("null below the floor is silent_prune — never admitted", async () => {
     const url = "https://head-null.example";
     const table: ErpcConfigTable = {
+      budgets: [{ id: BUDGET, maxCount: 10_000, period: "1h" }],
       upstreams: [
         {
           id: "nullpeer",
           endpoint: url,
           chainId: CHAIN,
-          role: "head_only",
+          role: "primary",
+          rateLimitBudget: BUDGET,
           blockAvailabilityLower: FLOOR,
           getLogsAutoSplittingRangeThreshold: 1000,
         },
@@ -230,12 +238,14 @@ describe("eRPC upstream admission (ADR 0022 §b)", () => {
   it("empty eth_getLogs below the floor is silent_prune — never admitted", async () => {
     const url = "https://head-empty.example";
     const table: ErpcConfigTable = {
+      budgets: [{ id: BUDGET, maxCount: 10_000, period: "1h" }],
       upstreams: [
         {
           id: "emptypeer",
           endpoint: url,
           chainId: CHAIN,
-          role: "head_only",
+          role: "primary",
+          rateLimitBudget: BUDGET,
           blockAvailabilityLower: FLOOR,
           getLogsAutoSplittingRangeThreshold: 1000,
         },
@@ -254,7 +264,6 @@ describe("eRPC upstream admission (ADR 0022 §b)", () => {
           if (method === "eth_getBlockByNumber") {
             const n = hexToNum(params[0]);
             if (n < FLOOR) {
-              // Explicit block refuse so we reach the getLogs check.
               return { error: providerFixtureErpcGetBlockPrunedError.error };
             }
             return {

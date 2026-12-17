@@ -370,8 +370,8 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     class: "network",
     canary: null,
     noCanaryReason:
-      "Admitted by pnpm ponder:rpc-probe against the production eRPC upstream table.",
-    coveredBy: "pnpm ponder:rpc-probe",
+      "Admitted by pnpm erpc:upstream-probe against the production eRPC upstream table.",
+    coveredBy: "pnpm erpc:upstream-probe",
   },
   {
     id: "rpc-erpc-base-sepolia-tenderly",
@@ -380,8 +380,8 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     class: "network",
     canary: null,
     noCanaryReason:
-      "Admitted by pnpm ponder:rpc-probe against the production eRPC upstream table.",
-    coveredBy: "pnpm ponder:rpc-probe",
+      "Admitted by pnpm erpc:upstream-probe against the production eRPC upstream table.",
+    coveredBy: "pnpm erpc:upstream-probe",
   },
   {
     id: "rpc-erpc-ethereum-sepolia-tenderly",
@@ -390,8 +390,8 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     class: "network",
     canary: null,
     noCanaryReason:
-      "Admitted by pnpm ponder:rpc-probe against the production eRPC upstream table.",
-    coveredBy: "pnpm ponder:rpc-probe",
+      "Admitted by pnpm erpc:upstream-probe against the production eRPC upstream table.",
+    coveredBy: "pnpm erpc:upstream-probe",
   },
   {
     id: "rpc-erpc-ethereum-sepolia-drpc",
@@ -400,8 +400,8 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     class: "network",
     canary: null,
     noCanaryReason:
-      "Admitted by pnpm ponder:rpc-probe against the production eRPC upstream table.",
-    coveredBy: "pnpm ponder:rpc-probe",
+      "Admitted by pnpm erpc:upstream-probe against the production eRPC upstream table.",
+    coveredBy: "pnpm erpc:upstream-probe",
   },
   // --- Explorers and explorer API (network class) ---
   {

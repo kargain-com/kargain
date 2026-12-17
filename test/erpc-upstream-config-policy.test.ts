@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 
 import {
   buildErpcConfig,
+  ERPC_PRIMARY_BUDGET_MAX_COUNT,
+  ERPC_PROTECTED_BUDGET_MAX_COUNT,
   PRODUCTION_ERPC_UPSTREAM_TABLE,
   productionErpcUpstreamChainIds,
   productionTableChainIdsAgreeWithWriterTransport,
@@ -38,71 +40,72 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
     assert.match(src, /export default/);
   });
 
-  it("production table covers every writer-transport chain; no sole shared history vendor", () => {
+  it("production table: every chain has a covering peer; budgets match vendor scope", () => {
     assert.equal(productionTableChainIdsAgreeWithWriterTransport(), true);
-    const byChain = new Map<number, typeof PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams>();
+    const byChain = new Map<
+      number,
+      (typeof PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams)[number][]
+    >();
     for (const row of PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams) {
       const list = byChain.get(row.chainId) ?? [];
       byChain.set(row.chainId, [...list, row]);
     }
     for (const chainId of productionErpcUpstreamChainIds()) {
       const rows = byChain.get(chainId) ?? [];
-      const history = rows.filter((r) => r.role === "history");
-      assert.ok(history.length >= 1, `chain ${chainId} needs history`);
-      const hosts = history.map((r) => new URL(r.endpoint).hostname);
-      const vendors = new Set(
-        hosts.map((h) => {
-          if (h.includes("tenderly")) return "tenderly";
-          if (h.includes("thirdweb")) return "thirdweb";
-          if (h.includes("drpc")) return "drpc";
-          if (h.includes("publicnode")) return "publicnode";
-          if (h.includes("base.org")) return "base";
-          return h;
-        }),
-      );
+      const covering = rows.filter((r) => r.blockAvailabilityLower === 0);
       assert.ok(
-        vendors.size >= 1,
-        `chain ${chainId} history vendors`,
+        covering.length >= 1,
+        `chain ${chainId} needs a floor-0 covering upstream`,
       );
+      const primaries = rows.filter((r) => r.role === "primary");
+      assert.ok(primaries.length >= 1, `chain ${chainId} needs a primary`);
     }
-    // No two chains share one free vendor as their *only* history source.
-    const soleVendors: string[] = [];
-    for (const chainId of productionErpcUpstreamChainIds()) {
-      const history = (byChain.get(chainId) ?? []).filter(
-        (r) => r.role === "history",
-      );
-      const vendors = [
-        ...new Set(
-          history.map((r) => {
-            const h = new URL(r.endpoint).hostname;
-            if (h.includes("tenderly")) return "tenderly";
-            if (h.includes("thirdweb")) return "thirdweb";
-            if (h.includes("drpc")) return "drpc";
-            return h;
-          }),
-        ),
-      ];
-      if (vendors.length === 1) soleVendors.push(vendors[0]!);
-    }
-    assert.equal(
-      new Set(soleVendors).size,
-      soleVendors.length,
-      `sole history vendors must be unique across chains; got ${soleVendors.join(",")}`,
+    // Tenderly gateway upstreams share one protected budget (per-address egress).
+    const tenderly = PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.filter((r) =>
+      r.endpoint.includes("tenderly"),
     );
+    assert.ok(tenderly.length >= 2, "both chains use Tenderly gateway");
+    const tenderlyBudgets = new Set(tenderly.map((r) => r.rateLimitBudget));
+    assert.equal(
+      tenderlyBudgets.size,
+      1,
+      "Tenderly upstreams must share one budget id",
+    );
+    for (const row of tenderly) {
+      assert.equal(row.role, "protected");
+    }
+    // Base Sepolia has two primaries from different vendors.
+    const basePrimaries = (byChain.get(84532) ?? []).filter(
+      (r) => r.role === "primary",
+    );
+    assert.ok(basePrimaries.length >= 2, "84532 needs ≥2 primaries");
+    const baseVendors = new Set(
+      basePrimaries.map((r) => {
+        const h = new URL(r.endpoint).hostname;
+        if (h.includes("thirdweb")) return "thirdweb";
+        if (h.includes("publicnode")) return "publicnode";
+        return h;
+      }),
+    );
+    assert.ok(baseVendors.size >= 2, "84532 primaries from different vendors");
   });
 
-  it("builder refuses an empty table and unknown chain ids", () => {
+  it("builder refuses an empty table, empty budgets, and unknown chain ids", () => {
     assert.throws(
-      () => buildErpcConfig({ upstreams: [] }),
+      () => buildErpcConfig({ upstreams: [], budgets: [] }),
       /empty/,
     );
     const bad: ErpcConfigTable = {
+      budgets: [
+        { id: "b", maxCount: 10, period: "1h" },
+      ],
       upstreams: [
         {
           id: "x",
           endpoint: "http://127.0.0.1:1",
           chainId: 1,
-          role: "history",
+          role: "primary",
+          rateLimitBudget: "b",
           blockAvailabilityLower: 0,
           getLogsAutoSplittingRangeThreshold: 100,
         },
@@ -114,7 +117,9 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
   it("builder emits ADR 0022 §d–§f shape for the production table", () => {
     const cfg = buildErpcConfig(PRODUCTION_ERPC_UPSTREAM_TABLE) as {
       database?: unknown;
-      rateLimiters: { budgets: { id: string; rules: { maxCount: number; period: string }[] }[] };
+      rateLimiters: {
+        budgets: { id: string; rules: { maxCount: number; period: string }[] }[];
+      };
       projects: {
         id: string;
         networks: { evm: { chainId: number; getLogsMaxAllowedRange: number } }[];
@@ -131,11 +136,21 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
       }[];
     };
     assert.ok(cfg.database, "memory cache present");
-    const historyBudget = cfg.rateLimiters.budgets.find(
-      (b) => b.id === "history-budget",
+    const protectedBudget = cfg.rateLimiters.budgets.find(
+      (b) => b.id === "budget-tenderly-gateway",
     );
-    assert.equal(historyBudget?.rules[0]?.maxCount, 144);
-    assert.equal(historyBudget?.rules[0]?.period, "1h");
+    assert.equal(
+      protectedBudget?.rules[0]?.maxCount,
+      ERPC_PROTECTED_BUDGET_MAX_COUNT,
+    );
+    assert.equal(protectedBudget?.rules[0]?.period, "1h");
+    const primaryBudget = cfg.rateLimiters.budgets.find(
+      (b) => b.id === "budget-thirdweb",
+    );
+    assert.equal(
+      primaryBudget?.rules[0]?.maxCount,
+      ERPC_PRIMARY_BUDGET_MAX_COUNT,
+    );
     for (const net of cfg.projects[0]!.networks) {
       assert.equal(
         net.evm.getLogsMaxAllowedRange,
@@ -147,15 +162,14 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
         (r) => r.id === up.id,
       );
       assert.ok(row);
-      if (row.role === "history") {
+      if (row.role === "protected") {
         assert.equal(up.evm.statePollerInterval, "5m");
         assert.equal(up.routing.scoreMultipliers[0]?.overall, 0.2);
-        assert.equal(up.rateLimitBudget, "history-budget");
       } else {
         assert.equal(up.evm.statePollerInterval, undefined);
         assert.equal(up.routing.scoreMultipliers[0]?.overall, 2);
-        assert.equal(up.rateLimitBudget, "head-budget");
       }
+      assert.equal(up.rateLimitBudget, row.rateLimitBudget);
       assert.doesNotMatch(JSON.stringify(up), /tier:fallback|tier":"fallback/);
     }
   });
