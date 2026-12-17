@@ -19,6 +19,8 @@ import {
 } from "./lib/deploy-preflight-output.js";
 
 export type PonderDeployPreflightDeps = PonderRpcProbeDeps & {
+  /** Env for census refusals (removed keys / local mode / schema override). */
+  env?: NodeJS.ProcessEnv;
   /** Override config evaluation (tests). Default: import ponder.config.ts. */
   evaluateConfig?: () => Promise<unknown>;
   stdoutWrite?: DeployPreflightWriter;

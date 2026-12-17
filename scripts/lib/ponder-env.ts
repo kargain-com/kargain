@@ -115,8 +115,7 @@ export function resolveCommercialErpcTransport(chainId: number): {
   rpc: string;
   ethGetLogsBlockRange: number;
 } {
-  const commercial = new Set(commercialEip155Ids());
-  if (!commercial.has(chainId)) {
+  if (!commercialEip155Ids().some((id) => id === chainId)) {
     throw new PonderEnvRefusalError(
       "erpc_chain_not_commercial",
       "erpc-writer-transport",
