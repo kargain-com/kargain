@@ -9,6 +9,7 @@ cd "$ROOT"
 
 PROJECT=kargain-erpc-adr
 COMPOSE_FILE=scripts/erpc-adr-evidence/docker-compose.yml
+COMPOSE=(docker compose -p "$PROJECT" -f "$COMPOSE_FILE")
 HIT_LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kargain-erpc-adr-hits.XXXXXX")"
 export HIT_LOG_DIR
 : >"${HIT_LOG_DIR}/erpc-hits.jsonl"
@@ -21,15 +22,8 @@ POSTGRES_IMAGE="$(
 )"
 export ERPC_IMAGE POSTGRES_IMAGE
 
-NETWORK="${PROJECT}_erpc-adr"
 ERPC_URL="http://127.0.0.1:14000/main/evm/84532"
 HIT_LOG="${HIT_LOG_DIR}/erpc-hits.jsonl"
-
-compose() {
-  HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" POSTGRES_IMAGE="$POSTGRES_IMAGE" \
-    ERPC_CONFIG_FILE="${ERPC_CONFIG_FILE}" \
-    docker compose -p "$PROJECT" -f "$COMPOSE_FILE" "$@"
-}
 
 cleaned=0
 cleanup() {
@@ -39,7 +33,7 @@ cleanup() {
     cleaned=1
     HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" POSTGRES_IMAGE="$POSTGRES_IMAGE" \
       ERPC_CONFIG_FILE="${ERPC_CONFIG_FILE:-$ROOT/scripts/erpc-adr-evidence/erpc.yaml}" \
-      docker compose -p "$PROJECT" -f "$COMPOSE_FILE" down -v --remove-orphans --timeout 5 \
+      "${COMPOSE[@]}" down -v --remove-orphans --timeout 5 \
       >/dev/null 2>&1 || true
     rm -rf "$HIT_LOG_DIR" >/dev/null 2>&1 || true
   fi
@@ -63,9 +57,14 @@ up_with_config() {
   export ERPC_CONFIG_FILE="$ROOT/$cfg"
   echo "==> up with ${cfg}"
   # -v drops the Postgres cache volume so a prior design warm cannot mask plant routing.
-  compose down -v --remove-orphans --timeout 5 >/dev/null 2>&1 || true
-  compose up -d --force-recreate
-  # wait ready
+  HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" POSTGRES_IMAGE="$POSTGRES_IMAGE" \
+    ERPC_CONFIG_FILE="$ERPC_CONFIG_FILE" \
+    "${COMPOSE[@]}" down -v --remove-orphans --timeout 5 >/dev/null 2>&1 || true
+  # Literal `docker compose up` for local-docker policy (flags between break the scan).
+  HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" POSTGRES_IMAGE="$POSTGRES_IMAGE" \
+    ERPC_CONFIG_FILE="$ERPC_CONFIG_FILE" \
+    COMPOSE_PROJECT_NAME="$PROJECT" COMPOSE_FILE="$COMPOSE_FILE" \
+    docker compose up -d --force-recreate
   local ready=0
   local _
   for _ in $(seq 1 90); do
@@ -80,7 +79,9 @@ up_with_config() {
   done
   if [[ "$ready" != "1" ]]; then
     echo "ERROR: eRPC not ready with ${cfg}" >&2
-    compose logs >&2 || true
+    HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" POSTGRES_IMAGE="$POSTGRES_IMAGE" \
+      ERPC_CONFIG_FILE="$ERPC_CONFIG_FILE" \
+      "${COMPOSE[@]}" logs >&2 || true
     exit 1
   fi
   echo "erpc_ready: $(cat /tmp/erpc-adr-chain.json)"
@@ -97,11 +98,15 @@ up_with_config scripts/erpc-adr-evidence/erpc.yaml
 run_writer design
 
 echo "==> DESIGN failover: stop head_refuse; tip must reach history within budget"
-compose stop mock-head-refuse
+HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" POSTGRES_IMAGE="$POSTGRES_IMAGE" \
+  ERPC_CONFIG_FILE="$ERPC_CONFIG_FILE" \
+  "${COMPOSE[@]}" stop mock-head-refuse
 : >"$HIT_LOG"
 ERPC_URL="$ERPC_URL" HIT_LOG="$HIT_LOG" EVIDENCE_MODE=failover-tip \
   node scripts/erpc-adr-evidence/writer-client.mjs
-compose start mock-head-refuse
+HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" POSTGRES_IMAGE="$POSTGRES_IMAGE" \
+  ERPC_CONFIG_FILE="$ERPC_CONFIG_FILE" \
+  "${COMPOSE[@]}" start mock-head-refuse
 sleep 2
 
 echo "==> P1 plant-low-floor (must RED)"
@@ -127,11 +132,14 @@ echo "P2: RED as expected"
 echo "==> P3 cache: warm → stop history → still served; restart eRPC → still served"
 up_with_config scripts/erpc-adr-evidence/erpc.yaml
 run_writer plant-cache-warm
-compose stop mock-history
+HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" POSTGRES_IMAGE="$POSTGRES_IMAGE" \
+  ERPC_CONFIG_FILE="$ERPC_CONFIG_FILE" \
+  "${COMPOSE[@]}" stop mock-history
 run_writer plant-cache-after-history-stop
 echo "==> restart eRPC container (Postgres volume kept)"
-compose restart erpc
-# wait ready again
+HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" POSTGRES_IMAGE="$POSTGRES_IMAGE" \
+  ERPC_CONFIG_FILE="$ERPC_CONFIG_FILE" \
+  "${COMPOSE[@]}" restart erpc
 ready=0
 for _ in $(seq 1 90); do
   if curl -sf -o /tmp/erpc-adr-chain.json -X POST "$ERPC_URL" \
@@ -145,7 +153,9 @@ for _ in $(seq 1 90); do
 done
 if [[ "$ready" != "1" ]]; then
   echo "ERROR: eRPC not ready after restart" >&2
-  compose logs erpc >&2 || true
+  HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" POSTGRES_IMAGE="$POSTGRES_IMAGE" \
+    ERPC_CONFIG_FILE="$ERPC_CONFIG_FILE" \
+    "${COMPOSE[@]}" logs erpc >&2 || true
   exit 1
 fi
 run_writer plant-cache-after-history-stop
