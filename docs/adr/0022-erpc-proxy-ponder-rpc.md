@@ -81,6 +81,17 @@ eRPC’s own state poller uses `eth_getBlockByNumber` with `params:["…", false
 
 **Correction (2026-12-17) — tip path sized.** Writer tip ≈ **3600 req/h per chain** (1 s poll, #140 / #141). Each **primary** budget must carry tip + that upstream’s poller tax: `3600 + 240 + margin` → **`maxCount: 10000`, `period: 1h`**. Primaries keep the default state-poller interval (tip vote must be fresh).
 
+**Correction (2026-12-17, #145 cutover evidence) — measured tip rates.** A 600 s tip-poll sample through production eRPC (`eth_getBlockByNumber(["latest"], true)` at 1 Hz per chain, concurrent with a fresh-DB backfill) measured:
+
+| Chain | Upstream | Tip polls in 600 s | ≈ / h |
+|---|---|---|---|
+| Base Sepolia | `84532-publicnode` (primary) | 596 | **3576** |
+| Ethereum Sepolia | `11155111-drpc` (primary) | 191 | 1146 |
+| Ethereum Sepolia | `11155111-tenderly` (protected) | 71 | 426 |
+| Ethereum Sepolia | (empty upstream header — exhausted / failed attempt) | 334 | — |
+
+Base tip stayed on a primary (protected tip delta **0** on Base). Eth tip spilled onto the protected Tenderly budget while both Eth primaries were under public-RPC capacity pressure from the concurrent backfill — the failure mode §d already names. **Primary `10000/h` still covers tip + poller + margin when primaries are healthy** (Base measured ≈3576/h tip alone). No budget constant change.
+
 **Decision — protected `statePollerInterval: 5m`** (`common/config.go` L1496). Steady poller tax: `2 × 12 ticks/h = 24/h`. **Cost:** protected’s observed tip/finalized can lag up to ~5 m. Acceptable: tip preference is score-based on primaries; protected `blockAvailability.lower` is a static floor; protected is not the tip vote. **`skipStatePoller` is not used** on protected — that would drop known-block state entirely (`common/config.go` L1528–1535).
 
 **Protected request budget** (no tip room — correction 2026-12-17; the former “failover tip room 60/h” cannot carry tip at 3600/h and is removed):

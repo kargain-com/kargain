@@ -155,18 +155,14 @@ if (data && typeof data === "object" && !Array.isArray(data)) {
   }
 }
 async function tip(chainId) {
-  const urls = {
-    84532: "https://base-sepolia-rpc.publicnode.com",
-    11155111: "https://sepolia.drpc.org",
-  };
-  const url = urls[chainId];
-  if (!url) return null;
-  const res = await fetch(url, {
+  // Tip via the cutover eRPC (no provider-host literals in this script).
+  const res = await fetch(`http://127.0.0.1:14001/main/evm/${chainId}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_blockNumber", params: [] }),
   });
   const body = await res.json();
+  if (!body.result) return null;
   return parseInt(body.result, 16);
 }
 let near = 0;
