@@ -27,6 +27,13 @@
  * - ponder-status-local.json — GET /status after ready 200 (localhost chain only).
  *   Commercial-chain liveness cases build `/status` observations in the test from
  *   the commercial registry; they are not presented as a production response file.
+ *
+ * Provenance (ADR 0022 / #140 evidence fixtures, shapes recorded 2026-12-17):
+ * - erpc-eth-chain-id-84532.json — eth_chainId result 0x14a34 (84532)
+ * - erpc-get-block-start-84532.json — eth_getBlockByNumber at registry start
+ * - erpc-get-block-null.json — null block (head-only provider missing history)
+ * - erpc-get-logs-empty.json — empty eth_getLogs result
+ * - erpc-rate-limited.json — JSON-RPC rate limit error (-32005)
  */
 
 import { readFileSync } from "node:fs";
@@ -84,3 +91,38 @@ export const providerFixturePonderStatusLocal = readJson<
     { id: number; block: { number: number; timestamp: number } }
   >
 >("ponder-status-local.json");
+
+/** ADR 0022: recorded eth_chainId for Base Sepolia (84532). */
+export const providerFixtureErpcEthChainId84532 = readJson<{
+  jsonrpc: string;
+  result: string;
+  id: number;
+}>("erpc-eth-chain-id-84532.json");
+
+/** ADR 0022: recorded eth_getBlockByNumber at the registry start block. */
+export const providerFixtureErpcGetBlockStart84532 = readJson<{
+  jsonrpc: string;
+  result: Record<string, unknown>;
+  id: number;
+}>("erpc-get-block-start-84532.json");
+
+/** ADR 0022: null block — head-only provider missing history. */
+export const providerFixtureErpcGetBlockNull = readJson<{
+  jsonrpc: string;
+  result: null;
+  id: number;
+}>("erpc-get-block-null.json");
+
+/** ADR 0022: empty eth_getLogs. */
+export const providerFixtureErpcGetLogsEmpty = readJson<{
+  jsonrpc: string;
+  result: unknown[];
+  id: number;
+}>("erpc-get-logs-empty.json");
+
+/** ADR 0022: rate-limited JSON-RPC error. */
+export const providerFixtureErpcRateLimited = readJson<{
+  jsonrpc: string;
+  id: number;
+  error: { code: number; message: string };
+}>("erpc-rate-limited.json");

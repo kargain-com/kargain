@@ -1104,6 +1104,24 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: ["deploy-ponder-svm-ingest-ci-policy.test.ts"],
   },
   {
+    id: "erpc-image-pin",
+    owner: "lib/architecture/erpc-pin.ts",
+    rule: "ADR 0022: sole eRPC image pin (version, digest, Apache-2.0); evidence and Compose read erpcImageRef(); floating tag without digest is red",
+    guardTests: ["erpc-pin-policy.test.ts"],
+  },
+  {
+    id: "erpc-writer-transport",
+    owner: "lib/architecture/erpc-writer-transport.ts",
+    rule: "ADR 0022: sole writer-facing commercial eRPC facts (URL per chain, getLogsMaxAllowedRange); data-only (no imports); upstreams/floors/budgets/cache stay outside; chain-set agreement with commercialEip155Ids is a policy test; no env commercial RPC URL",
+    guardTests: ["erpc-writer-transport-policy.test.ts"],
+  },
+  {
+    id: "erpc-config-mounts",
+    owner: "lib/architecture/erpc-config-mounts.ts",
+    rule: "ADR 0022 §h: sole eRPC container mount list (file-by-file, read-only); equals the evidence TS config import closure; never the repository root",
+    guardTests: ["erpc-config-mounts-policy.test.ts"],
+  },
+  {
     id: "deploy-ponder-svm-ingest-ci",
     owner:
       ".github/workflows/ci.yml · .github/workflows/deploy-ponder.yml · .github/workflows/deploy-svm-ingest.yml · lib/architecture/ci-verify-partition.ts · scripts/ci-affected-areas.ts · scripts/ci-gates-aggregate.ts · scripts/ci-exclude-docs-area.ts · scripts/lib/workflow-push-paths.ts · scripts/ponder-deploy.sh · scripts/lib/svm-ingest-readiness-probe.ts",
