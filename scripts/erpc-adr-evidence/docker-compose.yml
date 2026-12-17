@@ -2,21 +2,6 @@
 name: kargain-erpc-adr
 
 services:
-  postgres:
-    image: ${POSTGRES_IMAGE:?set POSTGRES_IMAGE from lib/architecture/postgres-pin.ts}
-    environment:
-      POSTGRES_USER: erpc
-      POSTGRES_PASSWORD: erpc
-      POSTGRES_DB: erpc
-    volumes:
-      - erpc-pgdata:/var/lib/postgresql/data
-    networks: [erpc-adr]
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U erpc -d erpc"]
-      interval: 2s
-      timeout: 3s
-      retries: 30
-
   mock-history:
     image: node:24.22.1-alpine
     working_dir: /work
@@ -62,8 +47,6 @@ services:
       - ${ERPC_CONFIG_FILE}:/erpc.yaml:ro
     command: ["/erpc-server", "--config", "/erpc.yaml"]
     depends_on:
-      postgres:
-        condition: service_healthy
       mock-history:
         condition: service_started
       mock-head-refuse:
@@ -77,6 +60,3 @@ services:
 networks:
   erpc-adr:
     driver: bridge
-
-volumes:
-  erpc-pgdata:

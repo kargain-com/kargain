@@ -1110,6 +1110,12 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: ["erpc-pin-policy.test.ts"],
   },
   {
+    id: "erpc-writer-transport",
+    owner: "lib/architecture/erpc-writer-transport.ts",
+    rule: "ADR 0022: sole writer-facing commercial eRPC facts (URL per chain, getLogsMaxAllowedRange); upstreams/floors/budgets/cache stay outside the writer import closure; no env commercial RPC URL",
+    guardTests: ["erpc-writer-transport-policy.test.ts"],
+  },
+  {
     id: "deploy-ponder-svm-ingest-ci",
     owner:
       ".github/workflows/ci.yml · .github/workflows/deploy-ponder.yml · .github/workflows/deploy-svm-ingest.yml · lib/architecture/ci-verify-partition.ts · scripts/ci-affected-areas.ts · scripts/ci-gates-aggregate.ts · scripts/ci-exclude-docs-area.ts · scripts/lib/workflow-push-paths.ts · scripts/ponder-deploy.sh · scripts/lib/svm-ingest-readiness-probe.ts",

@@ -5,8 +5,9 @@
  * hit logs (unreliable on Docker Desktop file shares).
  *
  * Modes via EVIDENCE_MODE:
- *   design | failover-tip | plant-low-floor | plant-empty-logs |
- *   plant-cache-warm | plant-cache-after-history-stop
+ *   design | failover-tip | cache-warm | cache-after-history-stop |
+ *   budget-exhaust | plant-low-floor | plant-empty-logs |
+ *   plant-cache-disabled-after-history-stop
  */
 const ERPC = process.env.ERPC_URL || "http://127.0.0.1:14000/main/evm/84532";
 const MODE = process.env.EVIDENCE_MODE || "design";
@@ -18,7 +19,7 @@ const START_HASH =
 const MARKER = "0x00000000000000000000000000000000000000aa";
 
 /**
- * @returns {Promise<{ ok: boolean, result: unknown, error: unknown, upstream: string, upstreams: string }>}
+ * @returns {Promise<{ ok: boolean, result: unknown, error: unknown, upstream: string, upstreams: string, status: number }>}
  */
 async function rpc(method, params) {
   let lastErr = null;
@@ -52,6 +53,7 @@ async function rpc(method, params) {
         result: null,
         upstream,
         upstreams,
+        status: res.status,
       };
     }
     return {
@@ -60,6 +62,7 @@ async function rpc(method, params) {
       error: null,
       upstream,
       upstreams,
+      status: res.status,
     };
   }
   throw lastErr ?? new Error("rpc failed");
@@ -115,7 +118,6 @@ async function design() {
     `start must come from history (upstream=${startBlock.upstream})`,
   );
 
-  // Unsplit cross-floor range — whole range to history.
   const crossFrom = FLOOR - 50;
   const crossTo = FLOOR + 50;
   const catchup = await rpc("eth_getLogs", [
@@ -132,7 +134,6 @@ async function design() {
     `catchup upstream must be history (got ${catchup.upstream}; ${catchup.upstreams})`,
   );
 
-  // Tip traffic — prefer head_refuse via score multipliers.
   let headTip = 0;
   let historyTip = 0;
   for (let i = 0; i < 10; i++) {
@@ -147,7 +148,6 @@ async function design() {
   assert(headTip >= 8, `head tip hits expected ≥8, got ${headTip}`);
   assert(historyTip <= 2, `history tip hits expected ≤2, got ${historyTip}`);
 
-  // Below-floor by hash — gate fail-opens; head may be tried; history answers.
   const byHash = await rpc("eth_getBlockByHash", [START_HASH, false]);
   assert(
     byHash.ok && byHash.result != null,
@@ -163,14 +163,12 @@ async function design() {
       byHash.upstreams.includes("history=sweep:success"),
     `by-hash must be answered by history (upstream=${byHash.upstream}; ${byHash.upstreams})`,
   );
-  // Fail-open: head_refuse is attempted (missing_data) then history wins.
   assert(
     byHash.upstreams.includes("head_refuse") &&
       byHash.upstreams.includes("history"),
     `by-hash must try head_refuse then history (got ${byHash.upstreams})`,
   );
 
-  // Fragment below floor — history only.
   const frag = await rpc("eth_getLogs", [
     {
       fromBlock: `0x${(FLOOR - 1000).toString(16)}`,
@@ -203,8 +201,6 @@ async function design() {
 
 async function failoverTip() {
   await waitReady();
-  // Uncached tip height — design() only warms HEAD..HEAD+9; cache HIT would
-  // hide the live upstream failover this mode asserts.
   const tipHeight = HEAD + 50;
   let tip = null;
   for (let attempt = 0; attempt < 20; attempt++) {
@@ -233,13 +229,128 @@ async function failoverTip() {
   );
 }
 
+async function cacheWarm() {
+  await waitReady();
+  const warm = await rpc("eth_getBlockByNumber", [
+    `0x${START.toString(16)}`,
+    false,
+  ]);
+  assert(warm.ok && warm.result != null, `warm: ${JSON.stringify(warm.error)}`);
+  console.log(
+    JSON.stringify({
+      mode: "cache-warm",
+      ok: true,
+      upstream: warm.upstream,
+    }),
+  );
+}
+
+async function cacheAfterHistoryStop() {
+  await waitReady();
+  const r = await rpc("eth_getBlockByNumber", [
+    `0x${START.toString(16)}`,
+    false,
+  ]);
+  assert(
+    r.ok && r.result != null,
+    `start after history stop must be cache-served: ${JSON.stringify(r.error)}`,
+  );
+  const cache = await fetch(ERPC, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "eth_getBlockByNumber",
+      params: [`0x${START.toString(16)}`, false],
+    }),
+  });
+  const cacheHdr = cache.headers.get("x-erpc-cache") ?? "";
+  const body = await cache.json();
+  assert(body.result != null, "cached start missing result");
+  assert(
+    cacheHdr.toUpperCase().includes("HIT") ||
+      (cache.headers.get("x-erpc-upstream") ?? "") === "",
+    `expected cache HIT after history stop (x-erpc-cache=${cacheHdr})`,
+  );
+  console.log(
+    JSON.stringify({
+      mode: "cache-after-history-stop",
+      ok: true,
+      cache: cacheHdr,
+    }),
+  );
+}
+
+async function plantCacheDisabledAfterHistoryStop() {
+  await waitReady();
+  const r = await rpc("eth_getBlockByNumber", [
+    `0x${START.toString(16)}`,
+    false,
+  ]);
+  const failed =
+    !r.ok ||
+    r.result == null ||
+    (typeof r.error === "object" && r.error != null);
+  expectRed(
+    failed,
+    `cache-disabled must fail start after history stop (ok=${r.ok}; upstream=${r.upstream})`,
+  );
+  console.log(
+    JSON.stringify({
+      mode: "plant-cache-disabled-after-history-stop",
+      red: true,
+      ok: r.ok,
+      error: r.error,
+    }),
+  );
+}
+
+async function budgetExhaust() {
+  await waitReady();
+  // Tight harness budget (2/min on history-only). Unique below-floor blocks.
+  let refused = 0;
+  let okCount = 0;
+  for (let i = 0; i < 8; i++) {
+    const block = START + i;
+    const r = await rpc("eth_getBlockByNumber", [
+      `0x${block.toString(16)}`,
+      false,
+    ]);
+    if (r.ok && r.result != null) {
+      okCount += 1;
+      continue;
+    }
+    const msg = JSON.stringify(r.error ?? "").toLowerCase();
+    if (
+      r.status === 429 ||
+      msg.includes("rate") ||
+      msg.includes("budget") ||
+      msg.includes("limit")
+    ) {
+      refused += 1;
+    }
+  }
+  assert(
+    refused >= 1,
+    `expected history budget refuse after burst (ok=${okCount}; refused=${refused})`,
+  );
+  console.log(
+    JSON.stringify({
+      mode: "budget-exhaust",
+      ok: true,
+      ok_count: okCount,
+      refused,
+    }),
+  );
+}
+
 async function plantLowFloor() {
   await waitReady();
   const r = await rpc("eth_getBlockByNumber", [
     `0x${START.toString(16)}`,
     false,
   ]);
-  // Misconfigured floor: head_refuse is attempted for the start block.
   const headTried =
     r.upstream === "head_refuse" || r.upstreams.includes("head_refuse");
   expectRed(
@@ -284,60 +395,6 @@ async function plantEmptyLogs() {
   );
 }
 
-async function plantCacheWarm() {
-  await waitReady();
-  const warm = await rpc("eth_getBlockByNumber", [
-    `0x${START.toString(16)}`,
-    false,
-  ]);
-  assert(warm.ok && warm.result != null, `warm: ${JSON.stringify(warm.error)}`);
-  console.log(
-    JSON.stringify({
-      mode: "plant-cache-warm",
-      ok: true,
-      upstream: warm.upstream,
-    }),
-  );
-}
-
-async function plantCacheAfterHistoryStop() {
-  await waitReady();
-  const r = await rpc("eth_getBlockByNumber", [
-    `0x${START.toString(16)}`,
-    false,
-  ]);
-  assert(
-    r.ok && r.result != null,
-    `start after history stop must be cache-served: ${JSON.stringify(r.error)}`,
-  );
-  // Cache hit: x-erpc-cache HIT, or no upstream forward.
-  const cache = await fetch(ERPC, {
-    method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "eth_getBlockByNumber",
-      params: [`0x${START.toString(16)}`, false],
-    }),
-  });
-  const cacheHdr = cache.headers.get("x-erpc-cache") ?? "";
-  const body = await cache.json();
-  assert(body.result != null, "cached start missing result");
-  assert(
-    cacheHdr.toUpperCase().includes("HIT") ||
-      (cache.headers.get("x-erpc-upstream") ?? "") === "",
-    `expected cache HIT after history stop (x-erpc-cache=${cacheHdr})`,
-  );
-  console.log(
-    JSON.stringify({
-      mode: "plant-cache-after-history-stop",
-      ok: true,
-      cache: cacheHdr,
-    }),
-  );
-}
-
 async function main() {
   switch (MODE) {
     case "design":
@@ -346,17 +403,23 @@ async function main() {
     case "failover-tip":
       await failoverTip();
       break;
+    case "cache-warm":
+      await cacheWarm();
+      break;
+    case "cache-after-history-stop":
+      await cacheAfterHistoryStop();
+      break;
+    case "budget-exhaust":
+      await budgetExhaust();
+      break;
     case "plant-low-floor":
       await plantLowFloor();
       break;
     case "plant-empty-logs":
       await plantEmptyLogs();
       break;
-    case "plant-cache-warm":
-      await plantCacheWarm();
-      break;
-    case "plant-cache-after-history-stop":
-      await plantCacheAfterHistoryStop();
+    case "plant-cache-disabled-after-history-stop":
+      await plantCacheDisabledAfterHistoryStop();
       break;
     default:
       throw new Error(`unknown EVIDENCE_MODE=${MODE}`);

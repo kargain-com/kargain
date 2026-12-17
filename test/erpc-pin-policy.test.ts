@@ -34,13 +34,14 @@ describe("eRPC pin policy (ADR 0022)", () => {
     );
   });
 
-  it("evidence compose reads ERPC_IMAGE; harness owns kargain-erpc-adr", () => {
+  it("evidence compose reads ERPC_IMAGE; harness owns kargain-erpc-adr; no Postgres", () => {
     const compose = readFileSync(
       path.join(ROOT, "scripts/erpc-adr-evidence/docker-compose.yml"),
       "utf8",
     );
     assert.match(compose, /ERPC_IMAGE/);
     assert.match(compose, /kargain-erpc-adr/);
+    assert.doesNotMatch(compose, /postgres/i);
     const harness = readFileSync(
       path.join(ROOT, "scripts/erpc-adr-evidence.sh"),
       "utf8",
@@ -48,6 +49,7 @@ describe("eRPC pin policy (ADR 0022)", () => {
     assert.match(harness, /erpcImageRef/);
     assert.match(harness, /kargain-erpc-adr/);
     assert.match(harness, /COMPOSE\[@\]\}" down -v/);
+    assert.doesNotMatch(harness, /POSTGRES_IMAGE/);
   });
 
   it("planted floating tag without digest is red against pin owner", () => {
