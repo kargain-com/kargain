@@ -1,13 +1,12 @@
 /**
  * Read-only commercial stack + transport report for `pnpm ponder:config`.
- * Transport goes through ponder-env owners only; never prints a URL.
+ * Transport goes through erpc-writer-transport via ponder-env; never prints a URL.
  */
 import { commercialNetworkLabel } from "../../lib/web3/chain-selector-state.js";
 import {
   buildPonderIndexingConfig,
   PonderEnvRefusalError,
-  resolveCommercialRpcUrls,
-  resolveGetLogsBlockRange,
+  resolveCommercialErpcTransport,
 } from "./ponder-env.js";
 import {
   resolveCommercialStack,
@@ -30,28 +29,13 @@ function stackLines(label: string, stack: ResolvedCommercialStack): string[] {
   ];
 }
 
-function transportLines(
-  chainId: number,
-  env: NodeJS.ProcessEnv,
-): { lines: string[]; ok: boolean } {
+function transportLines(chainId: number): { lines: string[]; ok: boolean } {
   const lines: string[] = [];
   let ok = true;
 
   try {
-    const urls = resolveCommercialRpcUrls(chainId, env);
-    lines.push(`  PONDER_RPC_URLS_${chainId}: ${urls.length} providers`);
-  } catch (err) {
-    ok = false;
-    if (err instanceof PonderEnvRefusalError) {
-      lines.push(`  ${err.code} ${err.envKey}`);
-    } else {
-      throw err;
-    }
-  }
-
-  try {
-    const window = resolveGetLogsBlockRange(chainId, env);
-    lines.push(`  PONDER_GETLOGS_BLOCK_RANGE_${chainId}: ${window}`);
+    const transport = resolveCommercialErpcTransport(chainId);
+    lines.push(`  erpc transport: owned (getLogs window ${transport.ethGetLogsBlockRange})`);
   } catch (err) {
     ok = false;
     if (err instanceof PonderEnvRefusalError) {
@@ -65,12 +49,11 @@ function transportLines(
 }
 
 /**
- * Registry stacks + commercial transport for the same chain set as
- * `buildPonderRuntime` (localhost excluded). Pass `env` into both transport
- * owners so tests never touch `process.env`.
+ * Registry stacks + commercial eRPC transport for the same chain set as
+ * `buildPonderRuntime` (localhost excluded).
  */
 export function formatPonderConfigReport(
-  env: NodeJS.ProcessEnv = process.env,
+  _env: NodeJS.ProcessEnv = process.env,
 ): PonderConfigReport {
   const lines: string[] = [
     "Kargain commercial stacks (COMMERCIAL_ACTIVE in lib/web3/commercial-active.ts)",
@@ -92,7 +75,7 @@ export function formatPonderConfigReport(
     const stack = resolveCommercialStack(chain.id);
     lines.push(...stackLines(named.label, stack));
 
-    const transport = transportLines(chain.id, env);
+    const transport = transportLines(chain.id);
     lines.push(...transport.lines);
     if (!transport.ok) ok = false;
     lines.push("");
@@ -100,7 +83,8 @@ export function formatPonderConfigReport(
 
   lines.push(
     "Start blocks and addresses come from the registry only (ADR 0016 §a).",
-    "A change ships as a reviewed registry change; the deploy switches schemas.",
+    "Commercial RPC URLs and getLogs windows come from erpc-writer-transport (ADR 0022).",
+    "A change ships as a reviewed registry or transport change; the deploy switches schemas.",
   );
 
   return { lines, ok };

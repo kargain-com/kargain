@@ -1,9 +1,9 @@
 /**
- * CLI: probe the production eRPC upstream table (ADR 0022 §b / #144).
+ * CLI: probe the production eRPC upstream table (ADR 0022 §b).
  * Exit 0 only when every table upstream is admitted under its role.
  * Human diagnostics on stderr; one JSON summary line on stdout.
  *
- * Writer env URL probing remains `pnpm ponder:rpc-probe` until #145.
+ * Same admission owner as `pnpm ponder:rpc-probe` after #145.
  */
 import {
   probeErpcUpstreamTable,

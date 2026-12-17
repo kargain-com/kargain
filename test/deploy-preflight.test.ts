@@ -18,17 +18,16 @@ import {
   postSolanaJsonRpc,
   type SolanaJsonRpcPost,
 } from "../lib/svm/solana-json-rpc.ts";
+import { commercialErpcRpcUrl } from "../lib/architecture/erpc-writer-transport.ts";
 import {
   PonderEnvRefusalError,
-  resolveCommercialRpcUrls,
-  resolveGetLogsBlockRange,
   resolveLocalStartBlock,
   commercialIndexFromBlock,
 } from "../scripts/lib/ponder-env.ts";
 import { PONDER_INDEXING_ENV_CENSUS } from "../scripts/lib/ponder-indexing-env-census.ts";
 import {
   PONDER_RPC_PROBE_TIMEOUT_MS,
-  probePonderRpcCapability,
+  probeErpcEndToEnd,
 } from "../scripts/lib/ponder-rpc-probe.ts";
 import { runPonderDeployPreflight } from "../scripts/ponder-deploy-preflight.ts";
 import {
@@ -44,8 +43,8 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const REMOVED_START_BLOCK_KEY = "PONDER_START_BLOCK";
 const PLANTED_HOST = "planted-provider.example";
 const PLANTED_HTTPS = `https://${PLANTED_HOST}/rpc`;
-const RPC_A = "https://rpc-a.example";
-const RPC_B = "https://rpc-b.example";
+const ERPC_HUB = commercialErpcRpcUrl(SEPOLIA_CHAIN_ID);
+const ERPC_SPOKE = commercialErpcRpcUrl(SPOKE_CHAIN_ID);
 
 function captureWrite(): { lines: string[]; write: (line: string) => void } {
   const lines: string[] = [];
@@ -59,10 +58,6 @@ function captureWrite(): { lines: string[]; write: (line: string) => void } {
 
 function baseCommercialEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return {
-    [`PONDER_RPC_URLS_${SEPOLIA_CHAIN_ID}`]: "https://rpc-a.example",
-    [`PONDER_RPC_URLS_${SPOKE_CHAIN_ID}`]: "https://rpc-b.example",
-    [`PONDER_GETLOGS_BLOCK_RANGE_${SEPOLIA_CHAIN_ID}`]: "1000",
-    [`PONDER_GETLOGS_BLOCK_RANGE_${SPOKE_CHAIN_ID}`]: "1000",
     ...extra,
   } as NodeJS.ProcessEnv;
 }
@@ -75,8 +70,9 @@ function happyFetch(): typeof fetch {
     };
     if (body.method === "eth_chainId") {
       const url = String(input);
-      const chain =
-        url.includes("rpc-a") ? SEPOLIA_CHAIN_ID : SPOKE_CHAIN_ID;
+      const chain = url.includes(`/evm/${SPOKE_CHAIN_ID}`)
+        ? SPOKE_CHAIN_ID
+        : SEPOLIA_CHAIN_ID;
       return new Response(
         JSON.stringify({
           jsonrpc: "2.0",
@@ -159,7 +155,7 @@ function jsonRpcResponse(out: RpcOut): Response {
 }
 
 function chainIdForUrl(url: string): number {
-  if (url.includes("rpc-b") || url.includes("spoke")) return SPOKE_CHAIN_ID;
+  if (url.includes(`/evm/${SPOKE_CHAIN_ID}`)) return SPOKE_CHAIN_ID;
   return SEPOLIA_CHAIN_ID;
 }
 
@@ -272,26 +268,6 @@ function runPreflightCli(
 }
 
 describe("deploy-preflight typed refusals", () => {
-  it("missing PONDER_RPC_URLS_<id> refuses with missing_rpc_urls", () => {
-    assert.throws(
-      () => resolveCommercialRpcUrls(SEPOLIA_CHAIN_ID, {}),
-      (err: unknown) =>
-        err instanceof PonderEnvRefusalError &&
-        err.code === "missing_rpc_urls" &&
-        err.envKey === `PONDER_RPC_URLS_${SEPOLIA_CHAIN_ID}`,
-    );
-  });
-
-  it("missing PONDER_GETLOGS_BLOCK_RANGE_<id> refuses with missing_getlogs_block_range", () => {
-    assert.throws(
-      () => resolveGetLogsBlockRange(SEPOLIA_CHAIN_ID, {}),
-      (err: unknown) =>
-        err instanceof PonderEnvRefusalError &&
-        err.code === "missing_getlogs_block_range" &&
-        err.envKey === `PONDER_GETLOGS_BLOCK_RANGE_${SEPOLIA_CHAIN_ID}`,
-    );
-  });
-
   it("invalid local start block refuses with invalid_start_block", () => {
     const prev = process.env.PONDER_START_BLOCK_31337;
     process.env.PONDER_START_BLOCK_31337 = "not-a-block";
@@ -334,47 +310,6 @@ describe("deploy-preflight typed refusals", () => {
 });
 
 describe("deploy-preflight CLI child process (real ponder.config)", () => {
-  it("missing PONDER_RPC_URLS refuses via real config load", () => {
-    const { status, combined } = runPreflightCli(
-      "scripts/ponder-deploy-preflight.ts",
-      {
-        [`PONDER_RPC_URLS_${SEPOLIA_CHAIN_ID}`]: undefined,
-        [`PONDER_RPC_URLS_${SPOKE_CHAIN_ID}`]: undefined,
-        [`PONDER_GETLOGS_BLOCK_RANGE_${SEPOLIA_CHAIN_ID}`]: "1000",
-        [`PONDER_GETLOGS_BLOCK_RANGE_${SPOKE_CHAIN_ID}`]: "1000",
-      },
-    );
-    assert.equal(status, 1);
-    assert.match(
-      combined,
-      /deploy_preflight service=ponder verdict=refused reason=missing_rpc_urls/,
-    );
-    assert.doesNotMatch(combined, /deploy_evidence/);
-    assert.doesNotMatch(combined, /https:\/\//);
-  });
-
-  it("invalid_rpc_url planting https:// never leaks on stdout/stderr", () => {
-    // Value fails URL parse but embeds https:// in the refusal message.
-    const planted = `x ${PLANTED_HTTPS}`;
-    const { status, combined } = runPreflightCli(
-      "scripts/ponder-deploy-preflight.ts",
-      {
-        [`PONDER_RPC_URLS_${SEPOLIA_CHAIN_ID}`]: planted,
-        [`PONDER_RPC_URLS_${SPOKE_CHAIN_ID}`]: "https://rpc-b.example",
-        [`PONDER_GETLOGS_BLOCK_RANGE_${SEPOLIA_CHAIN_ID}`]: "1000",
-        [`PONDER_GETLOGS_BLOCK_RANGE_${SPOKE_CHAIN_ID}`]: "1000",
-      },
-    );
-    assert.equal(status, 1);
-    assert.match(
-      combined,
-      /deploy_preflight service=ponder verdict=refused reason=invalid_rpc_url/,
-    );
-    assert.doesNotMatch(combined, /https:\/\//);
-    assert.doesNotMatch(combined, new RegExp(PLANTED_HOST));
-    assert.doesNotMatch(combined, /deploy_evidence/);
-  });
-
   it("svm-ingest missing SOLANA_RPC_URL refuses via real CLI", () => {
     const { status, combined } = runPreflightCli(
       "scripts/svm-ingest-deploy-preflight.ts",
@@ -423,10 +358,7 @@ describe("deploy-preflight ponder script", () => {
     const started = Date.now();
     const code = await runPonderDeployPreflight({
       evaluateConfig: async () => ({}),
-      env: baseCommercialEnv({
-        [`PONDER_RPC_URLS_${SEPOLIA_CHAIN_ID}`]: "https://hang-a.example",
-        [`PONDER_RPC_URLS_${SPOKE_CHAIN_ID}`]: "https://hang-b.example",
-      }),
+      env: baseCommercialEnv(),
       fetch: hangingFetch(),
       stdoutWrite: write,
     });
@@ -526,8 +458,8 @@ describe("ADR 0013 preflight refuses on provider evidence", () => {
   it("every provider rate_limited exits 0 with verdict lines and no refusal", async () => {
     const { code, joined, lines } = await runWithFetch(
       providerFetch({
-        [RPC_A]: happyProvider(RPC_A, { rateLimitAll: true }),
-        [RPC_B]: happyProvider(RPC_B, { rateLimitAll: true }),
+        [ERPC_HUB]: happyProvider(ERPC_HUB, { rateLimitAll: true }),
+        [ERPC_SPOKE]: happyProvider(ERPC_SPOKE, { rateLimitAll: true }),
       }),
     );
     assert.equal(code, 0);
@@ -545,8 +477,8 @@ describe("ADR 0013 preflight refuses on provider evidence", () => {
   it("chain_mismatch refuses with rpc_probe_failed", async () => {
     const { code, joined } = await runWithFetch(
       providerFetch({
-        [RPC_A]: happyProvider(RPC_A, { chainIdHex: "0x1" }),
-        [RPC_B]: happyProvider(RPC_B, { rateLimitAll: true }),
+        [ERPC_HUB]: happyProvider(ERPC_HUB, { chainIdHex: "0x1" }),
+        [ERPC_SPOKE]: happyProvider(ERPC_SPOKE, { rateLimitAll: true }),
       }),
     );
     assert.equal(code, 1);
@@ -560,8 +492,8 @@ describe("ADR 0013 preflight refuses on provider evidence", () => {
   it("history_pruned refuses with rpc_probe_failed", async () => {
     const { code, joined } = await runWithFetch(
       providerFetch({
-        [RPC_A]: happyProvider(RPC_A, { blockNull: true }),
-        [RPC_B]: happyProvider(RPC_B, { rateLimitAll: true }),
+        [ERPC_HUB]: happyProvider(ERPC_HUB, { blockNull: true }),
+        [ERPC_SPOKE]: happyProvider(ERPC_SPOKE, { rateLimitAll: true }),
       }),
     );
     assert.equal(code, 1);
@@ -575,13 +507,13 @@ describe("ADR 0013 preflight refuses on provider evidence", () => {
   it("window_rejected refuses with rpc_probe_failed", async () => {
     const { code, joined } = await runWithFetch(
       providerFetch({
-        [RPC_A]: happyProvider(RPC_A, {
+        [ERPC_HUB]: happyProvider(ERPC_HUB, {
           getLogsError: {
             code: -32012,
             message: "getLogs request exceeded max allowed range",
           },
         }),
-        [RPC_B]: happyProvider(RPC_B, { rateLimitAll: true }),
+        [ERPC_SPOKE]: happyProvider(ERPC_SPOKE, { rateLimitAll: true }),
       }),
     );
     assert.equal(code, 1);
@@ -592,35 +524,11 @@ describe("ADR 0013 preflight refuses on provider evidence", () => {
     );
   });
 
-  it("log_set_mismatch refuses with rpc_probe_failed", async () => {
-    const rpcA2 = "https://rpc-a2.example";
-    const { code, joined } = await runWithFetch(
-      providerFetch({
-        [RPC_A]: happyProvider(RPC_A, {
-          logs: [sampleLog("0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")],
-        }),
-        [rpcA2]: happyProvider(rpcA2, {
-          logs: [sampleLog("0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")],
-        }),
-        [RPC_B]: happyProvider(RPC_B, { rateLimitAll: true }),
-      }),
-      baseCommercialEnv({
-        [`PONDER_RPC_URLS_${SEPOLIA_CHAIN_ID}`]: `${RPC_A},${rpcA2}`,
-      }),
-    );
-    assert.equal(code, 1);
-    assert.match(joined, /verdict=log_set_mismatch/);
-    assert.match(
-      joined,
-      /deploy_preflight service=ponder verdict=refused reason=rpc_probe_failed/,
-    );
-  });
-
   it("empty_reference refuses with rpc_probe_failed", async () => {
     const { code, joined } = await runWithFetch(
       providerFetch({
-        [RPC_A]: happyProvider(RPC_A, { logs: [] }),
-        [RPC_B]: happyProvider(RPC_B, { rateLimitAll: true }),
+        [ERPC_HUB]: happyProvider(ERPC_HUB, { logs: [] }),
+        [ERPC_SPOKE]: happyProvider(ERPC_SPOKE, { rateLimitAll: true }),
       }),
     );
     assert.equal(code, 1);
@@ -634,8 +542,8 @@ describe("ADR 0013 preflight refuses on provider evidence", () => {
   it("unreachable refuses with rpc_probe_failed", async () => {
     const { code, joined } = await runWithFetch(
       providerFetch({
-        [RPC_A]: () => "throw",
-        [RPC_B]: happyProvider(RPC_B, { rateLimitAll: true }),
+        [ERPC_HUB]: () => "throw",
+        [ERPC_SPOKE]: happyProvider(ERPC_SPOKE, { rateLimitAll: true }),
       }),
     );
     assert.equal(code, 1);
@@ -649,10 +557,10 @@ describe("ADR 0013 preflight refuses on provider evidence", () => {
   it("rpc_error refuses with rpc_probe_failed", async () => {
     const { code, joined } = await runWithFetch(
       providerFetch({
-        [RPC_A]: happyProvider(RPC_A, {
+        [ERPC_HUB]: happyProvider(ERPC_HUB, {
           getLogsError: { message: "Apikey not found" },
         }),
-        [RPC_B]: happyProvider(RPC_B, { rateLimitAll: true }),
+        [ERPC_SPOKE]: happyProvider(ERPC_SPOKE, { rateLimitAll: true }),
       }),
     );
     assert.equal(code, 1);
@@ -666,8 +574,8 @@ describe("ADR 0013 preflight refuses on provider evidence", () => {
   it("rate_limited with window_rejected in the same run refuses", async () => {
     const { code, joined } = await runWithFetch(
       providerFetch({
-        [RPC_A]: happyProvider(RPC_A, { rateLimitAll: true }),
-        [RPC_B]: happyProvider(RPC_B, {
+        [ERPC_HUB]: happyProvider(ERPC_HUB, { rateLimitAll: true }),
+        [ERPC_SPOKE]: happyProvider(ERPC_SPOKE, {
           getLogsError: {
             code: -32012,
             message: "getLogs request exceeded max allowed range",
@@ -705,10 +613,6 @@ describe("ADR 0013 preflight refuses on provider evidence", () => {
     );
     try {
       const env: NodeJS.ProcessEnv = { ...process.env };
-      env[`PONDER_RPC_URLS_${SEPOLIA_CHAIN_ID}`] = RPC_A;
-      env[`PONDER_RPC_URLS_${SPOKE_CHAIN_ID}`] = RPC_B;
-      env[`PONDER_GETLOGS_BLOCK_RANGE_${SEPOLIA_CHAIN_ID}`] = "1000";
-      env[`PONDER_GETLOGS_BLOCK_RANGE_${SPOKE_CHAIN_ID}`] = "1000";
       delete env.PONDER_ENABLE_LOCAL;
       const result = spawnSync(
         process.execPath,
@@ -949,11 +853,7 @@ describe("postSolanaJsonRpc timeout", () => {
 
 describe("deploy-preflight ponder probe timeout", () => {
   it("jsonRpc timeout maps to unreachable verdict", async () => {
-    const result = await probePonderRpcCapability(SPOKE_CHAIN_ID, {
-      env: {
-        [`PONDER_RPC_URLS_${SPOKE_CHAIN_ID}`]: "https://hang.example",
-        [`PONDER_GETLOGS_BLOCK_RANGE_${SPOKE_CHAIN_ID}`]: "1000",
-      } as NodeJS.ProcessEnv,
+    const result = await probeErpcEndToEnd(SPOKE_CHAIN_ID, {
       fetch: hangingFetch(),
     });
     assert.equal(result.providers[0]?.verdict, "unreachable");

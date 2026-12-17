@@ -24,8 +24,6 @@ export const PONDER_INDEXING_ENV_CENSUS: readonly IndexingEnvCensusEntry[] = [
   { key: "PONDER_PGLITE_DIR", class: "database" },
   { key: "SVM_INGEST_DATABASE_URL", class: "database" },
   { key: "DATABASE_SCHEMA", class: "database" },
-  { key: "PONDER_RPC_URLS_*", class: "transport" },
-  { key: "PONDER_GETLOGS_BLOCK_RANGE_*", class: "transport" },
   { key: "PONDER_ENABLE_LOCAL", class: "local" },
   { key: "PONDER_LOCAL_ONLY", class: "local" },
   { key: "PONDER_RPC_URL_31337", class: "local" },

@@ -353,16 +353,16 @@ export const PROVIDERS: readonly ProviderEntry[] = [
       "Product and ingest Solana RPC are env-only; the tooling default is a recorded debt of the network table.",
   },
   {
-    id: "rpc-ponder-env",
+    id: "rpc-erpc-writer",
     base: null,
-    ownerModule: "scripts/lib/ponder-env.ts",
+    ownerModule: "lib/architecture/erpc-writer-transport.ts",
     class: "network",
     canary: null,
     noCanaryReason:
-      "Writer commercial RPC URLs remain env-only until #145; eRPC upstreams are owned by erpc-upstream-config.",
+      "Internal Compose URL (http://erpc:…/main/evm/<chainId>); no public host. Upstreams are owned by erpc-upstream-config and admitted by pnpm ponder:rpc-probe.",
     coveredBy: "pnpm ponder:rpc-probe",
   },
-  // --- eRPC commercial upstreams (ADR 0022 / #144) ---
+  // --- eRPC commercial upstreams (ADR 0022) ---
   {
     id: "rpc-erpc-base-sepolia-thirdweb",
     base: "https://84532.rpc.thirdweb.com",

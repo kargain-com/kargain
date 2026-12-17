@@ -1,3 +1,9 @@
+import {
+  commercialErpcGetLogsMaxAllowedRange,
+  commercialErpcOwnedChainIds,
+  commercialErpcRpcUrl,
+} from "../../lib/architecture/erpc-writer-transport.js";
+import { commercialEip155Ids } from "../../lib/web3/commercial-active.js";
 import { LOCALHOST_CHAIN_ID } from "../../lib/web3/local-chain.js";
 import type { DeploymentBlocks } from "./load-deployment.js";
 import {
@@ -15,12 +21,9 @@ export type ContractBlockKey = keyof DeploymentBlocks;
 
 export type PonderEnvRefusalCode =
   | "invalid_start_block"
-  | "missing_getlogs_block_range"
-  | "missing_rpc_urls"
-  | "empty_rpc_urls"
-  | "invalid_rpc_url"
-  | "duplicate_rpc_url"
-  | "missing_database_url";
+  | "missing_database_url"
+  | "erpc_chain_not_owned"
+  | "erpc_chain_not_commercial";
 
 /** Typed config refusal: closed code + env key. Preflight reads `.code` / `.envKey` only. */
 export class PonderEnvRefusalError extends Error {
@@ -103,111 +106,35 @@ function resolvePonderDatabase(enableLocal: boolean): PonderDatabaseConfig {
   );
 }
 
-/** The two transport keys of a commercial chain, each read by name. */
-function commercialTransportEnv(
-  chainId: number,
-): Record<string, string | undefined> {
+/**
+ * Commercial writer transport from erpc-writer-transport (ADR 0022 §g / #145).
+ * Validates the chain id against the commercial EVM registry and the
+ * writer-transport owner; never reads RPC URLs or getLogs windows from env.
+ */
+export function resolveCommercialErpcTransport(chainId: number): {
+  rpc: string;
+  ethGetLogsBlockRange: number;
+} {
+  const commercial = new Set(commercialEip155Ids());
+  if (!commercial.has(chainId)) {
+    throw new PonderEnvRefusalError(
+      "erpc_chain_not_commercial",
+      "erpc-writer-transport",
+      `erpc_chain_not_commercial: ${chainId} is not in commercialEip155Ids()`,
+    );
+  }
+  const owned = new Set(commercialErpcOwnedChainIds());
+  if (!owned.has(chainId)) {
+    throw new PonderEnvRefusalError(
+      "erpc_chain_not_owned",
+      "erpc-writer-transport",
+      `erpc_chain_not_owned: ${chainId} is not in erpc-writer-transport`,
+    );
+  }
   return {
-    [`PONDER_RPC_URLS_${chainId}`]: process.env[`PONDER_RPC_URLS_${chainId}`],
-    [`PONDER_GETLOGS_BLOCK_RANGE_${chainId}`]:
-      process.env[`PONDER_GETLOGS_BLOCK_RANGE_${chainId}`],
+    rpc: commercialErpcRpcUrl(chainId),
+    ethGetLogsBlockRange: commercialErpcGetLogsMaxAllowedRange(chainId),
   };
-}
-
-/**
- * Required eth_getLogs window for a commercial chain.
- * Env: `PONDER_GETLOGS_BLOCK_RANGE_<chainId>` — positive integer, no default.
- */
-export function resolveGetLogsBlockRange(
-  chainId: number,
-  env: Record<string, string | undefined> = commercialTransportEnv(chainId),
-): number {
-  const key = `PONDER_GETLOGS_BLOCK_RANGE_${chainId}`;
-  const raw = env[key];
-  const trimmed = raw?.trim();
-  if (!trimmed) {
-    throw new PonderEnvRefusalError(
-      "missing_getlogs_block_range",
-      key,
-      `missing_getlogs_block_range: set ${key} to a positive integer (no default)`,
-    );
-  }
-  if (!/^\d+$/.test(trimmed)) {
-    throw new PonderEnvRefusalError(
-      "missing_getlogs_block_range",
-      key,
-      `missing_getlogs_block_range: set ${key} to a positive integer (no default)`,
-    );
-  }
-  const n = Number.parseInt(trimmed, 10);
-  if (!Number.isFinite(n) || n <= 0) {
-    throw new PonderEnvRefusalError(
-      "missing_getlogs_block_range",
-      key,
-      `missing_getlogs_block_range: set ${key} to a positive integer (no default)`,
-    );
-  }
-  return n;
-}
-
-/**
- * Required comma-separated HTTPS RPC list for a commercial chain.
- * Env: `PONDER_RPC_URLS_<chainId>` — no default, no singular fallback.
- */
-export function resolveCommercialRpcUrls(
-  chainId: number,
-  env: Record<string, string | undefined> = commercialTransportEnv(chainId),
-): string[] {
-  const key = `PONDER_RPC_URLS_${chainId}`;
-  const raw = env[key];
-  const trimmed = raw?.trim();
-  if (!trimmed) {
-    throw new PonderEnvRefusalError(
-      "missing_rpc_urls",
-      key,
-      `missing_rpc_urls: set ${key} to a comma-separated list of https URLs (no default)`,
-    );
-  }
-  const parts = trimmed
-    .split(",")
-    .map((p) => p.trim())
-    .filter((p) => p.length > 0);
-  if (parts.length === 0) {
-    throw new PonderEnvRefusalError(
-      "empty_rpc_urls",
-      key,
-      `empty_rpc_urls: set ${key} to a comma-separated list of https URLs (no default)`,
-    );
-  }
-  const seen = new Set<string>();
-  for (const url of parts) {
-    let parsed: URL;
-    try {
-      parsed = new URL(url);
-    } catch {
-      throw new PonderEnvRefusalError(
-        "invalid_rpc_url",
-        key,
-        `invalid_rpc_url: ${key} entry is not a valid URL: ${url}`,
-      );
-    }
-    if (parsed.protocol !== "https:") {
-      throw new PonderEnvRefusalError(
-        "invalid_rpc_url",
-        key,
-        `invalid_rpc_url: ${key} entry must be https: ${url}`,
-      );
-    }
-    if (seen.has(url)) {
-      throw new PonderEnvRefusalError(
-        "duplicate_rpc_url",
-        key,
-        `duplicate_rpc_url: ${key} lists ${url} more than once`,
-      );
-    }
-    seen.add(url);
-  }
-  return parts;
 }
 
 export type PonderIndexingChain = { id: number };
@@ -380,10 +307,11 @@ export function buildPonderRuntime() {
       };
       continue;
     }
+    const transport = resolveCommercialErpcTransport(chain.id);
     chains[name] = {
       id: chain.id,
-      rpc: resolveCommercialRpcUrls(chain.id),
-      ethGetLogsBlockRange: resolveGetLogsBlockRange(chain.id),
+      rpc: transport.rpc,
+      ethGetLogsBlockRange: transport.ethGetLogsBlockRange,
     };
   }
 

@@ -133,6 +133,13 @@ export const DOCKER_OWNED_SCRIPTS: readonly DockerOwnedScript[] = [
     imageRepositories: [],
   },
   {
+    script: "scripts/erpc-cutover-evidence.sh",
+    class: "harness",
+    composeProject: "kargain-145-erpc-cutover",
+    containerNames: [],
+    imageRepositories: ["kargain-145-erpc-cutover-ponder"],
+  },
+  {
     script: "scripts/dev-local.sh",
     class: "developer_stack",
     composeProject: DEVELOPER_STACK_PROJECT,

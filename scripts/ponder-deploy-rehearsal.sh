@@ -6,12 +6,11 @@
 #   scripts/ponder-deploy-rehearsal.sh [<master ref>] [<implementation ref>]
 #
 # Defaults: origin/master and HEAD of this checkout (both must be committed).
-# The caller's environment supplies the commercial RPC lists and windows.
-# Those RPCs must serve the registry start blocks (COMMERCIAL_ACTIVE); a
-# pruned publicnode tip is not enough. Optional master-only start-block
-# keys (the commercial PONDER_START_BLOCK* names master still reads) are
-# written into .env for step 0, then removed before the first ADR 0016
-# deploy — the new preflight refuses them.
+# Commercial RPC goes through the Compose eRPC service (ADR 0022 / #145); no
+# PONDER_RPC_URLS_* / PONDER_GETLOGS_BLOCK_RANGE_* in the environment.
+# Optional master-only start-block keys (the commercial PONDER_START_BLOCK*
+# names master still reads) are written into .env for step 0, then removed
+# before the first ADR 0016 deploy — the new preflight refuses them.
 #
 # Owns only: Compose project kargain-rehearsal (its containers, network and
 # Postgres volume), images of repository kargain-rehearsal-ponder, and a
@@ -29,18 +28,6 @@ repo=kargain-rehearsal-ponder
 production_repo=kargain-ponder
 # The pre-ADR 0016 deploy record the first run adopts.
 legacy_file=.ponder-deploy-fingerprints
-required_env=(
-  PONDER_RPC_URLS_84532
-  PONDER_GETLOGS_BLOCK_RANGE_84532
-  PONDER_RPC_URLS_11155111
-  PONDER_GETLOGS_BLOCK_RANGE_11155111
-)
-for key in "${required_env[@]}"; do
-  if [ -z "${!key:-}" ]; then
-    printf 'rehearsal_refused: missing %s\n' "$key"
-    exit 2
-  fi
-done
 
 root=$(git rev-parse --show-toplevel)
 master_sha=$(git -C "$root" rev-parse --verify "${1:-origin/master}^{commit}")

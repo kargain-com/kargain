@@ -341,14 +341,12 @@ describe("ponder-indexing-env-census-policy", () => {
     }
   });
 
-  it("blank values are unset; transport and database keys pass", () => {
+  it("blank values are unset; database keys pass", () => {
     assert.equal(
       ponderDeployEnvRefusal({
         PONDER_ENABLE_LOCAL: "  ",
         DATABASE_SCHEMA: "",
         DATABASE_URL: "postgresql://x",
-        PONDER_RPC_URLS_84532: "https://a",
-        PONDER_GETLOGS_BLOCK_RANGE_84532: "500",
       }),
       null,
     );

@@ -1,0 +1,70 @@
+# Disposable #145 cutover evidence. Owned by scripts/erpc-cutover-evidence.sh.
+# Project: kargain-145-erpc-cutover. Never the developer `kargain` project.
+name: kargain-145-erpc-cutover
+
+x-default-logging: &default-logging
+  logging:
+    driver: local
+    options:
+      max-size: "20m"
+      max-file: "5"
+
+services:
+  postgres:
+    <<: *default-logging
+    image: postgres:16-alpine
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ponder -d kargain_ponder"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    environment:
+      POSTGRES_DB: kargain_ponder
+      POSTGRES_USER: ponder
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks: [cutover]
+
+  erpc:
+    <<: *default-logging
+    image: ${ERPC_IMAGE:?set ERPC_IMAGE from erpc-pin}
+    working_dir: /work
+    volumes:
+      - ../../lib/architecture/erpc-writer-transport.ts:/work/lib/architecture/erpc-writer-transport.ts:ro
+      - ../../lib/architecture/erpc-upstream-config.ts:/work/lib/architecture/erpc-upstream-config.ts:ro
+      - ../../scripts/erpc/config/production.ts:/work/scripts/erpc/config/production.ts:ro
+      - ./config/plant-no-history.ts:/work/scripts/erpc-cutover-evidence/config/plant-no-history.ts:ro
+    command:
+      [
+        "/erpc-server",
+        "--config",
+        "/work/${ERPC_CONFIG_PATH:-scripts/erpc/config/production.ts}",
+      ]
+    ports:
+      # Evidence host scrape only — production Compose never publishes eRPC.
+      - "127.0.0.1:14001:4000"
+      - "127.0.0.1:14002:4001"
+    networks: [cutover]
+
+  ponder:
+    <<: *default-logging
+    image: ${PONDER_IMAGE:?set PONDER_IMAGE}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      erpc:
+        condition: service_started
+    environment:
+      DATABASE_URL: postgresql://ponder:${POSTGRES_PASSWORD}@postgres:5432/kargain_ponder
+      DATABASE_SCHEMA: kargain
+    ports:
+      - "127.0.0.1:42079:42069"
+    networks: [cutover]
+
+volumes:
+  pgdata:
+
+networks:
+  cutover:
+    driver: bridge

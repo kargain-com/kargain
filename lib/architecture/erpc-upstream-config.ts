@@ -182,7 +182,12 @@ export function buildErpcConfig(table: ErpcConfigTable): Record<string, unknown>
       httpPortV4: ERPC_HTTP_PORT,
       maxTimeout: "30s",
     },
-    metrics: { enabled: false },
+    // Internal scrape only (Compose does not publish 4001). Ops: OPERATIONS § eRPC.
+    metrics: {
+      enabled: true,
+      hostV4: "0.0.0.0",
+      port: 4001,
+    },
     rateLimiters: {
       budgets: table.budgets.map((b) => ({
         id: b.id,

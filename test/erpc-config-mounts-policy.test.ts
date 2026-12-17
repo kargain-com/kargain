@@ -12,15 +12,30 @@ import { fileURLToPath } from "node:url";
 import {
   ERPC_CONFIG_CONTAINER_ROOT,
   ERPC_CONFIG_MOUNT_PATHS,
+  ERPC_PRODUCTION_CONFIG_MOUNT_PATHS,
   erpcConfigContainerPath,
 } from "../lib/architecture/erpc-config-mounts.ts";
 import { extractStaticImportSpecifiers } from "../scripts/lib/static-import-specifiers.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const COMPOSE = path.join(
+const EVIDENCE_COMPOSE = path.join(
   ROOT,
   "scripts/erpc-adr-evidence/docker-compose.yml",
 );
+const PRODUCTION_COMPOSE = path.join(ROOT, "docker-compose.yml");
+
+function erpcServiceBlock(compose: string): string {
+  const erpcIdx = compose.indexOf("\n  erpc:");
+  assert.ok(erpcIdx >= 0, "erpc service present");
+  const erpcBlock = compose.slice(erpcIdx);
+  // Skip the `erpc:` header line, then cut at the next top-level service.
+  const afterHeader = erpcBlock.slice(1);
+  const nextSvc = afterHeader.search(/\n  [a-z0-9][\w-]*:/);
+  if (nextSvc >= 0) {
+    return erpcBlock.slice(0, nextSvc + 1);
+  }
+  return erpcBlock.split("\nnetworks:")[0]!.split("\nvolumes:")[0]!;
+}
 
 function resolveLocalImport(
   fromRepoRel: string,
@@ -93,14 +108,8 @@ describe("eRPC config mounts policy (ADR 0022 §h)", () => {
   });
 
   it("evidence compose mounts exactly the owner list on the erpc service; never the repo root", () => {
-    const compose = readFileSync(COMPOSE, "utf8");
-    // Split out the erpc: service block (naive but stable for this file).
-    const erpcIdx = compose.indexOf("\n  erpc:");
-    assert.ok(erpcIdx >= 0, "erpc service present");
-    const erpcBlock = compose.slice(erpcIdx);
-    const nextSvc = erpcBlock.search(/\n  [a-z].*:/);
-    const block =
-      nextSvc > 0 ? erpcBlock.slice(0, nextSvc) : erpcBlock.split("\nnetworks:")[0];
+    const compose = readFileSync(EVIDENCE_COMPOSE, "utf8");
+    const block = erpcServiceBlock(compose);
 
     assert.doesNotMatch(block, /\.\.\/\.\.:\/work/);
     assert.doesNotMatch(block, /:\/work:ro\s*$/m);
@@ -127,6 +136,56 @@ describe("eRPC config mounts policy (ADR 0022 §h)", () => {
       ERPC_CONFIG_MOUNT_PATHS.map((p) => `/work/${p}`).sort(),
       "erpc /work mounts must equal ERPC_CONFIG_MOUNT_PATHS",
     );
+  });
+
+  it("production compose mounts exactly the production closure; never repo root; no host publish", () => {
+    const compose = readFileSync(PRODUCTION_COMPOSE, "utf8");
+    const block = erpcServiceBlock(compose);
+
+    assert.doesNotMatch(block, /\.:\/work/);
+    assert.doesNotMatch(block, /ports:/);
+    assert.match(compose, /depends_on:[\s\S]*erpc:/);
+
+    for (const rel of ERPC_PRODUCTION_CONFIG_MOUNT_PATHS) {
+      const container = `/work/${rel}`;
+      assert.ok(
+        block.includes(container),
+        `production erpc missing mount for ${rel}`,
+      );
+      assert.match(
+        block,
+        new RegExp(`${container.replace(/\./g, "\\.")}:ro`),
+        `${rel} must be read-only`,
+      );
+    }
+
+    const workMounts = [...block.matchAll(/:(\/work\/[^:\s]+):ro/g)].map(
+      (m) => m[1],
+    );
+    assert.deepEqual(
+      workMounts.sort(),
+      ERPC_PRODUCTION_CONFIG_MOUNT_PATHS.map((p) => `/work/${p}`).sort(),
+      "production erpc /work mounts must equal ERPC_PRODUCTION_CONFIG_MOUNT_PATHS",
+    );
+
+    for (const rel of ERPC_CONFIG_MOUNT_PATHS) {
+      if (
+        (ERPC_PRODUCTION_CONFIG_MOUNT_PATHS as readonly string[]).includes(rel)
+      ) {
+        continue;
+      }
+      assert.ok(
+        !block.includes(`/work/${rel}`),
+        `production must not mount harness path ${rel}`,
+      );
+    }
+  });
+
+  it("production mount list is a subset of the full mount owner", () => {
+    const owned = new Set<string>(ERPC_CONFIG_MOUNT_PATHS);
+    for (const rel of ERPC_PRODUCTION_CONFIG_MOUNT_PATHS) {
+      assert.ok(owned.has(rel), `${rel} must be in ERPC_CONFIG_MOUNT_PATHS`);
+    }
   });
 
   it("writer-transport owner has no imports (eRPC loads one data file from lib/)", () => {

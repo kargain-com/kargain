@@ -1,25 +1,20 @@
 /**
- * Injected-fetch fail instruments for every ponder-rpc-probe verdict.
+ * Injected-fetch fail instruments for probeErpcEndToEnd verdicts.
  */
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { probePonderRpcCapability } from "../scripts/lib/ponder-rpc-probe.ts";
+import {
+  commercialErpcGetLogsMaxAllowedRange,
+  commercialErpcRpcUrl,
+} from "../lib/architecture/erpc-writer-transport.ts";
+import { commercialIndexFromBlock } from "../scripts/lib/ponder-env.ts";
+import { probeErpcEndToEnd } from "../scripts/lib/ponder-rpc-probe.ts";
 
 const CHAIN = 11155111;
-const START = 11_591_966;
-const WINDOW = 1000;
-const URL_A = "https://rpc-a.example";
-const URL_B = "https://rpc-b.example";
-
-function baseEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return {
-    [`PONDER_RPC_URLS_${CHAIN}`]: URL_A,
-    [`PONDER_GETLOGS_BLOCK_RANGE_${CHAIN}`]: String(WINDOW),
-    [`PONDER_START_BLOCK_${CHAIN}`]: String(START),
-    ...extra,
-  } as NodeJS.ProcessEnv;
-}
+const START = commercialIndexFromBlock(CHAIN);
+const WINDOW = commercialErpcGetLogsMaxAllowedRange(CHAIN);
+const ERPC_URL = commercialErpcRpcUrl(CHAIN);
 
 type RpcHandler = (method: string, params: unknown[]) => {
   httpStatus?: number;
@@ -114,24 +109,23 @@ function happyHandler(overrides?: {
   };
 }
 
-describe("ponder-rpc-probe", () => {
+describe("ponder-rpc-probe (eRPC end-to-end)", () => {
   it("verdict ok when chain, history, and non-empty window succeed", async () => {
-    const result = await probePonderRpcCapability(CHAIN, {
-      env: baseEnv(),
-      fetch: makeFetch({ [URL_A]: happyHandler() }),
+    const result = await probeErpcEndToEnd(CHAIN, {
+      fetch: makeFetch({ [ERPC_URL]: happyHandler() }),
     });
     assert.equal(result.ok, true);
     assert.equal(result.providers[0]?.verdict, "ok");
+    assert.equal(result.providers[0]?.url, ERPC_URL);
     assert.ok(result.addresses.length >= 3);
     assert.equal(result.startBlock, START);
     assert.equal(result.window, WINDOW);
   });
 
   it("verdict chain_mismatch", async () => {
-    const result = await probePonderRpcCapability(CHAIN, {
-      env: baseEnv(),
+    const result = await probeErpcEndToEnd(CHAIN, {
       fetch: makeFetch({
-        [URL_A]: happyHandler({ chainIdHex: "0x1" }),
+        [ERPC_URL]: happyHandler({ chainIdHex: "0x1" }),
       }),
     });
     assert.equal(result.ok, false);
@@ -139,10 +133,9 @@ describe("ponder-rpc-probe", () => {
   });
 
   it("verdict history_pruned when start block is null", async () => {
-    const result = await probePonderRpcCapability(CHAIN, {
-      env: baseEnv(),
+    const result = await probeErpcEndToEnd(CHAIN, {
       fetch: makeFetch({
-        [URL_A]: happyHandler({ blockNull: true }),
+        [ERPC_URL]: happyHandler({ blockNull: true }),
       }),
     });
     assert.equal(result.ok, false);
@@ -150,10 +143,9 @@ describe("ponder-rpc-probe", () => {
   });
 
   it("verdict window_rejected on explicit range error", async () => {
-    const result = await probePonderRpcCapability(CHAIN, {
-      env: baseEnv(),
+    const result = await probeErpcEndToEnd(CHAIN, {
       fetch: makeFetch({
-        [URL_A]: happyHandler({
+        [ERPC_URL]: happyHandler({
           getLogsError: {
             code: -32012,
             message: "getLogs request exceeded max allowed range",
@@ -166,10 +158,9 @@ describe("ponder-rpc-probe", () => {
   });
 
   it("verdict rate_limited on HTTP 429", async () => {
-    const result = await probePonderRpcCapability(CHAIN, {
-      env: baseEnv(),
+    const result = await probeErpcEndToEnd(CHAIN, {
       fetch: makeFetch({
-        [URL_A]: happyHandler({
+        [ERPC_URL]: happyHandler({
           getLogsStatus: 429,
           getLogsError: { message: "Too Many Requests" },
         }),
@@ -180,10 +171,9 @@ describe("ponder-rpc-probe", () => {
   });
 
   it("verdict history_pruned when getLogs message names prune", async () => {
-    const result = await probePonderRpcCapability(CHAIN, {
-      env: baseEnv(),
+    const result = await probeErpcEndToEnd(CHAIN, {
       fetch: makeFetch({
-        [URL_A]: happyHandler({
+        [ERPC_URL]: happyHandler({
           getLogsError: { message: "historical state is pruned" },
         }),
       }),
@@ -193,10 +183,9 @@ describe("ponder-rpc-probe", () => {
   });
 
   it("verdict rpc_error for unrecognized provider errors", async () => {
-    const result = await probePonderRpcCapability(CHAIN, {
-      env: baseEnv(),
+    const result = await probeErpcEndToEnd(CHAIN, {
       fetch: makeFetch({
-        [URL_A]: happyHandler({
+        [ERPC_URL]: happyHandler({
           getLogsError: { message: "Apikey not found" },
         }),
       }),
@@ -207,8 +196,7 @@ describe("ponder-rpc-probe", () => {
   });
 
   it("verdict unreachable on network failure", async () => {
-    const result = await probePonderRpcCapability(CHAIN, {
-      env: baseEnv(),
+    const result = await probeErpcEndToEnd(CHAIN, {
       fetch: makeThrowingFetch("fetch failed"),
     });
     assert.equal(result.ok, false);
@@ -217,33 +205,12 @@ describe("ponder-rpc-probe", () => {
   });
 
   it("verdict empty_reference when logs are empty", async () => {
-    const result = await probePonderRpcCapability(CHAIN, {
-      env: baseEnv(),
+    const result = await probeErpcEndToEnd(CHAIN, {
       fetch: makeFetch({
-        [URL_A]: happyHandler({ logs: [] }),
+        [ERPC_URL]: happyHandler({ logs: [] }),
       }),
     });
     assert.equal(result.ok, false);
     assert.equal(result.providers[0]?.verdict, "empty_reference");
-  });
-
-  it("verdict log_set_mismatch when providers disagree", async () => {
-    const env = baseEnv({
-      [`PONDER_RPC_URLS_${CHAIN}`]: `${URL_A},${URL_B}`,
-    } as NodeJS.ProcessEnv);
-    const result = await probePonderRpcCapability(CHAIN, {
-      env,
-      fetch: makeFetch({
-        [URL_A]: happyHandler({
-          logs: [{ address: "0xaaa", logIndex: "0x0" }],
-        }),
-        [URL_B]: happyHandler({
-          logs: [{ address: "0xbbb", logIndex: "0x1" }],
-        }),
-      }),
-    });
-    assert.equal(result.ok, false);
-    assert.equal(result.providers[0]?.verdict, "ok");
-    assert.equal(result.providers[1]?.verdict, "log_set_mismatch");
   });
 });

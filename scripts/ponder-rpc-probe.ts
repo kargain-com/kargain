@@ -1,30 +1,25 @@
 /**
- * CLI: probe every commercial Ponder RPC provider in the writer's env lists
- * (`PONDER_RPC_URLS_*` + getLogs windows). Exit 0 only when every provider
- * returns verdict `ok`. Human diagnostics on stderr; one JSON summary line on
- * stdout.
+ * CLI: probe the production eRPC upstream table (ADR 0022 §b / #145).
+ * Exit 0 only when every table upstream is admitted under its role.
+ * Human diagnostics on stderr; one JSON summary line on stdout.
  *
- * Until #145 the writer still reads these env keys — this command remains the
- * ops check for `.env` changes. The eRPC upstream table has its own command:
- * `pnpm erpc:upstream-probe`.
+ * Same admission path as `pnpm erpc:upstream-probe`. Deploy preflight proves
+ * the writer path through eRPC separately (`probeErpcEndToEnd`).
  */
 import {
-  commercialPonderProbeChainIds,
-  probePonderRpcCapability,
-  type PonderRpcProbeResult,
+  probeErpcUpstreamTable,
+  type ErpcUpstreamTableProbeResult,
 } from "./lib/ponder-rpc-probe.js";
 
 async function main(): Promise<void> {
-  const results: PonderRpcProbeResult[] = [];
+  const results: ErpcUpstreamTableProbeResult[] = await probeErpcUpstreamTable();
   let allOk = true;
-  for (const chainId of commercialPonderProbeChainIds()) {
-    const result = await probePonderRpcCapability(chainId);
-    results.push(result);
-    for (const p of result.providers) {
+  for (const result of results) {
+    for (const u of result.upstreams) {
       process.stderr.write(
-        `ponder-rpc-probe chain=${chainId} url=${p.url} verdict=${p.verdict}${
-          p.detail ? ` detail=${p.detail}` : ""
-        }\n`,
+        `ponder-rpc-probe chain=${result.chainId} id=${u.id} role=${u.role} url=${u.url} verdict=${u.verdict} admitted=${u.admitted}${
+          u.measuredFloor != null ? ` measuredFloor=${u.measuredFloor}` : ""
+        }${u.detail ? ` detail=${u.detail}` : ""}\n`,
       );
     }
     if (!result.ok) allOk = false;
