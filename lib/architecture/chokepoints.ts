@@ -1104,6 +1104,12 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: ["deploy-ponder-svm-ingest-ci-policy.test.ts"],
   },
   {
+    id: "erpc-image-pin",
+    owner: "lib/architecture/erpc-pin.ts",
+    rule: "ADR 0022: sole eRPC image pin (version, digest, Apache-2.0); evidence and Compose read erpcImageRef(); floating tag without digest is red",
+    guardTests: ["erpc-pin-policy.test.ts"],
+  },
+  {
     id: "deploy-ponder-svm-ingest-ci",
     owner:
       ".github/workflows/ci.yml · .github/workflows/deploy-ponder.yml · .github/workflows/deploy-svm-ingest.yml · lib/architecture/ci-verify-partition.ts · scripts/ci-affected-areas.ts · scripts/ci-gates-aggregate.ts · scripts/ci-exclude-docs-area.ts · scripts/lib/workflow-push-paths.ts · scripts/ponder-deploy.sh · scripts/lib/svm-ingest-readiness-probe.ts",
