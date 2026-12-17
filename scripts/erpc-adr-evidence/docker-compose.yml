@@ -1,6 +1,6 @@
 # Disposable evidence stack for ADR 0022. Owned by scripts/erpc-adr-evidence.sh
-# eRPC loads a TypeScript config that imports lib/architecture/erpc-writer-transport
-# (same path as production — no YAML generation).
+# eRPC loads TypeScript configs that import lib/architecture/erpc-writer-transport
+# (data-only owner). Mount list: lib/architecture/erpc-config-mounts.ts — file by file.
 name: kargain-erpc-adr
 
 services:
@@ -53,12 +53,15 @@ services:
     environment:
       ERPC_PROFILE: ${ERPC_PROFILE:-design}
     volumes:
-      # Minimal closure for the TS config + owner import graph (ADR 0022 §h):
-      # scripts/erpc-adr-evidence/config/*.ts
-      # lib/architecture/erpc-writer-transport.ts
-      # lib/web3/commercial-active.ts and its four leaf modules
-      # (repo root mount keeps relative imports resolvable under bare esbuild)
-      - ../..:/work:ro
+      # Exact closure from lib/architecture/erpc-config-mounts.ts (ADR 0022 §h).
+      # Never mount the repository root — .env and keypairs must stay invisible.
+      - ../../lib/architecture/erpc-writer-transport.ts:/work/lib/architecture/erpc-writer-transport.ts:ro
+      - ./config/shared.ts:/work/scripts/erpc-adr-evidence/config/shared.ts:ro
+      - ./config/design.ts:/work/scripts/erpc-adr-evidence/config/design.ts:ro
+      - ./config/budget-exhaust.ts:/work/scripts/erpc-adr-evidence/config/budget-exhaust.ts:ro
+      - ./config/plant-low-floor.ts:/work/scripts/erpc-adr-evidence/config/plant-low-floor.ts:ro
+      - ./config/plant-empty-logs.ts:/work/scripts/erpc-adr-evidence/config/plant-empty-logs.ts:ro
+      - ./config/plant-cache-disabled.ts:/work/scripts/erpc-adr-evidence/config/plant-cache-disabled.ts:ro
     command:
       [
         "/erpc-server",

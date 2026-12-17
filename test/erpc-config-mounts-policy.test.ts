@@ -1,0 +1,135 @@
+/**
+ * Policy: eRPC container mounts are owned once (erpc-config-mounts.ts) and
+ * equal the static-import closure of the evidence TypeScript configs.
+ */
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
+
+import {
+  ERPC_CONFIG_CONTAINER_ROOT,
+  ERPC_CONFIG_MOUNT_PATHS,
+  erpcConfigContainerPath,
+} from "../lib/architecture/erpc-config-mounts.ts";
+import { extractStaticImportSpecifiers } from "../scripts/lib/static-import-specifiers.ts";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const COMPOSE = path.join(
+  ROOT,
+  "scripts/erpc-adr-evidence/docker-compose.yml",
+);
+const CONFIG_DIR = path.join(ROOT, "scripts/erpc-adr-evidence/config");
+
+function resolveLocalImport(
+  fromRepoRel: string,
+  specifier: string,
+): string | null {
+  if (!specifier.startsWith(".")) return null;
+  const fromAbs = path.join(ROOT, fromRepoRel);
+  let resolved = path.normalize(
+    path.join(path.dirname(fromAbs), specifier),
+  );
+  if (!resolved.endsWith(".ts") && !resolved.endsWith(".js")) {
+    if (existsSync(`${resolved}.ts`)) resolved = `${resolved}.ts`;
+    else if (existsSync(`${resolved}.js`)) resolved = `${resolved}.js`;
+  }
+  const rel = path.relative(ROOT, resolved).split(path.sep).join("/");
+  if (rel.startsWith("..")) return null;
+  return rel;
+}
+
+/** Static-import closure of every evidence config entry, as repo-relative paths. */
+function evidenceConfigImportClosure(): Set<string> {
+  const entries = ERPC_CONFIG_MOUNT_PATHS.filter((p) =>
+    p.startsWith("scripts/erpc-adr-evidence/config/") &&
+    !p.endsWith("/shared.ts"),
+  );
+  const seen = new Set<string>();
+  const queue = [...entries];
+  while (queue.length > 0) {
+    const rel = queue.pop()!;
+    if (seen.has(rel)) continue;
+    seen.add(rel);
+    const abs = path.join(ROOT, rel);
+    if (!existsSync(abs)) {
+      throw new Error(`mount closure missing file: ${rel}`);
+    }
+    const src = readFileSync(abs, "utf8");
+    for (const spec of extractStaticImportSpecifiers(src)) {
+      const next = resolveLocalImport(rel, spec);
+      if (next) queue.push(next);
+    }
+  }
+  return seen;
+}
+
+describe("eRPC config mounts policy (ADR 0022 §h)", () => {
+  it("every owned mount path exists and is under /work in the container", () => {
+    assert.equal(ERPC_CONFIG_CONTAINER_ROOT, "/work");
+    for (const rel of ERPC_CONFIG_MOUNT_PATHS) {
+      assert.ok(existsSync(path.join(ROOT, rel)), `missing ${rel}`);
+      assert.equal(
+        erpcConfigContainerPath(rel),
+        `/work/${rel}`,
+      );
+    }
+  });
+
+  it("mount owner equals the evidence config static-import closure", () => {
+    const closure = evidenceConfigImportClosure();
+    const owned = new Set<string>(ERPC_CONFIG_MOUNT_PATHS);
+    assert.deepEqual(
+      [...owned].sort(),
+      [...closure].sort(),
+      `mount owner drift: owned=${[...owned].sort().join(",")} closure=${[...closure].sort().join(",")}`,
+    );
+  });
+
+  it("evidence compose mounts exactly the owner list on the erpc service; never the repo root", () => {
+    const compose = readFileSync(COMPOSE, "utf8");
+    // Split out the erpc: service block (naive but stable for this file).
+    const erpcIdx = compose.indexOf("\n  erpc:");
+    assert.ok(erpcIdx >= 0, "erpc service present");
+    const erpcBlock = compose.slice(erpcIdx);
+    const nextSvc = erpcBlock.search(/\n  [a-z].*:/);
+    const block =
+      nextSvc > 0 ? erpcBlock.slice(0, nextSvc) : erpcBlock.split("\nnetworks:")[0];
+
+    assert.doesNotMatch(block, /\.\.\/\.\.:\/work/);
+    assert.doesNotMatch(block, /:\/work:ro\s*$/m);
+
+    for (const rel of ERPC_CONFIG_MOUNT_PATHS) {
+      const container = `/work/${rel}`;
+      assert.ok(
+        block.includes(container),
+        `compose erpc service missing mount for ${rel}`,
+      );
+      assert.match(
+        block,
+        new RegExp(`${container.replace(/\./g, "\\.")}:ro`),
+        `${rel} must be read-only`,
+      );
+    }
+
+    // No extra bind mounts under /work on erpc beyond the owner list.
+    const workMounts = [...block.matchAll(/:(\/work\/[^:\s]+):ro/g)].map(
+      (m) => m[1],
+    );
+    assert.deepEqual(
+      workMounts.sort(),
+      ERPC_CONFIG_MOUNT_PATHS.map((p) => `/work/${p}`).sort(),
+      "erpc /work mounts must equal ERPC_CONFIG_MOUNT_PATHS",
+    );
+  });
+
+  it("writer-transport owner has no imports (eRPC loads one data file from lib/)", () => {
+    const src = readFileSync(
+      path.join(ROOT, "lib/architecture/erpc-writer-transport.ts"),
+      "utf8",
+    );
+    const specs = extractStaticImportSpecifiers(src);
+    assert.deepEqual(specs, [], `owner must import nothing; got ${specs}`);
+  });
+});

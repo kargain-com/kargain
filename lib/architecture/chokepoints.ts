@@ -1112,8 +1112,14 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "erpc-writer-transport",
     owner: "lib/architecture/erpc-writer-transport.ts",
-    rule: "ADR 0022: sole writer-facing commercial eRPC facts (URL per chain, getLogsMaxAllowedRange); upstreams/floors/budgets/cache stay outside the writer import closure; no env commercial RPC URL",
+    rule: "ADR 0022: sole writer-facing commercial eRPC facts (URL per chain, getLogsMaxAllowedRange); data-only (no imports); upstreams/floors/budgets/cache stay outside; chain-set agreement with commercialEip155Ids is a policy test; no env commercial RPC URL",
     guardTests: ["erpc-writer-transport-policy.test.ts"],
+  },
+  {
+    id: "erpc-config-mounts",
+    owner: "lib/architecture/erpc-config-mounts.ts",
+    rule: "ADR 0022 §h: sole eRPC container mount list (file-by-file, read-only); equals the evidence TS config import closure; never the repository root",
+    guardTests: ["erpc-config-mounts-policy.test.ts"],
   },
   {
     id: "deploy-ponder-svm-ingest-ci",

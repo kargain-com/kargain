@@ -1,0 +1,28 @@
+/**
+ * Sole owner of the read-only file set the eRPC container may mount (ADR 0022 §h).
+ * File-by-file — never the repository root (secrets live there: `.env`, keypairs).
+ *
+ * The list is the static-import closure of the evidence TypeScript configs plus
+ * the data-only writer-transport owner. Guard: test/erpc-config-mounts-policy.test.ts.
+ */
+
+/** Repo-relative paths mounted into the eRPC container at the same relative path under `/work`. */
+export const ERPC_CONFIG_MOUNT_PATHS = [
+  "lib/architecture/erpc-writer-transport.ts",
+  "scripts/erpc-adr-evidence/config/shared.ts",
+  "scripts/erpc-adr-evidence/config/design.ts",
+  "scripts/erpc-adr-evidence/config/budget-exhaust.ts",
+  "scripts/erpc-adr-evidence/config/plant-low-floor.ts",
+  "scripts/erpc-adr-evidence/config/plant-empty-logs.ts",
+  "scripts/erpc-adr-evidence/config/plant-cache-disabled.ts",
+] as const;
+
+export type ErpcConfigMountPath = (typeof ERPC_CONFIG_MOUNT_PATHS)[number];
+
+/** Container workdir that preserves relative imports between mounted files. */
+export const ERPC_CONFIG_CONTAINER_ROOT = "/work" as const;
+
+/** Absolute path inside the container for a repo-relative mount. */
+export function erpcConfigContainerPath(repoRelative: string): string {
+  return `${ERPC_CONFIG_CONTAINER_ROOT}/${repoRelative.replace(/^\//, "")}`;
+}

@@ -1,12 +1,12 @@
 /**
  * Sole owner of writer-facing commercial eRPC transport facts (ADR 0022 §f/§g).
- * The Ponder writer and the eRPC TypeScript config both import this module.
- * Upstream lists, floors, budgets, score multipliers, and cache stay outside
- * the writer's import closure — a provider change never moves the indexing identity.
+ * Data only — no imports. The Ponder writer and the eRPC TypeScript config both
+ * read this module. Upstream lists, floors, budgets, and cache stay outside.
+ *
+ * Agreement with `commercialEip155Ids()` is a policy test, not a runtime import
+ * (so eRPC’s bundler never pulls the network registry / indexing identity).
+ * The writer validates chain ids against the registry on its own side at #145.
  */
-
-// Relative import: eRPC's esbuild has no `@/` paths (common/compiler.go).
-import { commercialEip155Ids } from "../web3/commercial-active";
 
 /** Compose service name on the internal kargain network. */
 export const ERPC_COMPOSE_SERVICE = "erpc" as const;
@@ -27,11 +27,18 @@ const GET_LOGS_MAX_ALLOWED_RANGE: Readonly<Record<number, number>> = {
   11155111: 1_000,
 };
 
+/** Chain ids this owner carries (must match `commercialEip155Ids()` — policy). */
+export function commercialErpcOwnedChainIds(): number[] {
+  return Object.keys(GET_LOGS_MAX_ALLOWED_RANGE)
+    .map((k) => Number(k))
+    .sort((a, b) => a - b);
+}
+
 /** Internal URL the commercial writer uses for one chain. */
 export function commercialErpcRpcUrl(chainId: number): string {
-  if (!commercialEip155Ids().some((id) => id === chainId)) {
+  if (!(chainId in GET_LOGS_MAX_ALLOWED_RANGE)) {
     throw new Error(
-      `commercialErpcRpcUrl: ${chainId} is not a commercial EVM chain id`,
+      `commercialErpcRpcUrl: ${chainId} is not in the erpc-writer-transport chain set`,
     );
   }
   return `http://${ERPC_COMPOSE_SERVICE}:${ERPC_HTTP_PORT}/${ERPC_PROJECT_ID}/evm/${chainId}`;

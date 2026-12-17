@@ -1,6 +1,8 @@
 /**
  * Policy: writer-facing eRPC transport facts are owned once
  * (lib/architecture/erpc-writer-transport.ts). Upstream lists stay out.
+ * Chain-set agreement with commercialEip155Ids is tested here — not imported
+ * into the eRPC bundle.
  */
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -14,19 +16,21 @@ import {
   ERPC_HTTP_PORT,
   ERPC_PROJECT_ID,
   commercialErpcGetLogsMaxAllowedRange,
+  commercialErpcOwnedChainIds,
   commercialErpcRpcUrl,
 } from "../lib/architecture/erpc-writer-transport.ts";
+import { extractStaticImportSpecifiers } from "../scripts/lib/static-import-specifiers.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OWNER = path.join(ROOT, "lib/architecture/erpc-writer-transport.ts");
 const CONFIG_DIR = path.join(ROOT, "scripts/erpc-adr-evidence/config");
 
 describe("eRPC writer-transport policy (ADR 0022)", () => {
-  it("URL and range for every commercial EVM chain; shape is internal eRPC path", () => {
+  it("URL and range for every owned chain; shape is internal eRPC path", () => {
     assert.equal(ERPC_COMPOSE_SERVICE, "erpc");
     assert.equal(ERPC_HTTP_PORT, 4000);
     assert.equal(ERPC_PROJECT_ID, "main");
-    for (const id of commercialEip155Ids()) {
+    for (const id of commercialErpcOwnedChainIds()) {
       const url = commercialErpcRpcUrl(id);
       assert.equal(
         url,
@@ -38,6 +42,16 @@ describe("eRPC writer-transport policy (ADR 0022)", () => {
     }
   });
 
+  it("owned chain set matches commercialEip155Ids (registry agreement)", () => {
+    const owned = commercialErpcOwnedChainIds();
+    const registry = [...commercialEip155Ids()].sort((a, b) => a - b);
+    assert.deepEqual(
+      owned,
+      registry,
+      "erpc-writer-transport chain set must match commercialEip155Ids()",
+    );
+  });
+
   it("owner source does not mention upstream hosts, floors, or budgets", () => {
     const src = readFileSync(OWNER, "utf8");
     assert.doesNotMatch(src, /tenderly|drpc|publicnode|blockAvailability/i);
@@ -45,15 +59,11 @@ describe("eRPC writer-transport policy (ADR 0022)", () => {
     assert.doesNotMatch(src, /postgres|connectionUri|password/i);
   });
 
-  it("owner and commercial-active use relative imports (eRPC esbuild has no @/)", () => {
-    const owner = readFileSync(OWNER, "utf8");
-    assert.match(owner, /from ["']\.\.\/web3\/commercial-active["']/);
-    assert.doesNotMatch(owner, /from ["']@\//);
-    const registry = readFileSync(
-      path.join(ROOT, "lib/web3/commercial-active.ts"),
-      "utf8",
-    );
-    assert.doesNotMatch(registry, /from ["']@\//);
+  it("owner is data-only: no static imports (including commercial-active)", () => {
+    const src = readFileSync(OWNER, "utf8");
+    const specs = extractStaticImportSpecifiers(src);
+    assert.deepEqual(specs, []);
+    assert.doesNotMatch(src, /from\s+["'][^"']*commercial-active/);
   });
 
   it("evidence TypeScript configs import getLogsMaxAllowedRange from the owner", () => {
@@ -81,7 +91,7 @@ describe("eRPC writer-transport policy (ADR 0022)", () => {
   });
 
   it("unknown chain id refuses rather than inventing a URL", () => {
-    assert.throws(() => commercialErpcRpcUrl(1), /not a commercial/);
+    assert.throws(() => commercialErpcRpcUrl(1), /not in the erpc-writer-transport/);
     assert.throws(
       () => commercialErpcGetLogsMaxAllowedRange(1),
       /no range/,
