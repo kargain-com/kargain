@@ -47,7 +47,7 @@ function evidenceConfigImportClosure(): Set<string> {
     !p.endsWith("/shared.ts"),
   );
   const seen = new Set<string>();
-  const queue = [...entries];
+  const queue: string[] = [...entries];
   while (queue.length > 0) {
     const rel = queue.pop()!;
     if (seen.has(rel)) continue;
