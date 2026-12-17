@@ -1,6 +1,5 @@
-# ADR 0022 evidence config — recorded mock upstreams only (no public RPC).
-# Floors match Context 4 / commercial Base Sepolia start vs head-only providers.
-# Null-answering shapes are exercised by the evidence script against mocks directly.
+# ADR 0022 evidence — design path (correct floors, score-prefer head,
+# Postgres finalized cache). Planted defects are separate overlay YAMLs.
 logLevel: warn
 server:
   httpHostV4: 0.0.0.0
@@ -11,17 +10,18 @@ metrics:
 database:
   evmJsonRpcCache:
     connectors:
-      - id: mem
-        driver: memory
-        memory:
-          maxItems: 10000
+      - id: pg
+        driver: postgresql
+        postgresql:
+          connectionUri: postgres://erpc:erpc@postgres:5432/erpc
+          table: erpc_json_rpc_cache
     policies:
-      - connector: mem
+      - connector: pg
         network: "*"
         method: "*"
         finality: finalized
         ttl: 0
-      - connector: mem
+      - connector: pg
         network: "*"
         method: "*"
         finality: unfinalized
@@ -31,7 +31,7 @@ rateLimiters:
     - id: history-budget
       rules:
         - method: "*"
-          maxCount: 5000
+          maxCount: 40
           period: 1s
     - id: head-budget
       rules:
@@ -44,25 +44,35 @@ projects:
       - architecture: evm
         evm:
           chainId: 84532
-          getLogsMaxAllowedRange: 20000000
+          getLogsMaxAllowedRange: 100000
           getLogsSplitOnError: true
           getLogsSplitConcurrency: 4
     upstreams:
       - id: history
         endpoint: http://mock-history:18545
         rateLimitBudget: history-budget
+        routing:
+          scoreMultipliers:
+            - network: "*"
+              method: "*"
+              overall: 0.2
         evm:
           chainId: 84532
-          getLogsAutoSplittingRangeThreshold: 100000
+          getLogsAutoSplittingRangeThreshold: 10000
           blockAvailability:
             lower:
               exactBlock: 0
       - id: head_refuse
         endpoint: http://mock-head-refuse:18546
         rateLimitBudget: head-budget
+        routing:
+          scoreMultipliers:
+            - network: "*"
+              method: "*"
+              overall: 2
         evm:
           chainId: 84532
-          getLogsAutoSplittingRangeThreshold: 100000
+          getLogsAutoSplittingRangeThreshold: 1000
           blockAvailability:
             lower:
               exactBlock: 59000000

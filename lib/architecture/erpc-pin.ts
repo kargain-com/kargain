@@ -10,8 +10,9 @@ export const ERPC_VERSION = "0.6.0" as const;
 export const ERPC_IMAGE_REPOSITORY = "ghcr.io/erpc/erpc" as const;
 
 /**
- * Manifest digest of {@link ERPC_IMAGE_REPOSITORY}:{@link ERPC_VERSION}
- * (`docker pull` / `RepoDigests`, 2026-12-17).
+ * OCI **index** digest of {@link ERPC_IMAGE_REPOSITORY}:{@link ERPC_VERSION}
+ * from `docker buildx imagetools inspect` (2026-12-17). Platform manifests
+ * differ (e.g. linux/amd64 `sha256:bd3e6316…`); Compose resolves the index.
  */
 export const ERPC_IMAGE_DIGEST =
   "sha256:06dfeda4e244bc20e2d194ee86fd72ee5cef64136a1a37872e6cf549a96a277d" as const;

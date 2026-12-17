@@ -1,0 +1,69 @@
+# P2: admit head_empty — returns empty eth_getLogs below its true floor.
+logLevel: warn
+server:
+  httpHostV4: 0.0.0.0
+  httpPortV4: 4000
+  maxTimeout: 30s
+metrics:
+  enabled: false
+database:
+  evmJsonRpcCache:
+    connectors:
+      - id: pg
+        driver: postgresql
+        postgresql:
+          connectionUri: postgres://erpc:erpc@postgres:5432/erpc
+          table: erpc_json_rpc_cache
+    policies:
+      - connector: pg
+        network: "*"
+        method: "*"
+        finality: finalized
+        ttl: 0
+rateLimiters:
+  budgets:
+    - id: history-budget
+      rules:
+        - method: "*"
+          maxCount: 40
+          period: 1s
+    - id: head-budget
+      rules:
+        - method: "*"
+          maxCount: 5000
+          period: 1s
+projects:
+  - id: main
+    networks:
+      - architecture: evm
+        evm:
+          chainId: 84532
+          getLogsMaxAllowedRange: 100000
+          getLogsSplitOnError: true
+    upstreams:
+      - id: history
+        endpoint: http://mock-history:18545
+        rateLimitBudget: history-budget
+        routing:
+          scoreMultipliers:
+            - network: "*"
+              method: "*"
+              overall: 0.2
+        evm:
+          chainId: 84532
+          blockAvailability:
+            lower:
+              exactBlock: 0
+      - id: head_empty
+        endpoint: http://mock-head-empty:18549
+        rateLimitBudget: head-budget
+        routing:
+          scoreMultipliers:
+            - network: "*"
+              method: "*"
+              overall: 5
+        evm:
+          chainId: 84532
+          blockAvailability:
+            lower:
+              exactBlock: 0

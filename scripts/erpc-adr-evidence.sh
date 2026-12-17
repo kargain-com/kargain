@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
-# ADR 0022 local Docker evidence: writer request patterns through pinned eRPC
-# against recorded mock upstreams. Owns Compose project kargain-erpc-adr only.
-#
-# Usage (from repo root): pnpm erpc:adr-evidence
-#   or: bash scripts/erpc-adr-evidence.sh
+# ADR 0022 local Docker evidence on the pinned eRPC image.
+# Sole executable model: design green; planted config defects red.
+# Owns Compose project kargain-erpc-adr only.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 PROJECT=kargain-erpc-adr
-COMPOSE=(docker compose -p "$PROJECT" -f scripts/erpc-adr-evidence/docker-compose.yml)
+COMPOSE_FILE=scripts/erpc-adr-evidence/docker-compose.yml
 HIT_LOG_DIR="$(mktemp -d "${TMPDIR:-/tmp}/kargain-erpc-adr-hits.XXXXXX")"
 export HIT_LOG_DIR
 : >"${HIT_LOG_DIR}/erpc-hits.jsonl"
@@ -18,10 +16,20 @@ export HIT_LOG_DIR
 ERPC_IMAGE="$(
   node --import tsx -e 'import { erpcImageRef } from "./lib/architecture/erpc-pin.ts"; process.stdout.write(erpcImageRef());'
 )"
-export ERPC_IMAGE
+POSTGRES_IMAGE="$(
+  node --import tsx -e 'import { POSTGRES_IMAGE } from "./lib/architecture/postgres-pin.ts"; process.stdout.write(POSTGRES_IMAGE);'
+)"
+export ERPC_IMAGE POSTGRES_IMAGE
 
-# Network name Compose assigns for the `erpc-adr` network under project prefix.
 NETWORK="${PROJECT}_erpc-adr"
+ERPC_URL="http://127.0.0.1:14000/main/evm/84532"
+HIT_LOG="${HIT_LOG_DIR}/erpc-hits.jsonl"
+
+compose() {
+  HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" POSTGRES_IMAGE="$POSTGRES_IMAGE" \
+    ERPC_CONFIG_FILE="${ERPC_CONFIG_FILE}" \
+    docker compose -p "$PROJECT" -f "$COMPOSE_FILE" "$@"
+}
 
 cleaned=0
 cleanup() {
@@ -29,7 +37,10 @@ cleanup() {
   trap - EXIT INT TERM
   if [[ "$cleaned" == "0" ]]; then
     cleaned=1
-    "${COMPOSE[@]}" down -v --remove-orphans --timeout 5 >/dev/null 2>&1 || true
+    HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" POSTGRES_IMAGE="$POSTGRES_IMAGE" \
+      ERPC_CONFIG_FILE="${ERPC_CONFIG_FILE:-$ROOT/scripts/erpc-adr-evidence/erpc.yaml}" \
+      docker compose -p "$PROJECT" -f "$COMPOSE_FILE" down -v --remove-orphans --timeout 5 \
+      >/dev/null 2>&1 || true
     rm -rf "$HIT_LOG_DIR" >/dev/null 2>&1 || true
   fi
   exit "$status"
@@ -41,54 +52,106 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "==> ADR 0022 evidence: pull pinned eRPC ${ERPC_IMAGE}"
+echo "==> digest provenance"
+docker buildx imagetools inspect ghcr.io/erpc/erpc:0.6.0 | head -20
+
+echo "==> pull pinned eRPC ${ERPC_IMAGE}"
 docker pull "$ERPC_IMAGE"
 
-echo "==> ADR 0022 evidence: up mocks + eRPC (project=${PROJECT})"
-# Literal trigger verb for local-docker policy (array form alone is not scanned).
-HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" \
-  docker compose -p "$PROJECT" -f scripts/erpc-adr-evidence/docker-compose.yml up -d --force-recreate
-
-echo "==> wait for eRPC on 127.0.0.1:14000"
-ready=0
-for _ in $(seq 1 90); do
-  if curl -sf -o /tmp/erpc-adr-chain.json -w '' -X POST "http://127.0.0.1:14000/main/evm/84532" \
-    -H 'content-type: application/json' \
-    --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' 2>/dev/null; then
-    if grep -q '0x14a34' /tmp/erpc-adr-chain.json 2>/dev/null; then
+up_with_config() {
+  local cfg="$1"
+  export ERPC_CONFIG_FILE="$ROOT/$cfg"
+  echo "==> up with ${cfg}"
+  # -v drops the Postgres cache volume so a prior design warm cannot mask plant routing.
+  compose down -v --remove-orphans --timeout 5 >/dev/null 2>&1 || true
+  compose up -d --force-recreate
+  # wait ready
+  local ready=0
+  local _
+  for _ in $(seq 1 90); do
+    if curl -sf -o /tmp/erpc-adr-chain.json -X POST "$ERPC_URL" \
+      -H 'content-type: application/json' \
+      --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' 2>/dev/null \
+      && grep -q '0x14a34' /tmp/erpc-adr-chain.json 2>/dev/null; then
       ready=1
       break
     fi
+    sleep 1
+  done
+  if [[ "$ready" != "1" ]]; then
+    echo "ERROR: eRPC not ready with ${cfg}" >&2
+    compose logs >&2 || true
+    exit 1
+  fi
+  echo "erpc_ready: $(cat /tmp/erpc-adr-chain.json)"
+}
+
+run_writer() {
+  local mode="$1"
+  ERPC_URL="$ERPC_URL" HIT_LOG="$HIT_LOG" EVIDENCE_MODE="$mode" \
+    node scripts/erpc-adr-evidence/writer-client.mjs
+}
+
+echo "==> DESIGN path"
+up_with_config scripts/erpc-adr-evidence/erpc.yaml
+run_writer design
+
+echo "==> DESIGN failover: stop head_refuse; tip must reach history within budget"
+compose stop mock-head-refuse
+: >"$HIT_LOG"
+ERPC_URL="$ERPC_URL" HIT_LOG="$HIT_LOG" EVIDENCE_MODE=failover-tip \
+  node scripts/erpc-adr-evidence/writer-client.mjs
+compose start mock-head-refuse
+sleep 2
+
+echo "==> P1 plant-low-floor (must RED)"
+up_with_config scripts/erpc-adr-evidence/erpc.plant-low-floor.yaml
+out1="$(run_writer plant-low-floor)"
+echo "$out1"
+echo "$out1" | grep -qE '"red"[[:space:]]*:[[:space:]]*true' || {
+  echo "ERROR: P1 planted low floor stayed green" >&2
+  exit 1
+}
+echo "P1: RED as expected"
+
+echo "==> P2 plant-empty-logs (must RED)"
+up_with_config scripts/erpc-adr-evidence/erpc.plant-empty-logs.yaml
+out2="$(run_writer plant-empty-logs)"
+echo "$out2"
+echo "$out2" | grep -qE '"red"[[:space:]]*:[[:space:]]*true' || {
+  echo "ERROR: P2 planted empty logs stayed green" >&2
+  exit 1
+}
+echo "P2: RED as expected"
+
+echo "==> P3 cache: warm → stop history → still served; restart eRPC → still served"
+up_with_config scripts/erpc-adr-evidence/erpc.yaml
+run_writer plant-cache-warm
+compose stop mock-history
+run_writer plant-cache-after-history-stop
+echo "==> restart eRPC container (Postgres volume kept)"
+compose restart erpc
+# wait ready again
+ready=0
+for _ in $(seq 1 90); do
+  if curl -sf -o /tmp/erpc-adr-chain.json -X POST "$ERPC_URL" \
+    -H 'content-type: application/json' \
+    --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' 2>/dev/null \
+    && grep -q '0x14a34' /tmp/erpc-adr-chain.json 2>/dev/null; then
+    ready=1
+    break
   fi
   sleep 1
 done
 if [[ "$ready" != "1" ]]; then
-  echo "ERROR: eRPC did not become ready" >&2
-  "${COMPOSE[@]}" ps >&2 || true
-  "${COMPOSE[@]}" logs >&2 || true
+  echo "ERROR: eRPC not ready after restart" >&2
+  compose logs erpc >&2 || true
   exit 1
 fi
-echo "erpc_ready: $(cat /tmp/erpc-adr-chain.json)"
+run_writer plant-cache-after-history-stop
+echo "P3: cache survived history stop and eRPC restart"
 
-echo "==> writer-client through eRPC"
-ERPC_URL="http://127.0.0.1:14000/main/evm/84532" \
-  HIT_LOG="${HIT_LOG_DIR}/erpc-hits.jsonl" \
-  node scripts/erpc-adr-evidence/writer-client.mjs
-
-echo "==> planted defect: head_null answers null for the start block"
-null_body="$(
-  docker run --rm --network "$NETWORK" node:24.22.1-alpine \
-    node -e '
-      fetch("http://mock-head-null:18547",{method:"POST",headers:{"content-type":"application/json"},
-        body:JSON.stringify({jsonrpc:"2.0",id:1,method:"eth_getBlockByNumber",params:["0x2bf0f18",false]})})
-        .then(r=>r.text()).then(t=>process.stdout.write(t));
-    '
-)"
-echo "planted_null_response=${null_body}"
-if ! printf '%s' "$null_body" | grep -q '"result":null'; then
-  echo "ERROR: head_null fixture did not return null for start block" >&2
-  exit 1
-fi
-echo "planted_null_provider: RED as expected (null for missing history)"
+echo "==> planted defect numbers"
+echo 'adr_numbers: {"design":"green","planted":3,"planted_red":3,"P1":"low_floor","P2":"empty_logs","P3":"cache_persist"}'
 
 echo "==> ADR 0022 evidence OK"

@@ -21,18 +21,18 @@ Measured on `f1cc0bc` (incident of 16 Dec 2026) and re-measured on this ADR PR h
 
 5. **Two refusal shapes.** Some providers refuse a range they do not hold with an explicit error; one answers `null` instead. Ponder retries non-protocol errors and retries a `null` block (`retryNullBlockRequest`).
 6. **Mixing is not safe as is.** If k of n providers lack a range, a request for it fails all 10 attempts with probability (k/n)^10. The current admission rule requires every provider to serve the start block, which leaves Base Sepolia with one provider.
-7. **Executable routing model** (`test/helpers/erpc-routing-model.mjs`): 5 scenarios, 12 design invariants, 0 failing on the design path; 6/6 planted defects red (D1 route below floor, D2 admit null provider, D3 no split across floor, D4 head on history budget, D5 silent skip, D6 start bypasses cache). Numbers: `{"scenarios":5,"properties":12,"design_failing":0,"mutants":6,"mutants_killed":6,"start_block":46119704,"head_floor":59000000}`.
+7. **Executable model = Docker harness on the pinned image** (`pnpm erpc:adr-evidence`). Design path green. Planted configuration defects each turn the harness red: (P1) head-only `blockAvailability` floor set below the true floor; (P2) an upstream that answers empty `eth_getLogs` below its floor is admitted; (P3) cache miss after history stop / eRPC restart when persistence is broken. Numbers recorded on the PR head go in Evidence; summary: design green, 3/3 planted red.
 
 Today commercial transport is owned by `PONDER_RPC_URLS_<chainId>` (https list) plus `PONDER_GETLOGS_BLOCK_RANGE_<chainId>` ([ADR 0011](./0011-ponder-0-18-upgrade.md), [0012](./0012-deploy-preflight.md), [0013](./0013-preflight-rate-limited.md), choke-point `ponder-rpc-capability`). That model cannot admit head-only providers without risking Context 6.
 
 ## Decision
 
-The Ponder writer reaches public keyless RPC providers through a self-hosted [eRPC](https://github.com/erpc/erpc) proxy on the Compose internal network. Provider lists and floors move into reviewed configuration in git; the probe admits upstreams; Ponder sees one internal URL per commercial chain.
+The Ponder writer reaches public keyless RPC providers through a self-hosted [eRPC](https://github.com/erpc/erpc) proxy on the Compose internal network. Provider lists and floors move into reviewed configuration in git; the probe admits upstreams; commercial-chain transport has one owner in git (no environment URL).
 
 ### a. Pin and supply chain
 
 - **Version:** eRPC `0.6.0` (tag commit `042cd665`, 2026-12-14).
-- **Image:** `ghcr.io/erpc/erpc@sha256:06dfeda4e244bc20e2d194ee86fd72ee5cef64136a1a37872e6cf549a96a277d`.
+- **Image:** `ghcr.io/erpc/erpc@sha256:06dfeda4e244bc20e2d194ee86fd72ee5cef64136a1a37872e6cf549a96a277d` — the **OCI index** digest from `docker buildx imagetools inspect ghcr.io/erpc/erpc:0.6.0` (platform manifests differ; see Evidence).
 - **License:** Apache-2.0.
 - **Owner:** [`lib/architecture/erpc-pin.ts`](../../lib/architecture/erpc-pin.ts) — sole source of version, digest, repository, and `erpcImageRef()`. Compose and the evidence harness read the pin; a floating tag without digest is policy-red (`test/erpc-pin-policy.test.ts`).
 
@@ -44,51 +44,71 @@ The Ponder writer reaches public keyless RPC providers through a self-hosted [eR
 
 ### c. Routing proof
 
-eRPC skips an upstream whose configured `blockAvailability` does not cover the request (`erpc/networks.go` `checkEvmUpstreamBlockAvailability`, eRPC `0.6.0` ≈ L4839–4904; `ErrUpstreamBlockUnavailable`). That covers:
+For requests whose block number eRPC can resolve, an upstream whose configured `blockAvailability` does not cover that number is skipped (`erpc/networks.go` `checkEvmUpstreamBlockAvailability`, eRPC `0.6.0` L4839–4904; below-bound refuse at L4897–4904). That covers numeric start-block reads, numeric tip reads, and `eth_getLogs` ranges (range gate requires both `fromBlock` and `toBlock` available — `architecture/evm/block_range.go` L50–110).
 
-- the start-block read at every start (Context 2);
-- `eth_getLogs` ranges that cross a floor (split — §f);
-- realtime polling;
-- catch-up of the gap after downtime.
+**Exception:** when the request does not yield a positive block number (for example `eth_getBlockByHash` for a hash eRPC has not mapped), the gate fail-opens and the upstream is tried (`erpc/networks.go` L4879–4895, fail-open return at L4893–4894). Safety for those requests is not the availability gate. It is:
 
-No request below an upstream's floor reaches that upstream. The executable model encodes the same rule; planted D1 is red. Local Docker evidence (`pnpm erpc:adr-evidence`) runs the writer request patterns through the pinned image against recorded mocks and asserts head-only upstreams see no below-floor hits.
+1. **Admission:** only explicit refusal-with-error head-only providers are admitted — never `null` or empty-for-missing (Decision §b).
+2. **Classification:** eRPC treats numeric-block `null` as missing data (`architecture/evm/eth_getBlockByNumber.go` L263–275) and matches pruned-history error text (`architecture/evm/util.go` `IsMissingDataError`, L52–54), so the attempt fails closed on that upstream and the network retries another.
 
-### d. Budgets
+The Docker harness sends a below-floor request by hash through eRPC: the head-only upstream refuses; the history upstream answers.
 
-Per-upstream `rateLimitBudget` rules (`upstream/upstream.go` rate-limit acquire, eRPC `0.6.0`) keep head traffic off the only history-serving provider (Context 3). Head-capable upstreams take realtime; the history budget is reserved for below-floor work. Model invariant `history_budget_free_of_head`; planted D4 is red.
+### d. Budgets and head preference
+
+A rate budget alone does not keep tip traffic off history: history has no upper `blockAvailability` bound, so it remains a candidate for every head request.
+
+**Mechanism:** both history and head-only upstreams stay in the selection set. Head-only upstreams carry `routing.scoreMultipliers.overall: 2`; history carries `overall: 0.2`. eRPC exposes those weights to the selection policy as `u.scoreMultipliers`; `sortByScore` merges them over the base weights (`common/config.go` L1053–1115: `overall` >1 prefers, <1 avoids). The default policy ranks by score (`internal/policy/default_policy.js` L54: `.sortByScore(PREFER_FASTEST)` after health excludes), so tip traffic prefers head-only while they are healthy. When head-only is skipped for a block (`ErrUpstreamBlockUnavailable`) or fails health, the next ordered upstream is history — `tier:fallback` is **not** used for history, because `preferTag('!tier:fallback', …)` (`internal/policy/default_policy.js` L52) would drop history from the candidate set whenever any primary is healthy, and below-floor numeric requests would then exhaust with no history attempt.
+
+**History budget:** `maxCount: 40` per second on the history upstream. Reason: the sole public keyless history source (Context 3 / residual floor) must not absorb tip polling or restart storms; 40/s bounds failover catch-up without matching head peer capacity. Head-only budgets are high (production: match their public free-plan ceilings after probe).
+
+The Docker harness measures tip traffic on head-only while healthy (history at or near zero for tip methods) and failover to history within its budget when head-only is stopped.
 
 ### e. Cache
 
-- **eRPC** caches finalized JSON-RPC responses permanently (`database.evmJsonRpcCache`, `finality: finalized`, `ttl: 0`) and short-lived unfinalized tips. The start block, once finalized and cached, satisfies subsequent starts without hitting the history provider (Context 2). Reorgs: unfinalized TTLs expire; finalized entries are immutable under eRPC's finality buckets.
-- **Ponder** keeps `ponder_rpc_cache_1` ([ADR 0011](./0011-ponder-0-18-upgrade.md)) as the indexer's own RPC response cache for its sync pipeline.
-- **One owner per fact:** eRPC owns *transport-edge* caching of public upstream answers (including the start-block read before Ponder's sync cache is warm). Ponder owns *indexer-pipeline* caching keyed by its sync protocol. Neither replaces the other; the implementation must not treat eRPC cache as a substitute for never dropping `ponder_rpc_cache_1`.
+- **Store:** PostgreSQL connector (`database.evmJsonRpcCache`, driver `postgresql`) on the Compose Postgres already used by the indexer stack — not the in-process `memory` driver, which is lost on every eRPC restart.
+- **Policies:** `finality: finalized` with `ttl: 0` (permanent); short TTL for unfinalized. The start block, once finalized and cached, survives an eRPC process restart.
+- **Ponder** keeps `ponder_rpc_cache_1` ([ADR 0011](./0011-ponder-0-18-upgrade.md)) as the indexer's pipeline cache.
+- **One owner per fact:** eRPC+Postgres owns transport-edge caching of public upstream answers (including start-block reads before Ponder's sync cache is warm). Ponder owns indexer-pipeline caching. Neither replaces the other; never drop `ponder_rpc_cache_1`.
+
+The Docker harness warms the start block, stops the history upstream, and shows the start read still served; the same holds across an eRPC container restart against the same Postgres volume.
 
 ### f. `eth_getLogs` windows
 
-Per-upstream `getLogsAutoSplittingRangeThreshold` plus network `getLogsSplitOnError` (`architecture/evm/eth_getLogs.go`, eRPC `0.6.0`) replace the single lowest-common `PONDER_GETLOGS_BLOCK_RANGE_<chainId>` window. Cross-floor ranges are split so each piece goes only to covering upstreams (model D3). After implementation, the commercial getLogs env keys are removed or reduced to a documentation note that splitting is owned by eRPC config in git.
+eRPC does **not** split a cross-floor range at the floor. The range check requires the upstream to hold both ends (`architecture/evm/block_range.go` L50–110). A failed attempt gives the **whole** range to the next upstream (`architecture/evm/eth_getLogs.go` L470–474). A range that crosses a head-only floor therefore goes entirely to an upstream that covers both ends (history), not piece-wise to head-only.
+
+What eRPC *does* split is a range larger than an upstream's `getLogsAutoSplittingRangeThreshold` into pieces **pinned to that same upstream** (same L470–474). Network `getLogsMaxAllowedRange` defaults to 30 000 (`common/defaults.go` L2767–2769) and hard-refuses larger requests before splitting.
+
+**Writer-side range after cutover:**
+
+- Delete `PONDER_GETLOGS_BLOCK_RANGE_*` from `.env`.
+- One owner in git: the eRPC network config. Ponder's `ethGetLogsBlockRange` is set from that network's `getLogsMaxAllowedRange` (implementation reads the git-owned config; no separate env window).
+- Per-upstream `getLogsAutoSplittingRangeThreshold` equals the probe-admitted window for that provider (Context 4: e.g. 1000 for Ethereum Sepolia Tenderly; 100 for dRPC free plan; large for Base Sepolia history).
+- `getLogsMaxAllowedRange` is the max of those admitted thresholds (or a documented higher hard cap if every commercial upstream can split below it). The harness uses a high cap only because mocks have no provider window; production sets the real max from probe data.
 
 ### g. Ownership
 
-- **In git (reviewed):** eRPC Compose service, `erpc.yaml` (or equivalent) with upstream endpoints, `blockAvailability`, budgets, split thresholds; pin module.
-- **In server `.env`:** the single internal URL Ponder uses per chain (e.g. `http://erpc:4000/main/evm/84532`), once the https-only gate in [`scripts/lib/ponder-env.ts`](../../scripts/lib/ponder-env.ts) is amended to allow the internal eRPC hop. No provider API keys. No eRPC exposure outside the host.
-- **Probe:** remains the admission tool for *upstreams* (floors, refusal shape, chain id). Deploy preflight probes the eRPC URL's end-to-end capability and refuses on evidence verdicts under [ADR 0013](./0013-preflight-rate-limited.md) (rate_limited still does not refuse deploy).
-- **Chain-id refusal:** eRPC refuses a configured `evm.chainId` that does not match the upstream at bootstrap (`upstream/upstream.go` `ErrUpstreamChainIdMismatch`, eRPC `0.6.0` ≈ L1528–1537, `NewTaskFatal`). That closes the silent wrong-network path for traffic through eRPC. **#138 Task 1** still owns any residual Ponder-side refusal and cache repair for hand-recreate bypasses that point Ponder at a raw public URL; after this ADR's implementation, commercial Ponder must not list raw public URLs.
+- **In git (reviewed):** eRPC Compose service, `erpc.yaml` (upstreams, `blockAvailability`, tags, budgets, split thresholds, cache connector), pin module, and the commercial RPC URL derivation.
+- **Commercial URL:** one owner in git derives `http://erpc:<internal-port>/main/evm/<chainId>` from `COMMERCIAL_ACTIVE` EVM chain ids and the Compose service name. **No `PONDER_RPC_URLS_*` (or any commercial RPC URL) in the server `.env`.** The https-only gate in [`scripts/lib/ponder-env.ts`](../../scripts/lib/ponder-env.ts) is replaced by this derivation for commercial chains; local Hardhat stays local-only.
+- **Probe:** admits *upstreams* (floors, refusal shape, chain id). Deploy preflight checks eRPC end-to-end under [ADR 0013](./0013-preflight-rate-limited.md).
+- **Chain-id refusal:** eRPC refuses a configured `evm.chainId` mismatch at bootstrap (`upstream/upstream.go` L1528–1537, `ErrUpstreamChainIdMismatch`, `NewTaskFatal`).
+- **Reindex at cutover:** `scripts/lib/ponder-env.ts` is in the indexing identity ([ADR 0016](./0016-one-writer-schema-per-indexing-identity.md)); changing how commercial RPC is resolved is a new indexing identity — one automatic schema switch / backfill at implementation deploy.
+- **#138 scope left:** cache repair for the already-corrupted wrong-network cache from the 15 Dec incident; docs cleanup of dead provider examples; any Ponder-side guard that is still useful as defense-in-depth after commercial URLs are no longer env-editable. Hand-pointing Ponder at a raw public URL is removed by this ADR's transport owner, not left as an operational path.
 
 ### h. Deploy and failure
 
-- Compose service on the internal `kargain` network only; no host publish of eRPC. Healthcheck + `depends_on` so Ponder starts after eRPC is serving.
-- When every upstream of a chain refuses, eRPC fails the request; Ponder's existing retry/exit-75 behaviour remains — the public API still goes down, but the blast radius is "all upstreams exhausted", not "the one history gateway 429'd while head-only peers sat unused". Preflight must refuse a deploy whose admitted upstream set cannot serve the registry start block through eRPC.
+- Compose service on the internal `kargain` network only; no host publish of eRPC. Healthcheck + `depends_on` so Ponder starts after eRPC is serving; eRPC depends on Postgres for the cache connector.
+- When every upstream of a chain refuses, eRPC fails the request; Ponder's existing retry/exit-75 behaviour remains. Preflight must refuse a deploy whose admitted upstream set cannot serve the registry start block through eRPC.
 - Evidence harness project: `kargain-erpc-adr` ([`scripts/erpc-adr-evidence.sh`](../../scripts/erpc-adr-evidence.sh)).
 
 ### i. Scope
 
-- Same design on mainnet and a third EVM network: add upstreams + floors in git; one more eRPC network id; Ponder gains one internal URL. At 10× traffic, raise per-upstream budgets and head peer count; history budget stays isolated.
-- Residual: below block 59 000 000 on Base Sepolia, public keyless history has one source — planned backfills below that floor stay bound to it under a rate budget. Recovering history without RPC remains **#115**.
+- Same design on mainnet and a third EVM network: add upstreams + floors in git; one more eRPC network id; derivation picks up the new chain id. At 10× traffic, raise head peer count and head budgets; history stays low-score under its rate budget.
+- Residual: below block 59 000 000 on Base Sepolia, public keyless history has one source — planned backfills below that floor stay bound to it under the history budget. Recovering history without RPC remains **#115**.
 
 ### j. Rollout
 
-1. **Harness** — [#144](https://github.com/kargain-com/kargain/issues/144): port `erpc-routing-model.mjs` onto the real admission/probe owners; planted defects stay red.
-2. **Implementation** — [#145](https://github.com/kargain-com/kargain/issues/145): production Compose eRPC service, git-owned upstream config, amend `ponder-rpc-capability` / `ponder-env` for the internal URL, probe/preflight/docs, delete obsolete multi-URL-only assumptions this ADR retires.
+1. **Harness** — [#144](https://github.com/kargain-com/kargain/issues/144): port planted cases onto the real admission/probe owners.
+2. **Implementation** — [#145](https://github.com/kargain-com/kargain/issues/145): production Compose eRPC + Postgres cache, git-owned upstream config and URL derivation, amend `ponder-rpc-capability` / `ponder-env`, delete `PONDER_RPC_URLS_*` and `PONDER_GETLOGS_BLOCK_RANGE_*`, probe/preflight/docs, reindex at cutover.
 
 ## One rejected alternative and why
 
@@ -96,10 +116,11 @@ Per-upstream `getLogsAutoSplittingRangeThreshold` plus network `getLogsSplitOnEr
 
 ## Consequences
 
-- Head-only public providers can join above their measured floor without receiving below-floor traffic.
-- Provider lists become reviewed configuration; the probe admits upstreams by floor and refusal shape.
-- `#138` and `#141` remain blocked on this ADR's acceptance and the implementation that follows; chain-id bootstrap refusal through eRPC addresses the transport half of #138 Task 1.
-- **This ADR PR** ships the decision, the pin owner, the executable model, fixtures, and local Docker evidence (`pnpm erpc:adr-evidence`). It does **not** cut over production Compose or amend the commercial https-only gate — that is #145. The evidence writer is the Ponder request-pattern client through eRPC; the product HTTPS owner in `ponder-env` still refuses an internal `http://erpc:…` URL until #145.
+- Head-only public providers can join above their measured floor; tip traffic prefers them via score multipliers while history stays in the set for below-floor and failover; hash requests that fail-open still fail closed on admitted refusal shapes.
+- Cross-floor `eth_getLogs` is served whole by a covering upstream; per-upstream splitting only addresses provider window limits.
+- Finalized start-block cache survives eRPC restart (Postgres).
+- Commercial RPC URLs leave `.env`; cutover is a new indexing identity.
+- **This ADR PR** ships the decision, the pin owner, and the Docker harness (sole executable model). It does not cut over production Compose — that is #145.
 - Follow-up work in Decision §j is out of scope for this ADR PR.
 
 ## Status

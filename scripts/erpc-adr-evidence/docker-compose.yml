@@ -1,8 +1,22 @@
 # Disposable evidence stack for ADR 0022. Owned by scripts/erpc-adr-evidence.sh
-# (Compose project kargain-erpc-adr). Not the developer `kargain` project.
 name: kargain-erpc-adr
 
 services:
+  postgres:
+    image: ${POSTGRES_IMAGE:?set POSTGRES_IMAGE from lib/architecture/postgres-pin.ts}
+    environment:
+      POSTGRES_USER: erpc
+      POSTGRES_PASSWORD: erpc
+      POSTGRES_DB: erpc
+    volumes:
+      - erpc-pgdata:/var/lib/postgresql/data
+    networks: [erpc-adr]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U erpc -d erpc"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
   mock-history:
     image: node:24.22.1-alpine
     working_dir: /work
@@ -29,28 +43,15 @@ services:
       HEAD_FLOOR: "59000000"
     networks: [erpc-adr]
 
-  mock-head-null:
+  mock-head-empty:
     image: node:24.22.1-alpine
     working_dir: /work
     volumes:
       - ../..:/work:ro
       - ${HIT_LOG_DIR}:/hits
-    command: ["node", "scripts/erpc-adr-evidence/mock-upstream.mjs", "head_null"]
+    command: ["node", "scripts/erpc-adr-evidence/mock-upstream.mjs", "head_empty"]
     environment:
-      PORT: "18547"
-      HIT_LOG: /hits/erpc-hits.jsonl
-      HEAD_FLOOR: "59000000"
-    networks: [erpc-adr]
-
-  mock-rate-limited:
-    image: node:24.22.1-alpine
-    working_dir: /work
-    volumes:
-      - ../..:/work:ro
-      - ${HIT_LOG_DIR}:/hits
-    command: ["node", "scripts/erpc-adr-evidence/mock-upstream.mjs", "rate_limited"]
-    environment:
-      PORT: "18548"
+      PORT: "18549"
       HIT_LOG: /hits/erpc-hits.jsonl
       HEAD_FLOOR: "59000000"
     networks: [erpc-adr]
@@ -58,14 +59,17 @@ services:
   erpc:
     image: ${ERPC_IMAGE:?set ERPC_IMAGE from lib/architecture/erpc-pin.ts}
     volumes:
-      - ./erpc.yaml:/erpc.yaml:ro
-    # Distroless image: binary only.
+      - ${ERPC_CONFIG_FILE}:/erpc.yaml:ro
     command: ["/erpc-server", "--config", "/erpc.yaml"]
     depends_on:
-      - mock-history
-      - mock-head-refuse
-      - mock-head-null
-      - mock-rate-limited
+      postgres:
+        condition: service_healthy
+      mock-history:
+        condition: service_started
+      mock-head-refuse:
+        condition: service_started
+      mock-head-empty:
+        condition: service_started
     ports:
       - "127.0.0.1:14000:4000"
     networks: [erpc-adr]
@@ -73,3 +77,6 @@ services:
 networks:
   erpc-adr:
     driver: bridge
+
+volumes:
+  erpc-pgdata:

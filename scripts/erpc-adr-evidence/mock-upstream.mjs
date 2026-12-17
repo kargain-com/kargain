@@ -1,10 +1,7 @@
 #!/usr/bin/env node
 /**
  * Recorded-behaviour mock upstreams for ADR 0022 Docker evidence.
- * Four listeners; each appends every request to a shared log file.
- *
- * KIND via argv: history | head_refuse | head_null | rate_limited
- * PORT via env PORT (default 18545).
+ * KIND: history | head_refuse | head_empty | rate_limited
  */
 import { createServer } from "node:http";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
@@ -14,7 +11,9 @@ import { fileURLToPath } from "node:url";
 const KIND = process.argv[2] || "history";
 const PORT = Number(process.env.PORT || "18545");
 const FLOOR = Number(process.env.HEAD_FLOOR || "59000000");
-const CHAIN_HEX = "0x14a34"; // 84532
+const START = 46_119_704;
+const START_HASH =
+  "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const LOG = process.env.HIT_LOG || "/tmp/erpc-hits.jsonl";
 
 const FIX_DIR = join(
@@ -34,6 +33,19 @@ const FIX = {
   rate: load("erpc-rate-limited.json"),
 };
 
+/** Distinctive log so empty-for-missing can be detected against history. */
+const HISTORY_MARKER_LOG = {
+  address: "0x00000000000000000000000000000000000000aa",
+  topics: [
+    "0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  ],
+  data: "0x",
+  blockNumber: `0x${START.toString(16)}`,
+  transactionHash:
+    "0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  logIndex: "0x0",
+};
+
 function hexToNum(h) {
   if (typeof h !== "string") return NaN;
   if (h === "latest" || h === "finalized" || h === "safe" || h === "pending") {
@@ -49,14 +61,16 @@ function record(body) {
   let from;
   let to;
   let block;
+  let hash;
   if (method === "eth_getBlockByNumber") block = hexToNum(params[0]);
+  if (method === "eth_getBlockByHash") hash = params[0];
   if (method === "eth_getLogs" && params[0] && typeof params[0] === "object") {
     from = hexToNum(params[0].fromBlock);
     to = hexToNum(params[0].toBlock);
   }
   appendFileSync(
     LOG,
-    `${JSON.stringify({ kind: KIND, method, block, from, to, at: Date.now() })}\n`,
+    `${JSON.stringify({ kind: KIND, method, block, from, to, hash, at: Date.now() })}\n`,
   );
 }
 
@@ -64,60 +78,87 @@ function reply(id, payload) {
   return JSON.stringify({ ...payload, id: id ?? 1 });
 }
 
+function blockPayload(n) {
+  return {
+    ...FIX.block,
+    result: {
+      ...FIX.block.result,
+      number: `0x${n.toString(16)}`,
+      hash: n === START ? START_HASH : FIX.block.result.hash,
+    },
+  };
+}
+
 function handle(body) {
   const method = body?.method;
   const id = body?.id ?? 1;
   const params = body?.params ?? [];
 
-  if (KIND === "rate_limited") {
-    return reply(id, FIX.rate);
-  }
+  if (KIND === "rate_limited") return reply(id, FIX.rate);
 
-  if (method === "eth_chainId") {
-    return reply(id, FIX.chainId);
-  }
+  if (method === "eth_chainId") return reply(id, FIX.chainId);
 
   if (method === "eth_blockNumber") {
-    return reply(id, { jsonrpc: "2.0", result: `0x${(FLOOR + 1_000_000).toString(16)}` });
+    return reply(id, {
+      jsonrpc: "2.0",
+      result: `0x${(FLOOR + 1_000_000).toString(16)}`,
+    });
   }
 
   if (method === "eth_syncing") {
     return reply(id, { jsonrpc: "2.0", result: false });
   }
 
+  if (method === "eth_getBlockByHash") {
+    const hash = params[0];
+    if (KIND === "history") {
+      if (hash === START_HASH) return reply(id, blockPayload(START));
+      return reply(id, FIX.blockNull);
+    }
+    // head_refuse / head_empty: explicit refusal for the known start hash
+    return reply(id, {
+      jsonrpc: "2.0",
+      error: {
+        code: -32000,
+        message: `pruned history unavailable: earliest available ${FLOOR}`,
+      },
+    });
+  }
+
   if (method === "eth_getBlockByNumber") {
     const n = hexToNum(params[0]);
-    if (KIND === "history") {
-      return reply(id, {
-        ...FIX.block,
-        result: { ...FIX.block.result, number: `0x${n.toString(16)}` },
-      });
-    }
+    if (KIND === "history") return reply(id, blockPayload(n));
     if (n < FLOOR) {
-      if (KIND === "head_null") return reply(id, FIX.blockNull);
+      if (KIND === "head_empty") return reply(id, FIX.blockNull);
       return reply(id, {
         jsonrpc: "2.0",
         error: {
           code: -32000,
-          message: `history pruned: earliest available ${FLOOR}`,
+          message: `pruned history unavailable: earliest available ${FLOOR}`,
         },
       });
     }
-    return reply(id, {
-      ...FIX.block,
-      result: { ...FIX.block.result, number: `0x${n.toString(16)}` },
-    });
+    return reply(id, blockPayload(n));
   }
 
   if (method === "eth_getLogs") {
     const from = hexToNum(params[0]?.fromBlock);
-    if (KIND !== "history" && from < FLOOR) {
-      if (KIND === "head_null") return reply(id, FIX.logs); // empty for missing range
+    if (KIND === "history") {
+      if (from < FLOOR) {
+        return reply(id, {
+          jsonrpc: "2.0",
+          result: [HISTORY_MARKER_LOG],
+        });
+      }
+      return reply(id, FIX.logs);
+    }
+    if (from < FLOOR) {
+      if (KIND === "head_empty") return reply(id, FIX.logs); // empty — silent skip
       return reply(id, {
         jsonrpc: "2.0",
         error: {
           code: -32000,
-          message: `history pruned: earliest available ${FLOOR}`,
+          message: `pruned history unavailable: earliest available ${FLOOR}`,
         },
       });
     }
