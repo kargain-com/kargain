@@ -21,6 +21,7 @@ import {
   verdictEvmRpcRegistry,
   verdictGateway,
   verdictHttpProbe,
+  verdictIndexerLiveness,
   verdictMetadataStatus,
   verdictNonEmpty,
   verdictPhoton,
@@ -30,6 +31,9 @@ import {
   verdictVincent,
   type FeedObservation,
   type HttpProbeObservation,
+  type IndexerReadyObservation,
+  type IndexerStatusChain,
+  type IndexerStatusObservation,
   type MetadataStatusObservation,
   type PhotonObservation,
   type RpcObservation,
@@ -74,6 +78,7 @@ import {
 } from "@/lib/web3/commercial-active";
 import { networkIconUrl } from "@/lib/web3/chain-icon-url";
 import { getPublicClient } from "@/lib/web3/public-client";
+import { INDEXER_STATUS_FRESHNESS_MS } from "@/lib/architecture/provider-canaries/indexer-liveness-bound";
 import { routeById } from "@/lib/web3/ponder-endpoints";
 import { PUBLIC_PONDER_ORIGIN } from "@/lib/web3/ponder-public-origin";
 import {
@@ -271,6 +276,119 @@ export async function runGatewayCanaries(opts: RunOptions = {}): Promise<CanaryR
   }
   const empty = verdictNonEmpty("gateway", "gateway-proof", "read gateways", out.length);
   return empty.length > 0 ? [result("gateway", "gateway-proof", "read gateways", empty)] : out;
+}
+
+// --------------------------------------------------------- indexer liveness
+
+function parseIndexerStatusBody(body: unknown): IndexerStatusObservation {
+  if (body == null || typeof body !== "object" || Array.isArray(body)) {
+    return { kind: "protocol", detail: "status body is not a JSON object" };
+  }
+  const chains: IndexerStatusChain[] = [];
+  for (const [name, value] of Object.entries(body as Record<string, unknown>)) {
+    if (value == null || typeof value !== "object" || Array.isArray(value)) {
+      return {
+        kind: "protocol",
+        detail: `status[${name}] is not an object`,
+      };
+    }
+    const entry = value as Record<string, unknown>;
+    const id = entry.id;
+    const block = entry.block;
+    if (typeof id !== "number" || !Number.isFinite(id)) {
+      return {
+        kind: "protocol",
+        detail: `status[${name}].id missing or mistyped`,
+      };
+    }
+    if (block == null || typeof block !== "object" || Array.isArray(block)) {
+      return {
+        kind: "protocol",
+        detail: `status[${name}].block missing or mistyped`,
+      };
+    }
+    const timestamp = (block as Record<string, unknown>).timestamp;
+    if (typeof timestamp !== "number" || !Number.isFinite(timestamp)) {
+      return {
+        kind: "protocol",
+        detail: `status[${name}].block.timestamp missing or mistyped`,
+      };
+    }
+    chains.push({ name, id, blockTimestampSec: timestamp });
+  }
+  return { kind: "status", chains };
+}
+
+/**
+ * Keyless liveness of the public indexer: `/ready` 200 and every commercial
+ * EVM chain in `/status` with a fresh newest-block timestamp. Own schedule
+ * (`indexer-liveness.yml`); not part of the daily provider canaries.
+ */
+export async function runIndexerLivenessCanary(
+  opts: RunOptions = {},
+): Promise<CanaryResult[]> {
+  const fetchImpl = opts.fetch ?? globalThis.fetch.bind(globalThis);
+  const now = opts.nowMs ?? Date.now;
+  const readyRoute = routeById("ready");
+  const statusRoute = routeById("status");
+  if (readyRoute == null || statusRoute == null) {
+    return [
+      result("indexer-liveness", "indexer-ready", "route registry", [
+        {
+          canary: "indexer-liveness",
+          check: "indexer-ready",
+          subject: "route registry",
+          expected: "routes ready and status in the Ponder route registry",
+          observed: `ready=${readyRoute == null ? "missing" : "ok"}, status=${statusRoute == null ? "missing" : "ok"}`,
+        },
+      ]),
+    ];
+  }
+
+  const readyUrl = `${PUBLIC_PONDER_ORIGIN}${readyRoute.path}`;
+  const statusUrl = `${PUBLIC_PONDER_ORIGIN}${statusRoute.path}`;
+
+  let ready: IndexerReadyObservation;
+  try {
+    const res = await fetchImpl(readyUrl, {
+      signal: AbortSignal.timeout(HTTP_PROBE_TIMEOUT_MS),
+    });
+    ready = { kind: "ready", status: res.status };
+  } catch (err) {
+    ready = { kind: "unavailable", detail: messageOf(err) };
+  }
+
+  let status: IndexerStatusObservation;
+  try {
+    const res = await fetchImpl(statusUrl, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(HTTP_PROBE_TIMEOUT_MS),
+    });
+    if (!res.ok) {
+      status = { kind: "unavailable", detail: `HTTP ${res.status}` };
+    } else {
+      status = parseIndexerStatusBody(await res.json());
+    }
+  } catch (err) {
+    status = { kind: "unavailable", detail: messageOf(err) };
+  }
+
+  const requiredChainIds = commercialEip155Ids().map((id) => Number(id));
+  const findings = verdictIndexerLiveness({
+    ready,
+    status,
+    requiredChainIds,
+    nowMs: now(),
+    freshnessMs: INDEXER_STATUS_FRESHNESS_MS,
+  });
+  return [
+    result(
+      "indexer-liveness",
+      "indexer-liveness",
+      `${readyUrl} + ${statusUrl}`,
+      findings,
+    ),
+  ];
 }
 
 // ----------------------------------------------------------- metadata status

@@ -531,6 +531,112 @@ export function verdictHttpProbe(args: {
   return [];
 }
 
+// ------------------------------------------------------- indexer liveness
+
+export type IndexerReadyObservation =
+  | { kind: "ready"; status: number }
+  | { kind: "unavailable"; detail: string };
+
+export type IndexerStatusChain = {
+  /** Ponder chain name from `/status` object keys. */
+  name: string;
+  id: number;
+  /** Unix seconds from `/status` `block.timestamp`. */
+  blockTimestampSec: number;
+};
+
+export type IndexerStatusObservation =
+  | { kind: "status"; chains: readonly IndexerStatusChain[] }
+  | { kind: "unavailable"; detail: string }
+  | { kind: "protocol"; detail: string };
+
+/**
+ * `/ready` must be HTTP 200; every required commercial EIP-155 id must appear
+ * in `/status` (matched by `id`); each newest indexed block timestamp must be
+ * within `freshnessMs` of `nowMs`.
+ */
+export function verdictIndexerLiveness(args: {
+  ready: IndexerReadyObservation;
+  status: IndexerStatusObservation;
+  requiredChainIds: readonly number[];
+  nowMs: number;
+  freshnessMs: number;
+}): Finding[] {
+  const out: Finding[] = [];
+  const readyExpected = "GET /ready answers HTTP 200";
+  if (args.ready.kind === "unavailable") {
+    out.push(
+      finding(
+        "indexer-liveness",
+        "indexer-ready",
+        "GET /ready",
+        readyExpected,
+        `unavailable: ${args.ready.detail}`,
+      ),
+    );
+  } else if (args.ready.status !== 200) {
+    out.push(
+      finding(
+        "indexer-liveness",
+        "indexer-ready",
+        "GET /ready",
+        readyExpected,
+        `HTTP ${args.ready.status}`,
+      ),
+    );
+  }
+
+  if (args.status.kind !== "status") {
+    out.push(
+      finding(
+        "indexer-liveness",
+        "indexer-status",
+        "GET /status",
+        "a /status body naming each commercial EVM chain with block.timestamp",
+        `${args.status.kind}: ${args.status.detail}`,
+      ),
+    );
+    return out;
+  }
+
+  const byId = new Map<number, IndexerStatusChain>();
+  for (const chain of args.status.chains) {
+    byId.set(chain.id, chain);
+  }
+
+  const freshnessMin = args.freshnessMs / 60_000;
+  const expectedFresh = `newest indexed block.timestamp within ${freshnessMin} min`;
+
+  for (const chainId of args.requiredChainIds) {
+    const chain = byId.get(chainId);
+    if (chain == null) {
+      out.push(
+        finding(
+          "indexer-liveness",
+          "indexer-status",
+          `chainId ${chainId}`,
+          `/status names commercial chain id ${chainId}`,
+          "chain missing from /status",
+        ),
+      );
+      continue;
+    }
+    const ageMs = args.nowMs - chain.blockTimestampSec * 1000;
+    if (ageMs > args.freshnessMs) {
+      out.push(
+        finding(
+          "indexer-liveness",
+          "indexer-status",
+          chain.name,
+          expectedFresh,
+          `block.timestamp = ${chain.blockTimestampSec} (${Math.floor(ageMs / 60_000)} min ago)`,
+        ),
+      );
+    }
+  }
+  return out;
+}
+
 // ------------------------------------------------------------ layerzero wire
 
 export type LayerZeroWireObservation =

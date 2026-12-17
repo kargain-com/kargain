@@ -238,6 +238,13 @@ export const PONDER_IMPLEMENTED_ROUTES: readonly PonderRouteDef[] = [
     query: [],
     registration: "ponder-reserved",
   },
+  {
+    id: "ready",
+    method: "GET",
+    path: "/ready",
+    query: [],
+    registration: "ponder-reserved",
+  },
 ] as const;
 
 /**
