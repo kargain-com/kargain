@@ -9,7 +9,15 @@ import {
   commercialErpcRpcUrl,
 } from "../lib/architecture/erpc-writer-transport.ts";
 import { commercialIndexFromBlock } from "../scripts/lib/ponder-env.ts";
-import { probeErpcEndToEnd } from "../scripts/lib/ponder-rpc-probe.ts";
+import {
+  collectErpcCauseCodes,
+  ponderRpcProbeVerdictRefusesDeploy,
+  probeErpcEndToEnd,
+} from "../scripts/lib/ponder-rpc-probe.ts";
+import {
+  providerFixtureErpcBudgetExhausted,
+  providerFixtureErpcMissingHistoryCauses,
+} from "./fixtures/providers/index.ts";
 
 const CHAIN = 11155111;
 const START = commercialIndexFromBlock(CHAIN);
@@ -19,7 +27,7 @@ const ERPC_URL = commercialErpcRpcUrl(CHAIN);
 type RpcHandler = (method: string, params: unknown[]) => {
   httpStatus?: number;
   result?: unknown;
-  error?: { code?: number; message?: string };
+  error?: { code?: number; message?: string; data?: unknown };
 };
 
 function makeFetch(handlers: Record<string, RpcHandler>): typeof fetch {
@@ -61,10 +69,11 @@ function happyHandler(overrides?: {
   chainIdHex?: string;
   blockNumberHex?: string;
   logs?: unknown;
-  getLogsError?: { code?: number; message?: string };
+  getLogsError?: { code?: number; message?: string; data?: unknown };
   getLogsStatus?: number;
   blockNull?: boolean;
-  chainError?: { code?: number; message?: string };
+  blockError?: { code?: number; message?: string; data?: unknown };
+  chainError?: { code?: number; message?: string; data?: unknown };
 }): RpcHandler {
   return (method, params) => {
     if (method === "eth_chainId") {
@@ -74,6 +83,7 @@ function happyHandler(overrides?: {
       return { result: overrides?.chainIdHex ?? `0x${CHAIN.toString(16)}` };
     }
     if (method === "eth_getBlockByNumber") {
+      if (overrides?.blockError) return { error: overrides.blockError };
       if (overrides?.blockNull) return { result: null };
       return {
         result: {
@@ -175,6 +185,35 @@ describe("ponder-rpc-probe (eRPC end-to-end)", () => {
       fetch: makeFetch({
         [ERPC_URL]: happyHandler({
           getLogsError: { message: "historical state is pruned" },
+        }),
+      }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.providers[0]?.verdict, "history_pruned");
+  });
+
+  it("verdict budget_exhausted when eRPC causes name rateLimit (even with missing)", async () => {
+    const err = providerFixtureErpcBudgetExhausted.error;
+    assert.ok(collectErpcCauseCodes(err.data).includes("ErrUpstreamRateLimitRuleExceeded"));
+    const result = await probeErpcEndToEnd(CHAIN, {
+      fetch: makeFetch({
+        [ERPC_URL]: happyHandler({
+          blockError: err,
+        }),
+      }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.providers[0]?.verdict, "budget_exhausted");
+    assert.equal(ponderRpcProbeVerdictRefusesDeploy("budget_exhausted"), true);
+    assert.equal(ponderRpcProbeVerdictRefusesDeploy("rate_limited"), false);
+  });
+
+  it("verdict history_pruned when eRPC causes name missing only", async () => {
+    const err = providerFixtureErpcMissingHistoryCauses.error;
+    const result = await probeErpcEndToEnd(CHAIN, {
+      fetch: makeFetch({
+        [ERPC_URL]: happyHandler({
+          blockError: err,
         }),
       }),
     });

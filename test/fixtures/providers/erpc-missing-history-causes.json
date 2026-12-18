@@ -1,0 +1,20 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "error": {
+    "code": -32603,
+    "message": "all upstreams failed for network (2 upstream missing)",
+    "data": {
+      "causes": [
+        {
+          "code": "ErrEndpointMissingData",
+          "message": "historical state is not available"
+        },
+        {
+          "code": "ErrEndpointMissingData",
+          "message": "block not found"
+        }
+      ]
+    }
+  }
+}

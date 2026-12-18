@@ -32,6 +32,11 @@ export type PonderRpcProbeVerdict =
   | "history_pruned"
   | "window_rejected"
   | "rate_limited"
+  /**
+   * eRPC upstream budget / rate-limit rule exhausted (ADR 0022 §h / #138).
+   * Distinct from ADR 0013 `rate_limited` (tip contention; does not refuse).
+   */
+  | "budget_exhausted"
   | "log_set_mismatch"
   | "unreachable"
   | "rpc_error"
@@ -52,6 +57,7 @@ export function ponderRpcProbeVerdictRefusesDeploy(
       return false;
     case "chain_mismatch":
     case "history_pruned":
+    case "budget_exhausted":
     case "window_rejected":
     case "log_set_mismatch":
     case "empty_reference":
@@ -194,9 +200,64 @@ async function jsonRpc(
   return { httpStatus: res.status, body };
 }
 
+/** eRPC cause codes that mean an upstream budget / capacity rule fired. */
+const ERPC_BUDGET_CAUSE_RE =
+  /ErrUpstreamRateLimitRuleExceeded|ErrEndpointCapacityExceeded|ErrNetworkRateLimitRuleExceeded|ErrProjectRateLimitRuleExceeded|ErrAuthRateLimitRuleExceeded/i;
+
+/** eRPC SummarizeCauses bucket label for rate-limit / budget. */
+const ERPC_RATELIMIT_BUCKET_RE = /\b\d+\s+upstream\s+rateLimit\b/i;
+
+/** eRPC cause codes / buckets that mean missing history on an upstream. */
+const ERPC_MISSING_CAUSE_RE =
+  /ErrEndpointMissingData|ErrUpstreamRequestSkipped|\b\d+\s+upstream\s+missing\b/i;
+
+/**
+ * Collect string cause codes from an eRPC JSON-RPC `error.data` tree.
+ */
+export function collectErpcCauseCodes(data: unknown): string[] {
+  const out: string[] = [];
+  const walk = (value: unknown): void => {
+    if (value == null) return;
+    if (typeof value === "string") {
+      if (/^Err[A-Za-z0-9]+$/.test(value) || value.startsWith("Err")) {
+        out.push(value);
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item);
+      return;
+    }
+    if (typeof value === "object") {
+      const obj = value as Record<string, unknown>;
+      if (typeof obj.code === "string") out.push(obj.code);
+      if (typeof obj.Code === "string") out.push(obj.Code);
+      for (const v of Object.values(obj)) walk(v);
+    }
+  };
+  walk(data);
+  return out;
+}
+
+function erpcErrorNamesBudget(msg: string, causeCodes: readonly string[]): boolean {
+  if (ERPC_RATELIMIT_BUCKET_RE.test(msg)) return true;
+  if (ERPC_BUDGET_CAUSE_RE.test(msg)) return true;
+  return causeCodes.some((c) => ERPC_BUDGET_CAUSE_RE.test(c));
+}
+
+function erpcErrorNamesMissing(msg: string, causeCodes: readonly string[]): boolean {
+  if (ERPC_MISSING_CAUSE_RE.test(msg)) return true;
+  return causeCodes.some((c) => /ErrEndpointMissingData/i.test(c));
+}
+
 /**
  * Classify a JSON-RPC / HTTP failure. Never defaults to window_rejected —
  * that verdict is reserved for explicit range-limit messages.
+ *
+ * Through eRPC (#138): budget / rate-limit *causes* → `budget_exhausted`
+ * (refuses deploy). Plain tip-contention 429 / rate text without those
+ * causes → ADR 0013 `rate_limited` (does not refuse). Missing-history
+ * causes without budget → `history_pruned`.
  */
 function classifyRpcFailure(
   httpStatus: number,
@@ -208,6 +269,16 @@ function classifyRpcFailure(
   const msg = body.error?.message ?? "";
   const msgLower = msg.toLowerCase();
   const code = body.error?.code;
+  const causeCodes = collectErpcCauseCodes(body.error?.data);
+
+  // Prefer eRPC structured causes over the last upstream's surface message.
+  if (erpcErrorNamesBudget(msg, causeCodes)) {
+    return "budget_exhausted";
+  }
+  if (erpcErrorNamesMissing(msg, causeCodes)) {
+    return "history_pruned";
+  }
+
   if (
     httpStatus === 429 ||
     msgLower.includes("rate") ||

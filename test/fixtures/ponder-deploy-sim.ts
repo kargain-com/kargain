@@ -23,6 +23,8 @@ import {
 import type {
   DeployWorld,
   DeriveRequest,
+  ErpcHealthWaitResult,
+  ErpcObservation,
 } from "../../scripts/lib/ponder-deploy-switch.ts";
 
 export const SIM_REPO = "kargain-ponder";
@@ -101,6 +103,13 @@ type Container = {
   answering: boolean;
 };
 
+export type SimErpc = {
+  present: boolean;
+  /** Digest the running container was started with. */
+  digest: string | null;
+  healthy: boolean;
+};
+
 export type SimData = {
   images: Record<string, Image>;
   tags: Record<string, string>;
@@ -112,6 +121,13 @@ export type SimData = {
   /** 1-based recreate call indexes that return non-zero without starting. */
   failRecreateCalls: number[];
   recreateCallCount: number;
+  /** Desired eRPC configuration identity for the simulated checkout. */
+  desiredErpcDigest: string;
+  /** Last-applied eRPC identity file contents. */
+  appliedErpcIdentity: string | null;
+  erpc: SimErpc;
+  /** When true, waitErpcHealthy fails until recreateErpc runs. */
+  erpcUnhealthyUntilRecreate: boolean;
 };
 
 export class SimCrash extends Error {
@@ -144,6 +160,9 @@ function schemaIdentity(name: string, data: SimData): string | null {
   return null;
 }
 
+/** Default desired eRPC identity for the simulated checkout. */
+export const SIM_ERPC_DIGEST = hex("erpc-config-v1", 64);
+
 /** The pre-ADR world: compose-built image on `kargain`, the old deploy file. */
 export function initialSimData(legacyAnswers: Answers): SimData {
   const old: Image = {
@@ -172,6 +191,10 @@ export function initialSimData(legacyAnswers: Answers): SimData {
     violations: [],
     failRecreateCalls: [],
     recreateCallCount: 0,
+    desiredErpcDigest: SIM_ERPC_DIGEST,
+    appliedErpcIdentity: null,
+    erpc: { present: false, digest: null, healthy: false },
+    erpcUnhealthyUntilRecreate: false,
   };
 }
 
@@ -359,6 +382,35 @@ export function simWorld(
       mutate(() => startContainer(data, id, img.schema, true));
       return 0;
     },
+    erpcIdentity: async () => data.desiredErpcDigest,
+    readAppliedErpcIdentity: async () => data.appliedErpcIdentity,
+    writeAppliedErpcIdentity: async (digest) =>
+      mutate(() => {
+        data.appliedErpcIdentity = digest;
+      }),
+    observeErpc: async (): Promise<ErpcObservation> => ({
+      present: data.erpc.present,
+    }),
+    recreateErpc: async () => {
+      mutate(() => {
+        data.erpc = {
+          present: true,
+          digest: data.desiredErpcDigest,
+          healthy: true,
+        };
+        data.erpcUnhealthyUntilRecreate = false;
+      });
+      return 0;
+    },
+    waitErpcHealthy: async (): Promise<ErpcHealthWaitResult> => {
+      if (!data.erpc.present) {
+        return { ok: false, reason: "erpc_unreachable chain=84532" };
+      }
+      if (data.erpcUnhealthyUntilRecreate || !data.erpc.healthy) {
+        return { ok: false, reason: "erpc_unhealthy chain=84532" };
+      }
+      return { ok: true };
+    },
     writerNodeVersion: async () => (data.container?.answering ? "v24.22.1" : null),
     listRepositoryTags: async () =>
       Object.keys(data.tags)
@@ -410,6 +462,10 @@ export function cloneSim(data: SimData): SimData {
     violations: [...data.violations],
     failRecreateCalls: [...data.failRecreateCalls],
     recreateCallCount: data.recreateCallCount,
+    desiredErpcDigest: data.desiredErpcDigest,
+    appliedErpcIdentity: data.appliedErpcIdentity,
+    erpc: { ...data.erpc },
+    erpcUnhealthyUntilRecreate: data.erpcUnhealthyUntilRecreate,
   };
 }
 
@@ -423,5 +479,8 @@ export function simKey(data: SimData): string {
     schemas: sorted(data.schemas),
     stateFile: data.stateFile,
     legacyFile: data.legacyFile !== null,
+    desiredErpcDigest: data.desiredErpcDigest,
+    appliedErpcIdentity: data.appliedErpcIdentity,
+    erpc: data.erpc,
   });
 }

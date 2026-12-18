@@ -20,6 +20,8 @@ import type {
   DeployOperation,
   DeployWorld,
   DeriveRequest,
+  ErpcHealthWaitResult,
+  ErpcObservation,
 } from "./ponder-deploy-switch.js";
 
 export type HostResult = { status: number; output: string };
@@ -67,6 +69,10 @@ export type ContainerEffects = {
   listSchemas(): Promise<string[]>;
   dropSchema(schema: string): Promise<void>;
   readBuildId(schema: string): Promise<string | null>;
+  erpcIdentity(): Promise<string>;
+  readAppliedErpcIdentity(): Promise<string | null>;
+  writeAppliedErpcIdentity(digest: string): Promise<void>;
+  waitErpcHealthy(): Promise<ErpcHealthWaitResult>;
 };
 
 export function completePendingEntry(
@@ -224,11 +230,31 @@ export function createJournaledWorld(
       }).then(() => undefined),
     readBuildId: (schema) =>
       container("read_build_id", [schema], () => effects.readBuildId(schema)),
+    erpcIdentity: () => container("erpc_identity", [], () => effects.erpcIdentity()),
+    readAppliedErpcIdentity: () =>
+      container("read_applied_erpc_identity", [], () =>
+        effects.readAppliedErpcIdentity(),
+      ),
+    writeAppliedErpcIdentity: (digest) =>
+      container("write_applied_erpc_identity", [digest], async () => {
+        await effects.writeAppliedErpcIdentity(digest);
+        return null;
+      }).then(() => undefined),
+    waitErpcHealthy: () =>
+      container("wait_erpc_healthy", [], () => effects.waitErpcHealthy()),
 
     observe: (images) =>
       host("observe", images, (r) => {
         requireOk("observe", r);
         return parseObservation(r.output, images);
+      }),
+    observeErpc: () =>
+      host("observe_erpc", [], (r): ErpcObservation => {
+        requireOk("observe_erpc", r);
+        const line = r.output.trim();
+        if (line === "erpc_present") return { present: true };
+        if (line === "erpc_missing") return { present: false };
+        throw new JournalDivergence(`observe_erpc_bad_output ${JSON.stringify(line)}`);
       }),
     derive: (req: DeriveRequest) =>
       host(
@@ -247,6 +273,7 @@ export function createJournaledWorld(
     // Non-zero recreate is "not answered" / return-failed in the switch owner
     // (ADR 0016 §g); do not throw here.
     recreate: () => host("recreate", [], (r) => r.status),
+    recreateErpc: () => host("recreate_erpc", [], (r) => r.status),
     writerNodeVersion: () =>
       host("node", [], (r) => {
         const v = r.output.trim();

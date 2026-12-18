@@ -35,6 +35,8 @@
  * - erpc-get-block-pruned-error.json — explicit prune error below floor
  * - erpc-get-logs-empty.json — empty eth_getLogs result
  * - erpc-rate-limited.json — JSON-RPC rate limit error (-32005)
+ * - erpc-budget-exhausted.json — eRPC causes: rateLimit + missing (#138)
+ * - erpc-missing-history-causes.json — eRPC causes: missing only (#138)
  */
 
 import { readFileSync } from "node:fs";
@@ -134,3 +136,25 @@ export const providerFixtureErpcRateLimited = readJson<{
   id: number;
   error: { code: number; message: string };
 }>("erpc-rate-limited.json");
+
+/** #138: eRPC causes name budget exhaustion (with a missing peer also present). */
+export const providerFixtureErpcBudgetExhausted = readJson<{
+  jsonrpc: string;
+  id: number;
+  error: {
+    code: number;
+    message: string;
+    data: { causes: { code: string; message: string }[] };
+  };
+}>("erpc-budget-exhausted.json");
+
+/** #138: eRPC causes name missing history only. */
+export const providerFixtureErpcMissingHistoryCauses = readJson<{
+  jsonrpc: string;
+  id: number;
+  error: {
+    code: number;
+    message: string;
+    data: { causes: { code: string; message: string }[] };
+  };
+}>("erpc-missing-history-causes.json");
