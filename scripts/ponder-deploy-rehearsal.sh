@@ -134,10 +134,12 @@ printf '=== seed: build deploy image and writer from %s\n' "${impl_sha:0:7}"
 in_clone git archive "$impl_sha" | docker build -f Dockerfile.ponder \
   --label "com.kargain.ponder.repository=$repo" -t "$repo:deploy" -
 
+# Use the image filesystem (built from this commit). Do not bind-mount the
+# clone over /app — that hides the image's node_modules / tsx.
 ids_json=$(
-  docker run --rm -v "$clone:/app" -w /app --entrypoint node "$repo:deploy" \
+  docker run --rm --entrypoint node "$repo:deploy" \
     --import tsx -e 'import { computePonderIdentities } from "./scripts/lib/ponder-executable-fingerprint.ts";
-const i = computePonderIdentities("/app");
+const i = computePonderIdentities(process.cwd());
 process.stdout.write(JSON.stringify({
   indexing: i.indexing.digest,
   executable: i.executable.digest,
