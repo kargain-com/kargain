@@ -309,6 +309,20 @@ describe("ponder-indexing-env-census-policy", () => {
     }
   });
 
+  it("refuses leftover commercial RPC URL and getLogs range keys", () => {
+    for (const key of [
+      "PONDER_RPC_URLS_84532",
+      "PONDER_RPC_URLS_11155111",
+      "PONDER_GETLOGS_BLOCK_RANGE_84532",
+      "PONDER_GETLOGS_BLOCK_RANGE_11155111",
+    ]) {
+      assert.deepEqual(ponderDeployEnvRefusal({ [key]: "https://x" }), {
+        reason: "removed_env_key",
+        key,
+      });
+    }
+  });
+
   it("REMOVED_INDEXING_ENV_KEYS names NEXT_PUBLIC_ENABLE_LOCAL_CHAIN", () => {
     assert.ok(
       (REMOVED_INDEXING_ENV_KEYS as readonly string[]).includes(

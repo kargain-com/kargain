@@ -179,17 +179,23 @@ docker compose exec ponder wget -qO- http://erpc:4001/metrics | head
 
 The pinned eRPC image is distroless (no in-container HTTP client); Compose starts `ponder` after `erpc` with `depends_on: service_started`. Deploy and evidence wait on HTTP `/healthcheck` from a client that has curl/wget.
 
-**Cutover (remove from server `.env` once this commit is deployed):**
+**Cutover (ordered — do not reverse steps 2 and 3):**
 
-```bash
-# Delete these lines — commercial transport is no longer env-owned:
-PONDER_RPC_URLS_84532=...
-PONDER_GETLOGS_BLOCK_RANGE_84532=...
-PONDER_RPC_URLS_11155111=...
-PONDER_GETLOGS_BLOCK_RANGE_11155111=...
-```
+1. **Back up** the server `.env` (needed for rollback with the previous writer tag).
+2. **Remove** the four commercial RPC/range lines from `.env` (the running writer does not re-read env until recreate):
 
-Wiring `erpc-writer-transport` into `ponder-env` is an indexing-identity change: the deploy switches schema once and backfills (ADR 0016).
+   ```bash
+   # Delete these lines — commercial transport is no longer env-owned:
+   PONDER_RPC_URLS_84532=...
+   PONDER_GETLOGS_BLOCK_RANGE_84532=...
+   PONDER_RPC_URLS_11155111=...
+   PONDER_GETLOGS_BLOCK_RANGE_11155111=...
+   ```
+
+   Leftovers are refused by deploy preflight (`reason=removed_env_key`).
+3. **Merge / deploy** so the writer is recreated through Compose `erpc`. Wiring `erpc-writer-transport` into `ponder-env` is an indexing-identity change: the deploy switches schema once and backfills (ADR 0016).
+4. **Verify tip:** `/status` vs a public tip; `/ready` returns 200.
+5. **Rollback:** previous writer tag (ADR 0016) **together with** the `.env` backup from step 1 — never one without the other.
 
 ### Start blocks and addresses
 

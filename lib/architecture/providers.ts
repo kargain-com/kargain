@@ -364,16 +364,6 @@ export const PROVIDERS: readonly ProviderEntry[] = [
   },
   // --- eRPC commercial upstreams (ADR 0022) ---
   {
-    id: "rpc-erpc-base-sepolia-thirdweb",
-    base: "https://84532.rpc.thirdweb.com",
-    ownerModule: "lib/architecture/erpc-upstream-config.ts",
-    class: "network",
-    canary: null,
-    noCanaryReason:
-      "Admitted by pnpm erpc:upstream-probe against the production eRPC upstream table.",
-    coveredBy: "pnpm erpc:upstream-probe",
-  },
-  {
     id: "rpc-erpc-base-sepolia-tenderly",
     base: "https://base-sepolia.gateway.tenderly.co",
     ownerModule: "lib/architecture/erpc-upstream-config.ts",
@@ -396,16 +386,6 @@ export const PROVIDERS: readonly ProviderEntry[] = [
   {
     id: "rpc-erpc-ethereum-sepolia-drpc",
     base: "https://sepolia.drpc.org",
-    ownerModule: "lib/architecture/erpc-upstream-config.ts",
-    class: "network",
-    canary: null,
-    noCanaryReason:
-      "Admitted by pnpm erpc:upstream-probe against the production eRPC upstream table.",
-    coveredBy: "pnpm erpc:upstream-probe",
-  },
-  {
-    id: "rpc-erpc-ethereum-sepolia-thirdweb",
-    base: "https://11155111.rpc.thirdweb.com",
     ownerModule: "lib/architecture/erpc-upstream-config.ts",
     class: "network",
     canary: null,

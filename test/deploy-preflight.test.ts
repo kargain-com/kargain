@@ -413,6 +413,8 @@ describe("deploy-preflight ponder script", () => {
     [`${REMOVED_START_BLOCK_KEY}_84532`, "removed_env_key"],
     [REMOVED_START_BLOCK_KEY, "removed_env_key"],
     ["PONDER_KAR_PASSPORT_ADDRESS", "removed_env_key"],
+    ["PONDER_RPC_URLS_84532", "removed_env_key"],
+    ["PONDER_GETLOGS_BLOCK_RANGE_11155111", "removed_env_key"],
     ["DATABASE_SCHEMA", "database_schema_override"],
     ["PONDER_ENABLE_LOCAL", "local_mode_set"],
     ["NEXT_PUBLIC_ENABLE_LOCAL_CHAIN", "removed_env_key"],

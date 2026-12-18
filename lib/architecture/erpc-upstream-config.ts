@@ -112,14 +112,6 @@ function scoreFor(row: ErpcUpstreamRow): number {
   return row.role === "primary" ? PRIMARY_SCORE : PROTECTED_SCORE;
 }
 
-/**
- * eRPC’s default outbound User-Agent is `erpc (…)` (`clients/http_json_rpc_client.go`).
- * Cloudflare on thirdweb (and similar edges) returns 403 for that token → eRPC maps it
- * to `ErrEndpointUnauthorized` and the primary never carries history. Override on every
- * upstream so public keyless peers stay reachable from Compose egress.
- */
-export const ERPC_UPSTREAM_USER_AGENT = "kargain-indexer/1";
-
 function buildUpstream(row: ErpcUpstreamRow, table: ErpcConfigTable): Record<string, unknown> {
   const isProtected = row.role === "protected";
   const evm: Record<string, unknown> = {
@@ -146,12 +138,6 @@ function buildUpstream(row: ErpcUpstreamRow, table: ErpcConfigTable): Record<str
           overall: scoreFor(row),
         },
       ],
-    },
-    // Per-upstream jsonRpc (not upstreamDefaults): explicit block disables default merge.
-    jsonRpc: {
-      headers: {
-        "User-Agent": ERPC_UPSTREAM_USER_AGENT,
-      },
     },
     evm,
   };
@@ -223,7 +209,7 @@ export function buildErpcConfig(table: ErpcConfigTable): Record<string, unknown>
             chainId,
             getLogsMaxAllowedRange: commercialErpcGetLogsMaxAllowedRange(chainId),
             getLogsSplitOnError: true,
-            // Keep low: public keyless peers cordon on burst (thirdweb capacity).
+            // Keep low: public keyless peers cordon on burst.
             getLogsSplitConcurrency: 1,
           },
         })),
@@ -270,34 +256,27 @@ function protectedBudget(id: string): ErpcBudgetSpec {
 }
 
 /**
- * Production upstream table (ADR 0022 §b/§d correction 2026-12-17 / #144).
+ * Production upstream table (ADR 0022 §b correction 2026-12-18 / #145).
  * Floors and thresholds from probe admission; no secrets; public keyless only.
  * Never admits a provider that answers null/empty below its floor.
  *
- * Budgets match vendor quota scope: Tenderly gateway egress is per client
- * address across both chains → one shared protected budget. Every other
- * provider has its own primary budget sized for tip (3600/h + poller).
+ * One primary per commercial chain today (maintainer decision 2026-12-18):
+ * Base Sepolia = publicnode (head floor); Ethereum Sepolia = drpc.
+ * History below a head floor / start-block coverage = protected Tenderly
+ * within its budget. Sole-primary failure → tip hits protected → exit-75.
+ *
+ * Budgets: Tenderly gateway egress is per client address across both chains →
+ * one shared protected budget. Each primary has its own tip-sized budget.
  */
 export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
   budgets: [
-    // Shared across both thirdweb upstreams (same Cloudflare edge / client IP).
-    primaryBudget("budget-thirdweb"),
     primaryBudget("budget-publicnode-84532"),
     primaryBudget("budget-drpc-11155111"),
     // Shared across both Tenderly gateway upstreams (per-address egress).
     protectedBudget("budget-tenderly-gateway"),
   ],
   upstreams: [
-    // Base Sepolia — two primaries (different vendors) + protected Tenderly
-    {
-      id: "84532-thirdweb",
-      endpoint: "https://84532.rpc.thirdweb.com",
-      chainId: 84532,
-      role: "primary",
-      rateLimitBudget: "budget-thirdweb",
-      blockAvailabilityLower: 0,
-      getLogsAutoSplittingRangeThreshold: 1_000,
-    },
+    // Base Sepolia — one primary (publicnode) + protected Tenderly
     {
       id: "84532-publicnode",
       endpoint: "https://base-sepolia-rpc.publicnode.com",
@@ -316,7 +295,7 @@ export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
       blockAvailabilityLower: 0,
       getLogsAutoSplittingRangeThreshold: 10_000,
     },
-    // Ethereum Sepolia — two primaries (drpc + thirdweb) + protected Tenderly.
+    // Ethereum Sepolia — one primary (drpc) + protected Tenderly
     {
       id: "11155111-drpc",
       endpoint: "https://sepolia.drpc.org",
@@ -325,15 +304,6 @@ export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
       rateLimitBudget: "budget-drpc-11155111",
       blockAvailabilityLower: 0,
       getLogsAutoSplittingRangeThreshold: 100,
-    },
-    {
-      id: "11155111-thirdweb",
-      endpoint: "https://11155111.rpc.thirdweb.com",
-      chainId: 11155111,
-      role: "primary",
-      rateLimitBudget: "budget-thirdweb",
-      blockAvailabilityLower: 0,
-      getLogsAutoSplittingRangeThreshold: 1_000,
     },
     {
       id: "11155111-tenderly",
