@@ -15,6 +15,8 @@ export const ERPC_CONFIG_MOUNT_PATHS = [
   "scripts/erpc-adr-evidence/config/harness-tables.ts",
   "scripts/erpc-adr-evidence/config/design.ts",
   "scripts/erpc-adr-evidence/config/budget-exhaust.ts",
+  "scripts/erpc-adr-evidence/config/budget-plus-floor.ts",
+  "scripts/erpc-adr-evidence/config/missing-history-only.ts",
   "scripts/erpc-adr-evidence/config/plant-low-floor.ts",
   "scripts/erpc-adr-evidence/config/plant-empty-logs.ts",
   "scripts/erpc-adr-evidence/config/plant-cache-disabled.ts",

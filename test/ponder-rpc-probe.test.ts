@@ -17,6 +17,7 @@ import {
 import {
   providerFixtureErpcBudgetExhausted,
   providerFixtureErpcMissingHistoryCauses,
+  providerFixtureErpcUpstreamUnreachable,
 } from "./fixtures/providers/index.ts";
 
 const CHAIN = 11155111;
@@ -192,14 +193,19 @@ describe("ponder-rpc-probe (eRPC end-to-end)", () => {
     assert.equal(result.providers[0]?.verdict, "history_pruned");
   });
 
-  it("verdict budget_exhausted when eRPC causes name rateLimit (even with missing)", async () => {
+  it("verdict budget_exhausted when any asked upstream hit a budget rule (18 Dec + below-floor)", async () => {
     const err = providerFixtureErpcBudgetExhausted.error;
     assert.equal(
-      (err.data as { causes?: unknown } | undefined)?.causes,
+      (err.data as { causes?: unknown }).causes,
       undefined,
       "recorded fixture must use BaseError cause tree, not data.causes",
     );
-    assert.ok(collectErpcCauseCodes(err.data).includes("ErrUpstreamRateLimitRuleExceeded"));
+    const codes = collectErpcCauseCodes(err.data);
+    assert.ok(codes.includes("ErrUpstreamRateLimitRuleExceeded"));
+    assert.ok(
+      codes.includes("ErrUpstreamBlockUnavailable"),
+      "18 Dec fixture must also carry a below-floor cause",
+    );
     const result = await probeErpcEndToEnd(CHAIN, {
       fetch: makeFetch({
         [ERPC_URL]: happyHandler({
@@ -213,16 +219,21 @@ describe("ponder-rpc-probe (eRPC end-to-end)", () => {
     assert.equal(ponderRpcProbeVerdictRefusesDeploy("rate_limited"), false);
   });
 
-  it("verdict history_pruned when eRPC causes name missing / below-floor", async () => {
+  it("verdict history_pruned only when every asked upstream answered missing / below-floor", async () => {
     const err = providerFixtureErpcMissingHistoryCauses.error;
     assert.equal(
-      (err.data as { causes?: unknown } | undefined)?.causes,
+      (err.data as { causes?: unknown }).causes,
       undefined,
       "recorded fixture must use BaseError cause tree, not data.causes",
     );
     assert.ok(
       collectErpcCauseCodes(err.data).includes("ErrUpstreamBlockUnavailable"),
-      "below-floor must appear as ErrUpstreamBlockUnavailable",
+    );
+    assert.ok(
+      !collectErpcCauseCodes(err.data).some((c) =>
+        /ErrEndpointTransportFailure/i.test(c),
+      ),
+      "pure missing fixture must not include transport failures",
     );
     const result = await probeErpcEndToEnd(CHAIN, {
       fetch: makeFetch({
@@ -235,7 +246,26 @@ describe("ponder-rpc-probe (eRPC end-to-end)", () => {
     assert.equal(result.providers[0]?.verdict, "history_pruned");
   });
 
-  it("verdict history_pruned on SummarizeCauses unsynced / not synced bucket", async () => {
+  it("verdict unreachable when a history peer fails on transport (not history_pruned)", async () => {
+    const err = providerFixtureErpcUpstreamUnreachable.error;
+    assert.ok(
+      collectErpcCauseCodes(err.data).some((c) =>
+        /ErrEndpointTransportFailure/i.test(c),
+      ),
+    );
+    const result = await probeErpcEndToEnd(CHAIN, {
+      fetch: makeFetch({
+        [ERPC_URL]: happyHandler({
+          blockError: err,
+        }),
+      }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.providers[0]?.verdict, "unreachable");
+    assert.notEqual(result.providers[0]?.verdict, "history_pruned");
+  });
+
+  it("verdict history_pruned on SummarizeCauses unsynced / not synced (all missing leaves)", async () => {
     const result = await probeErpcEndToEnd(CHAIN, {
       fetch: makeFetch({
         [ERPC_URL]: happyHandler({

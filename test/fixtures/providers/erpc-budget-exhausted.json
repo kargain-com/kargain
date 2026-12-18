@@ -2,20 +2,39 @@
   "jsonrpc": "2.0",
   "id": 1,
   "error": {
+    "code": -32005,
+    "message": "rate-limit exceeded",
     "data": {
       "code": "ErrUpstreamsExhausted",
-      "message": "all upstream attempts failed (1 upstream rate limited)",
+      "message": "all upstream attempts failed (1 upstream rate limited, 1 upstream not synced)",
       "details": {
-        "method": "eth_getBlockByNumber",
-        "attempts": 0,
-        "retries": 0,
         "hedges": 0,
-        "upstreams": 1,
+        "upstreams": 2,
         "durationMs": 0,
         "projectId": "main",
-        "networkId": "evm:84532"
+        "networkId": "evm:84532",
+        "method": "eth_getBlockByNumber",
+        "attempts": 0,
+        "retries": 0
       },
       "cause": [
+        {
+          "code": "ErrUpstreamRequestSkipped",
+          "message": "skipped forwarding request to upstream",
+          "details": {
+            "upstreamId": "primary_b"
+          },
+          "cause": {
+            "code": "ErrUpstreamBlockUnavailable",
+            "message": "upstream does not have the requested block yet",
+            "details": {
+              "blockNumber": 46111240,
+              "latestBlock": 60500000,
+              "finalizedBlock": 60500000,
+              "upstreamId": "primary_b"
+            }
+          }
+        },
         {
           "code": "ErrUpstreamRateLimitRuleExceeded",
           "message": "upstream-level rate limit rule exceeded",
@@ -26,8 +45,6 @@
           }
         }
       ]
-    },
-    "code": -32005,
-    "message": "rate-limit exceeded"
+    }
   }
 }

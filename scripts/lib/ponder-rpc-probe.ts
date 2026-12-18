@@ -204,12 +204,21 @@ async function jsonRpc(
 const ERPC_BUDGET_CAUSE_RE =
   /ErrUpstreamRateLimitRuleExceeded|ErrEndpointCapacityExceeded|ErrNetworkRateLimitRuleExceeded|ErrProjectRateLimitRuleExceeded|ErrAuthRateLimitRuleExceeded/i;
 
-/** eRPC SummarizeCauses bucket label for rate-limit / budget. */
-const ERPC_RATELIMIT_BUCKET_RE = /\b\d+\s+upstream\s+rateLimit\b/i;
+/** True missing / below-floor codes — not bare RequestSkipped (says nothing about history). */
+const ERPC_MISSING_LEAF_RE =
+  /ErrEndpointMissingData|ErrUpstreamBlockUnavailable/i;
 
-/** eRPC cause codes / buckets that mean missing history on an upstream. */
-const ERPC_MISSING_CAUSE_RE =
-  /ErrEndpointMissingData|ErrUpstreamRequestSkipped|ErrUpstreamBlockUnavailable|\b\d+\s+upstream\s+missing\b|\b\d+\s+upstream\s+(?:unsynced|not synced)\b/i;
+/** Transport / timeout / server failure on an asked upstream. */
+const ERPC_TRANSPORT_LEAF_RE =
+  /ErrEndpointTransportFailure|ErrEndpointServerSideException|ErrEndpointRequestTimeout|ErrUpstreamRequest\b/i;
+
+/** SummarizeCauses bucket labels on ErrUpstreamsExhausted.message. */
+const ERPC_SUMMARY_BUDGET_RE = /\b\d+\s+upstream\s+rateLimit\b/i;
+const ERPC_SUMMARY_TRANSPORT_RE = /\b\d+\s+upstream\s+transport\b/i;
+const ERPC_SUMMARY_MISSING_RE =
+  /\b\d+\s+upstream\s+(?:missing|unsynced|not synced)\b/i;
+
+type ErpcAttemptKind = "budget" | "missing" | "transport" | "other";
 
 /**
  * Collect string cause codes from an eRPC JSON-RPC `error.data` tree.
@@ -239,25 +248,74 @@ export function collectErpcCauseCodes(data: unknown): string[] {
   return out;
 }
 
-function erpcErrorNamesBudget(msg: string, causeCodes: readonly string[]): boolean {
-  if (ERPC_RATELIMIT_BUCKET_RE.test(msg)) return true;
-  if (ERPC_BUDGET_CAUSE_RE.test(msg)) return true;
-  return causeCodes.some((c) => ERPC_BUDGET_CAUSE_RE.test(c));
+function erpcAttemptKind(node: unknown): ErpcAttemptKind {
+  const codes = collectErpcCauseCodes(node);
+  if (codes.some((c) => ERPC_BUDGET_CAUSE_RE.test(c))) return "budget";
+  // Below-floor / missing leaves win over a wrapping RequestSkipped.
+  if (codes.some((c) => ERPC_MISSING_LEAF_RE.test(c))) return "missing";
+  if (codes.some((c) => ERPC_TRANSPORT_LEAF_RE.test(c))) return "transport";
+  return "other";
 }
 
-function erpcErrorNamesMissing(msg: string, causeCodes: readonly string[]): boolean {
-  if (ERPC_MISSING_CAUSE_RE.test(msg)) return true;
-  return causeCodes.some((c) => ERPC_MISSING_CAUSE_RE.test(c));
+function erpcTopLevelAttempts(data: unknown): unknown[] {
+  if (data == null || typeof data !== "object") return [];
+  const cause = (data as { cause?: unknown }).cause;
+  if (Array.isArray(cause)) return cause;
+  if (cause != null) return [cause];
+  return [];
+}
+
+/**
+ * Classify from eRPC `error.data` cause tree (#138).
+ *
+ * Rules (one each):
+ * - `budget_exhausted` — any asked upstream's cause is a budget / capacity rule.
+ * - `history_pruned` — every asked upstream answered missing data or below its
+ *   floor; none failed on transport / timeout / server error. Bare
+ *   `ErrUpstreamRequestSkipped` alone is not missing history.
+ * - `unreachable` — otherwise, any asked upstream failed on transport,
+ *   timeout, or server error (including mixed with a below-floor peer).
+ *
+ * Returns null when the tree does not decide (fall through to non-eRPC rules).
+ */
+export function classifyErpcCauseTree(
+  data: unknown,
+  summaryMessage: string,
+): "budget_exhausted" | "history_pruned" | "unreachable" | null {
+  const attempts = erpcTopLevelAttempts(data);
+  if (attempts.length > 0) {
+    const kinds = attempts.map(erpcAttemptKind);
+    if (kinds.includes("budget")) return "budget_exhausted";
+    if (kinds.every((k) => k === "missing")) return "history_pruned";
+    if (kinds.includes("transport")) return "unreachable";
+  }
+
+  // SummarizeCauses buckets when the tree is absent or undecided.
+  const summary =
+    (data != null &&
+    typeof data === "object" &&
+    typeof (data as { message?: unknown }).message === "string"
+      ? (data as { message: string }).message
+      : "") || summaryMessage;
+  if (ERPC_SUMMARY_BUDGET_RE.test(summary) || ERPC_BUDGET_CAUSE_RE.test(summary)) {
+    return "budget_exhausted";
+  }
+  if (ERPC_SUMMARY_TRANSPORT_RE.test(summary)) {
+    return "unreachable";
+  }
+  if (ERPC_SUMMARY_MISSING_RE.test(summary)) {
+    return "history_pruned";
+  }
+  return null;
 }
 
 /**
  * Classify a JSON-RPC / HTTP failure. Never defaults to window_rejected —
  * that verdict is reserved for explicit range-limit messages.
  *
- * Through eRPC (#138): budget / rate-limit *causes* → `budget_exhausted`
- * (refuses deploy). Plain tip-contention 429 / rate text without those
- * causes → ADR 0013 `rate_limited` (does not refuse). Missing-history
- * causes without budget → `history_pruned`.
+ * Through eRPC (#138) decide from the full cause tree first (see
+ * {@link classifyErpcCauseTree}). Plain tip-contention 429 / rate text
+ * without budget causes → ADR 0013 `rate_limited` (does not refuse).
  */
 function classifyRpcFailure(
   httpStatus: number,
@@ -269,15 +327,10 @@ function classifyRpcFailure(
   const msg = body.error?.message ?? "";
   const msgLower = msg.toLowerCase();
   const code = body.error?.code;
-  const causeCodes = collectErpcCauseCodes(body.error?.data);
+  const data = body.error?.data;
 
-  // Prefer eRPC structured causes over the last upstream's surface message.
-  if (erpcErrorNamesBudget(msg, causeCodes)) {
-    return "budget_exhausted";
-  }
-  if (erpcErrorNamesMissing(msg, causeCodes)) {
-    return "history_pruned";
-  }
+  const fromTree = classifyErpcCauseTree(data, msg);
+  if (fromTree) return fromTree;
 
   if (
     httpStatus === 429 ||

@@ -2,43 +2,22 @@
   "jsonrpc": "2.0",
   "id": 1,
   "error": {
-    "code": -32603,
-    "message": "Post \"\": dial tcp: lookup mock-primary-a on 127.0.0.11:53: no such host",
+    "code": -32014,
+    "message": "block not available: upstream does not have the requested block yet",
     "data": {
       "code": "ErrUpstreamsExhausted",
-      "message": "all upstream attempts failed (2 upstream transport errors, 1 upstream not synced)",
+      "message": "all upstream attempts failed (1 upstream not synced)",
       "details": {
-        "projectId": "main",
-        "networkId": "evm:84532",
         "method": "eth_getBlockByNumber",
-        "attempts": 2,
+        "attempts": 0,
         "retries": 0,
         "hedges": 0,
-        "upstreams": 3,
-        "durationMs": 100
+        "upstreams": 1,
+        "durationMs": 0,
+        "projectId": "main",
+        "networkId": "evm:84532"
       },
       "cause": [
-        {
-          "code": "ErrUpstreamRequest",
-          "message": "failed to make request to upstream",
-          "details": {
-            "upstreamId": "primary_a",
-            "durationMs": 53,
-            "networkId": "evm:84532",
-            "method": "eth_getBlockByNumber",
-            "attempts": 1,
-            "retries": 0,
-            "hedges": 0
-          },
-          "cause": {
-            "code": "ErrEndpointTransportFailure",
-            "message": "failure when sending request to remote endpoint",
-            "details": {
-              "host": "mock-primary-a:18545"
-            },
-            "cause": "Post \"\": dial tcp: lookup mock-primary-a on 127.0.0.11:53: no such host"
-          }
-        },
         {
           "code": "ErrUpstreamRequestSkipped",
           "message": "skipped forwarding request to upstream",
@@ -49,32 +28,11 @@
             "code": "ErrUpstreamBlockUnavailable",
             "message": "upstream does not have the requested block yet",
             "details": {
-              "upstreamId": "primary_b",
-              "blockNumber": 46111240,
               "latestBlock": 60500000,
-              "finalizedBlock": 60500000
+              "finalizedBlock": 60500000,
+              "upstreamId": "primary_b",
+              "blockNumber": 46111240
             }
-          }
-        },
-        {
-          "code": "ErrUpstreamRequest",
-          "message": "failed to make request to upstream",
-          "details": {
-            "networkId": "evm:84532",
-            "method": "eth_getBlockByNumber",
-            "attempts": 2,
-            "retries": 0,
-            "hedges": 0,
-            "upstreamId": "protected",
-            "durationMs": 44
-          },
-          "cause": {
-            "code": "ErrEndpointTransportFailure",
-            "message": "failure when sending request to remote endpoint",
-            "details": {
-              "host": "mock-protected:18547"
-            },
-            "cause": "Post \"\": dial tcp: lookup mock-protected on 127.0.0.11:53: no such host"
           }
         }
       ]

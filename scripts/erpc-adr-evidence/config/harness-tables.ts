@@ -143,3 +143,47 @@ export function harnessBudgetExhaustTable(): ErpcConfigTable {
     cacheEnabled: false,
   };
 }
+
+/**
+ * 18 Dec shape: spent protected budget plus a head-only primary below its
+ * floor — budget must win over missing when classifying preflight.
+ */
+export function harnessBudgetPlusFloorTable(): ErpcConfigTable {
+  return {
+    budgets: [
+      {
+        id: BUDGET_PROTECTED,
+        maxCount: 2,
+        period: "1m",
+      },
+      {
+        id: BUDGET_PRIMARY_B,
+        maxCount: ERPC_PRIMARY_BUDGET_MAX_COUNT,
+        period: ERPC_PRIMARY_BUDGET_PERIOD,
+      },
+    ],
+    upstreams: [
+      {
+        ...PROTECTED,
+        scoreOverall: 2,
+      },
+      PRIMARY_B,
+    ],
+    cacheEnabled: false,
+  };
+}
+
+/** Every asked upstream is head-only below the start — pure missing history. */
+export function harnessMissingHistoryOnlyTable(): ErpcConfigTable {
+  return {
+    budgets: [
+      {
+        id: BUDGET_PRIMARY_B,
+        maxCount: ERPC_PRIMARY_BUDGET_MAX_COUNT,
+        period: ERPC_PRIMARY_BUDGET_PERIOD,
+      },
+    ],
+    upstreams: [PRIMARY_B],
+    cacheEnabled: false,
+  };
+}

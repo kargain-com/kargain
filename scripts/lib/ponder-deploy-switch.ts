@@ -221,7 +221,7 @@ async function ensureErpc(run: Run): Promise<number> {
     return 1;
   }
 
-  if (identityChanged || applied !== desired) {
+  if (identityChanged) {
     await world.writeAppliedErpcIdentity(desired);
   }
   await evidence(run, `erpc=${desired} action=${action}`);

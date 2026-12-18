@@ -37,14 +37,14 @@
  * - erpc-rate-limited.json — JSON-RPC rate limit error (-32005)
  *
  * Provenance (pinned eRPC image erpcImageRef(), ADR harness, 2026-12-18, #138):
- * - erpc-budget-exhausted.json — POST eth_getBlockByNumber through
- *   scripts/erpc-adr-evidence budget-exhaust profile after spending the
- *   protected 2/min budget. Wire shape: error.data BaseError with cause[]
- *   (ErrUpstreamRateLimitRuleExceeded); no data.causes.
- * - erpc-missing-history-causes.json — same method with design profile after
- *   stopping history mocks; remaining head peer returns
- *   ErrUpstreamBlockUnavailable (SummarizeCauses “not synced”). Wire shape:
- *   error.data.cause tree; no data.causes.
+ * - erpc-budget-exhausted.json — budget-plus-floor profile: spent protected
+ *   2/min budget + head primary below floor (18 Dec shape). cause[] has
+ *   ErrUpstreamRateLimitRuleExceeded and ErrUpstreamBlockUnavailable.
+ * - erpc-missing-history-causes.json — missing-history-only profile: sole
+ *   head-only peer below start → ErrUpstreamBlockUnavailable only.
+ * - erpc-upstream-unreachable.json — design profile after stopping history
+ *   mocks: transport failures + one below-floor peer → unreachable (not
+ *   history_pruned). All three: error.data BaseError cause tree; no data.causes.
  */
 
 import { readFileSync } from "node:fs";
@@ -145,24 +145,24 @@ export const providerFixtureErpcRateLimited = readJson<{
   error: { code: number; message: string };
 }>("erpc-rate-limited.json");
 
-/** #138: eRPC causes name budget exhaustion (with a missing peer also present). */
-export const providerFixtureErpcBudgetExhausted = readJson<{
+type ErpcWireError = {
   jsonrpc: string;
   id: number;
   error: {
     code: number;
     message: string;
-    data: { causes: { code: string; message: string }[] };
+    data: Record<string, unknown>;
   };
-}>("erpc-budget-exhausted.json");
+};
 
-/** #138: eRPC causes name missing history only. */
-export const providerFixtureErpcMissingHistoryCauses = readJson<{
-  jsonrpc: string;
-  id: number;
-  error: {
-    code: number;
-    message: string;
-    data: { causes: { code: string; message: string }[] };
-  };
-}>("erpc-missing-history-causes.json");
+/** #138: 18 Dec — spent protected budget + primary below floor. */
+export const providerFixtureErpcBudgetExhausted =
+  readJson<ErpcWireError>("erpc-budget-exhausted.json");
+
+/** #138: every asked upstream answered missing / below-floor only. */
+export const providerFixtureErpcMissingHistoryCauses =
+  readJson<ErpcWireError>("erpc-missing-history-causes.json");
+
+/** #138: history-capable upstream transport failure (may mix below-floor). */
+export const providerFixtureErpcUpstreamUnreachable =
+  readJson<ErpcWireError>("erpc-upstream-unreachable.json");
