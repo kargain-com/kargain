@@ -104,7 +104,8 @@ type Container = {
 };
 
 export type SimErpc = {
-  present: boolean;
+  /** True when the Compose erpc container is running. */
+  running: boolean;
   /** Digest the running container was started with. */
   digest: string | null;
   healthy: boolean;
@@ -126,7 +127,7 @@ export type SimData = {
   /** Last-applied eRPC identity file contents. */
   appliedErpcIdentity: string | null;
   erpc: SimErpc;
-  /** When true, waitErpcHealthy fails until recreateErpc runs. */
+  /** When true, waitErpcHealthy fails until recreateErpc (force) runs. */
   erpcUnhealthyUntilRecreate: boolean;
 };
 
@@ -193,7 +194,7 @@ export function initialSimData(legacyAnswers: Answers): SimData {
     recreateCallCount: 0,
     desiredErpcDigest: SIM_ERPC_DIGEST,
     appliedErpcIdentity: null,
-    erpc: { present: false, digest: null, healthy: false },
+    erpc: { running: false, digest: null, healthy: false },
     erpcUnhealthyUntilRecreate: false,
   };
 }
@@ -389,12 +390,23 @@ export function simWorld(
         data.appliedErpcIdentity = digest;
       }),
     observeErpc: async (): Promise<ErpcObservation> => ({
-      present: data.erpc.present,
+      running: data.erpc.running,
     }),
+    upErpc: async () => {
+      mutate(() => {
+        // Reconcile stopped state / Compose definition without remount bytes.
+        data.erpc = {
+          running: true,
+          digest: data.erpc.digest ?? data.desiredErpcDigest,
+          healthy: data.erpcUnhealthyUntilRecreate ? false : true,
+        };
+      });
+      return 0;
+    },
     recreateErpc: async () => {
       mutate(() => {
         data.erpc = {
-          present: true,
+          running: true,
           digest: data.desiredErpcDigest,
           healthy: true,
         };
@@ -403,7 +415,7 @@ export function simWorld(
       return 0;
     },
     waitErpcHealthy: async (): Promise<ErpcHealthWaitResult> => {
-      if (!data.erpc.present) {
+      if (!data.erpc.running) {
         return { ok: false, reason: "erpc_unreachable chain=84532" };
       }
       if (data.erpcUnhealthyUntilRecreate || !data.erpc.healthy) {

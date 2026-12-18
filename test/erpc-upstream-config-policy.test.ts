@@ -129,6 +129,7 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
   it("builder emits ADR 0022 §d–§f shape for the production table", () => {
     const cfg = buildErpcConfig(PRODUCTION_ERPC_UPSTREAM_TABLE) as {
       database?: unknown;
+      server: { includeErrorDetails: boolean; httpPortV4: number };
       rateLimiters: {
         budgets: { id: string; rules: { maxCount: number; period: string }[] }[];
       };
@@ -148,6 +149,11 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
       }[];
     };
     assert.ok(cfg.database, "memory cache present");
+    assert.equal(
+      cfg.server.includeErrorDetails,
+      true,
+      "preflight cause tree requires owned includeErrorDetails",
+    );
     const protectedBudget = cfg.rateLimiters.budgets.find(
       (b) => b.id === "budget-tenderly-gateway",
     );

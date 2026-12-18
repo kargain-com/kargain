@@ -108,7 +108,7 @@ function propertyViolations(data: SimData): string[] {
     // P5: settled deploy owns a healthy eRPC. Applied may lag one crash after
     // recreate; the planted "without recreate" lie is applied===desired while
     // the running digest does not match.
-    if (!data.erpc.present || !data.erpc.healthy) {
+    if (!data.erpc.running || !data.erpc.healthy) {
       out.push("P5 settled deploy left erpc absent or unhealthy");
     } else if (
       data.appliedErpcIdentity === data.desiredErpcDigest &&
@@ -247,11 +247,30 @@ describe("ponder deploy crash injection (ADR 0016 §14)", () => {
 
   it("erpc absent: ensure starts it before writer path; evidence action=started", async () => {
     const data = initialSimData("ready");
-    assert.equal(data.erpc.present, false);
+    assert.equal(data.erpc.running, false);
+    // Applied already matches so ensure uses up (not force-recreate).
+    data.appliedErpcIdentity = data.desiredErpcDigest;
     const r = await runOnce(data, OPS[0]!, null, undefined);
     assert.equal(r.exit, 0);
-    assert.equal(data.erpc.present, true);
+    assert.equal(data.erpc.running, true);
     assert.equal(data.erpc.digest, data.desiredErpcDigest);
+    assert.match(
+      r.lines.join("\n"),
+      /deploy_evidence erpc=[0-9a-f]{64} action=started/,
+    );
+  });
+
+  it("erpc stopped with matching identity: up restarts it (not 90s refuse)", async () => {
+    const data = initialSimData("ready");
+    data.appliedErpcIdentity = data.desiredErpcDigest;
+    data.erpc = {
+      running: false,
+      digest: data.desiredErpcDigest,
+      healthy: false,
+    };
+    const r = await runOnce(data, OPS[0]!, null, undefined);
+    assert.equal(r.exit, 0);
+    assert.equal(data.erpc.running, true);
     assert.match(
       r.lines.join("\n"),
       /deploy_evidence erpc=[0-9a-f]{64} action=started/,
@@ -280,19 +299,59 @@ describe("ponder deploy crash injection (ADR 0016 §14)", () => {
   it("erpc unhealthy: ensure refuses with a named reason", async () => {
     const data = initialSimData("ready");
     data.erpc = {
-      present: true,
+      running: true,
       digest: data.desiredErpcDigest,
       healthy: false,
     };
     data.appliedErpcIdentity = data.desiredErpcDigest;
     data.erpcUnhealthyUntilRecreate = true;
-    // Identity matches so recreate is skipped; health fails.
+    // Identity matches → up (not force); health still fails.
     const r = await runOnce(data, OPS[0]!, null, undefined);
     assert.equal(r.exit, 1);
     assert.match(
       r.lines.join("\n"),
       /deploy_preflight service=erpc verdict=refused reason=erpc_unhealthy/,
     );
+  });
+
+  it("rollback with unhealthy erpc refuses before switch", async () => {
+    const data = initialSimData("ready");
+    await runOnce(data, OPS[0]!, null, undefined);
+    await runOnce(data, OPS[1]!, null, undefined);
+    data.erpc = {
+      running: true,
+      digest: data.desiredErpcDigest,
+      healthy: false,
+    };
+    data.appliedErpcIdentity = data.desiredErpcDigest;
+    data.erpcUnhealthyUntilRecreate = true;
+    const before = simKey(data);
+    const r = await runOnce(data, OPS[4]!, null, undefined);
+    assert.equal(r.exit, 1);
+    assert.match(
+      r.lines.join("\n"),
+      /deploy_preflight service=erpc verdict=refused reason=erpc_unhealthy/,
+    );
+    assert.equal(simKey(data), before, "rollback must not switch while erpc unhealthy");
+  });
+
+  it("rollback with healthy erpc ensures then switches", async () => {
+    const data = initialSimData("ready");
+    await runOnce(data, OPS[0]!, null, undefined);
+    await runOnce(data, OPS[1]!, null, undefined);
+    data.erpc = {
+      running: true,
+      digest: data.desiredErpcDigest,
+      healthy: true,
+    };
+    data.appliedErpcIdentity = data.desiredErpcDigest;
+    const r = await runOnce(data, OPS[4]!, null, undefined);
+    assert.equal(r.exit, 0);
+    assert.match(
+      r.lines.join("\n"),
+      /deploy_evidence erpc=[0-9a-f]{64} action=unchanged/,
+    );
+    assert.match(r.lines.join("\n"), /deploy_evidence outcome=recreated/);
   });
 
   it("a crash after mutation k leaves exactly the snapshot of mutation k", async () => {

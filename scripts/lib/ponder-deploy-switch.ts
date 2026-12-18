@@ -52,8 +52,8 @@ export type DeriveRequest = {
 export type ErpcEnsureAction = "started" | "recreated" | "unchanged";
 
 export type ErpcObservation = {
-  /** True when the Compose `erpc` container exists. */
-  present: boolean;
+  /** True when the Compose `erpc` container is running (not merely present). */
+  running: boolean;
 };
 
 export type ErpcHealthWaitResult =
@@ -87,7 +87,12 @@ export type DeployWorld = {
   tagWriter(image: string): Promise<void>;
   /** Host `compose up` status: 0 answered the recreate; non-zero is §g failure. */
   recreate(): Promise<number>;
-  /** Host `compose up -d --force-recreate erpc`; 0 started. */
+  /**
+   * Host `compose up -d --no-build erpc` — reconciles Compose service
+   * definition and stopped state without forcing a recreate.
+   */
+  upErpc(): Promise<number>;
+  /** Host `compose up -d --no-build --force-recreate erpc`; 0 started. */
   recreateErpc(): Promise<number>;
   writerNodeVersion(): Promise<string | null>;
   listRepositoryTags(): Promise<string[]>;
@@ -164,18 +169,23 @@ async function observedSchema(run: Run): Promise<string> {
 }
 
 /**
- * Ensure Compose `erpc` matches the configuration identity and is healthy
- * before writer preflight (ADR 0016 §h correction / ADR 0022 §h / #138).
+ * Ensure Compose `erpc` is running on the committed service definition and
+ * the committed mount identity, then healthy — before writer preflight and
+ * before rollback switch (ADR 0016 §h/§i / ADR 0022 §h / #138).
+ *
+ * Compose owns definition drift and stopped state via `up -d --no-build erpc`
+ * on every run. `--force-recreate` only when the mount/pin identity differs
+ * (Compose does not see file contents).
  */
 async function ensureErpc(run: Run): Promise<number> {
   const { world, input } = run;
   const desired = await world.erpcIdentity();
   const applied = await world.readAppliedErpcIdentity();
   const obs = await world.observeErpc();
-  const needsRecreate = !obs.present || applied !== desired;
+  const identityChanged = applied !== desired;
   let action: ErpcEnsureAction = "unchanged";
 
-  if (needsRecreate) {
+  if (identityChanged) {
     if (input.planted?.erpcConfigChangeWithoutRecreate) {
       await world.writeAppliedErpcIdentity(desired);
       await evidence(run, `erpc=${desired} action=unchanged`);
@@ -184,10 +194,22 @@ async function ensureErpc(run: Run): Promise<number> {
     const status = await world.recreateErpc();
     if (status !== 0) {
       await world.print("deploy_evidence outcome=refused");
-      await world.print("deploy_preflight service=erpc verdict=refused reason=erpc_recreate_failed");
+      await world.print(
+        "deploy_preflight service=erpc verdict=refused reason=erpc_recreate_failed",
+      );
       return 1;
     }
-    action = obs.present && applied !== null ? "recreated" : "started";
+    action = obs.running && applied !== null ? "recreated" : "started";
+  } else {
+    const status = await world.upErpc();
+    if (status !== 0) {
+      await world.print("deploy_evidence outcome=refused");
+      await world.print(
+        "deploy_preflight service=erpc verdict=refused reason=erpc_up_failed",
+      );
+      return 1;
+    }
+    action = obs.running ? "unchanged" : "started";
   }
 
   const health = await world.waitErpcHealthy();
@@ -199,7 +221,7 @@ async function ensureErpc(run: Run): Promise<number> {
     return 1;
   }
 
-  if (needsRecreate || applied !== desired) {
+  if (identityChanged || applied !== desired) {
     await world.writeAppliedErpcIdentity(desired);
   }
   await evidence(run, `erpc=${desired} action=${action}`);

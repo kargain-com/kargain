@@ -2,24 +2,32 @@
   "jsonrpc": "2.0",
   "id": 1,
   "error": {
-    "code": -32603,
-    "message": "all upstreams failed for network (1 upstream rateLimit, 1 upstream missing)",
     "data": {
-      "causes": [
+      "code": "ErrUpstreamsExhausted",
+      "message": "all upstream attempts failed (1 upstream rate limited)",
+      "details": {
+        "method": "eth_getBlockByNumber",
+        "attempts": 0,
+        "retries": 0,
+        "hedges": 0,
+        "upstreams": 1,
+        "durationMs": 0,
+        "projectId": "main",
+        "networkId": "evm:84532"
+      },
+      "cause": [
         {
           "code": "ErrUpstreamRateLimitRuleExceeded",
           "message": "upstream-level rate limit rule exceeded",
           "details": {
-            "upstreamId": "tenderly-84532",
-            "budget": "budget-tenderly-gateway",
-            "rule": "*"
+            "upstreamId": "protected",
+            "budget": "budget-protected",
+            "rule": "method:eth_getBlockByNumber"
           }
-        },
-        {
-          "code": "ErrEndpointMissingData",
-          "message": "block not available"
         }
       ]
-    }
+    },
+    "code": -32005,
+    "message": "rate-limit exceeded"
   }
 }

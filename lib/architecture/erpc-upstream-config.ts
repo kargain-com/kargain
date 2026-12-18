@@ -181,6 +181,9 @@ export function buildErpcConfig(table: ErpcConfigTable): Record<string, unknown>
       httpHostV4: "0.0.0.0",
       httpPortV4: ERPC_HTTP_PORT,
       maxTimeout: "30s",
+      // Own the wire shape preflight reads: error.data is the BaseError tree
+      // with nested `cause` (ADR 0022 §h / #138). Do not rely on eRPC defaults.
+      includeErrorDetails: true,
     },
     // Internal scrape only (Compose does not publish 4001). Ops: OPERATIONS § eRPC.
     metrics: {

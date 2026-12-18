@@ -194,6 +194,11 @@ describe("ponder-rpc-probe (eRPC end-to-end)", () => {
 
   it("verdict budget_exhausted when eRPC causes name rateLimit (even with missing)", async () => {
     const err = providerFixtureErpcBudgetExhausted.error;
+    assert.equal(
+      (err.data as { causes?: unknown } | undefined)?.causes,
+      undefined,
+      "recorded fixture must use BaseError cause tree, not data.causes",
+    );
     assert.ok(collectErpcCauseCodes(err.data).includes("ErrUpstreamRateLimitRuleExceeded"));
     const result = await probeErpcEndToEnd(CHAIN, {
       fetch: makeFetch({
@@ -208,12 +213,46 @@ describe("ponder-rpc-probe (eRPC end-to-end)", () => {
     assert.equal(ponderRpcProbeVerdictRefusesDeploy("rate_limited"), false);
   });
 
-  it("verdict history_pruned when eRPC causes name missing only", async () => {
+  it("verdict history_pruned when eRPC causes name missing / below-floor", async () => {
     const err = providerFixtureErpcMissingHistoryCauses.error;
+    assert.equal(
+      (err.data as { causes?: unknown } | undefined)?.causes,
+      undefined,
+      "recorded fixture must use BaseError cause tree, not data.causes",
+    );
+    assert.ok(
+      collectErpcCauseCodes(err.data).includes("ErrUpstreamBlockUnavailable"),
+      "below-floor must appear as ErrUpstreamBlockUnavailable",
+    );
     const result = await probeErpcEndToEnd(CHAIN, {
       fetch: makeFetch({
         [ERPC_URL]: happyHandler({
           blockError: err,
+        }),
+      }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.providers[0]?.verdict, "history_pruned");
+  });
+
+  it("verdict history_pruned on SummarizeCauses unsynced / not synced bucket", async () => {
+    const result = await probeErpcEndToEnd(CHAIN, {
+      fetch: makeFetch({
+        [ERPC_URL]: happyHandler({
+          blockError: {
+            code: -32603,
+            message: "all upstream attempts failed (1 upstream not synced)",
+            data: {
+              code: "ErrUpstreamsExhausted",
+              message: "all upstream attempts failed (1 upstream not synced)",
+              cause: [
+                {
+                  code: "ErrUpstreamBlockUnavailable",
+                  message: "upstream does not have the requested block yet",
+                },
+              ],
+            },
+          },
         }),
       }),
     });

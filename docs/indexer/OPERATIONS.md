@@ -178,7 +178,7 @@ docker compose exec ponder wget -qO- "http://erpc:4000/healthcheck?eval=any:init
 docker compose exec ponder wget -qO- http://erpc:4001/metrics | head
 ```
 
-The pinned eRPC image is distroless (no in-container HTTP client); Compose starts `ponder` after `erpc` with `depends_on: service_started`. The **deploy** owns start/recreate/health for `erpc` (ADR 0016 §h / ADR 0022 §h / #138): before writer preflight it recreates `erpc` when the configuration identity changes (or the container is absent), waits until every commercial `GET /main/evm/<chainId>/healthcheck` returns 200, and prints `deploy_evidence erpc=<digest> action=…`. A writer `outcome=unchanged` never skips that step.
+The pinned eRPC image is distroless (no in-container HTTP client); Compose starts `ponder` after `erpc` with `depends_on: service_started`. The **deploy** owns reconcile/recreate/health for `erpc` (ADR 0016 §h / ADR 0022 §h / #138): on every deploy **and** rollback, before writer preflight (or the rollback switch), it runs `compose up -d --no-build erpc` when the configuration identity matches (Compose applies service-definition drift and restarts a stopped container), or `--force-recreate` when the identity differs; observation is **running** state; then it waits until every commercial `GET /main/evm/<chainId>/healthcheck` returns 200, and prints `deploy_evidence erpc=<digest> action=…`. A writer `outcome=unchanged` never skips that step.
 
 **Cutover (ordered — do not reverse steps 2 and 3):**
 

@@ -35,8 +35,16 @@
  * - erpc-get-block-pruned-error.json — explicit prune error below floor
  * - erpc-get-logs-empty.json — empty eth_getLogs result
  * - erpc-rate-limited.json — JSON-RPC rate limit error (-32005)
- * - erpc-budget-exhausted.json — eRPC causes: rateLimit + missing (#138)
- * - erpc-missing-history-causes.json — eRPC causes: missing only (#138)
+ *
+ * Provenance (pinned eRPC image erpcImageRef(), ADR harness, 2026-12-18, #138):
+ * - erpc-budget-exhausted.json — POST eth_getBlockByNumber through
+ *   scripts/erpc-adr-evidence budget-exhaust profile after spending the
+ *   protected 2/min budget. Wire shape: error.data BaseError with cause[]
+ *   (ErrUpstreamRateLimitRuleExceeded); no data.causes.
+ * - erpc-missing-history-causes.json — same method with design profile after
+ *   stopping history mocks; remaining head peer returns
+ *   ErrUpstreamBlockUnavailable (SummarizeCauses “not synced”). Wire shape:
+ *   error.data.cause tree; no data.causes.
  */
 
 import { readFileSync } from "node:fs";

@@ -209,7 +209,7 @@ const ERPC_RATELIMIT_BUCKET_RE = /\b\d+\s+upstream\s+rateLimit\b/i;
 
 /** eRPC cause codes / buckets that mean missing history on an upstream. */
 const ERPC_MISSING_CAUSE_RE =
-  /ErrEndpointMissingData|ErrUpstreamRequestSkipped|\b\d+\s+upstream\s+missing\b/i;
+  /ErrEndpointMissingData|ErrUpstreamRequestSkipped|ErrUpstreamBlockUnavailable|\b\d+\s+upstream\s+missing\b|\b\d+\s+upstream\s+(?:unsynced|not synced)\b/i;
 
 /**
  * Collect string cause codes from an eRPC JSON-RPC `error.data` tree.
@@ -247,7 +247,7 @@ function erpcErrorNamesBudget(msg: string, causeCodes: readonly string[]): boole
 
 function erpcErrorNamesMissing(msg: string, causeCodes: readonly string[]): boolean {
   if (ERPC_MISSING_CAUSE_RE.test(msg)) return true;
-  return causeCodes.some((c) => /ErrEndpointMissingData/i.test(c));
+  return causeCodes.some((c) => ERPC_MISSING_CAUSE_RE.test(c));
 }
 
 /**

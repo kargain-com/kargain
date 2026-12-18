@@ -67,7 +67,7 @@ async function assertInvalid(
 ): Promise<void> {
   // eRPC already matches so ensure is evidence-only and does not mutate.
   data.erpc = {
-    present: true,
+    running: true,
     digest: data.desiredErpcDigest,
     healthy: true,
   };

@@ -18,6 +18,7 @@ describe("eRPC deploy ensure policy (#138)", () => {
     const src = readFileSync(SWITCH, "utf8");
     assert.ok(src.includes("async function ensureErpc"), "ensureErpc owner missing");
     assert.match(src, /recreateErpc/);
+    assert.match(src, /upErpc/);
     assert.match(src, /waitErpcHealthy/);
     assert.match(src, /erpcConfigChangeWithoutRecreate/);
     assert.match(src, /preflightBeforeErpcHealth/);
@@ -26,7 +27,6 @@ describe("eRPC deploy ensure policy (#138)", () => {
     assert.ok(runStart >= 0);
     const runBody = src.slice(runStart);
     const ensureCall = runBody.indexOf("await ensureErpc(run)");
-    const preflightCall = runBody.indexOf("await world.preflight()");
     // preflight is only in deploy(), which runPonderDeploy calls after ensure.
     // A planted "preflight before ensure" would call preflight inside runPonderDeploy
     // before ensureErpc — that order is red.
@@ -35,16 +35,33 @@ describe("eRPC deploy ensure policy (#138)", () => {
       !/await world\.preflight\(\)/.test(runBody.slice(0, ensureCall)),
       "planted: preflight before eRPC ensure must be red",
     );
-    void preflightCall;
   });
 
-  it("host shell recreates erpc and observes it", () => {
+  it("host shell ups/recreates erpc and observes running state", () => {
     const src = readFileSync(SHELL, "utf8");
+    assert.match(src, /up_erpc\)/);
+    assert.match(src, /up -d --no-build erpc/);
     assert.match(src, /recreate_erpc\)/);
     assert.match(src, /up -d --no-build --force-recreate erpc/);
     assert.match(src, /observe_erpc\)/);
-    assert.match(src, /erpc_present/);
-    assert.match(src, /erpc_missing/);
+    assert.match(src, /ps --status running -q erpc/);
+    assert.match(src, /erpc_running/);
+    assert.match(src, /erpc_not_running/);
+    assert.doesNotMatch(src, /ps -a -q erpc/);
+    assert.doesNotMatch(src, /erpc_present/);
+  });
+
+  it("ensure force-recreates only when identity differs; otherwise ups", () => {
+    const src = readFileSync(SWITCH, "utf8");
+    const ensureStart = src.indexOf("async function ensureErpc");
+    assert.ok(ensureStart >= 0);
+    const ensureFn = src.slice(
+      ensureStart,
+      src.indexOf("\nasync function", ensureStart + 1),
+    );
+    assert.match(ensureFn, /identityChanged/);
+    assert.match(ensureFn, /await world\.recreateErpc\(\)/);
+    assert.match(ensureFn, /await world\.upErpc\(\)/);
   });
 
   it("planted: config change without recreate skips recreateErpc", () => {

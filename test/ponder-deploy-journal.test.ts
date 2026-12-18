@@ -90,13 +90,17 @@ async function executeHost(world: DeployWorld, action: string): Promise<HostResu
       const status = await world.recreate();
       return status === 0 ? ok() : { status, output: "recreate failed\n" };
     }
+    case "up_erpc": {
+      const status = await world.upErpc();
+      return status === 0 ? ok() : { status, output: "up_erpc failed\n" };
+    }
     case "recreate_erpc": {
       const status = await world.recreateErpc();
       return status === 0 ? ok() : { status, output: "recreate_erpc failed\n" };
     }
     case "observe_erpc": {
       const obs = await world.observeErpc();
-      return ok(obs.present ? "erpc_present\n" : "erpc_missing\n");
+      return ok(obs.running ? "erpc_running\n" : "erpc_not_running\n");
     }
     case "node": {
       const v = await world.writerNodeVersion();
@@ -284,7 +288,7 @@ describe("ponder-deploy-journal", () => {
   it("an unreadable state file is deploy_state_invalid: state_unreadable", async () => {
     const data = initialSimData("ready");
     data.erpc = {
-      present: true,
+      running: true,
       digest: data.desiredErpcDigest,
       healthy: true,
     };

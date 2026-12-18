@@ -252,8 +252,8 @@ export function createJournaledWorld(
       host("observe_erpc", [], (r): ErpcObservation => {
         requireOk("observe_erpc", r);
         const line = r.output.trim();
-        if (line === "erpc_present") return { present: true };
-        if (line === "erpc_missing") return { present: false };
+        if (line === "erpc_running") return { running: true };
+        if (line === "erpc_not_running") return { running: false };
         throw new JournalDivergence(`observe_erpc_bad_output ${JSON.stringify(line)}`);
       }),
     derive: (req: DeriveRequest) =>
@@ -273,6 +273,7 @@ export function createJournaledWorld(
     // Non-zero recreate is "not answered" / return-failed in the switch owner
     // (ADR 0016 §g); do not throw here.
     recreate: () => host("recreate", [], (r) => r.status),
+    upErpc: () => host("up_erpc", [], (r) => r.status),
     recreateErpc: () => host("recreate_erpc", [], (r) => r.status),
     writerNodeVersion: () =>
       host("node", [], (r) => {
