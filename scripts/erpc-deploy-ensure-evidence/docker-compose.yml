@@ -1,0 +1,34 @@
+# Disposable #138 eRPC deploy-ensure evidence. Owned by
+# scripts/erpc-deploy-ensure-evidence.sh. Project: kargain-138-erpc-deploy.
+name: kargain-138-erpc-deploy
+
+x-default-logging: &default-logging
+  logging:
+    driver: local
+    options:
+      max-size: "20m"
+      max-file: "5"
+
+services:
+  erpc:
+    <<: *default-logging
+    image: ${ERPC_IMAGE:?set ERPC_IMAGE from erpc-pin}
+    working_dir: /work
+    volumes:
+      - ../../lib/architecture/erpc-writer-transport.ts:/work/lib/architecture/erpc-writer-transport.ts:ro
+      - ../../lib/architecture/erpc-upstream-config.ts:/work/lib/architecture/erpc-upstream-config.ts:ro
+      - ../../scripts/erpc/config/production.ts:/work/scripts/erpc/config/production.ts:ro
+    command:
+      [
+        "/erpc-server",
+        "--config",
+        "/work/scripts/erpc/config/production.ts",
+      ]
+    ports:
+      # Evidence host scrape only — production Compose never publishes eRPC.
+      - "127.0.0.1:14011:4000"
+    networks: [evidence]
+
+networks:
+  evidence:
+    driver: bridge

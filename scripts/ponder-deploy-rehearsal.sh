@@ -87,8 +87,8 @@ git -C "$clone" -c advice.detachedHead=false checkout -q "$master_sha"
 
 {
   printf 'POSTGRES_PASSWORD=rehearsal\n'
-  for key in "${required_env[@]}"; do printf '%s=%s\n' "$key" "${!key}"; done
-  # Master still reads these; the ADR 0016 preflight refuses them (stripped below).
+  # Commercial RPC is Compose eRPC (ADR 0022 / #145); no PONDER_RPC_* in .env.
+  # Optional master-era start-block keys (stripped before the ADR 0016 deploy).
   for key in PONDER_START_BLOCK_84532 PONDER_START_BLOCK_11155111 PONDER_START_BLOCK; do
     if [ -n "${!key:-}" ]; then printf '%s=%s\n' "$key" "${!key}"; fi
   done
@@ -178,7 +178,6 @@ git -C "$clone" -c advice.detachedHead=false checkout -q "$impl_sha"
 # preflight resolves for ponder (master needed the start blocks above).
 {
   printf 'POSTGRES_PASSWORD=rehearsal\n'
-  for key in "${required_env[@]}"; do printf '%s=%s\n' "$key" "${!key}"; done
 } >"$clone/.env"
 
 printf '\n=== step 1: first run adopts legacy, then switches\n'

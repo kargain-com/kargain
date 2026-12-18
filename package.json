@@ -111,7 +111,8 @@
     "test:metadata-capture:replay": "./scripts/metadata-capture-replay-harness.sh",
     "test:metadata-capture:replay:suite": "node --import tsx --test --test-concurrency=1 --test-timeout=300000 test/metadata-capture-replay-e2e.test.ts",
     "erpc:adr-evidence": "bash scripts/erpc-adr-evidence.sh",
-    "erpc:cutover-evidence": "bash scripts/erpc-cutover-evidence.sh"
+    "erpc:cutover-evidence": "bash scripts/erpc-cutover-evidence.sh",
+    "erpc:deploy-ensure-evidence": "bash scripts/erpc-deploy-ensure-evidence.sh"
   },
   "dependencies": {
     "@dha-team/arbundles": "1.2.0",
