@@ -35,6 +35,16 @@
  * - erpc-get-block-pruned-error.json — explicit prune error below floor
  * - erpc-get-logs-empty.json — empty eth_getLogs result
  * - erpc-rate-limited.json — JSON-RPC rate limit error (-32005)
+ *
+ * Provenance (pinned eRPC image erpcImageRef(), ADR harness, 2026-12-18, #138):
+ * - erpc-budget-exhausted.json — budget-plus-floor profile: spent protected
+ *   2/min budget + head primary below floor (18 Dec shape). cause[] has
+ *   ErrUpstreamRateLimitRuleExceeded and ErrUpstreamBlockUnavailable.
+ * - erpc-missing-history-causes.json — missing-history-only profile: sole
+ *   head-only peer below start → ErrUpstreamBlockUnavailable only.
+ * - erpc-upstream-unreachable.json — design profile after stopping history
+ *   mocks: transport failures + one below-floor peer → unreachable (not
+ *   history_pruned). All three: error.data BaseError cause tree; no data.causes.
  */
 
 import { readFileSync } from "node:fs";
@@ -134,3 +144,25 @@ export const providerFixtureErpcRateLimited = readJson<{
   id: number;
   error: { code: number; message: string };
 }>("erpc-rate-limited.json");
+
+type ErpcWireError = {
+  jsonrpc: string;
+  id: number;
+  error: {
+    code: number;
+    message: string;
+    data: Record<string, unknown>;
+  };
+};
+
+/** #138: 18 Dec — spent protected budget + primary below floor. */
+export const providerFixtureErpcBudgetExhausted =
+  readJson<ErpcWireError>("erpc-budget-exhausted.json");
+
+/** #138: every asked upstream answered missing / below-floor only. */
+export const providerFixtureErpcMissingHistoryCauses =
+  readJson<ErpcWireError>("erpc-missing-history-causes.json");
+
+/** #138: history-capable upstream transport failure (may mix below-floor). */
+export const providerFixtureErpcUpstreamUnreachable =
+  readJson<ErpcWireError>("erpc-upstream-unreachable.json");

@@ -165,6 +165,7 @@ The writer reaches public keyless RPCs only through the Compose `erpc` service o
 | Upstream table, floors, budgets, cache | [`lib/architecture/erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts) · entry [`scripts/erpc/config/production.ts`](../../scripts/erpc/config/production.ts) |
 | Image pin | [`lib/architecture/erpc-pin.ts`](../../lib/architecture/erpc-pin.ts) |
 | Mounts | [`lib/architecture/erpc-config-mounts.ts`](../../lib/architecture/erpc-config-mounts.ts) (`ERPC_PRODUCTION_CONFIG_MOUNT_PATHS`) |
+| Configuration identity (deploy recreate) | [`lib/architecture/erpc-config-identity.ts`](../../lib/architecture/erpc-config-identity.ts) |
 
 **Admit an upstream:** edit the production table, run `pnpm ponder:rpc-probe` (same admission as `pnpm erpc:upstream-probe`). Null / empty-for-missing history is never admitted. A provider change does **not** change the indexing identity.
 
@@ -177,7 +178,7 @@ docker compose exec ponder wget -qO- "http://erpc:4000/healthcheck?eval=any:init
 docker compose exec ponder wget -qO- http://erpc:4001/metrics | head
 ```
 
-The pinned eRPC image is distroless (no in-container HTTP client); Compose starts `ponder` after `erpc` with `depends_on: service_started`. Deploy and evidence wait on HTTP `/healthcheck` from a client that has curl/wget.
+The pinned eRPC image is distroless (no in-container HTTP client); Compose starts `ponder` after `erpc` with `depends_on: service_started`. The **deploy** owns reconcile/recreate/health for `erpc` (ADR 0016 §h / ADR 0022 §h / #138): on every deploy **and** rollback, before writer preflight (or the rollback switch), it runs `compose up -d --no-build erpc` when the configuration identity matches (Compose applies service-definition drift and restarts a stopped container), or `--force-recreate` when the identity differs; observation is **running** state; then it waits until every commercial `GET /main/evm/<chainId>/healthcheck` returns 200, and prints `deploy_evidence erpc=<digest> action=…`. A writer `outcome=unchanged` never skips that step.
 
 **Cutover (ordered — do not reverse steps 2 and 3):**
 
@@ -222,8 +223,9 @@ Every `process.env` read in the indexing closure is classified `database`, `tran
 **Deploy** (every push to `master`, or dispatch with `operation: deploy`):
 
 1. Build the base image; compute both identities; validate the state.
-2. Executable identity equals `current` → `outcome=unchanged`, nothing restarts; retention runs.
-3. Otherwise preflight (eRPC start-block probe, refused keys), derive the writer image, switch: write `switching`, retag, `up -d --no-build --force-recreate ponder`, require any `/ready` answer within 90s.
+2. Ensure Compose `erpc` (configuration identity + `/healthcheck` for every commercial network). Writer unchanged does **not** skip this.
+3. Executable identity equals `current` → `outcome=unchanged`, writer does not restart; retention runs.
+4. Otherwise preflight (eRPC start-block probe, refused keys), derive the writer image, switch: write `switching`, retag, `up -d --no-build --force-recreate ponder`, require any `/ready` answer within 90s.
    - Answered → commit the state, run retention, wait up to 600s for `/ready` 200 (`switch=ready` or `switch=catching_up`).
    - Not answered → `ponder_did_not_become_ready`; the tag returns to `current` (`outcome=returned`, exit 1). The failed commit's schema is left empty or partial and is dropped by retention.
 
@@ -535,7 +537,7 @@ Local agent auction lifecycle (chain + Ponder phase polls) is covered by `./scri
 | Symptom | Action |
 |---------|--------|
 | `eth_getLogs` window rejected / rate limits through eRPC | Run `pnpm ponder:rpc-probe`; check eRPC `/healthcheck`; adjust upstream table / floors in git (ADR 0022) |
-| Upstream `history_pruned` / `window_rejected` / `silent_prune` / `rate_limited` | Edit [`erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts); re-admit with `pnpm ponder:rpc-probe`; recreate `erpc` |
+| Upstream `history_pruned` / `budget_exhausted` / `unreachable` / `window_rejected` / `silent_prune` / `rate_limited` | Edit [`erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts); re-admit with `pnpm ponder:rpc-probe`; deploy recreates `erpc` from the configuration identity (#138). From the eRPC cause tree: `budget_exhausted` = any asked upstream hit a budget rule; `history_pruned` = every asked upstream answered missing/below-floor; `unreachable` = a history peer failed on transport (not missing history). ADR 0013 `rate_limited` = tip contention without budget causes (does not refuse) |
 | `Unable to find available JSON-RPC provider` | eRPC has no healthy upstream for that request; check `docker compose logs erpc` and `/healthcheck` |
 | `Cannot read properties of undefined (reading 'id')` in handlers | Ensure image has `context.chain.id` indexing (not `event.chain`) — pull + rebuild |
 | `MigrationError` / "different Ponder app" | The schema was written by another identity — a defect of ADR 0016 §a (a server env key or untracked file changed `build_id`). Do not drop the schema; check the preflight refusals and `deploy_evidence` lines, then roll back by dispatch |

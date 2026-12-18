@@ -1,22 +1,19 @@
 #!/usr/bin/env bash
-# Local Docker rehearsal of the Ponder deploy (ADR 0016 Consequences): the
-# eight steps, each through scripts/ponder-deploy.sh, on real images indexing
-# Base Sepolia and Ethereum Sepolia.
+# Local Docker rehearsal of the current Ponder deploy (ADR 0016 / #138).
+# Acceptance through scripts/ponder-deploy.sh against production
+# docker-compose.yml only — no second eRPC Compose definition.
 #
-#   scripts/ponder-deploy-rehearsal.sh [<master ref>] [<implementation ref>]
+#   scripts/ponder-deploy-rehearsal.sh [<implementation ref>]
 #
-# Defaults: origin/master and HEAD of this checkout (both must be committed).
-# Commercial RPC goes through the Compose eRPC service (ADR 0022 / #145); no
-# PONDER_RPC_URLS_* / PONDER_GETLOGS_BLOCK_RANGE_* in the environment.
-# Optional master-only start-block keys (the commercial PONDER_START_BLOCK*
-# names master still reads) are written into .env for step 0, then removed
-# before the first ADR 0016 deploy — the new preflight refuses them.
+# Default: HEAD of this checkout (must be committed). Proves:
+#   1) erpc absent → started;
+#   2) upstream-table-only commit → erpc recreated, writer unchanged;
+#   3) erpc unhealthy → named refusal.
 #
-# Owns only: Compose project kargain-rehearsal (its containers, network and
-# Postgres volume), images of repository kargain-rehearsal-ponder, and a
-# scratch clone outside the repository. All are removed on exit.
+# Owns only: Compose project kargain-rehearsal (containers, network, volumes),
+# images of repository kargain-rehearsal-ponder, and a scratch clone outside
+# the repository. All are removed on exit.
 set -euo pipefail
-# scripts/ponder-deploy.sh needs inherit_errexit (bash 4.4+; macOS /bin/bash is 3.2).
 if ((BASH_VERSINFO[0] * 100 + BASH_VERSINFO[1] < 404)); then
   printf 'rehearsal_refused: bash 4.4+ required, found %s\n' "$BASH_VERSION"
   exit 2
@@ -26,16 +23,12 @@ shopt -s inherit_errexit
 project=kargain-rehearsal
 repo=kargain-rehearsal-ponder
 production_repo=kargain-ponder
-# The pre-ADR 0016 deploy record the first run adopts.
-legacy_file=.ponder-deploy-fingerprints
 
 root=$(git rev-parse --show-toplevel)
-master_sha=$(git -C "$root" rev-parse --verify "${1:-origin/master}^{commit}")
-impl_sha=$(git -C "$root" rev-parse --verify "${2:-HEAD}^{commit}")
+impl_sha=$(git -C "$root" rev-parse --verify "${1:-HEAD}^{commit}")
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/kargain-rehearsal.XXXXXX")
 clone="$scratch/repo"
 compose=(docker compose -p "$project")
-# Every Compose call here, the deploy script's included, names this repository.
 export PONDER_IMAGE_REPOSITORY="$repo"
 SECONDS=0
 
@@ -52,7 +45,6 @@ cleanup() {
   if [ "$cleaned" = 0 ]; then
     cleaned=1
     if [ -d "$clone/.ponder-deploy" ] && docker image inspect "$repo:deploy" >/dev/null 2>&1; then
-      # Written by the root-owned tooling container; removed the same way.
       docker run --rm -v "$clone/.ponder-deploy:/d" --entrypoint sh "$repo:deploy" \
         -c 'rm -rf /d/* /d/.[!.]*' || true
     fi
@@ -83,18 +75,11 @@ host_evidence before
 
 git init -q "$clone"
 git -C "$clone" fetch -q "$root" '+refs/*:refs/source/*' '+HEAD:refs/source/HEAD'
-git -C "$clone" -c advice.detachedHead=false checkout -q "$master_sha"
+git -C "$clone" -c advice.detachedHead=false checkout -q "$impl_sha"
 
 {
   printf 'POSTGRES_PASSWORD=rehearsal\n'
-  for key in "${required_env[@]}"; do printf '%s=%s\n' "$key" "${!key}"; done
-  # Master still reads these; the ADR 0016 preflight refuses them (stripped below).
-  for key in PONDER_START_BLOCK_84532 PONDER_START_BLOCK_11155111 PONDER_START_BLOCK; do
-    if [ -n "${!key:-}" ]; then printf '%s=%s\n' "$key" "${!key}"; fi
-  done
 } >"$clone/.env"
-# The developer's stack may publish the same port; the deploy reaches ponder
-# over the Compose network only.
 printf 'services:\n  ponder:\n    ports: !reset []\n' >"$scratch/no-ports.yml"
 export COMPOSE_FILE="docker-compose.yml:$scratch/no-ports.yml"
 
@@ -111,7 +96,7 @@ commit_edit() {
 log_dir="$scratch/logs"
 mkdir -p "$log_dir"
 run=0
-# deploy_run <expected exit> <operation>: one deploy script run; its log is printed.
+
 deploy_run() {
   local expected=$1 operation=$2 status=0
   run=$((run + 1))
@@ -121,7 +106,7 @@ deploy_run() {
   grep -E '^(deploy_evidence|deploy_preflight|deploy_state_invalid|deploy_rollback_failed|deploy_return_failed|ponder_)' \
     "$log_dir/$run.log" || true
   if [ "$status" != "$expected" ]; then
-    tail -n 40 "$log_dir/$run.log"
+    tail -n 80 "$log_dir/$run.log"
     fail "run $run exited $status, expected $expected"
   fi
 }
@@ -130,7 +115,6 @@ expect_line() {
   grep -qxF "$1" "$log_dir/$run.log" || fail "run $run: missing line: $1"
 }
 
-# Prefix match for lines whose ADR text carries a variable suffix.
 expect_prefix() {
   grep -qF "$1" "$log_dir/$run.log" || fail "run $run: missing line containing: $1"
 }
@@ -139,133 +123,118 @@ evidence_value() {
   sed -n "s/^deploy_evidence $1=//p" "$log_dir/$run.log" | tail -n 1
 }
 
-schemas() {
-  in_clone "${compose[@]}" exec -T postgres psql -U ponder -d kargain_ponder -At \
-    -c "SELECT nspname FROM pg_namespace WHERE nspname = 'kargain' OR nspname ~ '^k_[0-9a-f]{40}\$' ORDER BY 1" |
-    tr '\n' ' '
-}
-
-show_dn() {
-  printf -- '--- \\dn after step %s\n' "$1"
-  in_clone "${compose[@]}" exec -T postgres psql -U ponder -d kargain_ponder -c '\dn'
-}
-
 writer_answers() {
   in_clone "${compose[@]}" exec -T ponder node -e \
     "fetch('http://127.0.0.1:42069/ready').then(()=>process.exit(0),()=>process.exit(1))" \
     >/dev/null 2>&1
 }
 
-# Step 0: the pre-implementation writer, as master's Compose and deploy left it.
-printf '=== step 0: master writer on schema kargain (%s)\n' "${master_sha:0:7}"
-in_clone "${compose[@]}" up -d --build ponder
-deadline=$((SECONDS + 300))
-until writer_answers; do
-  [ "$SECONDS" -lt "$deadline" ] || fail "master writer did not answer /ready"
-  sleep 3
-done
-# Master's CLI path (removed on the implementation commit).
-fingerprints=$(in_clone "${compose[@]}" exec -T ponder node --import tsx scripts/ponder-deploy-fingerprints.ts 2>/dev/null)
-identity=$(sed -n 's/^identity=//p' <<<"$fingerprints")
-executable=$(sed -n 's/^executable=//p' <<<"$fingerprints")
-[ -n "$identity" ] && [ -n "$executable" ] || fail "master fingerprints not printed"
-printf '{"identity": "%s", "executable": "%s"}' "$identity" "$executable" >"$clone/$legacy_file"
-[ "$(schemas)" = "kargain " ] || fail "master writer schemas: $(schemas)"
+# --- Seed a post-adoption ADR 0016 shape (legacy adoption already done on servers).
+printf '=== seed: build deploy image and writer from %s\n' "${impl_sha:0:7}"
+in_clone git archive "$impl_sha" | docker build -f Dockerfile.ponder \
+  --label "com.kargain.ponder.repository=$repo" -t "$repo:deploy" -
 
-git -C "$clone" -c advice.detachedHead=false checkout -q "$impl_sha"
+# Use the image filesystem (built from this commit). Do not bind-mount the
+# clone over /app — that hides the image's node_modules / tsx.
+ids_json=$(
+  docker run --rm --entrypoint node "$repo:deploy" \
+    --import tsx -e 'import { computePonderIdentities } from "./scripts/lib/ponder-executable-fingerprint.ts";
+const i = computePonderIdentities(process.cwd());
+process.stdout.write(JSON.stringify({
+  indexing: i.indexing.digest,
+  executable: i.executable.digest,
+}));'
+)
+indexing=$(node -e "const j=JSON.parse(process.argv[1]); process.stdout.write(j.indexing)" "$ids_json")
+executable=$(node -e "const j=JSON.parse(process.argv[1]); process.stdout.write(j.executable)" "$ids_json")
+schema="k_${indexing:0:40}"
+commit="$impl_sha"
+image_ref="$repo:$commit"
 
-# ADR 0016 §a: removed keys and local mode must not remain in the env the
-# preflight resolves for ponder (master needed the start blocks above).
-{
-  printf 'POSTGRES_PASSWORD=rehearsal\n'
-  for key in "${required_env[@]}"; do printf '%s=%s\n' "$key" "${!key}"; done
-} >"$clone/.env"
+docker tag "$repo:deploy" "$repo:derive"
+printf 'FROM %s\nENV DATABASE_SCHEMA=%s\n' "$repo:derive" "$schema" |
+  docker build -q \
+    --label "com.kargain.ponder.repository=$repo" \
+    --label "com.kargain.ponder.commit=$commit" \
+    --label "com.kargain.ponder.indexing=$indexing" \
+    --label "com.kargain.ponder.executable=$executable" \
+    -t "$image_ref" - >/dev/null
+docker rmi "$repo:derive" >/dev/null
+docker tag "$image_ref" "$repo:writer"
 
-printf '\n=== step 1: first run adopts legacy, then switches\n'
-deploy_run 0 deploy
-expect_line 'deploy_evidence adopted=legacy schema=kargain'
-expect_line 'deploy_evidence outcome=recreated'
-schema1=$(evidence_value schema)
-[[ "$schema1" =~ ^k_[0-9a-f]{40}$ ]] || fail "step 1 schema: $schema1"
-if [ -f "$clone/$legacy_file" ]; then fail "legacy file not deleted"; fi
-show_dn 1
+mkdir -p "$clone/.ponder-deploy"
+node -e '
+const fs = require("fs");
+const state = {
+  current: {
+    commit: process.argv[1],
+    image: process.argv[2],
+    indexing: process.argv[3],
+    executable: process.argv[4],
+  },
+  previous: null,
+  switching: null,
+};
+fs.writeFileSync(process.argv[5], JSON.stringify(state) + "\n");
+' "$commit" "$image_ref" "$indexing" "$executable" "$clone/.ponder-deploy/state.json"
 
-printf '\n=== step 2: API-only commit restarts in place\n'
-commit_edit src/api/index.ts "rehearsal: api-only" "// rehearsal api-only change" >/dev/null
-deploy_run 0 deploy
-expect_line 'deploy_evidence outcome=recreated'
-[ "$(evidence_value schema)" = "$schema1" ] || fail "step 2 changed schema"
-# §g step 5 + §j: legacy left the state at this commit (previous is step 1's ref).
-[ "$(schemas)" = "$schema1 " ] || fail "step 2 schemas: $(schemas)"
-
-printf '\n=== step 3: indexing commit switches schema\n'
-commit_edit src/index.ts "rehearsal: indexing" "// rehearsal indexing change" >/dev/null
-indexing_sha=$(git -C "$clone" rev-parse HEAD)
-deploy_run 0 deploy
-schema2=$(evidence_value schema)
-[[ "$schema2" =~ ^k_[0-9a-f]{40}$ ]] && [ "$schema2" != "$schema1" ] || fail "step 3 schema: $schema2"
-[ "$(schemas)" = "$(printf '%s\n' "$schema1" "$schema2" | sort | tr '\n' ' ')" ] ||
-  fail "step 3 schemas: $(schemas)"
-show_dn 3
-
-printf '\n=== step 4: no-op dispatch\n'
-deploy_run 0 deploy
-expect_line 'deploy_evidence outcome=unchanged'
-
-printf '\n=== step 5: writer that fails at build returns\n'
-before5=$(schemas)
-commit_edit src/index.ts "rehearsal: failing writer" 'throw new Error("rehearsal: writer fails at build");' >/dev/null
-deploy_run 1 deploy
-expect_prefix 'ponder_did_not_become_ready'
-expect_line 'deploy_evidence outcome=returned'
-[ "$(evidence_value schema)" = "$schema2" ] || fail "step 5 did not return to $schema2"
-[ "$(schemas)" = "$before5" ] || fail "step 5 created a schema: $(schemas)"
-
-printf '\n=== step 6: rollback, then deploy of the good head\n'
-git -C "$clone" -c advice.detachedHead=false checkout -q "$indexing_sha"
-deploy_run 0 rollback
-[ "$(evidence_value schema)" = "$schema1" ] || fail "rollback schema"
-deploy_run 0 deploy
-[ "$(evidence_value schema)" = "$schema2" ] || fail "redeploy schema"
-show_dn 6
-
-printf '\n=== step 7: run killed after recreate, bare up, next run resumes\n'
-commit_edit src/index.ts "rehearsal: indexing again" "// rehearsal second indexing change" >/dev/null
-killed_sha=$(git -C "$clone" rev-parse HEAD)
-run=$((run + 1))
-printf '\n=== run %s: deploy at %s (killed after recreate)\n' "$run" "${killed_sha:0:7}"
-(cd "$clone" && exec scripts/ponder-deploy.sh deploy "$project" "$repo") >"$log_dir/$run.log" 2>&1 &
-deploy_pid=$!
-deadline=$((SECONDS + 900))
-while :; do
-  [ "$SECONDS" -lt "$deadline" ] || fail "writer never recreated on $killed_sha"
-  kill -0 "$deploy_pid" 2>/dev/null || fail "deploy ended before it was killed"
-  want=$(docker image inspect -f '{{.Id}}' "$repo:$killed_sha" 2>/dev/null || true)
-  cid=$(in_clone "${compose[@]}" ps -q ponder || true)
-  have=$( [ -n "$cid" ] && docker inspect -f '{{.Image}}' "$cid" 2>/dev/null || true)
-  if [ -n "$want" ] && [ "$want" = "$have" ]; then break; fi
+printf '=== seed: postgres + writer (erpc may start via depends_on)\n'
+in_clone "${compose[@]}" up -d postgres
+deadline=$((SECONDS + 90))
+until in_clone "${compose[@]}" exec -T postgres pg_isready -U ponder -d kargain_ponder >/dev/null 2>&1; do
+  [ "$SECONDS" -lt "$deadline" ] || fail "postgres not ready"
   sleep 1
 done
-kill -KILL "$deploy_pid" 2>/dev/null || true
-wait "$deploy_pid" 2>/dev/null || true
-while IFS= read -r id; do
-  docker rm -f -v "$id" >/dev/null
-done < <(docker ps -aq --filter "label=com.docker.compose.project=$project" \
-  --filter "label=com.docker.compose.oneoff=True")
-grep -E '^deploy_evidence' "$log_dir/$run.log" || true
 in_clone "${compose[@]}" up -d ponder
+deadline=$((SECONDS + 600))
+until writer_answers; do
+  [ "$SECONDS" -lt "$deadline" ] || fail "seed writer did not answer /ready"
+  sleep 3
+done
+
+printf '\n=== settle: deploy once so eRPC identity is applied\n'
 deploy_run 0 deploy
-expect_line 'deploy_evidence resolved=committed'
-expect_line 'deploy_evidence outcome=unchanged'
+expect_line "deploy_evidence outcome=unchanged"
+expect_prefix "deploy_evidence erpc="
 
-printf '\n=== step 8: state.json removed\n'
-tags_before=$(docker images "$repo" --format '{{.Tag}}' | sort | tr '\n' ',')
-schemas_before=$(schemas)
-in_clone "${compose[@]}" --profile deploy run --rm -T --entrypoint rm ponder-deploy -f .ponder-deploy/state.json
+printf '\n=== Acceptance 1: erpc absent → started\n'
+in_clone "${compose[@]}" rm -f -s erpc >/dev/null 2>&1 || true
+cid=$(in_clone "${compose[@]}" ps --status running -q erpc 2>/dev/null || true)
+[ -z "$cid" ] || fail "erpc still running after rm"
+deploy_run 0 deploy
+expect_prefix "deploy_evidence erpc="
+grep -E 'deploy_evidence erpc=[0-9a-f]{64} action=started' "$log_dir/$run.log" \
+  || fail "Acceptance 1: expected action=started"
+expect_line "deploy_evidence outcome=unchanged"
+
+printf '\n=== Acceptance 2: upstream-table-only → erpc recreated, writer unchanged\n'
+commit_edit lib/architecture/erpc-upstream-config.ts \
+  "rehearsal: erpc upstream table only" \
+  "// rehearsal erpc identity bump" >/dev/null
+deploy_run 0 deploy
+grep -E 'deploy_evidence erpc=[0-9a-f]{64} action=recreated' "$log_dir/$run.log" \
+  || fail "Acceptance 2: expected action=recreated"
+expect_line "deploy_evidence outcome=unchanged"
+
+printf '\n=== Acceptance 3: erpc unhealthy → named refuse\n'
+# Compose `up` heals a disconnected network, so plant a running erpc whose
+# upstreams never initialize: point every production endpoint at a black hole,
+# write the matching applied identity, force-recreate once outside deploy, then
+# the next deploy must `up` (identity match) and refuse on /healthcheck.
+perl -i -pe 's#endpoint: "https?://[^"]+"#endpoint: "http://127.0.0.1:1"#g' \
+  "$clone/lib/architecture/erpc-upstream-config.ts"
+git -C "$clone" -c user.name=rehearsal -c user.email=rehearsal@localhost \
+  commit -q -m "rehearsal: plant unhealthy erpc endpoints" -- \
+  lib/architecture/erpc-upstream-config.ts
+desired=$(
+  node --import tsx -e 'import { computeErpcConfigIdentity } from "./lib/architecture/erpc-config-identity.ts";
+process.stdout.write(computeErpcConfigIdentity(process.argv[1]));' "$clone"
+)
+printf '%s\n' "$desired" >"$clone/.ponder-deploy/erpc-identity"
+in_clone "${compose[@]}" up -d --no-build --force-recreate erpc
+# Bound wait: health must not become OK on black-hole upstreams.
+sleep 5
 deploy_run 1 deploy
-expect_line 'deploy_state_invalid: state_absent'
-[ "$(docker images "$repo" --format '{{.Tag}}' | sort | tr '\n' ',')" = "$tags_before" ] ||
-  fail "step 8 changed images"
-[ "$(schemas)" = "$schemas_before" ] || fail "step 8 changed schemas"
+expect_prefix "deploy_preflight service=erpc verdict=refused reason="
 
-printf '\nrehearsal_ok steps=8 runs=%s\n' "$run"
+printf '\nrehearsal_ok acceptance=erpc runs=%s\n' "$run"

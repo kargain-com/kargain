@@ -1,0 +1,41 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "error": {
+    "code": -32014,
+    "message": "block not available: upstream does not have the requested block yet",
+    "data": {
+      "code": "ErrUpstreamsExhausted",
+      "message": "all upstream attempts failed (1 upstream not synced)",
+      "details": {
+        "method": "eth_getBlockByNumber",
+        "attempts": 0,
+        "retries": 0,
+        "hedges": 0,
+        "upstreams": 1,
+        "durationMs": 0,
+        "projectId": "main",
+        "networkId": "evm:84532"
+      },
+      "cause": [
+        {
+          "code": "ErrUpstreamRequestSkipped",
+          "message": "skipped forwarding request to upstream",
+          "details": {
+            "upstreamId": "primary_b"
+          },
+          "cause": {
+            "code": "ErrUpstreamBlockUnavailable",
+            "message": "upstream does not have the requested block yet",
+            "details": {
+              "latestBlock": 60500000,
+              "finalizedBlock": 60500000,
+              "upstreamId": "primary_b",
+              "blockNumber": 46111240
+            }
+          }
+        }
+      ]
+    }
+  }
+}

@@ -9,7 +9,34 @@ import {
   commercialErpcRpcUrl,
 } from "../lib/architecture/erpc-writer-transport.ts";
 import { commercialIndexFromBlock } from "../scripts/lib/ponder-env.ts";
-import { probeErpcEndToEnd } from "../scripts/lib/ponder-rpc-probe.ts";
+import {
+  classifyErpcCauseTree,
+  collectErpcCauseCodes,
+  findUpstreamsExhausted,
+  ponderRpcProbeVerdictRefusesDeploy,
+  probeErpcEndToEnd,
+} from "../scripts/lib/ponder-rpc-probe.ts";
+import {
+  providerFixtureErpcBudgetExhausted,
+  providerFixtureErpcMissingHistoryCauses,
+  providerFixtureErpcUpstreamUnreachable,
+} from "./fixtures/providers/index.ts";
+
+/**
+ * eRPC `NewErrFailsafeRetryExceeded` wire shape around ErrUpstreamsExhausted
+ * (common/errors.go / http_server.go) — present once the network retry loop
+ * has retried (pinned defaults: maxAttempts 3).
+ */
+function wrapFailsafeRetryExceeded(
+  exhaustedData: Record<string, unknown>,
+): Record<string, unknown> {
+  return {
+    code: "ErrFailsafeRetryExceeded",
+    message: "exhausted retry budget",
+    details: { maxAttempts: 3 },
+    cause: exhaustedData,
+  };
+}
 
 const CHAIN = 11155111;
 const START = commercialIndexFromBlock(CHAIN);
@@ -19,7 +46,7 @@ const ERPC_URL = commercialErpcRpcUrl(CHAIN);
 type RpcHandler = (method: string, params: unknown[]) => {
   httpStatus?: number;
   result?: unknown;
-  error?: { code?: number; message?: string };
+  error?: { code?: number; message?: string; data?: unknown };
 };
 
 function makeFetch(handlers: Record<string, RpcHandler>): typeof fetch {
@@ -61,10 +88,11 @@ function happyHandler(overrides?: {
   chainIdHex?: string;
   blockNumberHex?: string;
   logs?: unknown;
-  getLogsError?: { code?: number; message?: string };
+  getLogsError?: { code?: number; message?: string; data?: unknown };
   getLogsStatus?: number;
   blockNull?: boolean;
-  chainError?: { code?: number; message?: string };
+  blockError?: { code?: number; message?: string; data?: unknown };
+  chainError?: { code?: number; message?: string; data?: unknown };
 }): RpcHandler {
   return (method, params) => {
     if (method === "eth_chainId") {
@@ -74,6 +102,7 @@ function happyHandler(overrides?: {
       return { result: overrides?.chainIdHex ?? `0x${CHAIN.toString(16)}` };
     }
     if (method === "eth_getBlockByNumber") {
+      if (overrides?.blockError) return { error: overrides.blockError };
       if (overrides?.blockNull) return { result: null };
       return {
         result: {
@@ -175,6 +204,162 @@ describe("ponder-rpc-probe (eRPC end-to-end)", () => {
       fetch: makeFetch({
         [ERPC_URL]: happyHandler({
           getLogsError: { message: "historical state is pruned" },
+        }),
+      }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.providers[0]?.verdict, "history_pruned");
+  });
+
+  it("verdict budget_exhausted when any asked upstream hit a budget rule (18 Dec + below-floor)", async () => {
+    const err = providerFixtureErpcBudgetExhausted.error;
+    assert.equal(
+      (err.data as { causes?: unknown }).causes,
+      undefined,
+      "recorded fixture must use BaseError cause tree, not data.causes",
+    );
+    const codes = collectErpcCauseCodes(err.data);
+    assert.ok(codes.includes("ErrUpstreamRateLimitRuleExceeded"));
+    assert.ok(
+      codes.includes("ErrUpstreamBlockUnavailable"),
+      "18 Dec fixture must also carry a below-floor cause",
+    );
+    const result = await probeErpcEndToEnd(CHAIN, {
+      fetch: makeFetch({
+        [ERPC_URL]: happyHandler({
+          blockError: err,
+        }),
+      }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.providers[0]?.verdict, "budget_exhausted");
+    assert.equal(ponderRpcProbeVerdictRefusesDeploy("budget_exhausted"), true);
+    assert.equal(ponderRpcProbeVerdictRefusesDeploy("rate_limited"), false);
+  });
+
+  it("verdict history_pruned only when every asked upstream answered missing / below-floor", async () => {
+    const err = providerFixtureErpcMissingHistoryCauses.error;
+    assert.equal(
+      (err.data as { causes?: unknown }).causes,
+      undefined,
+      "recorded fixture must use BaseError cause tree, not data.causes",
+    );
+    assert.ok(
+      collectErpcCauseCodes(err.data).includes("ErrUpstreamBlockUnavailable"),
+    );
+    assert.ok(
+      !collectErpcCauseCodes(err.data).some((c) =>
+        /ErrEndpointTransportFailure/i.test(c),
+      ),
+      "pure missing fixture must not include transport failures",
+    );
+    const result = await probeErpcEndToEnd(CHAIN, {
+      fetch: makeFetch({
+        [ERPC_URL]: happyHandler({
+          blockError: err,
+        }),
+      }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.providers[0]?.verdict, "history_pruned");
+  });
+
+  it("verdict unreachable when a history peer fails on transport (not history_pruned)", async () => {
+    const err = providerFixtureErpcUpstreamUnreachable.error;
+    assert.ok(
+      collectErpcCauseCodes(err.data).some((c) =>
+        /ErrEndpointTransportFailure/i.test(c),
+      ),
+    );
+    const result = await probeErpcEndToEnd(CHAIN, {
+      fetch: makeFetch({
+        [ERPC_URL]: happyHandler({
+          blockError: err,
+        }),
+      }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.providers[0]?.verdict, "unreachable");
+    assert.notEqual(result.providers[0]?.verdict, "history_pruned");
+  });
+
+  it("same three verdicts when ErrUpstreamsExhausted is wrapped in ErrFailsafeRetryExceeded", async () => {
+    const cases: {
+      name: string;
+      data: Record<string, unknown>;
+      verdict: "budget_exhausted" | "history_pruned" | "unreachable";
+    }[] = [
+      {
+        name: "budget",
+        data: providerFixtureErpcBudgetExhausted.error.data,
+        verdict: "budget_exhausted",
+      },
+      {
+        name: "missing",
+        data: providerFixtureErpcMissingHistoryCauses.error.data,
+        verdict: "history_pruned",
+      },
+      {
+        name: "unreachable",
+        data: providerFixtureErpcUpstreamUnreachable.error.data,
+        verdict: "unreachable",
+      },
+    ];
+    for (const c of cases) {
+      assert.equal(
+        findUpstreamsExhausted(c.data)?.code,
+        "ErrUpstreamsExhausted",
+        `${c.name}: recorded body is ErrUpstreamsExhausted at top`,
+      );
+      const wrapped = wrapFailsafeRetryExceeded(c.data);
+      assert.equal(
+        findUpstreamsExhausted(wrapped)?.code,
+        "ErrUpstreamsExhausted",
+        `${c.name}: findUpstreamsExhausted must pierce FailsafeRetry`,
+      );
+      assert.equal(
+        classifyErpcCauseTree(wrapped, "rate-limit exceeded"),
+        c.verdict,
+        `${c.name}: wrapped tree`,
+      );
+      const result = await probeErpcEndToEnd(CHAIN, {
+        fetch: makeFetch({
+          [ERPC_URL]: happyHandler({
+            blockError: {
+              code: -32603,
+              message: "exhausted retry budget",
+              data: wrapped,
+            },
+          }),
+        }),
+      });
+      assert.equal(result.ok, false, c.name);
+      assert.equal(
+        result.providers[0]?.verdict,
+        c.verdict,
+        `${c.name}: probe through FailsafeRetry wrapper`,
+      );
+    }
+  });
+
+  it("verdict history_pruned on SummarizeCauses unsynced / not synced (all missing leaves)", async () => {
+    const result = await probeErpcEndToEnd(CHAIN, {
+      fetch: makeFetch({
+        [ERPC_URL]: happyHandler({
+          blockError: {
+            code: -32603,
+            message: "all upstream attempts failed (1 upstream not synced)",
+            data: {
+              code: "ErrUpstreamsExhausted",
+              message: "all upstream attempts failed (1 upstream not synced)",
+              cause: [
+                {
+                  code: "ErrUpstreamBlockUnavailable",
+                  message: "upstream does not have the requested block yet",
+                },
+              ],
+            },
+          },
         }),
       }),
     });

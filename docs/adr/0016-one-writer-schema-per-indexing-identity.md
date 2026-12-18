@@ -128,6 +128,8 @@ The identity fingerprint is deleted; the indexing identity replaces it with a de
 - The host shell uses only `git`, `flock` and `docker`. Docker observations are handed to the tooling as files, and the tooling prints single values the shell uses verbatim.
 - The runner no longer installs dependencies or computes digests for the deploy job.
 
+  *Correction (2026-12-18, #138):* the same tooling also owns the Compose `erpc` service (ADR 0022 §h). On every run (deploy and rollback), compute the eRPC configuration identity; when it differs from `.ponder-deploy/erpc-identity`, `compose up -d --no-build --force-recreate erpc`; when it matches, `compose up -d --no-build erpc` so Compose reconciles service-definition drift and a stopped container. Observation is **running** state, not mere presence. Then wait until every commercial network’s `/healthcheck` is OK. Host verbs: `observe_erpc`, `up_erpc`, `recreate_erpc`. Applied digest: `.ponder-deploy/erpc-identity`.
+
 ### f. State
 
 - One owner writes `.ponder-deploy/state.json`, which is gitignored and written by replace-on-rename. It replaces `.ponder-deploy-fingerprints`.
@@ -173,9 +175,10 @@ When the target and `current` share a schema (same indexing identity), steps 3 a
 `operation=deploy` covers every push and the default dispatch.
 
 1. Build the base image (§c). Compute both identities in `ponder-deploy` and validate the state (§f). Every run builds; the dependency layer is cached.
-2. **Unchanged.** If the executable identity equals `current.executable`, nothing starts. The run prints the ADR 0010 `unchanged` evidence plus `schema=`, then runs retention.
-3. **Otherwise:**
-   - run the preflight (a refusal keeps its ADR 0012 lines and exits before any mutation);
+2. **eRPC ensure** (*correction, 2026-12-18, #138*): before the writer unchanged check and before preflight, ensure Compose `erpc` matches the configuration identity and is healthy. A writer executable of `unchanged` never skips this step — an upstream-table-only change recreates `erpc` while the writer stays `unchanged`.
+3. **Unchanged.** If the executable identity equals `current.executable`, the writer does not restart. The run prints the ADR 0010 `unchanged` evidence plus `schema=`, then runs retention.
+4. **Otherwise:**
+   - run the preflight (a refusal keeps its ADR 0012 lines and exits before any writer mutation);
    - derive `kargain-ponder:<DEPLOY_SHA>`;
    - switch to `{commit, image, indexing, executable}`.
 
@@ -189,6 +192,7 @@ When the target and `current` share a schema (same indexing identity), steps 3 a
 - It switches to `previous` without a preflight, because the preflight evaluates the deploy commit, not the previous image.
 - That ref's schema was written by its own identity, so the start is a crash recovery.
 - After the commit, `previous` is the ref rolled back from.
+- *Correction (2026-12-18, #138):* rollback still runs the eRPC ensure (§e) before the switch. The previous writer image talks to Compose `erpc` on the **checkout’s** pin and mounts; an unhealthy or missing `erpc` refuses rollback with the same named `deploy_preflight service=erpc` reasons as deploy. Rollback does not skip ensure.
 
 ### j. Retention
 
@@ -201,6 +205,7 @@ Retention runs after every commit, return or unchanged run, under the lock.
 ### k. Evidence and time limits
 
 - **First line:** `deploy_evidence operation=<deploy|rollback>`.
+- **eRPC** (*correction, 2026-12-18, #138*): `deploy_evidence erpc=<digest> action=<started|recreated|unchanged>` after a successful ensure (deploy and rollback); a refused ensure prints `deploy_preflight service=erpc verdict=refused reason=<…>` (e.g. `erpc_unhealthy`, `erpc_unreachable`, `erpc_health_timeout`, `erpc_recreate_failed`, `erpc_up_failed`).
 - **`recreated`:**
   - `preflight=ok` (on deploys that ran it), then `outcome=recreated`;
   - `commit=<sha|legacy>`, `schema=<observed>`, `indexing=<digest|none>`, `executable=<digest>`;

@@ -76,6 +76,8 @@ services:
       - ./config/harness-tables.ts:/work/scripts/erpc-adr-evidence/config/harness-tables.ts:ro
       - ./config/design.ts:/work/scripts/erpc-adr-evidence/config/design.ts:ro
       - ./config/budget-exhaust.ts:/work/scripts/erpc-adr-evidence/config/budget-exhaust.ts:ro
+      - ./config/budget-plus-floor.ts:/work/scripts/erpc-adr-evidence/config/budget-plus-floor.ts:ro
+      - ./config/missing-history-only.ts:/work/scripts/erpc-adr-evidence/config/missing-history-only.ts:ro
       - ./config/plant-low-floor.ts:/work/scripts/erpc-adr-evidence/config/plant-low-floor.ts:ro
       - ./config/plant-empty-logs.ts:/work/scripts/erpc-adr-evidence/config/plant-empty-logs.ts:ro
       - ./config/plant-cache-disabled.ts:/work/scripts/erpc-adr-evidence/config/plant-cache-disabled.ts:ro

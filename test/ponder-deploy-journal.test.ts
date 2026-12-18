@@ -90,6 +90,18 @@ async function executeHost(world: DeployWorld, action: string): Promise<HostResu
       const status = await world.recreate();
       return status === 0 ? ok() : { status, output: "recreate failed\n" };
     }
+    case "up_erpc": {
+      const status = await world.upErpc();
+      return status === 0 ? ok() : { status, output: "up_erpc failed\n" };
+    }
+    case "recreate_erpc": {
+      const status = await world.recreateErpc();
+      return status === 0 ? ok() : { status, output: "recreate_erpc failed\n" };
+    }
+    case "observe_erpc": {
+      const obs = await world.observeErpc();
+      return ok(obs.running ? "erpc_running\n" : "erpc_not_running\n");
+    }
     case "node": {
       const v = await world.writerNodeVersion();
       return v === null ? { status: 1, output: "" } : ok(`${v}\n`);
@@ -123,6 +135,10 @@ function containerEffectsOf(world: DeployWorld, out: string[]): ContainerEffects
     listSchemas: () => world.listSchemas(),
     dropSchema: (s) => world.dropSchema(s),
     readBuildId: (s) => world.readBuildId(s),
+    erpcIdentity: () => world.erpcIdentity(),
+    readAppliedErpcIdentity: () => world.readAppliedErpcIdentity(),
+    writeAppliedErpcIdentity: (d) => world.writeAppliedErpcIdentity(d),
+    waitErpcHealthy: () => world.waitErpcHealthy(),
   };
 }
 
@@ -271,6 +287,12 @@ describe("ponder-deploy-journal", () => {
 
   it("an unreadable state file is deploy_state_invalid: state_unreadable", async () => {
     const data = initialSimData("ready");
+    data.erpc = {
+      running: true,
+      digest: data.desiredErpcDigest,
+      healthy: true,
+    };
+    data.appliedErpcIdentity = data.desiredErpcDigest;
     simBuildBase(data, SIM_COMMITS.c1);
     const sim = simWorld(data, SIM_COMMITS.c1, null);
     const before = simKey(data);
@@ -283,6 +305,7 @@ describe("ponder-deploy-journal", () => {
     assert.equal(exit, 1);
     assert.deepEqual(sim.lines, [
       "deploy_evidence operation=deploy",
+      `deploy_evidence erpc=${data.desiredErpcDigest} action=unchanged`,
       "deploy_state_invalid: state_unreadable",
     ]);
     assert.equal(simKey(data), before);
@@ -344,7 +367,7 @@ describe("ponder-deploy-journal", () => {
       if (err instanceof HostActionRequested) action = err.action;
       else throw err;
     }
-    assert.ok(action?.startsWith("observe "));
+    assert.ok(action === "observe_erpc", `first host action was ${action}`);
     completePendingEntry(journal, { status: 7, output: "boom\n" });
     const world2 = createJournaledWorld(journal, save, containerEffectsOf(sim.world, []));
     await assert.rejects(
@@ -354,7 +377,8 @@ describe("ponder-deploy-journal", () => {
         repository: SIM_REPO,
       }),
       (err: unknown) =>
-        err instanceof JournalDivergence && err.message === "deploy_journal_divergence: observe_status_7",
+        err instanceof JournalDivergence &&
+        err.message === "deploy_journal_divergence: observe_erpc_status_7",
     );
   });
 });

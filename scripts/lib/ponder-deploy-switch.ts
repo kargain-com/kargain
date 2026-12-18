@@ -49,6 +49,17 @@ export type DeriveRequest = {
   executable: string;
 };
 
+export type ErpcEnsureAction = "started" | "recreated" | "unchanged";
+
+export type ErpcObservation = {
+  /** True when the Compose `erpc` container is running (not merely present). */
+  running: boolean;
+};
+
+export type ErpcHealthWaitResult =
+  | { ok: true }
+  | { ok: false; reason: string };
+
 export type DeployWorld = {
   print(line: string): Promise<void>;
   // ponder-deploy container
@@ -61,12 +72,28 @@ export type DeployWorld = {
   listSchemas(): Promise<string[]>;
   dropSchema(schema: string): Promise<void>;
   readBuildId(schema: string): Promise<string | null>;
+  /** Desired eRPC configuration identity for the checkout (ADR 0022 §h / #138). */
+  erpcIdentity(): Promise<string>;
+  /** Last-applied eRPC identity under `.ponder-deploy/`, or null. */
+  readAppliedErpcIdentity(): Promise<string | null>;
+  /** Persist the applied eRPC identity after a successful ensure. */
+  writeAppliedErpcIdentity(digest: string): Promise<void>;
+  /** Wait until every commercial network's `/healthcheck` is OK. */
+  waitErpcHealthy(): Promise<ErpcHealthWaitResult>;
   // host
   observe(images: readonly string[]): Promise<DeployObservation>;
+  observeErpc(): Promise<ErpcObservation>;
   derive(req: DeriveRequest): Promise<void>;
   tagWriter(image: string): Promise<void>;
   /** Host `compose up` status: 0 answered the recreate; non-zero is §g failure. */
   recreate(): Promise<number>;
+  /**
+   * Host `compose up -d --no-build erpc` — reconciles Compose service
+   * definition and stopped state without forcing a recreate.
+   */
+  upErpc(): Promise<number>;
+  /** Host `compose up -d --no-build --force-recreate erpc`; 0 started. */
+  recreateErpc(): Promise<number>;
   writerNodeVersion(): Promise<string | null>;
   listRepositoryTags(): Promise<string[]>;
   removeImageTag(image: string): Promise<void>;
@@ -80,6 +107,10 @@ export type PlantedDeployDefects = {
   retentionDropsPrevious?: boolean;
   bootstrapWritesStateFirst?: boolean;
   firstRunWritesStateUnanswered?: boolean;
+  /** Skip ensureErpc so preflight can run while eRPC is absent/unhealthy. */
+  preflightBeforeErpcHealth?: boolean;
+  /** On identity change, skip recreate but still write the new applied digest. */
+  erpcConfigChangeWithoutRecreate?: boolean;
 };
 
 export type DeployRunInput = {
@@ -135,6 +166,66 @@ async function recreateThenAnswered(run: Run): Promise<PonderReadyProbeResult> {
 async function observedSchema(run: Run): Promise<string> {
   const obs = await run.world.observe([run.writer]);
   return obs.container?.schema ?? "none";
+}
+
+/**
+ * Ensure Compose `erpc` is running on the committed service definition and
+ * the committed mount identity, then healthy — before writer preflight and
+ * before rollback switch (ADR 0016 §h/§i / ADR 0022 §h / #138).
+ *
+ * Compose owns definition drift and stopped state via `up -d --no-build erpc`
+ * on every run. `--force-recreate` only when the mount/pin identity differs
+ * (Compose does not see file contents).
+ */
+async function ensureErpc(run: Run): Promise<number> {
+  const { world, input } = run;
+  const desired = await world.erpcIdentity();
+  const applied = await world.readAppliedErpcIdentity();
+  const obs = await world.observeErpc();
+  const identityChanged = applied !== desired;
+  let action: ErpcEnsureAction = "unchanged";
+
+  if (identityChanged) {
+    if (input.planted?.erpcConfigChangeWithoutRecreate) {
+      await world.writeAppliedErpcIdentity(desired);
+      await evidence(run, `erpc=${desired} action=unchanged`);
+      return 0;
+    }
+    const status = await world.recreateErpc();
+    if (status !== 0) {
+      await world.print("deploy_evidence outcome=refused");
+      await world.print(
+        "deploy_preflight service=erpc verdict=refused reason=erpc_recreate_failed",
+      );
+      return 1;
+    }
+    action = obs.running && applied !== null ? "recreated" : "started";
+  } else {
+    const status = await world.upErpc();
+    if (status !== 0) {
+      await world.print("deploy_evidence outcome=refused");
+      await world.print(
+        "deploy_preflight service=erpc verdict=refused reason=erpc_up_failed",
+      );
+      return 1;
+    }
+    action = obs.running ? "unchanged" : "started";
+  }
+
+  const health = await world.waitErpcHealthy();
+  if (!health.ok) {
+    await world.print("deploy_evidence outcome=refused");
+    await world.print(
+      `deploy_preflight service=erpc verdict=refused reason=${health.reason}`,
+    );
+    return 1;
+  }
+
+  if (identityChanged) {
+    await world.writeAppliedErpcIdentity(desired);
+  }
+  await evidence(run, `erpc=${desired} action=${action}`);
+  return 0;
 }
 
 async function retention(run: Run, state: DeployState): Promise<void> {
@@ -376,6 +467,13 @@ export async function runPonderDeploy(
     writer: `${input.repository}:${WRITER_IMAGE_TAG}`,
   };
   await evidence(run, `operation=${input.operation}`);
+
+  // eRPC before first-run / resume / writer preflight (#138). Planted defect
+  // skips this so a successful writer path can leave eRPC absent (P5 red).
+  if (!input.planted?.preflightBeforeErpcHealth) {
+    const erpcCode = await ensureErpc(run);
+    if (erpcCode !== 0) return erpcCode;
+  }
 
   const read = await world.readState();
   let state: DeployState;

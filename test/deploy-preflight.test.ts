@@ -137,7 +137,7 @@ function hangingFetch(): typeof fetch {
 type RpcOut = {
   httpStatus?: number;
   result?: unknown;
-  error?: { code?: number; message?: string };
+  error?: { code?: number; message?: string; data?: unknown };
 };
 
 function jsonRpcResponse(out: RpcOut): Response {
@@ -200,8 +200,9 @@ function providerFetch(
 function happyProvider(url: string, overrides?: {
   chainIdHex?: string;
   blockNull?: boolean;
+  blockError?: { code?: number; message?: string; data?: unknown };
   logs?: unknown;
-  getLogsError?: { code?: number; message?: string };
+  getLogsError?: { code?: number; message?: string; data?: unknown };
   getLogsStatus?: number;
   rateLimitAll?: boolean;
 }): (method: string, params: unknown[]) => RpcOut | "throw" {
@@ -220,6 +221,7 @@ function happyProvider(url: string, overrides?: {
       };
     }
     if (method === "eth_getBlockByNumber") {
+      if (overrides?.blockError) return { error: overrides.blockError };
       if (overrides?.blockNull) return { result: null };
       return { result: { number: startHexForUrl(url) } };
     }
@@ -500,6 +502,27 @@ describe("ADR 0013 preflight refuses on provider evidence", () => {
     );
     assert.equal(code, 1);
     assert.match(joined, /verdict=history_pruned/);
+    assert.match(
+      joined,
+      /deploy_preflight service=ponder verdict=refused reason=rpc_probe_failed/,
+    );
+  });
+
+  it("budget_exhausted refuses with rpc_probe_failed (not rate_limited)", async () => {
+    const { providerFixtureErpcBudgetExhausted } = await import(
+      "./fixtures/providers/index.ts"
+    );
+    const { code, joined } = await runWithFetch(
+      providerFetch({
+        [ERPC_HUB]: happyProvider(ERPC_HUB, {
+          blockError: providerFixtureErpcBudgetExhausted.error,
+        }),
+        [ERPC_SPOKE]: happyProvider(ERPC_SPOKE, { rateLimitAll: true }),
+      }),
+    );
+    assert.equal(code, 1);
+    assert.match(joined, /verdict=budget_exhausted/);
+    assert.doesNotMatch(joined, /verdict=history_pruned/);
     assert.match(
       joined,
       /deploy_preflight service=ponder verdict=refused reason=rpc_probe_failed/,

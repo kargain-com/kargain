@@ -25,6 +25,8 @@ import {
   type DeployOperation,
   type PlantedDeployDefects,
 } from "../scripts/lib/ponder-deploy-switch.ts";
+import { createHash } from "node:crypto";
+
 import {
   SIM_COMMITS,
   SIM_REPO,
@@ -103,6 +105,17 @@ function propertyViolations(data: SimData): string[] {
     const currentId = data.tags[state.current.image];
     if (!c || c.imageId !== currentId) out.push("P4 settled state does not run current");
     else if (!c.answering) out.push("P4 settled writer does not answer");
+    // P5: settled deploy owns a healthy eRPC. Applied may lag one crash after
+    // recreate; the planted "without recreate" lie is applied===desired while
+    // the running digest does not match.
+    if (!data.erpc.running || !data.erpc.healthy) {
+      out.push("P5 settled deploy left erpc absent or unhealthy");
+    } else if (
+      data.appliedErpcIdentity === data.desiredErpcDigest &&
+      data.erpc.digest !== data.desiredErpcDigest
+    ) {
+      out.push("P5 erpc applied identity does not match running");
+    }
   }
   return out;
 }
@@ -218,6 +231,12 @@ describe("ponder deploy crash injection (ADR 0016 §14)", () => {
     ["retention dropping previous", { retentionDropsPrevious: true }, "ready"],
     ["bootstrap writing state first", { bootstrapWritesStateFirst: true }, "ready"],
     ["first run writing state after an unanswered probe", { firstRunWritesStateUnanswered: true }, "never"],
+    ["preflight before erpc health", { preflightBeforeErpcHealth: true }, "ready"],
+    [
+      "erpc config change without recreate",
+      { erpcConfigChangeWithoutRecreate: true },
+      "ready",
+    ],
   ];
   for (const [name, planted, legacy] of PLANTED) {
     it(`constructed: ${name} is red`, async () => {
@@ -225,6 +244,115 @@ describe("ponder deploy crash injection (ADR 0016 §14)", () => {
       assert.notEqual(result.violation, null, `${name} must be caught`);
     });
   }
+
+  it("erpc absent: ensure starts it before writer path; evidence action=started", async () => {
+    const data = initialSimData("ready");
+    assert.equal(data.erpc.running, false);
+    // Applied already matches so ensure uses up (not force-recreate).
+    data.appliedErpcIdentity = data.desiredErpcDigest;
+    const r = await runOnce(data, OPS[0]!, null, undefined);
+    assert.equal(r.exit, 0);
+    assert.equal(data.erpc.running, true);
+    assert.equal(data.erpc.digest, data.desiredErpcDigest);
+    assert.match(
+      r.lines.join("\n"),
+      /deploy_evidence erpc=[0-9a-f]{64} action=started/,
+    );
+  });
+
+  it("erpc stopped with matching identity: up restarts it (not 90s refuse)", async () => {
+    const data = initialSimData("ready");
+    data.appliedErpcIdentity = data.desiredErpcDigest;
+    data.erpc = {
+      running: false,
+      digest: data.desiredErpcDigest,
+      healthy: false,
+    };
+    const r = await runOnce(data, OPS[0]!, null, undefined);
+    assert.equal(r.exit, 0);
+    assert.equal(data.erpc.running, true);
+    assert.match(
+      r.lines.join("\n"),
+      /deploy_evidence erpc=[0-9a-f]{64} action=started/,
+    );
+  });
+
+  it("upstream-table-only: erpc recreated while writer stays unchanged", async () => {
+    const data = initialSimData("ready");
+    await runOnce(data, OPS[0]!, null, undefined);
+    await runOnce(data, OPS[1]!, null, undefined);
+    // Same executable again → unchanged writer; bump eRPC identity only.
+    data.desiredErpcDigest = createHash("sha256")
+      .update("erpc-config-v2")
+      .digest("hex");
+    data.erpc.healthy = true;
+    const r = await runOnce(data, OPS[1]!, null, undefined);
+    assert.equal(r.exit, 0);
+    assert.match(r.lines.join("\n"), /deploy_evidence outcome=unchanged/);
+    assert.match(
+      r.lines.join("\n"),
+      /deploy_evidence erpc=[0-9a-f]{64} action=recreated/,
+    );
+    assert.equal(data.erpc.digest, data.desiredErpcDigest);
+  });
+
+  it("erpc unhealthy: ensure refuses with a named reason", async () => {
+    const data = initialSimData("ready");
+    data.erpc = {
+      running: true,
+      digest: data.desiredErpcDigest,
+      healthy: false,
+    };
+    data.appliedErpcIdentity = data.desiredErpcDigest;
+    data.erpcUnhealthyUntilRecreate = true;
+    // Identity matches → up (not force); health still fails.
+    const r = await runOnce(data, OPS[0]!, null, undefined);
+    assert.equal(r.exit, 1);
+    assert.match(
+      r.lines.join("\n"),
+      /deploy_preflight service=erpc verdict=refused reason=erpc_unhealthy/,
+    );
+  });
+
+  it("rollback with unhealthy erpc refuses before switch", async () => {
+    const data = initialSimData("ready");
+    await runOnce(data, OPS[0]!, null, undefined);
+    await runOnce(data, OPS[1]!, null, undefined);
+    data.erpc = {
+      running: true,
+      digest: data.desiredErpcDigest,
+      healthy: false,
+    };
+    data.appliedErpcIdentity = data.desiredErpcDigest;
+    data.erpcUnhealthyUntilRecreate = true;
+    const before = simKey(data);
+    const r = await runOnce(data, OPS[4]!, null, undefined);
+    assert.equal(r.exit, 1);
+    assert.match(
+      r.lines.join("\n"),
+      /deploy_preflight service=erpc verdict=refused reason=erpc_unhealthy/,
+    );
+    assert.equal(simKey(data), before, "rollback must not switch while erpc unhealthy");
+  });
+
+  it("rollback with healthy erpc ensures then switches", async () => {
+    const data = initialSimData("ready");
+    await runOnce(data, OPS[0]!, null, undefined);
+    await runOnce(data, OPS[1]!, null, undefined);
+    data.erpc = {
+      running: true,
+      digest: data.desiredErpcDigest,
+      healthy: true,
+    };
+    data.appliedErpcIdentity = data.desiredErpcDigest;
+    const r = await runOnce(data, OPS[4]!, null, undefined);
+    assert.equal(r.exit, 0);
+    assert.match(
+      r.lines.join("\n"),
+      /deploy_evidence erpc=[0-9a-f]{64} action=unchanged/,
+    );
+    assert.match(r.lines.join("\n"), /deploy_evidence outcome=recreated/);
+  });
 
   it("a crash after mutation k leaves exactly the snapshot of mutation k", async () => {
     const data = initialSimData("ready");

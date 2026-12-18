@@ -1122,6 +1122,12 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: ["erpc-config-mounts-policy.test.ts"],
   },
   {
+    id: "erpc-config-identity",
+    owner: "lib/architecture/erpc-config-identity.ts",
+    rule: "ADR 0022 §h / #138: sole eRPC configuration identity (image pin + ERPC_PRODUCTION_CONFIG_MOUNT_PATHS bytes); no second mount list; deploy recreates erpc when the digest changes",
+    guardTests: ["erpc-config-identity-policy.test.ts"],
+  },
+  {
     id: "erpc-upstream-config",
     owner: "lib/architecture/erpc-upstream-config.ts",
     rule: "ADR 0022 §g/#144: sole commercial eRPC upstream table + config builder; production and harness differ only by the table; builder imports only erpc-writer-transport; never imported by the writer",
@@ -1158,13 +1164,15 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "ponder-deploy-switch",
     owner:
-      "scripts/lib/ponder-deploy-switch.ts · scripts/lib/ponder-deploy-state.ts · scripts/lib/ponder-deploy-retention.ts · scripts/lib/ponder-deploy-journal.ts · scripts/ponder-deploy-step.ts",
-    rule: "ADR 0016 §e–§k: <repo>:writer is the only writer pointer and .ponder-deploy/state.json {current, previous, switching} the only record; switching is written ahead of any retag and resolved on the next run; state replaces on rename; first run adopts the running container as legacy schema kargain only after /ready answers; observation defects refuse by name before any effect; current and previous never share a schema; retention drops only owned schemas (k_<40 hex> or kargain) outside {current, previous} and never kargain_svm_*, ponder_sync or the RPC cache; host effects go through the step journal and replay to the same point",
+      "scripts/lib/ponder-deploy-switch.ts · scripts/lib/ponder-deploy-state.ts · scripts/lib/ponder-deploy-retention.ts · scripts/lib/ponder-deploy-journal.ts · scripts/ponder-deploy-step.ts · scripts/lib/erpc-deploy-health.ts · scripts/ponder-deploy.sh",
+    rule: "ADR 0016 §e–§k / #138: <repo>:writer is the only writer pointer and .ponder-deploy/state.json {current, previous, switching} the only record; switching is written ahead of any retag and resolved on the next run; state replaces on rename; first run adopts the running container as legacy schema kargain only after /ready answers; observation defects refuse by name before any effect; current and previous never share a schema; retention drops only owned schemas (k_<40 hex> or kargain) outside {current, previous} and never kargain_svm_*, ponder_sync or the RPC cache; host effects go through the step journal and replay to the same point; ensureErpc (up on match, force-recreate on identity change, running observe, /healthcheck) runs before writer preflight and on rollback; planted preflight-before-erpc and config-change-without-recreate are red",
     guardTests: [
       "ponder-deploy-state.test.ts",
       "ponder-deploy-crash-injection.test.ts",
       "ponder-deploy-retention-policy.test.ts",
       "ponder-deploy-journal.test.ts",
+      "erpc-deploy-ensure-policy.test.ts",
+      "erpc-deploy-health.test.ts",
     ],
   },
   {
@@ -1243,7 +1251,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     id: "ponder-rpc-capability",
     owner:
       "scripts/lib/ponder-rpc-probe.ts · scripts/lib/ponder-env.ts · lib/architecture/erpc-writer-transport.ts · lib/architecture/erpc-upstream-config.ts",
-    rule: "Writer commercial RPC is erpc-writer-transport (commercialErpcRpcUrl + getLogs range); upstream admission reads the production table (ADR 0022 §b: primary vs protected; null/empty never admitted) via pnpm ponder:rpc-probe / pnpm erpc:upstream-probe; deploy preflight proves each commercial start block through eRPC; no PONDER_RPC_URLS_* / PONDER_GETLOGS_BLOCK_RANGE_*; no URL defaults; no maxRequestsPerSecond",
+    rule: "Writer commercial RPC is erpc-writer-transport (commercialErpcRpcUrl + getLogs range); upstream admission reads the production table (ADR 0022 §b: primary vs protected; null/empty never admitted) via pnpm ponder:rpc-probe / pnpm erpc:upstream-probe; deploy preflight proves each commercial start block through eRPC; eRPC error causes name budget_exhausted (refuses) vs history_pruned vs ADR 0013 rate_limited (does not refuse); no PONDER_RPC_URLS_* / PONDER_GETLOGS_BLOCK_RANGE_*; no URL defaults; no maxRequestsPerSecond",
     guardTests: [
       "ponder-rpc-probe.test.ts",
       "ponder-rpc-runtime-policy.test.ts",

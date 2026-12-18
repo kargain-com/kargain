@@ -18,6 +18,7 @@ import {
 import {
   DEPLOY,
   SIM_COMMITS,
+  SIM_ERPC_DIGEST,
   SIM_REPO,
   WRITER,
   initialSimData,
@@ -27,6 +28,10 @@ import {
   type SimCommit,
   type SimData,
 } from "./fixtures/ponder-deploy-sim.ts";
+
+function erpcEvidence(action: "started" | "recreated" | "unchanged"): string {
+  return `deploy_evidence erpc=${SIM_ERPC_DIGEST} action=${action}`;
+}
 
 async function run(
   data: SimData,
@@ -60,12 +65,20 @@ async function assertInvalid(
   detail: string,
   operation: DeployOperation = "deploy",
 ): Promise<void> {
+  // eRPC already matches so ensure is evidence-only and does not mutate.
+  data.erpc = {
+    running: true,
+    digest: data.desiredErpcDigest,
+    healthy: true,
+  };
+  data.appliedErpcIdentity = data.desiredErpcDigest;
   simBuildBase(data, SIM_COMMITS.c2);
   const before = simKey(data);
   const r = await run(data, operation, SIM_COMMITS.c2);
   assert.equal(r.exit, 1);
   assert.deepEqual(r.lines, [
     `deploy_evidence operation=${operation}`,
+    erpcEvidence("unchanged"),
     `deploy_state_invalid: ${detail}`,
   ]);
   assert.equal(simKey(data), before, "nothing changes");
@@ -85,6 +98,7 @@ describe("ponder-deploy-state", () => {
     const schema = `k_${c1.indexing.slice(0, 40)}`;
     assert.deepEqual(r.lines, [
       "deploy_evidence operation=deploy",
+      erpcEvidence("started"),
       "deploy_evidence adopted=legacy schema=kargain",
       "deploy_evidence ready=ponder status=200",
       "deploy_evidence preflight=ok",
@@ -110,6 +124,7 @@ describe("ponder-deploy-state", () => {
     const r = await run(data);
     assert.deepEqual(r.lines, [
       "deploy_evidence operation=deploy",
+      erpcEvidence("unchanged"),
       "deploy_evidence outcome=unchanged",
       `deploy_evidence executable=${SIM_COMMITS.c1.executable}`,
       `deploy_evidence schema=k_${SIM_COMMITS.c1.indexing.slice(0, 40)}`,

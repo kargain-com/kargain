@@ -14,6 +14,11 @@ import { join } from "node:path";
 
 import pg from "pg";
 
+import {
+  computeErpcConfigIdentity,
+  ERPC_APPLIED_IDENTITY_RELATIVE_PATH,
+} from "../lib/architecture/erpc-config-identity.js";
+import { waitErpcHealthy } from "./lib/erpc-deploy-health.js";
 import { computePonderIdentities } from "./lib/ponder-executable-fingerprint.js";
 import {
   completePendingEntry,
@@ -41,6 +46,7 @@ import { runPonderDeployPreflight } from "./ponder-deploy-preflight.js";
 const DEPLOY_DIR = ".ponder-deploy";
 const RUN_DIR = join(DEPLOY_DIR, "run");
 const STATE_PATH = join(DEPLOY_DIR, "state.json");
+const ERPC_IDENTITY_PATH = ERPC_APPLIED_IDENTITY_RELATIVE_PATH;
 const JOURNAL_PATH = join(RUN_DIR, "journal.json");
 const ACTION_PATH = join(RUN_DIR, "action");
 
@@ -118,6 +124,17 @@ const containerEffects: ContainerEffects = {
       );
       return r.rows[0]?.build_id ?? null;
     }),
+  erpcIdentity: async () => computeErpcConfigIdentity(process.cwd()),
+  readAppliedErpcIdentity: async () => {
+    const read = readStateFile(ERPC_IDENTITY_PATH);
+    if (read.kind !== "text") return null;
+    const digest = read.text.trim();
+    return /^[0-9a-f]{64}$/.test(digest) ? digest : null;
+  },
+  writeAppliedErpcIdentity: async (digest) => {
+    writeFileReplacing(ERPC_IDENTITY_PATH, `${digest}\n`);
+  },
+  waitErpcHealthy: () => waitErpcHealthy(),
 };
 
 async function main(argv: readonly string[]): Promise<void> {

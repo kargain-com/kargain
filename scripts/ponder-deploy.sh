@@ -106,6 +106,18 @@ while :; do
     derive) out=$(derive "${argv[@]}") || status=$? ;;
     tag) out=$(docker tag "${argv[0]}" "$repo:writer") || status=$? ;;
     recreate) out=$("${compose[@]}" up -d --no-build --force-recreate ponder) || status=$? ;;
+    up_erpc) out=$("${compose[@]}" up -d --no-build erpc) || status=$? ;;
+    recreate_erpc) out=$("${compose[@]}" up -d --no-build --force-recreate erpc) || status=$? ;;
+    observe_erpc)
+      # Running only — a stopped container must not count as ready (#138 review).
+      cid=""
+      IFS= read -r cid < <("${compose[@]}" ps --status running -q erpc) || true
+      if [ -n "$cid" ]; then
+        out="erpc_running"
+      else
+        out="erpc_not_running"
+      fi
+      ;;
     node) out=$("${compose[@]}" exec -T ponder node --version) || status=$? ;;
     tags) out=$(docker image ls --format '{{.Tag}}' "$repo") || status=$? ;;
     rmi) out=$(docker rmi "${argv[0]}") || status=$? ;;

@@ -32,6 +32,11 @@ export type PonderRpcProbeVerdict =
   | "history_pruned"
   | "window_rejected"
   | "rate_limited"
+  /**
+   * eRPC upstream budget / rate-limit rule exhausted (ADR 0022 §h / #138).
+   * Distinct from ADR 0013 `rate_limited` (tip contention; does not refuse).
+   */
+  | "budget_exhausted"
   | "log_set_mismatch"
   | "unreachable"
   | "rpc_error"
@@ -52,6 +57,7 @@ export function ponderRpcProbeVerdictRefusesDeploy(
       return false;
     case "chain_mismatch":
     case "history_pruned":
+    case "budget_exhausted":
     case "window_rejected":
     case "log_set_mismatch":
     case "empty_reference":
@@ -194,9 +200,168 @@ async function jsonRpc(
   return { httpStatus: res.status, body };
 }
 
+/** eRPC cause codes that mean an upstream budget / capacity rule fired. */
+const ERPC_BUDGET_CAUSE_RE =
+  /ErrUpstreamRateLimitRuleExceeded|ErrEndpointCapacityExceeded|ErrNetworkRateLimitRuleExceeded|ErrProjectRateLimitRuleExceeded|ErrAuthRateLimitRuleExceeded/i;
+
+/** True missing / below-floor codes — not bare RequestSkipped (says nothing about history). */
+const ERPC_MISSING_LEAF_RE =
+  /ErrEndpointMissingData|ErrUpstreamBlockUnavailable/i;
+
+/** Transport / timeout / server failure on an asked upstream. */
+const ERPC_TRANSPORT_LEAF_RE =
+  /ErrEndpointTransportFailure|ErrEndpointServerSideException|ErrEndpointRequestTimeout|ErrUpstreamRequest\b/i;
+
+/** SummarizeCauses bucket labels on ErrUpstreamsExhausted.message. */
+const ERPC_SUMMARY_BUDGET_RE = /\b\d+\s+upstream\s+rateLimit\b/i;
+const ERPC_SUMMARY_TRANSPORT_RE = /\b\d+\s+upstream\s+transport\b/i;
+const ERPC_SUMMARY_MISSING_RE =
+  /\b\d+\s+upstream\s+(?:missing|unsynced|not synced)\b/i;
+
+type ErpcAttemptKind = "budget" | "missing" | "transport" | "other";
+
+/**
+ * Collect string cause codes from an eRPC JSON-RPC `error.data` tree.
+ */
+export function collectErpcCauseCodes(data: unknown): string[] {
+  const out: string[] = [];
+  const walk = (value: unknown): void => {
+    if (value == null) return;
+    if (typeof value === "string") {
+      if (/^Err[A-Za-z0-9]+$/.test(value) || value.startsWith("Err")) {
+        out.push(value);
+      }
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) walk(item);
+      return;
+    }
+    if (typeof value === "object") {
+      const obj = value as Record<string, unknown>;
+      if (typeof obj.code === "string") out.push(obj.code);
+      if (typeof obj.Code === "string") out.push(obj.Code);
+      for (const v of Object.values(obj)) walk(v);
+    }
+  };
+  walk(data);
+  return out;
+}
+
+function erpcAttemptKind(node: unknown): ErpcAttemptKind {
+  const codes = collectErpcCauseCodes(node);
+  if (codes.some((c) => ERPC_BUDGET_CAUSE_RE.test(c))) return "budget";
+  // Below-floor / missing leaves win over a wrapping RequestSkipped.
+  if (codes.some((c) => ERPC_MISSING_LEAF_RE.test(c))) return "missing";
+  if (codes.some((c) => ERPC_TRANSPORT_LEAF_RE.test(c))) return "transport";
+  return "other";
+}
+
+/**
+ * Locate `ErrUpstreamsExhausted` wherever it sits under `error.data`
+ * (eRPC may wrap it in `ErrFailsafeRetryExceeded` after network retries).
+ * Mirrors eRPC's findUpstreamsExhausted.
+ */
+export function findUpstreamsExhausted(
+  node: unknown,
+): Record<string, unknown> | null {
+  if (node == null || typeof node !== "object") return null;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = findUpstreamsExhausted(item);
+      if (found) return found;
+    }
+    return null;
+  }
+  const obj = node as Record<string, unknown>;
+  if (
+    obj.code === "ErrUpstreamsExhausted" ||
+    obj.Code === "ErrUpstreamsExhausted"
+  ) {
+    return obj;
+  }
+  if ("cause" in obj) {
+    const found = findUpstreamsExhausted(obj.cause);
+    if (found) return found;
+  }
+  for (const [key, value] of Object.entries(obj)) {
+    if (key === "cause" || key === "code" || key === "Code" || key === "message") {
+      continue;
+    }
+    const found = findUpstreamsExhausted(value);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Per-upstream attempt nodes from an ErrUpstreamsExhausted node. */
+function erpcAttemptsFromExhausted(
+  exhausted: Record<string, unknown>,
+): unknown[] {
+  const cause = exhausted.cause;
+  if (Array.isArray(cause)) return cause;
+  if (cause != null) return [cause];
+  return [];
+}
+
+/**
+ * Classify from eRPC `error.data` cause tree (#138).
+ *
+ * Attempts are the `cause` list of the `ErrUpstreamsExhausted` node wherever
+ * it sits under `error.data` (including under `ErrFailsafeRetryExceeded`).
+ * A tree with no such node falls through to SummarizeCauses summary rules.
+ *
+ * Rules (one each):
+ * - `budget_exhausted` — any asked upstream's cause is a budget / capacity rule.
+ * - `history_pruned` — every asked upstream answered missing data or below its
+ *   floor; none failed on transport / timeout / server error. Bare
+ *   `ErrUpstreamRequestSkipped` alone is not missing history.
+ * - `unreachable` — otherwise, any asked upstream failed on transport,
+ *   timeout, or server error (including mixed with a below-floor peer).
+ *
+ * Returns null when the tree does not decide (fall through to non-eRPC rules).
+ */
+export function classifyErpcCauseTree(
+  data: unknown,
+  summaryMessage: string,
+): "budget_exhausted" | "history_pruned" | "unreachable" | null {
+  const exhausted = findUpstreamsExhausted(data);
+  const attempts = exhausted ? erpcAttemptsFromExhausted(exhausted) : [];
+  if (attempts.length > 0) {
+    const kinds = attempts.map(erpcAttemptKind);
+    if (kinds.includes("budget")) return "budget_exhausted";
+    if (kinds.every((k) => k === "missing")) return "history_pruned";
+    if (kinds.includes("transport")) return "unreachable";
+  }
+
+  // SummarizeCauses buckets when the exhausted node is absent or undecided.
+  const summary =
+    (exhausted && typeof exhausted.message === "string"
+      ? exhausted.message
+      : data != null &&
+          typeof data === "object" &&
+          typeof (data as { message?: unknown }).message === "string"
+        ? (data as { message: string }).message
+        : "") || summaryMessage;
+  if (ERPC_SUMMARY_BUDGET_RE.test(summary) || ERPC_BUDGET_CAUSE_RE.test(summary)) {
+    return "budget_exhausted";
+  }
+  if (ERPC_SUMMARY_TRANSPORT_RE.test(summary)) {
+    return "unreachable";
+  }
+  if (ERPC_SUMMARY_MISSING_RE.test(summary)) {
+    return "history_pruned";
+  }
+  return null;
+}
+
 /**
  * Classify a JSON-RPC / HTTP failure. Never defaults to window_rejected —
  * that verdict is reserved for explicit range-limit messages.
+ *
+ * Through eRPC (#138) decide from the full cause tree first (see
+ * {@link classifyErpcCauseTree}). Plain tip-contention 429 / rate text
+ * without budget causes → ADR 0013 `rate_limited` (does not refuse).
  */
 function classifyRpcFailure(
   httpStatus: number,
@@ -208,6 +373,11 @@ function classifyRpcFailure(
   const msg = body.error?.message ?? "";
   const msgLower = msg.toLowerCase();
   const code = body.error?.code;
+  const data = body.error?.data;
+
+  const fromTree = classifyErpcCauseTree(data, msg);
+  if (fromTree) return fromTree;
+
   if (
     httpStatus === 429 ||
     msgLower.includes("rate") ||
