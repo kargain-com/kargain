@@ -217,15 +217,24 @@ grep -E 'deploy_evidence erpc=[0-9a-f]{64} action=recreated' "$log_dir/$run.log"
 expect_line "deploy_evidence outcome=unchanged"
 
 printf '\n=== Acceptance 3: erpc unhealthy → named refuse\n'
-# Identity matches; leave erpc "running" but unreachable to the deploy network.
-erpc_cid=$(in_clone "${compose[@]}" ps --status running -q erpc)
-[ -n "$erpc_cid" ] || fail "erpc not running before unhealthy plant"
-net=$(docker inspect -f '{{range $k,$v := .NetworkSettings.Networks}}{{println $k}}{{end}}' "$erpc_cid" | head -n1)
-[ -n "$net" ] || fail "erpc network missing"
-docker network disconnect "$net" "$erpc_cid"
+# Compose `up` heals a disconnected network, so plant a running erpc whose
+# upstreams never initialize: point every production endpoint at a black hole,
+# write the matching applied identity, force-recreate once outside deploy, then
+# the next deploy must `up` (identity match) and refuse on /healthcheck.
+perl -i -pe 's#endpoint: "https?://[^"]+"#endpoint: "http://127.0.0.1:1"#g' \
+  "$clone/lib/architecture/erpc-upstream-config.ts"
+git -C "$clone" -c user.name=rehearsal -c user.email=rehearsal@localhost \
+  commit -q -m "rehearsal: plant unhealthy erpc endpoints" -- \
+  lib/architecture/erpc-upstream-config.ts
+desired=$(
+  node --import tsx -e 'import { computeErpcConfigIdentity } from "./lib/architecture/erpc-config-identity.ts";
+process.stdout.write(computeErpcConfigIdentity(process.argv[1]));' "$clone"
+)
+printf '%s\n' "$desired" >"$clone/.ponder-deploy/erpc-identity"
+in_clone "${compose[@]}" up -d --no-build --force-recreate erpc
+# Bound wait: health must not become OK on black-hole upstreams.
+sleep 5
 deploy_run 1 deploy
 expect_prefix "deploy_preflight service=erpc verdict=refused reason="
-# Reattach for cleanup.
-docker network connect "$net" "$erpc_cid" >/dev/null 2>&1 || true
 
 printf '\nrehearsal_ok acceptance=erpc runs=%s\n' "$run"
