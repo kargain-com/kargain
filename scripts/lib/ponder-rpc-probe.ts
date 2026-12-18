@@ -257,9 +257,48 @@ function erpcAttemptKind(node: unknown): ErpcAttemptKind {
   return "other";
 }
 
-function erpcTopLevelAttempts(data: unknown): unknown[] {
-  if (data == null || typeof data !== "object") return [];
-  const cause = (data as { cause?: unknown }).cause;
+/**
+ * Locate `ErrUpstreamsExhausted` wherever it sits under `error.data`
+ * (eRPC may wrap it in `ErrFailsafeRetryExceeded` after network retries).
+ * Mirrors eRPC's findUpstreamsExhausted.
+ */
+export function findUpstreamsExhausted(
+  node: unknown,
+): Record<string, unknown> | null {
+  if (node == null || typeof node !== "object") return null;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = findUpstreamsExhausted(item);
+      if (found) return found;
+    }
+    return null;
+  }
+  const obj = node as Record<string, unknown>;
+  if (
+    obj.code === "ErrUpstreamsExhausted" ||
+    obj.Code === "ErrUpstreamsExhausted"
+  ) {
+    return obj;
+  }
+  if ("cause" in obj) {
+    const found = findUpstreamsExhausted(obj.cause);
+    if (found) return found;
+  }
+  for (const [key, value] of Object.entries(obj)) {
+    if (key === "cause" || key === "code" || key === "Code" || key === "message") {
+      continue;
+    }
+    const found = findUpstreamsExhausted(value);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Per-upstream attempt nodes from an ErrUpstreamsExhausted node. */
+function erpcAttemptsFromExhausted(
+  exhausted: Record<string, unknown>,
+): unknown[] {
+  const cause = exhausted.cause;
   if (Array.isArray(cause)) return cause;
   if (cause != null) return [cause];
   return [];
@@ -267,6 +306,10 @@ function erpcTopLevelAttempts(data: unknown): unknown[] {
 
 /**
  * Classify from eRPC `error.data` cause tree (#138).
+ *
+ * Attempts are the `cause` list of the `ErrUpstreamsExhausted` node wherever
+ * it sits under `error.data` (including under `ErrFailsafeRetryExceeded`).
+ * A tree with no such node falls through to SummarizeCauses summary rules.
  *
  * Rules (one each):
  * - `budget_exhausted` — any asked upstream's cause is a budget / capacity rule.
@@ -282,7 +325,8 @@ export function classifyErpcCauseTree(
   data: unknown,
   summaryMessage: string,
 ): "budget_exhausted" | "history_pruned" | "unreachable" | null {
-  const attempts = erpcTopLevelAttempts(data);
+  const exhausted = findUpstreamsExhausted(data);
+  const attempts = exhausted ? erpcAttemptsFromExhausted(exhausted) : [];
   if (attempts.length > 0) {
     const kinds = attempts.map(erpcAttemptKind);
     if (kinds.includes("budget")) return "budget_exhausted";
@@ -290,13 +334,15 @@ export function classifyErpcCauseTree(
     if (kinds.includes("transport")) return "unreachable";
   }
 
-  // SummarizeCauses buckets when the tree is absent or undecided.
+  // SummarizeCauses buckets when the exhausted node is absent or undecided.
   const summary =
-    (data != null &&
-    typeof data === "object" &&
-    typeof (data as { message?: unknown }).message === "string"
-      ? (data as { message: string }).message
-      : "") || summaryMessage;
+    (exhausted && typeof exhausted.message === "string"
+      ? exhausted.message
+      : data != null &&
+          typeof data === "object" &&
+          typeof (data as { message?: unknown }).message === "string"
+        ? (data as { message: string }).message
+        : "") || summaryMessage;
   if (ERPC_SUMMARY_BUDGET_RE.test(summary) || ERPC_BUDGET_CAUSE_RE.test(summary)) {
     return "budget_exhausted";
   }
