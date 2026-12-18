@@ -1,8 +1,8 @@
 /**
- * Policy: commercial Ponder chains take ethGetLogsBlockRange + rpc list from env;
- * no URL literal fallback; no maxRequestsPerSecond.
- * Tracked tree: no singular PONDER_RPC_URL_<digits> except census local keys
- * and docs/ops/deploys/** / this suite.
+ * Policy: commercial Ponder chains take ethGetLogsBlockRange + rpc from
+ * erpc-writer-transport (ADR 0022 / #145); no URL literal fallback; no
+ * maxRequestsPerSecond. Tracked tree: no singular PONDER_RPC_URL_<digits>
+ * except census local keys and docs/ops/deploys/** / this suite.
  */
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
@@ -11,12 +11,15 @@ import { dirname, join } from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import {
+  commercialErpcGetLogsMaxAllowedRange,
+  commercialErpcRpcUrl,
+} from "../lib/architecture/erpc-writer-transport.ts";
 import { PONDER_INDEXING_ENV_CENSUS } from "../scripts/lib/ponder-indexing-env-census.ts";
 import {
   buildPonderRuntime,
   PonderEnvRefusalError,
-  resolveCommercialRpcUrls,
-  resolveGetLogsBlockRange,
+  resolveCommercialErpcTransport,
 } from "../scripts/lib/ponder-env.ts";
 import { listTrackedFiles } from "./policy-content-search.ts";
 
@@ -111,7 +114,6 @@ function withEnv<T>(env: NodeJS.ProcessEnv, fn: () => T): T {
     if (v === undefined) delete process.env[k];
     else process.env[k] = v;
   }
-  // Ensure local-only paths stay off unless the test sets them.
   const localKeys = ["PONDER_ENABLE_LOCAL", "PONDER_LOCAL_ONLY"] as const;
   for (const k of localKeys) {
     if (!(k in env)) {
@@ -171,10 +173,6 @@ function commercialEnv(extra?: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
     DATABASE_PRIVATE_URL: undefined,
     KARGAIN_DEPLOYMENTS_DIR: EMPTY_DEPLOYMENTS_DIR,
     ...clearedLocalAddressEnv(),
-    [`PONDER_RPC_URLS_${HUB}`]: "https://base-sepolia.gateway.tenderly.co",
-    [`PONDER_RPC_URLS_${SPOKE}`]: "https://rpc.sepolia.ethpandaops.io",
-    [`PONDER_GETLOGS_BLOCK_RANGE_${HUB}`]: "50000",
-    [`PONDER_GETLOGS_BLOCK_RANGE_${SPOKE}`]: "30000",
     ...extra,
   } as NodeJS.ProcessEnv;
 }
@@ -191,28 +189,35 @@ describe("ponder-rpc-runtime-policy", () => {
     rmSync(EMPTY_DEPLOYMENTS_DIR, { recursive: true, force: true });
   });
 
-  it("commercial chains expose numeric ethGetLogsBlockRange and rpc string[] from env", () => {
+  it("commercial chains expose numeric ethGetLogsBlockRange and rpc from erpc-writer-transport", () => {
     withEnv(commercialEnv(), () => {
       const { chains } = buildPonderRuntime();
       assert.ok(chains.baseSepolia);
       assert.ok(chains.ethereumSepolia);
-      assert.equal(chains.baseSepolia.ethGetLogsBlockRange, 50000);
-      assert.equal(chains.ethereumSepolia.ethGetLogsBlockRange, 30000);
-      assert.deepEqual(chains.baseSepolia.rpc, [
-        "https://base-sepolia.gateway.tenderly.co",
-      ]);
-      assert.deepEqual(chains.ethereumSepolia.rpc, [
-        "https://rpc.sepolia.ethpandaops.io",
-      ]);
       assert.equal(
-        "maxRequestsPerSecond" in chains.baseSepolia,
-        false,
+        chains.baseSepolia.ethGetLogsBlockRange,
+        commercialErpcGetLogsMaxAllowedRange(HUB),
       );
       assert.equal(
-        "maxRequestsPerSecond" in chains.ethereumSepolia,
-        false,
+        chains.ethereumSepolia.ethGetLogsBlockRange,
+        commercialErpcGetLogsMaxAllowedRange(SPOKE),
       );
+      assert.equal(chains.baseSepolia.rpc, commercialErpcRpcUrl(HUB));
+      assert.equal(chains.ethereumSepolia.rpc, commercialErpcRpcUrl(SPOKE));
+      assert.equal("maxRequestsPerSecond" in chains.baseSepolia, false);
+      assert.equal("maxRequestsPerSecond" in chains.ethereumSepolia, false);
     });
+  });
+
+  it("resolveCommercialErpcTransport refuses a non-commercial chain id", () => {
+    assert.throws(
+      () => resolveCommercialErpcTransport(1),
+      (err: unknown) => {
+        assert.ok(err instanceof PonderEnvRefusalError);
+        assert.equal(err.code, "erpc_chain_not_commercial");
+        return true;
+      },
+    );
   });
 
   it("negative: non-local with only DATABASE_PRIVATE_URL refuses missing_database_url", () => {
@@ -270,51 +275,6 @@ describe("ponder-rpc-runtime-policy", () => {
     );
   });
 
-  it("negative: missing getLogs window refuses by name", () => {
-    assert.throws(
-      () =>
-        resolveGetLogsBlockRange(HUB, {
-          [`PONDER_GETLOGS_BLOCK_RANGE_${HUB}`]: undefined,
-        } as NodeJS.ProcessEnv),
-      /missing_getlogs_block_range/,
-    );
-    assert.throws(
-      () =>
-        resolveGetLogsBlockRange(HUB, {
-          [`PONDER_GETLOGS_BLOCK_RANGE_${HUB}`]: "0",
-        } as NodeJS.ProcessEnv),
-      /missing_getlogs_block_range/,
-    );
-  });
-
-  it("negative: missing or empty RPC list refuses by name", () => {
-    assert.throws(
-      () =>
-        resolveCommercialRpcUrls(HUB, {
-          [`PONDER_RPC_URLS_${HUB}`]: undefined,
-        } as NodeJS.ProcessEnv),
-      /missing_rpc_urls/,
-    );
-    assert.throws(
-      () =>
-        resolveCommercialRpcUrls(HUB, {
-          [`PONDER_RPC_URLS_${HUB}`]: "  ,  , ",
-        } as NodeJS.ProcessEnv),
-      /empty_rpc_urls/,
-    );
-  });
-
-  it("negative: duplicate URL refuses by name", () => {
-    assert.throws(
-      () =>
-        resolveCommercialRpcUrls(HUB, {
-          [`PONDER_RPC_URLS_${HUB}`]:
-            "https://a.example/rpc,https://a.example/rpc",
-        } as NodeJS.ProcessEnv),
-      /duplicate_rpc_url/,
-    );
-  });
-
   it("negative: ponder-env has no URL literal fallback for commercial RPC", () => {
     const src = readFileSync(PONDER_ENV, "utf8");
     assert.equal(
@@ -336,6 +296,16 @@ describe("ponder-rpc-runtime-policy", () => {
       /\?\?[\s\n]*["']https:\/\//.test(src),
       false,
       "no ?? https URL fallback",
+    );
+    assert.equal(
+      /PONDER_RPC_URLS_/.test(src),
+      false,
+      "no PONDER_RPC_URLS_* after cutover",
+    );
+    assert.equal(
+      /PONDER_GETLOGS_BLOCK_RANGE_/.test(src),
+      false,
+      "no PONDER_GETLOGS_BLOCK_RANGE_* after cutover",
     );
   });
 

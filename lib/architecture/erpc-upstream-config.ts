@@ -182,7 +182,12 @@ export function buildErpcConfig(table: ErpcConfigTable): Record<string, unknown>
       httpPortV4: ERPC_HTTP_PORT,
       maxTimeout: "30s",
     },
-    metrics: { enabled: false },
+    // Internal scrape only (Compose does not publish 4001). Ops: OPERATIONS § eRPC.
+    metrics: {
+      enabled: true,
+      hostV4: "0.0.0.0",
+      port: 4001,
+    },
     rateLimiters: {
       budgets: table.budgets.map((b) => ({
         id: b.id,
@@ -204,7 +209,8 @@ export function buildErpcConfig(table: ErpcConfigTable): Record<string, unknown>
             chainId,
             getLogsMaxAllowedRange: commercialErpcGetLogsMaxAllowedRange(chainId),
             getLogsSplitOnError: true,
-            getLogsSplitConcurrency: 4,
+            // Keep low: public keyless peers cordon on burst.
+            getLogsSplitConcurrency: 1,
           },
         })),
         upstreams: table.upstreams.map((row) => buildUpstream(row, table)),
@@ -250,33 +256,27 @@ function protectedBudget(id: string): ErpcBudgetSpec {
 }
 
 /**
- * Production upstream table (ADR 0022 §b/§d correction 2026-12-17 / #144).
+ * Production upstream table (ADR 0022 §b correction 2026-12-18 / #145).
  * Floors and thresholds from probe admission; no secrets; public keyless only.
  * Never admits a provider that answers null/empty below its floor.
  *
- * Budgets match vendor quota scope: Tenderly gateway egress is per client
- * address across both chains → one shared protected budget. Every other
- * provider has its own primary budget sized for tip (3600/h + poller).
+ * One primary per commercial chain today (maintainer decision 2026-12-18):
+ * Base Sepolia = publicnode (head floor); Ethereum Sepolia = drpc.
+ * History below a head floor / start-block coverage = protected Tenderly
+ * within its budget. Sole-primary failure → tip hits protected → exit-75.
+ *
+ * Budgets: Tenderly gateway egress is per client address across both chains →
+ * one shared protected budget. Each primary has its own tip-sized budget.
  */
 export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
   budgets: [
-    primaryBudget("budget-thirdweb"),
     primaryBudget("budget-publicnode-84532"),
     primaryBudget("budget-drpc-11155111"),
     // Shared across both Tenderly gateway upstreams (per-address egress).
     protectedBudget("budget-tenderly-gateway"),
   ],
   upstreams: [
-    // Base Sepolia — two primaries (different vendors) + protected Tenderly
-    {
-      id: "84532-thirdweb",
-      endpoint: "https://84532.rpc.thirdweb.com",
-      chainId: 84532,
-      role: "primary",
-      rateLimitBudget: "budget-thirdweb",
-      blockAvailabilityLower: 0,
-      getLogsAutoSplittingRangeThreshold: 1_000,
-    },
+    // Base Sepolia — one primary (publicnode) + protected Tenderly
     {
       id: "84532-publicnode",
       endpoint: "https://base-sepolia-rpc.publicnode.com",
@@ -295,8 +295,7 @@ export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
       blockAvailabilityLower: 0,
       getLogsAutoSplittingRangeThreshold: 10_000,
     },
-    // Ethereum Sepolia — one primary today (drpc); second primary not yet
-    // admitted (ADR §b correction). Protected Tenderly shares the gateway budget.
+    // Ethereum Sepolia — one primary (drpc) + protected Tenderly
     {
       id: "11155111-drpc",
       endpoint: "https://sepolia.drpc.org",

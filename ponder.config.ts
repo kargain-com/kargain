@@ -12,16 +12,12 @@ import { buildPonderRuntime } from "./scripts/lib/ponder-env.js";
 /**
  * Commercial chains, addresses and start blocks come from COMMERCIAL_ACTIVE
  * only (ADR 0016 §a, SPEC §I.12.12) — a change is a reviewed registry change,
- * never a server edit. Transport and database come from the server .env:
+ * never a server edit.
  *
- *   PONDER_RPC_URLS_84532              — comma-separated https list (required; no default)
- *   PONDER_RPC_URLS_11155111           — comma-separated https list (required; no default)
- *   PONDER_GETLOGS_BLOCK_RANGE_84532   — eth_getLogs window (required; no default)
- *   PONDER_GETLOGS_BLOCK_RANGE_11155111
- *
- * Every provider in a commercial list must pass `pnpm ponder:rpc-probe` at the
- * configured window. RPC lists and windows are outside Ponder build_id — profile
- * switches are `.env` + container recreate, no reindex.
+ * Commercial transport is owned by `erpc-writer-transport` (Compose `erpc` on
+ * the internal network). `PONDER_RPC_URLS_*` and `PONDER_GETLOGS_BLOCK_RANGE_*`
+ * are removed keys: the deploy census refuses leftovers. Database URL comes
+ * from the server `.env` (`DATABASE_URL`); commercial RPC does not.
  *
  * Local mode (`PONDER_ENABLE_LOCAL=1`) adds the Hardhat chain from
  * PONDER_*_ADDRESS / deployments/31337.json, PONDER_START_BLOCK_31337 and

@@ -52,6 +52,28 @@ describe("eRPC pin policy (ADR 0022)", () => {
     assert.doesNotMatch(harness, /POSTGRES_IMAGE/);
   });
 
+  it("production compose pins erpc to erpcImageRef(); floating tag is red", () => {
+    const compose = readFileSync(path.join(ROOT, "docker-compose.yml"), "utf8");
+    const erpcIdx = compose.indexOf("\n  erpc:");
+    assert.ok(erpcIdx >= 0, "erpc service present");
+    const erpcBlock = compose.slice(erpcIdx);
+    const afterHeader = erpcBlock.slice(1);
+    const nextSvc = afterHeader.search(/\n  [a-z0-9][\w-]*:/);
+    const block =
+      nextSvc >= 0
+        ? erpcBlock.slice(0, nextSvc + 1)
+        : erpcBlock.split("\nvolumes:")[0]!;
+    assert.match(
+      block,
+      new RegExp(
+        `image:\\s*${erpcImageRef().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
+      ),
+      "production erpc image must equal erpcImageRef()",
+    );
+    assert.doesNotMatch(block, /image:\s*ghcr\.io\/erpc\/erpc:\d/);
+    assert.doesNotMatch(block, /ports:/);
+  });
+
   it("planted floating tag without digest is red against pin owner", () => {
     const planted = "ghcr.io/erpc/erpc:0.6.0";
     assert.notEqual(planted, erpcImageRef());

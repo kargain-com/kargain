@@ -16,8 +16,7 @@ A change to `ponder.schema.ts`, an indexed handler, the registry (`COMMERCIAL_AC
 | Eth contracts | `COMMERCIAL_ACTIVE[11155111]` / SPEC I.9.2 — `indexFromBlock` **11591966** |
 | Solana | `COMMERCIAL_ACTIVE[2000040168]` — start cursor `min(blocks.*)` (staking floor **490463509**); writer = `svm-ingest` |
 | Start blocks | `COMMERCIAL_ACTIVE[chainId].blocks.*` only (ADR 0016 §a); no env key |
-| Hub RPC | `PONDER_RPC_URLS_84532` (comma-separated https; required; no default) · `PONDER_GETLOGS_BLOCK_RANGE_84532` |
-| Eth RPC | `PONDER_RPC_URLS_11155111` · `PONDER_GETLOGS_BLOCK_RANGE_11155111` — probe with `pnpm ponder:rpc-probe` before any `.env` change |
+| Hub / Eth RPC | Compose service `erpc` (ADR 0022) — writer URLs from [`erpc-writer-transport.ts`](../../lib/architecture/erpc-writer-transport.ts); upstreams in [`erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts). Admit with `pnpm ponder:rpc-probe` |
 | Address resolution | Per-chain `COMMERCIAL_ACTIVE` in git (`lib/web3/commercial-active.ts`) only; `deployments/<chainId>.json` is never read by the indexer |
 | Ponder deploy | Deploy Ponder workflow → [`scripts/ponder-deploy.sh`](../../scripts/ponder-deploy.sh) (no manual `docker compose build ponder`) |
 | Writer | `kargain-ponder:writer`; its schema is the image's `ENV DATABASE_SCHEMA`; record in `/opt/kargain/.ponder-deploy/state.json` |
@@ -156,16 +155,47 @@ Rollback (canonical detail: [ops/deploys/s9-b-solana-cutover.md](../ops/deploys/
 4. A later intentional rebuild (drop both SVM schemas, restart from evidence `min(deploySlot)`) is a new enable — not rollback.
 
 
-### Recommended VPS `.env` (RPC profiles)
+### Commercial RPC (eRPC — ADR 0022)
 
-Commercial RPC is a **list** plus an explicit `eth_getLogs` window. There is no default URL and no singular `PONDER_RPC_URL_<chainId>` for 84532 / 11155111. Keys and example values: [`.env.example`](../../.env.example). Every provider in a list must pass `pnpm ponder:rpc-probe` at the configured window before the `.env` change.
+The writer reaches public keyless RPCs only through the Compose `erpc` service on the internal `kargain` network (no host publish).
 
-**Profiles** (`.env` edit + `docker compose up -d --no-build --force-recreate ponder`; no schema change — RPC lists and windows are transport, outside the indexing identity and Ponder `build_id`):
+| Fact | Owner |
+|------|--------|
+| Writer URL + getLogs window | [`lib/architecture/erpc-writer-transport.ts`](../../lib/architecture/erpc-writer-transport.ts) |
+| Upstream table, floors, budgets, cache | [`lib/architecture/erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts) · entry [`scripts/erpc/config/production.ts`](../../scripts/erpc/config/production.ts) |
+| Image pin | [`lib/architecture/erpc-pin.ts`](../../lib/architecture/erpc-pin.ts) |
+| Mounts | [`lib/architecture/erpc-config-mounts.ts`](../../lib/architecture/erpc-config-mounts.ts) (`ERPC_PRODUCTION_CONFIG_MOUNT_PATHS`) |
 
-| Profile | When | Behaviour |
-|---------|------|-----------|
-| **backfill** | History catch-up | History-serving providers only; large window |
-| **steady** | After `/ready` **200** | More providers allowed; window = smallest maximum among them |
+**Admit an upstream:** edit the production table, run `pnpm ponder:rpc-probe` (same admission as `pnpm erpc:upstream-probe`). Null / empty-for-missing history is never admitted. A provider change does **not** change the indexing identity.
+
+**Read eRPC health** (from a client that can reach the internal network, e.g. the ponder container):
+
+```bash
+docker compose exec ponder wget -qO- http://erpc:4000/healthcheck
+docker compose exec ponder wget -qO- "http://erpc:4000/healthcheck?eval=any:initializedUpstreams"
+# Prometheus metrics (internal only — Compose does not publish 4001):
+docker compose exec ponder wget -qO- http://erpc:4001/metrics | head
+```
+
+The pinned eRPC image is distroless (no in-container HTTP client); Compose starts `ponder` after `erpc` with `depends_on: service_started`. Deploy and evidence wait on HTTP `/healthcheck` from a client that has curl/wget.
+
+**Cutover (ordered — do not reverse steps 2 and 3):**
+
+1. **Back up** the server `.env` (needed for rollback with the previous writer tag).
+2. **Remove** the four commercial RPC/range lines from `.env` (the running writer does not re-read env until recreate):
+
+   ```bash
+   # Delete these lines — commercial transport is no longer env-owned:
+   PONDER_RPC_URLS_84532=...
+   PONDER_GETLOGS_BLOCK_RANGE_84532=...
+   PONDER_RPC_URLS_11155111=...
+   PONDER_GETLOGS_BLOCK_RANGE_11155111=...
+   ```
+
+   Leftovers are refused by deploy preflight (`reason=removed_env_key`).
+3. **Merge / deploy** so the writer is recreated through Compose `erpc`. Wiring `erpc-writer-transport` into `ponder-env` is an indexing-identity change: the deploy switches schema once and backfills (ADR 0016).
+4. **Verify tip:** `/status` vs a public tip; `/ready` returns 200.
+5. **Rollback:** previous writer tag (ADR 0016) **together with** the `.env` backup from step 1 — never one without the other.
 
 ### Start blocks and addresses
 
@@ -193,7 +223,7 @@ Every `process.env` read in the indexing closure is classified `database`, `tran
 
 1. Build the base image; compute both identities; validate the state.
 2. Executable identity equals `current` → `outcome=unchanged`, nothing restarts; retention runs.
-3. Otherwise preflight (RPC lists, refused keys), derive the writer image, switch: write `switching`, retag, `up -d --no-build --force-recreate ponder`, require any `/ready` answer within 90s.
+3. Otherwise preflight (eRPC start-block probe, refused keys), derive the writer image, switch: write `switching`, retag, `up -d --no-build --force-recreate ponder`, require any `/ready` answer within 90s.
    - Answered → commit the state, run retention, wait up to 600s for `/ready` 200 (`switch=ready` or `switch=catching_up`).
    - Not answered → `ponder_did_not_become_ready`; the tag returns to `current` (`outcome=returned`, exit 1). The failed commit's schema is left empty or partial and is dropped by retention.
 
@@ -209,7 +239,7 @@ Every `process.env` read in the indexing closure is classified `database`, `tran
 
 **Server preconditions:** remove every commercial start-block key and every `PONDER_*_ADDRESS` key from `/opt/kargain/.env`, and set no `DATABASE_SCHEMA`.
 
-**Restart without code/image change** (RPC `.env` edit): `docker compose up -d --no-build --force-recreate ponder` — the writer tag and its schema are unchanged.
+**Restart without code/image change** (non-identity `.env` edit): `docker compose up -d --no-build --force-recreate ponder` — the writer tag and its schema are unchanged. Upstream table edits require recreating `erpc` (and usually `ponder`) from the reviewed commit.
 
 ---
 
@@ -222,7 +252,7 @@ Every `process.env` read in the indexing closure is classified `database`, `tran
 | `COMMERCIAL_ACTIVE` addresses or start blocks (Nuclear redeploy, new contract) | New schema, backfill (uncached when the start block moves earlier) |
 | `Dockerfile.ponder`, `pnpm-lock.yaml`, `package.json` runtime slice, `patches/` | New schema, backfill (cached) |
 | `src/api/**` reached only from `src/api/index.ts`, `docker-compose.yml` | Restart in place, same schema |
-| `.env` RPC lists or `eth_getLogs` windows | Manual recreate, same schema (transport) |
+| eRPC upstream table / writer-transport ranges (git) | Upstream-only: recreate `erpc` (+ `ponder` if needed), same schema; writer-transport: indexing identity change |
 | `package.json` `scripts.test:*`, frontend, contracts-only, `svm-ingest/**` | `outcome=unchanged` or no Ponder run |
 
 The maintainer schedules changes that need an uncached backfill (a new chain, an earlier start block). While a new schema fills, the app reads it and lists are briefly incomplete; `/ready` is 503 until caught up.
@@ -239,8 +269,8 @@ Examples that **do not** restart Ponder:
 
 - SSH access to the VPS with the repo and `docker-compose.yml`
 - **`git pull`** so Ponder uses committed `COMMERCIAL_ACTIVE` (84532 + 11155111) from `lib/web3/commercial-active.ts`
-- **`PONDER_RPC_URLS_84532`** + **`PONDER_RPC_URLS_11155111`** and matching **`PONDER_GETLOGS_BLOCK_RANGE_*`** (see RPC profiles above); confirm with `pnpm ponder:rpc-probe`
-- No start-block key, no `PONDER_*_ADDRESS` key and no `DATABASE_SCHEMA` in `.env` (the preflight refuses each)
+- Compose `erpc` healthy on the internal network; admit upstreams with `pnpm ponder:rpc-probe`
+- No `PONDER_RPC_URLS_*` / `PONDER_GETLOGS_BLOCK_RANGE_*`, no start-block key, no `PONDER_*_ADDRESS` key and no `DATABASE_SCHEMA` in `.env` (the preflight refuses removed/local keys)
 
 ---
 
@@ -334,24 +364,21 @@ The job runs `gates`, takes the server lock, checks out the pinned SHA and execs
 pnpm ponder:config
 ```
 
-Reports each commercial stack from the registry, then for every commercial chain (the same set `buildPonderRuntime` uses, localhost excluded) the provider count in `PONDER_RPC_URLS_<id>` and the `PONDER_GETLOGS_BLOCK_RANGE_<id>` window — or a refusal as `code` and `envKey`. It prints no RPC URL. It exits non-zero when any transport variable is refused, after printing every line.
+Reports each commercial stack from the registry, then for every commercial chain (the same set `buildPonderRuntime` uses, localhost excluded) that eRPC transport is owned (getLogs window) — or a refusal as `code` and `envKey`. It prints no RPC URL.
 
 Contract addresses and start blocks resolve **per chain** from **`COMMERCIAL_ACTIVE[chainId]`** in [`lib/web3/commercial-active.ts`](../../lib/web3/commercial-active.ts) (SPEC §I.12.12). After a Nuclear redeploy, update `COMMERCIAL_ACTIVE` + SPEC I.9.x in git; the deploy of that commit switches schema.
 
-**VPS `.env` — infrastructure only (backfill profile):**
+**VPS `.env` — infrastructure only** (commercial RPC is not in `.env`):
 
 ```bash
-PONDER_RPC_URLS_84532=https://base-sepolia.gateway.tenderly.co
-PONDER_GETLOGS_BLOCK_RANGE_84532=50000
-PONDER_RPC_URLS_11155111=https://rpc.sepolia.ethpandaops.io
-PONDER_GETLOGS_BLOCK_RANGE_11155111=30000
 DATABASE_URL=...                    # Postgres for Ponder
+# Do not set PONDER_RPC_URLS_* or PONDER_GETLOGS_BLOCK_RANGE_*
 ```
 
 ### 3. Wait for sync
 
 ```bash
-docker compose exec ponder printenv DATABASE_SCHEMA PONDER_RPC_URLS_84532 PONDER_GETLOGS_BLOCK_RANGE_84532 PONDER_RPC_URLS_11155111 PONDER_GETLOGS_BLOCK_RANGE_11155111
+docker compose exec ponder printenv DATABASE_SCHEMA
 cat .ponder-deploy/state.json
 docker inspect kargain-ponder-1 --format '{{json .HostConfig.LogConfig}}'
 ```
@@ -507,15 +534,14 @@ Local agent auction lifecycle (chain + Ponder phase polls) is covered by `./scri
 
 | Symptom | Action |
 |---------|--------|
-| `eth_getLogs` window rejected / 26-block shrink / rate limits on public RPC | Run `pnpm ponder:rpc-probe`; switch to the **backfill** profile (history-serving providers + large window); recreate ponder |
-| Provider `history_pruned` / `window_rejected` / `rate_limited` | Remove that URL from `PONDER_RPC_URLS_*` or lower `PONDER_GETLOGS_BLOCK_RANGE_*` to the provider maximum that passes the probe |
-| `404` HTML from `rpc.sepolia.org` | Endpoint is dead — use a real Sepolia JSON-RPC URL in `PONDER_RPC_URLS_11155111` |
-| `Unable to find available JSON-RPC provider` | Every URL in the list failed; probe and replace with providers that pass at the configured window |
+| `eth_getLogs` window rejected / rate limits through eRPC | Run `pnpm ponder:rpc-probe`; check eRPC `/healthcheck`; adjust upstream table / floors in git (ADR 0022) |
+| Upstream `history_pruned` / `window_rejected` / `silent_prune` / `rate_limited` | Edit [`erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts); re-admit with `pnpm ponder:rpc-probe`; recreate `erpc` |
+| `Unable to find available JSON-RPC provider` | eRPC has no healthy upstream for that request; check `docker compose logs erpc` and `/healthcheck` |
 | `Cannot read properties of undefined (reading 'id')` in handlers | Ensure image has `context.chain.id` indexing (not `event.chain`) — pull + rebuild |
 | `MigrationError` / "different Ponder app" | The schema was written by another identity — a defect of ADR 0016 §a (a server env key or untracked file changed `build_id`). Do not drop the schema; check the preflight refusals and `deploy_evidence` lines, then roll back by dispatch |
 | `deploy_state_invalid: <detail>` | Nothing changed. Compare `.ponder-deploy/state.json` with `docker inspect` of `kargain-ponder:writer` and the container; restore the observed state, then re-run |
 | `deploy_return_failed` | `switching` stays set; the next run repeats the return. Inspect `docker compose logs ponder` first |
-| Slow / stalled Base backfill | Use backfill profile (e.g. Tenderly + large window); do not rely on pruned public endpoints for history |
+| Slow / stalled Base backfill | Confirm protected history upstreams are admitted and budgets are not spent; tip stays on primaries (ADR 0022 §d) |
 | Empty document fields / `vinCheck: unknown` | Capture has not stored the URI yet (or sandbox retention purged it). Check `GET /metadata-status` and capture `/ready`; indexing does not fetch metadata |
 | API shows v1 `passport id 0` after v2 deploy | Confirm `pnpm ponder:config` → v2 karPassport and that `COMMERCIAL_ACTIVE` on the deployed commit names it |
 | API 404 for passport | Token minted on deprecated pre-v1.1 contract — not in current index |

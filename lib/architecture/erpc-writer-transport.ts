@@ -5,7 +5,8 @@
  *
  * Agreement with `commercialEip155Ids()` is a policy test, not a runtime import
  * (so eRPC’s bundler never pulls the network registry / indexing identity).
- * The writer validates chain ids against the registry on its own side at #145.
+ * The writer (`scripts/lib/ponder-env.ts`) validates chain ids against the
+ * registry on its own side when resolving commercial transport.
  */
 
 /** Compose service name on the internal kargain network. */

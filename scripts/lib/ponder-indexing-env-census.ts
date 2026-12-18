@@ -24,8 +24,6 @@ export const PONDER_INDEXING_ENV_CENSUS: readonly IndexingEnvCensusEntry[] = [
   { key: "PONDER_PGLITE_DIR", class: "database" },
   { key: "SVM_INGEST_DATABASE_URL", class: "database" },
   { key: "DATABASE_SCHEMA", class: "database" },
-  { key: "PONDER_RPC_URLS_*", class: "transport" },
-  { key: "PONDER_GETLOGS_BLOCK_RANGE_*", class: "transport" },
   { key: "PONDER_ENABLE_LOCAL", class: "local" },
   { key: "PONDER_LOCAL_ONLY", class: "local" },
   { key: "PONDER_RPC_URL_31337", class: "local" },
@@ -1203,10 +1201,14 @@ export function indexingEnvCensusDefects(
 
 /** Commercial start-block family (any chain but the local one), removed by ADR 0016 §a. */
 const REMOVED_START_BLOCK_KEY_RE = /^PONDER_START_BLOCK_?\d*$/;
+/** Commercial RPC lists — removed by ADR 0022 §j / #145 (writer uses Compose `erpc`). */
+const REMOVED_RPC_URLS_KEY_RE = /^PONDER_RPC_URLS_\d+$/;
+/** Commercial getLogs windows — removed with the RPC lists (#145). */
+const REMOVED_GETLOGS_BLOCK_RANGE_KEY_RE = /^PONDER_GETLOGS_BLOCK_RANGE_\d+$/;
 const ADDRESS_KEY_RE = /^PONDER_[A-Z0-9_]+_ADDRESS$/;
 
 /**
- * Named removed deploy-env keys (beside the start-block rule).
+ * Named removed deploy-env keys (beside the start-block / RPC / range rules).
  * ADR 0018: `NEXT_PUBLIC_ENABLE_LOCAL_CHAIN` left the census.
  */
 export const REMOVED_INDEXING_ENV_KEYS = [
@@ -1223,8 +1225,9 @@ function isSet(value: string | undefined): boolean {
 }
 
 /**
- * ADR 0016 §a/§c and ADR 0018 refusals on the env Compose resolves for `ponder`:
- * a removed key or any `PONDER_*_ADDRESS` (only local mode reads them), a
+ * ADR 0016 §a/§c, ADR 0018, and ADR 0022 §j / #145 refusals on the env Compose
+ * resolves for `ponder`: a removed key (including leftover commercial RPC/range
+ * families), any `PONDER_*_ADDRESS` (only local mode reads them), a
  * `DATABASE_SCHEMA` override, then any other `local` census key that is set.
  */
 export function ponderDeployEnvRefusal(
@@ -1243,6 +1246,8 @@ export function ponderDeployEnvRefusal(
     if (
       removedKeys.has(key) ||
       (REMOVED_START_BLOCK_KEY_RE.test(key) && !localKeys.has(key)) ||
+      REMOVED_RPC_URLS_KEY_RE.test(key) ||
+      REMOVED_GETLOGS_BLOCK_RANGE_KEY_RE.test(key) ||
       ADDRESS_KEY_RE.test(key)
     ) {
       return { reason: "removed_env_key", key };

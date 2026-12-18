@@ -1,7 +1,8 @@
 /**
- * Sole owner of Ponder RPC capability probing.
+ * Sole owner of Ponder RPC capability probing (ADR 0022 / #145).
  *
- * - Env path (`probePonderRpcCapability`): writer commercial URLs until #145.
+ * - End-to-end path (`probeErpcEndToEnd`): deploy preflight through eRPC
+ *   (`commercialErpcRpcUrl`) — start block + getLogs window the writer uses.
  * - Table path (`probeErpcUpstreamTable`): ADR 0022 §b admission of the
  *   production eRPC upstream table (primary vs protected; null/empty never admitted).
  */
@@ -12,12 +13,13 @@ import {
   PRODUCTION_ERPC_UPSTREAM_TABLE,
   productionErpcUpstreamChainIds,
 } from "../../lib/architecture/erpc-upstream-config.js";
-import { commercialErpcGetLogsMaxAllowedRange } from "../../lib/architecture/erpc-writer-transport.js";
+import {
+  commercialErpcGetLogsMaxAllowedRange,
+  commercialErpcRpcUrl,
+} from "../../lib/architecture/erpc-writer-transport.js";
 import {
   commercialIndexFromBlock,
   commercialPonderRegistryAddresses,
-  resolveCommercialRpcUrls,
-  resolveGetLogsBlockRange,
 } from "./ponder-env.js";
 import { SEPOLIA_CHAIN_ID, SPOKE_CHAIN_ID } from "./load-deployment.js";
 
@@ -82,7 +84,8 @@ export type PonderRpcProbeResult = {
 
 export type PonderRpcProbeDeps = {
   fetch?: typeof globalThis.fetch;
-  env?: NodeJS.ProcessEnv;
+  /** Override eRPC URL derivation (tests / host-mapped evidence). */
+  rpcUrl?: (chainId: number) => string;
 };
 
 export type ErpcUpstreamProbeResult = {
@@ -234,122 +237,95 @@ export function commercialPonderProbeChainIds(): readonly number[] {
 }
 
 /**
- * Probe every provider in `PONDER_RPC_URLS_<chainId>` at the configured
- * getLogs window against all commercial Ponder registry addresses.
- * Kept for deploy-preflight until #145 wires preflight through eRPC.
+ * Probe one commercial chain through eRPC (writer path): eth_chainId,
+ * eth_getBlockByNumber(start), eth_getLogs over the writer window.
  */
-export async function probePonderRpcCapability(
+export async function probeErpcEndToEnd(
   chainId: number,
   deps?: PonderRpcProbeDeps,
 ): Promise<PonderRpcProbeResult> {
-  const env = deps?.env ?? process.env;
   const fetchFn = deps?.fetch ?? globalThis.fetch.bind(globalThis);
-
+  const url = (deps?.rpcUrl ?? commercialErpcRpcUrl)(chainId);
   const addresses = commercialPonderRegistryAddresses(chainId);
   const startBlock = commercialIndexFromBlock(chainId);
-  const window = resolveGetLogsBlockRange(chainId, env);
-  const urls = resolveCommercialRpcUrls(chainId, env);
+  const window = commercialErpcGetLogsMaxAllowedRange(chainId);
   const toBlock = startBlock + window - 1;
 
-  const providers: PonderRpcProviderResult[] = [];
-  let referenceLogSet: string | undefined;
+  let verdict: PonderRpcProbeVerdict = "ok";
+  let detail: string | undefined;
 
-  for (const url of urls) {
-    let verdict: PonderRpcProbeVerdict = "ok";
-    let detail: string | undefined;
-    let logSet: string | undefined;
+  try {
+    const chainRes = await jsonRpc(fetchFn, url, "eth_chainId", []);
+    if (chainRes.httpStatus === 429 || chainRes.body.error) {
+      verdict = classifyRpcFailure(chainRes.httpStatus, chainRes.body);
+      detail = chainRes.body.error?.message ?? `http ${chainRes.httpStatus}`;
+    } else {
+      const reported = Number.parseInt(String(chainRes.body.result), 16);
+      if (reported !== chainId) {
+        verdict = "chain_mismatch";
+        detail = `reported_chain_id=${reported}`;
+      }
+    }
 
-    try {
-      const chainRes = await jsonRpc(fetchFn, url, "eth_chainId", []);
-      if (chainRes.httpStatus === 429 || chainRes.body.error) {
-        verdict = classifyRpcFailure(chainRes.httpStatus, chainRes.body);
-        detail = chainRes.body.error?.message ?? `http ${chainRes.httpStatus}`;
+    if (verdict === "ok") {
+      const blockRes = await jsonRpc(fetchFn, url, "eth_getBlockByNumber", [
+        toHexBlock(startBlock),
+        false,
+      ]);
+      if (blockRes.httpStatus === 429) {
+        verdict = "rate_limited";
+        detail = `http ${blockRes.httpStatus}`;
+      } else if (blockRes.body.error) {
+        verdict = classifyRpcFailure(blockRes.httpStatus, blockRes.body);
+        detail = blockRes.body.error.message;
+      } else if (blockRes.body.result == null) {
+        verdict = "history_pruned";
+        detail = `eth_getBlockByNumber(${startBlock}) returned null`;
       } else {
-        const reported = Number.parseInt(String(chainRes.body.result), 16);
-        if (reported !== chainId) {
-          verdict = "chain_mismatch";
-          detail = `reported_chain_id=${reported}`;
-        }
-      }
-
-      if (verdict === "ok") {
-        const blockRes = await jsonRpc(fetchFn, url, "eth_getBlockByNumber", [
-          toHexBlock(startBlock),
-          false,
-        ]);
-        if (blockRes.httpStatus === 429) {
-          verdict = "rate_limited";
-          detail = `http ${blockRes.httpStatus}`;
-        } else if (blockRes.body.error) {
-          verdict = classifyRpcFailure(blockRes.httpStatus, blockRes.body);
-          detail = blockRes.body.error.message;
-        } else if (blockRes.body.result == null) {
+        const block = blockRes.body.result as { number?: string };
+        const got = Number.parseInt(String(block.number), 16);
+        if (got !== startBlock) {
           verdict = "history_pruned";
-          detail = `eth_getBlockByNumber(${startBlock}) returned null`;
-        } else {
-          const block = blockRes.body.result as { number?: string };
-          const got = Number.parseInt(String(block.number), 16);
-          if (got !== startBlock) {
-            verdict = "history_pruned";
-            detail = `block_number_mismatch got=${got} want=${startBlock}`;
-          }
+          detail = `block_number_mismatch got=${got} want=${startBlock}`;
         }
       }
-
-      if (verdict === "ok") {
-        const logsRes = await jsonRpc(fetchFn, url, "eth_getLogs", [
-          {
-            fromBlock: toHexBlock(startBlock),
-            toBlock: toHexBlock(toBlock),
-            address: addresses,
-          },
-        ]);
-        if (logsRes.httpStatus === 429) {
-          verdict = "rate_limited";
-          detail = `http ${logsRes.httpStatus}`;
-        } else if (logsRes.body.error) {
-          verdict = classifyRpcFailure(logsRes.httpStatus, logsRes.body);
-          detail = logsRes.body.error.message;
-        } else if (!Array.isArray(logsRes.body.result)) {
-          verdict = "rpc_error";
-          detail = "eth_getLogs result is not an array";
-        } else if (logsRes.body.result.length === 0) {
-          verdict = "empty_reference";
-          detail = "eth_getLogs returned no logs for registry addresses";
-          logSet = canonicalizeLogs(logsRes.body.result);
-        } else {
-          logSet = canonicalizeLogs(logsRes.body.result);
-        }
-      }
-    } catch (err) {
-      verdict = "unreachable";
-      detail = err instanceof Error ? err.message : String(err);
     }
 
-    if (verdict === "ok" && logSet !== undefined) {
-      if (referenceLogSet === undefined) {
-        referenceLogSet = logSet;
-      } else if (logSet !== referenceLogSet) {
-        verdict = "log_set_mismatch";
-        detail = "eth_getLogs result differs from first provider in the list";
+    if (verdict === "ok") {
+      const logsRes = await jsonRpc(fetchFn, url, "eth_getLogs", [
+        {
+          fromBlock: toHexBlock(startBlock),
+          toBlock: toHexBlock(toBlock),
+          address: addresses,
+        },
+      ]);
+      if (logsRes.httpStatus === 429) {
+        verdict = "rate_limited";
+        detail = `http ${logsRes.httpStatus}`;
+      } else if (logsRes.body.error) {
+        verdict = classifyRpcFailure(logsRes.httpStatus, logsRes.body);
+        detail = logsRes.body.error.message;
+      } else if (!Array.isArray(logsRes.body.result)) {
+        verdict = "rpc_error";
+        detail = "eth_getLogs result is not an array";
+      } else if (logsRes.body.result.length === 0) {
+        verdict = "empty_reference";
+        detail = "eth_getLogs returned no logs for registry addresses";
       }
     }
+  } catch (err) {
+    verdict = "unreachable";
+    detail = err instanceof Error ? err.message : String(err);
+  }
 
-    // First successful empty set already marked empty_reference; later empty
-    // against a non-empty reference is a mismatch; later empty with no prior
-    // ok reference stays empty_reference.
-    if (verdict === "empty_reference" && referenceLogSet !== undefined) {
-      verdict = "log_set_mismatch";
-      detail = "eth_getLogs empty while prior provider returned logs";
-    }
-
-    providers.push({
+  const providers: PonderRpcProviderResult[] = [
+    {
       url,
       chainId,
       verdict,
       ...(detail ? { detail } : {}),
-    });
-  }
+    },
+  ];
 
   return {
     chainId,
@@ -361,12 +337,13 @@ export async function probePonderRpcCapability(
   };
 }
 
+/** Deploy preflight: start block of every commercial chain through eRPC. */
 export async function probeAllCommercialPonderRpcs(
   deps?: PonderRpcProbeDeps,
 ): Promise<PonderRpcProbeResult[]> {
   const out: PonderRpcProbeResult[] = [];
   for (const chainId of commercialPonderProbeChainIds()) {
-    out.push(await probePonderRpcCapability(chainId, deps));
+    out.push(await probeErpcEndToEnd(chainId, deps));
   }
   return out;
 }

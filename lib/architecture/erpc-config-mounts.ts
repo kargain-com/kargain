@@ -22,6 +22,16 @@ export const ERPC_CONFIG_MOUNT_PATHS = [
 
 export type ErpcConfigMountPath = (typeof ERPC_CONFIG_MOUNT_PATHS)[number];
 
+/**
+ * Production Compose mounts only the production entry's static-import closure
+ * (ADR 0022 §h / #145). Evidence harness mounts the full owner list.
+ */
+export const ERPC_PRODUCTION_CONFIG_MOUNT_PATHS = [
+  "lib/architecture/erpc-writer-transport.ts",
+  "lib/architecture/erpc-upstream-config.ts",
+  "scripts/erpc/config/production.ts",
+] as const satisfies readonly ErpcConfigMountPath[];
+
 /** Container workdir that preserves relative imports between mounted files. */
 export const ERPC_CONFIG_CONTAINER_ROOT = "/work" as const;
 

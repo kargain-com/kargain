@@ -32,6 +32,29 @@ services:
     networks:
       - kargain
 
+  # Commercial RPC proxy (ADR 0022 / #145). Internal network only — no host publish.
+  # Image pin: lib/architecture/erpc-pin.ts. Mounts: ERPC_PRODUCTION_CONFIG_MOUNT_PATHS.
+  # The pinned image is distroless (no shell/HTTP client), so Compose cannot run an
+  # in-container HTTP probe; start order is service_started. HTTP /healthcheck is
+  # waited on by deploy/evidence clients that have curl (see OPERATIONS).
+  erpc:
+    <<: *default-logging
+    image: ghcr.io/erpc/erpc@sha256:06dfeda4e244bc20e2d194ee86fd72ee5cef64136a1a37872e6cf549a96a277d
+    restart: always
+    working_dir: /work
+    volumes:
+      - ./lib/architecture/erpc-writer-transport.ts:/work/lib/architecture/erpc-writer-transport.ts:ro
+      - ./lib/architecture/erpc-upstream-config.ts:/work/lib/architecture/erpc-upstream-config.ts:ro
+      - ./scripts/erpc/config/production.ts:/work/scripts/erpc/config/production.ts:ro
+    command:
+      [
+        "/erpc-server",
+        "--config",
+        "/work/scripts/erpc/config/production.ts",
+      ]
+    networks:
+      - kargain
+
   # The writer tag is the only pointer to the running image; each writer image
   # carries its own DATABASE_SCHEMA (ADR 0016 §c). build: is for local use.
   ponder:
@@ -44,6 +67,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      erpc:
+        condition: service_started
     env_file:
       - .env
     environment: &ponder-environment
