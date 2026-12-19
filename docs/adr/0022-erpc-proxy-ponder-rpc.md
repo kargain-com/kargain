@@ -82,17 +82,17 @@ A rate budget alone does not keep tip traffic off a full-history peer: that peer
 
 eRPC’s own state poller uses `eth_getBlockByNumber` with `params:["…", false]` (header only — `architecture/evm/evm_state_poller.go` L2817), not full transactions.
 
-**State poller tax (from source):** each poll tick asks for **latest and finalized concurrently**, and checks `eth_syncing` until `FullySyncedThreshold` (4) consecutive synced answers (`architecture/evm/evm_state_poller.go` L502–~600; threshold at L29). After sync, steady tax is **2 requests per tick**. Default interval is 30 s (`common/defaults.go` L2175–2179) → **240 req/h per upstream with the default interval**.
+**State poller tax (from source):** each poll tick asks for **latest and finalized concurrently**, and checks `eth_syncing` until `FullySyncedThreshold` (4) consecutive synced answers (`architecture/evm/evm_state_poller.go` L502–~600; threshold at L29). After sync, steady tax is **2 requests per tick**. Default interval is 30 s (`common/defaults.go` L2175–2179) → **240 req/h per upstream with the default interval**. *Superseded by the correction of 2026-12-19 (#157) at the end of §d: the poll is request-driven, once per block.*
 
-**Correction (2026-12-17) — tip path sized.** Writer tip ≈ **3600 req/h per chain** (1 s poll, #140 / #141). Each **primary** budget must carry tip + that upstream’s poller tax: `3600 + 240 + margin` → **`maxCount: 10000`, `period: 1h`**. Primaries keep the default state-poller interval (tip vote must be fresh).
+**Correction (2026-12-17) — tip path sized.** Writer tip ≈ **3600 req/h per chain** (1 s poll, #140 / #141). Each **primary** budget must carry tip + that upstream’s poller tax: `3600 + 240 + margin` → **`maxCount: 10000`, `period: 1h`**. Primaries keep the default state-poller interval (tip vote must be fresh). *Superseded by the correction of 2026-12-19 (#157): keyless primaries carry no Kargain budget.*
 
-**Correction (2026-12-17, #145 cutover evidence) — measured Base tip-on-primary.** A 600 s tip-poll sample through production eRPC (`eth_getBlockByNumber(["latest"], true)` at 1 Hz, concurrent with a fresh-DB backfill) measured Base Sepolia tip on `84532-publicnode` at **596 / 600 s ≈ 3576/h**, with protected tip delta **0** on Base. **Primary `10000/h` still covers tip + poller + margin when the primary is healthy.**
+**Correction (2026-12-17, #145 cutover evidence) — measured Base tip-on-primary.** A 600 s tip-poll sample through production eRPC (`eth_getBlockByNumber(["latest"], true)` at 1 Hz, concurrent with a fresh-DB backfill) measured Base Sepolia tip on `84532-publicnode` at **596 / 600 s ≈ 3576/h**, with protected tip delta **0** on Base. **Primary `10000/h` still covers tip + poller + margin when the primary is healthy.** *Superseded by the correction of 2026-12-19 (#157): the 1 Hz sample counted only `latest`; the writer also fetches every skipped block by number.*
 
 **Correction (2026-12-18, #145 / PR #152):** Tip-sample rows that assumed two Eth primaries (including thirdweb) are withdrawn. Eth tip → protected under sole-primary pressure remains the named sole-primary failure mode (tip hits protected budget → exit-75). No budget constant change.
 
-**Decision — protected `statePollerInterval: 5m`** (`common/config.go` L1496). Steady poller tax: `2 × 12 ticks/h = 24/h`. **Cost:** protected’s observed tip/finalized can lag up to ~5 m. Acceptable: tip preference is score-based on primaries; protected `blockAvailability.lower` is a static floor; protected is not the tip vote. **`skipStatePoller` is not used** on protected — that would drop known-block state entirely (`common/config.go` L1528–1535).
+**Decision — protected `statePollerInterval: 5m`** (`common/config.go` L1496). Steady poller tax: `2 × 12 ticks/h = 24/h`. **Cost:** protected’s observed tip/finalized can lag up to ~5 m. Acceptable: tip preference is score-based on primaries; protected `blockAvailability.lower` is a static floor; protected is not the tip vote. **`skipStatePoller` is not used** on protected — that would drop known-block state entirely (`common/config.go` L1528–1535). *The poller arithmetic is superseded by the correction of 2026-12-19 (#157); the 5 m interval stays, for the reason given there.*
 
-**Protected request budget** (no tip room — correction 2026-12-17; the former “failover tip room 60/h” cannot carry tip at 3600/h and is removed):
+**Protected request budget** (no tip room — correction 2026-12-17; the former “failover tip room 60/h” cannot carry tip at 3600/h and is removed). *Derivation superseded by the correction of 2026-12-19 (#157): the poller takes no permit, and the 24/h is restart and preflight room.*
 
 | Component | Count |
 |---|---|
@@ -102,9 +102,90 @@ eRPC’s own state poller uses `eth_getBlockByNumber` with `params:["…", false
 
 This protects the Tenderly gateway’s daily **byte** budget (Context 3): tip full-tx stays on primaries; poller headers are small; there is no tip allocation on the protected counter. Using Context 3’s tip measurement (~8 MB / 10 min ≈ 1.15 GB/day if tip egress hits one address unchecked), keeping full-tx tip off the gateway is what keeps that source under 1 GB/day.
 
-**When a primary budget is spent or the sole primary of a chain refuses:** tip may reach protected and spend its tight budget quickly → eRPC returns `ErrUpstreamRateLimitRuleExceeded` (HTTP 429) → writer exit-75.
+**When a primary budget is spent or the sole primary of a chain refuses:** tip may reach protected and spend its tight budget quickly → eRPC returns `ErrUpstreamRateLimitRuleExceeded` (HTTP 429) → writer exit-75. *Corrected 2026-12-19 (#157):* there is no primary budget. A registered but failing sole primary no longer sends tip to protected (§d correction item 4). Tip reaches protected only when no primary of the chain is registered.
 
 **Correction (2026-12-18, #145 / PR #152):** Production has one primary per commercial chain, so tip failover is **not** primary→primary today. When the sole primary is healthy, tip stays on it (Docker harness: tip on primary only; protected budget sees no tip reads). When the sole primary fails, tip hits protected — the named exit-75 failure mode until recovery. A second primary (and primary→primary failover) returns only after `pnpm erpc:upstream-probe` admits another keyless peer.
+
+**Correction (2026-12-19, #157) — budgets and poller follow measured traffic.** This supersedes, in §d: the state-poller tax (30 s, 2 requests per tick, 240/h); the primary `10000/h` and its `3600 + 240 + margin` derivation; and the poller row of the protected budget. Inputs:
+- the steady-state sample posted on #157 (production `d30cce7`, 15 minutes starting 90 s after an eRPC restart, before any budget was reached);
+- Ponder `0.18.2` source;
+- eRPC source pinned at `0.6.0`;
+- keyless local runs of the pinned image (#157 PR Evidence).
+
+The constants live only in [`lib/architecture/erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts). This ADR records how they are derived; it is not a second copy of them.
+
+1. **Measured basis.**
+   - **Block times.** Base Sepolia has produced a block every 200 ms since the Denim upgrade (21 Oct 2026, around block 48 418 650), measured from on-chain timestamps on three keyless providers. Ethereum Sepolia produces one about every 12.8 s. eRPC's healthcheck figure, `blockTimeMs: 201`, is correct.
+   - **The poll is driven by requests.** While a client has read `latest` within the last 2 W, the network's block clock runs and asks for a head at every block (`architecture/evm/head_clock.go:1118–1139`). A voter polled once a block or more often always has budget. When no voter has budget, the fetch goes to any candidate (`:1056–1115`). `statePollerInterval` therefore does not bound a network that clients read. A local run with one Base Sepolia primary measured a poller of 168/h with no client, and 13 752/h with a 1 Hz `latest` client.
+   - **Counters count real sends.** The budget check (`upstream/upstream.go:682–710`) runs before the request counter (`:847`).
+   - **Head-ask fetches take no budget permit.** These are the `latest` and numbered head fetches (`architecture/evm/evm_state_poller.go:989`, `:1306`; skip at `upstream/upstream.go:682`). Catch-up tracker fetches take a permit only while the budget is more than half free (`architecture/evm/chain_fetch.go:98–100`; `upstream/upstream.go:691–693`).
+2. **Poller debounce: not expressible on the pinned eRPC.** The bound would be derived from the writer's `latest` poll interval: tip fresher than one poll has no reader. That interval is Ponder's default 1 000 ms (`ponder/dist/esm/build/config.js:697`) until #141 owns it. But `statePollerDebounce` only spaces the clock's tail fires (`architecture/evm/head_clock.go:1677–1684`); it does not change the per-block fire that a client's `latest` read keeps alive (`:1118–1139`). Measured on the Base Sepolia primary with `statePollerDebounce: "1s"`, the poller ran at 14 088/h, against 13 752/h without it. **No `statePollerDebounce` is configured.** The design load below carries the poller at one header per block instead.
+3. **Primary design load.**
+
+   On Base Sepolia, per hour:
+
+   | Source | Derivation (Ponder `0.18.2`) | Per hour | Sample |
+   |---|---|---|---|
+   | Writer `eth_getBlockByNumber("latest", true)` | one per polling interval, 1 000 ms (`build/config.js:697`; poll loop `rpc/index.js:522–538`) | 3 600 | 17 860 (both rows) |
+   | Writer `eth_getBlockByNumber(n, true)` | every block between two polls is fetched by number (`sync-realtime/index.js:715–732`): 5 blocks per second, minus the one `latest` | 14 400 | (in the row above) |
+   | Writer `eth_getLogs` by `blockHash` | only when the block's bloom matches a source (`sync-realtime/index.js:105–134`) | measured | 580 |
+   | eRPC poller headers (`false`) | one per block while the writer reads `latest` (item 1) | at most 18 000 | 15 356 |
+   | Chain tracker and probe | measured | measured | 16 |
+   | **Total** | | **at most 36 600** | **33 812** |
+
+   The response volume is measured from 20 blocks near the tip. A full-transaction block averages 8.3 KB (p90 11.3 KB), so the writer receives about 150 MB/h. A header averages 2.2 KB, so the poller receives about 40 MB/h at most.
+
+   On Ethereum Sepolia the sample is:
+   - writer: 3 544 block fetches and 92 `eth_getLogs` per hour;
+   - poller: 132 per hour;
+   - probe: 8 per hour;
+   - total: about 3 776 per hour.
+
+   A full block there averages 358 KB (p90 483 KB), so the writer receives about 1.3 GB/h.
+
+   After a writer restart, Ponder catches up with up to `MAX_QUEUED_BLOCKS = 50` by-number fetches per poll (`sync-realtime/index.js:12`, `:715–732`). That is about 180 000/h while it catches up.
+
+   **Decision: keyless primaries carry no Kargain budget.** A keyless primary has no published quota for a budget to model, and any budget near this load is an outage of our own making: the `d30cce7` table ran out about 18 minutes after a restart. A provider's real refusal reaches eRPC as a capacity error. eRPC then fails over to another primary; with a sole primary, the writer fails with exit 75 as named in §b. Normal operation, restart catch-up and a deploy preflight therefore cannot reach a primary budget, because none exists.
+4. **Protected rows: kept off tip and off request-driven polls by eRPC's own controls.**
+   - **Selection policy per finality.** Each network sets `selectionPolicy.evalScope: "network-finality"` (`common/config.go:3585–3609`). The request path evaluates the slot for the request's finality (`erpc/networks.go:2721–2734`).
+     - The policy keeps the default health excludes and score order (`internal/policy/default_policy.js`).
+     - It then drops every upstream tagged `role:protected` unless `ctx.finality === "finalized"`. Tags are an upstream field (`common/config.go:1020`) that the policy reads as `u.tags` (`internal/policy/eval.go:332–345`).
+     - Tip reads (`realtime`), by-number reads near the tip (`unfinalized`) and by-hash reads (`unknown`) never list a protected row. Start-block and below-floor history reads (`finalized`) still do.
+   - **No head-clock vote.** The head clock's voters come from the policy's wildcard eligible set (`erpc/networks.go:810–820`, `:950–964`). While the policy lists any upstream, a protected row is not a voter, so request-driven polls never reach it. Its own poller runs at its `statePollerInterval: 5m`, which stays in place for that reason. These polls are head asks and take no budget permit (item 1).
+   - **No shadow probes.** Each protected row sets `routing.probe: "off"` (`common/config.go:1081–1101`).
+   - **Controls considered and not used:**
+     - *`skipStatePoller`*: the `eth_getLogs` range hook needs the row's polled head (`architecture/evm/block_range.go:42–69`). With it set, protected history `eth_getLogs` was refused in the local run.
+     - *A static `blockAvailability.upper`*: no measured effect. With the primary unreachable, tip still reached the protected row. It also does not gate `eth_getLogs` by `blockHash`, which is never range-checked (`architecture/evm/eth_getLogs.go:518–523`; `erpc/networks.go:4845–4850`).
+   - **Measured, both chains, primaries healthy.** In the local run no tip, by-number or by-hash read reached either protected row. Each protected poller ran at 24/h, and history reads were served by the protected rows.
+
+     Under the `d30cce7` table and default policy, the same traffic sent tip reads (60/h) and polls (4 968/h) to the protected row, plus 2 of 9 by-hash `eth_getLogs`. That explains the sample's 212/h of writer reads and 2 340/h of polls on `84532-tenderly`.
+   - **What the pinned eRPC cannot guarantee:**
+     - *An empty policy list.* When the policy lists no upstream, the request path falls back to registration order (`erpc/networks.go:2736–2742`) and every upstream votes (`:960–963`). This happens when no primary of the chain is registered, for example after a bootstrap failure.
+
+       In the local run with the primary unreachable, the protected row served every tip read, and its poller ran at 17 160/h. This is the sole-primary failure named in §b: tip spends the protected budget, eRPC refuses, and the writer exits 75.
+
+       A primary that is registered but failing does not trigger this. The policy keeps it (`whenEmpty`) and still drops protected rows, so tip errors without spending the protected budget.
+     - *A cold finality slot.* Until a slot's first evaluation, the engine serves the wildcard slot's list (`internal/policy/engine.go:400–403`), which has no protected row. A history read in the first seconds after an eRPC start is therefore refused: measured at 10 s as `block not available`, then served.
+
+       Ponder's start retry (Context 1) covers a writer start. A deploy preflight run immediately after the deploy recreates eRPC (§h) can be refused. The harness follow-up in §j runs that sequence.
+5. **What is left on the protected budget.** The protected budget is `budget-tenderly-gateway`, one counter shared by both chains (correction of 2026-12-17). It now counts only these reads:
+
+   | Event | Base Sepolia | Ethereum Sepolia |
+   |---|---|---|
+   | Writer start: start-block read (`ponder/dist/esm/runtime/index.js:39–56`) | 1 per eRPC process lifetime; later starts hit the §e cache | 0, because the primary's floor is 0; 1 if the primary refuses |
+   | Deploy preflight (`scripts/lib/ponder-rpc-probe.ts:441–483`): start block, then `eth_getLogs` over the writer window | 2 | 1: the primary refused the 1 000-block start window in the local run, and Tenderly served it |
+   | Poller, tip, request-driven polls | 0: head asks take no permit; tip and polls are excluded by item 4 | 0 |
+
+   A deploy that recreates eRPC (§h) therefore costs at most 6 protected requests: the preflight's 2 + 2 (counting the Ethereum Sepolia start block if the primary refuses) and the writer start's 1 + 1.
+
+   The budget is the planned backfill room of 60/h (unchanged, §i) plus 24/h, which covers four such deploys or cold writer restarts in one hour (4 × 6). That gives `maxCount: 84`, `period: 1h`: the value is unchanged, the derivation is new.
+   - In normal operation the protected budget receives no permit requests.
+   - A writer restart uses at most 2 of the 24.
+   - A deploy uses at most 6 of the 24.
+6. **Owner.** [`lib/architecture/erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts) remains the sole home of the policy, tags, probe mode, intervals and the protected budget. The owner-module follow-up in §j:
+   - removes `ERPC_PRIMARY_BUDGET_MAX_COUNT`, `ERPC_PRIMARY_BUDGET_PERIOD` and the per-primary budgets;
+   - rewrites the derivation comment of `ERPC_PROTECTED_BUDGET_MAX_COUNT`;
+   - moves the harness tables in `scripts/erpc-adr-evidence/config/` to the same shape.
 
 ### e. Cache
 
@@ -116,6 +197,11 @@ This protects the Tenderly gateway’s daily **byte** budget (Context 3): tip fu
   - Size eviction of the start block: **costs one history re-read** for that block.
   - eRPC process restart (deploy or host reboot): **costs one history read per chain** to re-warm.
 - **Residual:** an eRPC restart while the history provider refuses → start/preflight fail until history recovers.
+- **Correction (2026-12-19, #157):** the cache stores finalized answers only.
+  - The writer's tip reads (`realtime` and `unfinalized`) are never cached, so the cache absorbs none of the per-block load in §d. That load is carried by the primaries, uncached.
+  - What the cache does carry is the protected budget's restart allowance in §d: the Base Sepolia start block is read from the protected row once per eRPC process lifetime, and every later writer start in that lifetime is a cache hit.
+  - Size eviction of the start block, or an eRPC restart, costs one protected read per chain whose start block is below its primary's floor. This is counted in the restart and preflight room of the protected budget (§d).
+  - After an eRPC start there is a second residual: the selection policy's finality slot is cold, so the first history read can be refused before the slot's first evaluation (§d).
 - **Ponder** keeps `ponder_rpc_cache_1` ([ADR 0011](./0011-ponder-0-18-upgrade.md)) as the indexer's pipeline cache — sole owner of that fact. eRPC memory cache is a transport edge for the process lifetime; never a second permanent history store on disk.
 - **One owner per fact:** eRPC memory owns transport-edge answers for the process lifetime; Ponder owns indexer-pipeline caching. Neither replaces the other; never drop `ponder_rpc_cache_1`.
 
@@ -161,6 +247,22 @@ What eRPC *does* split is a range larger than an upstream's `getLogsAutoSplittin
 
 1. **Harness** — [#144](https://github.com/kargain-com/kargain/issues/144): port planted cases onto the real admission/probe owners.
 2. **Implementation** — [#145](https://github.com/kargain-com/kargain/issues/145): production Compose eRPC with in-process memory cache, eRPC TypeScript config importing `erpc-writer-transport`, wire `ponder-env`, amend `ponder-rpc-capability`, delete `PONDER_RPC_URLS_*` and `PONDER_GETLOGS_BLOCK_RANGE_*`, probe/preflight/docs, reindex at cutover.
+3. **Harness for the 2026-12-19 correction** (follow-up, filed after this correction merges). It replaces the scripted request stream of `scripts/erpc-adr-evidence/writer-client.mjs`, whose traffic assumption is what failed.
+   - **Writer:** the real Ponder writer image built from the PR head, with a local Postgres. The harness eRPC is reachable from the writer's network as `erpc:4000` (`lib/architecture/erpc-writer-transport.ts`).
+   - **Mock upstreams:** they advance a head for both commercial chains at their real block times, 200 ms on Base Sepolia and about 12 s on Ethereum Sepolia, starting from the registry start blocks. They answer every method the writer and the eRPC poller call.
+   - **Run:** the run includes a writer restart, and an eRPC recreate followed at once by `pnpm ponder:rpc-probe` (the cold-slot residual in §d).
+   - **Reference case:** the `erpc-upstream-config.ts` table at `d30cce7` must go red with `ErrUpstreamRateLimitRuleExceeded`.
+   - **Planted cases:**
+     - a primary budget below the §d design load;
+     - a protected row reachable by tip (the finality filter removed from the policy);
+     - a poller debounce shorter than the writer's poll interval. §d item 2 shows the pinned eRPC's debounce does not change request-driven load, so the harness must show whether this case can turn red, and report it as not expressible if it cannot.
+4. **Owner-module change for the 2026-12-19 correction** (follow-up, after the harness). [`lib/architecture/erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts) and its builder get:
+   - the per-network finality selection policy;
+   - the `role:protected` tag and `routing.probe: "off"` on protected rows;
+   - no budget on primaries, deleting `ERPC_PRIMARY_BUDGET_MAX_COUNT`, `ERPC_PRIMARY_BUDGET_PERIOD` and the per-primary budget ids;
+   - the protected budget's derivation comment, rewritten per §d item 5.
+
+   `test/erpc-upstream-config-policy.test.ts` and the harness tables move with it. The implementation binds to the merged harness and does not weaken it.
 
 ## One rejected alternative and why
 
@@ -168,10 +270,12 @@ What eRPC *does* split is a range larger than an upstream's `getLogsAutoSplittin
 
 ## Consequences
 
-- Primaries (full-history or head-floor) carry tip under budgets sized for 3600/h + poller; protected peers stay low-score under an 84/h budget with no tip room; hash requests that fail-open still fail closed on admitted refusal shapes.
+- Primaries (full-history or head-floor) carry tip under budgets sized for 3600/h + poller; protected peers stay low-score under an 84/h budget with no tip room; hash requests that fail-open still fail closed on admitted refusal shapes. *Corrected 2026-12-19 (#157):* keyless primaries carry no Kargain budget; their design load is the measured per-block load in §d, at most about 36 600/h on Base Sepolia. Protected rows are excluded by the finality selection policy from every request that is not `finalized`, and are not head-clock voters; their 84/h budget counts only history, restart and preflight reads. That exclusion fails open only when no primary of the chain is registered.
 - Cross-floor `eth_getLogs` is served whole by a covering upstream; per-upstream splitting only addresses provider window limits.
 - In-process cache (`ttl: 0`, size-bounded) covers writer restarts for the process lifetime; eRPC restart re-warms from a covering upstream once per chain; no eRPC secret; no second permanent history store.
-- Protected `statePollerInterval: 5m` and budget (84/h) leave room after poller tax without tip; score routing keeps full-tx tip on primaries while any are healthy so gateway byte egress stays under Context 3’s daily budget; spent request budget → refuse → writer exit-75.
+- Protected `statePollerInterval: 5m` and budget (84/h) leave room after poller tax without tip; score routing keeps full-tx tip on primaries while any are healthy so gateway byte egress stays under Context 3’s daily budget; spent request budget → refuse → writer exit-75. *Corrected 2026-12-19 (#157):*
+  - The 5 m interval bounds only the protected row's own poll (24/h, no budget permit). The poller arithmetic is withdrawn.
+  - Request-driven polls run once per block on the primaries. They cannot be bounded by a debounce on the pinned eRPC (§d).
 - Commercial RPC URLs and writer ranges leave `.env` via one git owner; provider churn stays outside the indexing identity; cutover is one reindex.
 - **This ADR PR** ships the decision, the pin owner, the writer-transport owner, and the Docker harness (sole executable model). It does not cut over production Compose — that is #145.
 - Follow-up work in Decision §j is out of scope for this ADR PR.
