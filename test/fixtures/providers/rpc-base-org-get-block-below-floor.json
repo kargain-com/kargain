@@ -1,0 +1,8 @@
+{
+  "jsonrpc": "2.0",
+  "id": 1,
+  "error": {
+    "code": 4444,
+    "message": "pruned history unavailable: requested 60499999, earliest available 60500000"
+  }
+}

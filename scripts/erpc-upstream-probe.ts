@@ -2,8 +2,6 @@
  * CLI: probe the production eRPC upstream table (ADR 0022 §b).
  * Exit 0 only when every table upstream is admitted under its role.
  * Human diagnostics on stderr; one JSON summary line on stdout.
- *
- * Same admission owner as `pnpm ponder:rpc-probe` after #145.
  */
 import {
   probeErpcUpstreamTable,
@@ -16,9 +14,11 @@ async function main(): Promise<void> {
   for (const result of results) {
     for (const u of result.upstreams) {
       process.stderr.write(
-        `erpc-upstream-probe chain=${result.chainId} id=${u.id} role=${u.role} url=${u.url} verdict=${u.verdict} admitted=${u.admitted}${
+        `erpc-upstream-probe chain=${result.chainId} id=${u.id} role=${u.role} url=${u.url} verdict=${u.verdict} admitted=${u.admitted} configuredFloor=${u.configuredFloor}${
           u.measuredFloor != null ? ` measuredFloor=${u.measuredFloor}` : ""
-        }${u.detail ? ` detail=${u.detail}` : ""}\n`,
+        }${u.head != null ? ` head=${u.head}` : ""}${
+          u.detail ? ` detail=${u.detail}` : ""
+        }\n`,
       );
     }
     if (!result.ok) allOk = false;

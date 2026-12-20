@@ -1251,7 +1251,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     id: "ponder-rpc-capability",
     owner:
       "scripts/lib/ponder-rpc-probe.ts · scripts/lib/ponder-env.ts · lib/architecture/erpc-writer-transport.ts · lib/architecture/erpc-upstream-config.ts",
-    rule: "Writer commercial RPC is erpc-writer-transport (commercialErpcRpcUrl + getLogs range); upstream admission reads the production table (ADR 0022 §b: primary vs protected; null/empty never admitted) via pnpm ponder:rpc-probe / pnpm erpc:upstream-probe; deploy preflight proves each commercial start block through eRPC; eRPC error causes name budget_exhausted (refuses) vs history_pruned vs ADR 0013 rate_limited (does not refuse); no PONDER_RPC_URLS_* / PONDER_GETLOGS_BLOCK_RANGE_*; no URL defaults; no maxRequestsPerSecond",
+    rule: "Writer commercial RPC is erpc-writer-transport (commercialErpcRpcUrl + getLogs range); upstream admission reads the production table (ADR 0022 §b: primary vs protected; null/empty never admitted) via pnpm erpc:upstream-probe; deploy preflight proves each commercial start block through eRPC; eRPC error causes name budget_exhausted (refuses) vs history_pruned vs ADR 0013 rate_limited (does not refuse); no PONDER_RPC_URLS_* / PONDER_GETLOGS_BLOCK_RANGE_*; no URL defaults; no maxRequestsPerSecond",
     guardTests: [
       "ponder-rpc-probe.test.ts",
       "ponder-rpc-runtime-policy.test.ts",

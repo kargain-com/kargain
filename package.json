@@ -51,7 +51,6 @@
     "svm-projection:replay-digest": "node --import tsx scripts/svm-projection-replay-digest.ts",
     "postcompile": "pnpm abis:export",
     "ponder:config": "node --import tsx scripts/ponder-config.ts",
-    "ponder:rpc-probe": "node --import tsx scripts/ponder-rpc-probe.ts",
     "erpc:upstream-probe": "node --import tsx scripts/erpc-upstream-probe.ts",
     "provider:canaries": "node --import tsx scripts/provider-canaries.ts",
     "indexer:liveness": "node --import tsx scripts/indexer-liveness.ts",

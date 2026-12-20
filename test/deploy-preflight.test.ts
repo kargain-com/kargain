@@ -619,7 +619,7 @@ describe("ADR 0013 preflight refuses on provider evidence", () => {
 
   it("maintainer CLI child process exits 1 when a provider answers 429", () => {
     // CLI has no fetch dep; preload patches global fetch before the probe runs.
-    const dir = mkdtempSync(join(tmpdir(), "ponder-rpc-probe-429-"));
+    const dir = mkdtempSync(join(tmpdir(), "erpc-upstream-probe-429-"));
     const preload = join(dir, "fetch-429.mjs");
     writeFileSync(
       preload,
@@ -646,7 +646,7 @@ describe("ADR 0013 preflight refuses on provider evidence", () => {
           pathToFileURL(preload).href,
           "--import",
           "tsx",
-          "scripts/ponder-rpc-probe.ts",
+          "scripts/erpc-upstream-probe.ts",
         ],
         {
           cwd: ROOT,
