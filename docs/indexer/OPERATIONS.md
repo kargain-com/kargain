@@ -225,7 +225,7 @@ Every `process.env` read in the indexing closure is classified `database`, `tran
 1. Build the base image; compute both identities; validate the state.
 2. Ensure Compose `erpc` (configuration identity + `/healthcheck` for every commercial network). Writer unchanged does **not** skip this.
 3. Executable identity equals `current` → `outcome=unchanged`, writer does not restart; retention runs.
-4. Otherwise preflight (eRPC start-block probe, refused keys), derive the writer image, switch: write `switching`, retag, `up -d --no-build --force-recreate ponder`, require any `/ready` answer within 90s.
+4. Otherwise preflight (eRPC start-block probe, chain block-time check, refused keys), derive the writer image, switch: write `switching`, retag, `up -d --no-build --force-recreate ponder`, require any `/ready` answer within 90s.
    - Answered → commit the state, run retention, wait up to 600s for `/ready` 200 (`switch=ready` or `switch=catching_up`).
    - Not answered → `ponder_did_not_become_ready`; the tag returns to `current` (`outcome=returned`, exit 1). The failed commit's schema is left empty or partial and is dropped by retention.
 

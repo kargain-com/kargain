@@ -83,12 +83,15 @@ function happyFetch(): typeof fetch {
       );
     }
     if (body.method === "eth_getBlockByNumber") {
-      const blockHex = (body.params[0] as string) ?? "0x0";
+      const url = String(input);
+      const chainId = url.includes(`/evm/${SPOKE_CHAIN_ID}`)
+        ? SPOKE_CHAIN_ID
+        : SEPOLIA_CHAIN_ID;
       return new Response(
         JSON.stringify({
           jsonrpc: "2.0",
           id: 1,
-          result: { number: blockHex },
+          result: blockResult(chainId, body.params[0]),
         }),
         { status: 200, headers: { "content-type": "application/json" } },
       );
@@ -163,6 +166,27 @@ function startHexForUrl(url: string): string {
   return `0x${commercialIndexFromBlock(chainIdForUrl(url)).toString(16)}`;
 }
 
+const SAMPLE_HEAD = 50_000_000;
+
+function sampleBlockTimeMs(chainId: number): number {
+  return chainId === SEPOLIA_CHAIN_ID ? 200 : 12_000;
+}
+
+function blockResult(
+  chainId: number,
+  tag: unknown,
+): { number: string; timestamp: string } {
+  const number =
+    tag === "latest" || tag === undefined
+      ? SAMPLE_HEAD
+      : Number.parseInt(String(tag), 16);
+  const timestamp = Math.floor((number * sampleBlockTimeMs(chainId)) / 1000);
+  return {
+    number: `0x${number.toString(16)}`,
+    timestamp: `0x${timestamp.toString(16)}`,
+  };
+}
+
 function sampleLog(address = "0x0000000000000000000000000000000000000001") {
   return {
     address,
@@ -206,7 +230,7 @@ function happyProvider(url: string, overrides?: {
   getLogsStatus?: number;
   rateLimitAll?: boolean;
 }): (method: string, params: unknown[]) => RpcOut | "throw" {
-  return (method) => {
+  return (method, params) => {
     if (overrides?.rateLimitAll) {
       return {
         httpStatus: 429,
@@ -223,6 +247,13 @@ function happyProvider(url: string, overrides?: {
     if (method === "eth_getBlockByNumber") {
       if (overrides?.blockError) return { error: overrides.blockError };
       if (overrides?.blockNull) return { result: null };
+      const requested = params[0];
+      if (
+        requested === "latest" ||
+        (typeof requested === "string" && requested !== startHexForUrl(url))
+      ) {
+        return { result: blockResult(chainIdForUrl(url), requested) };
+      }
       return { result: { number: startHexForUrl(url) } };
     }
     if (method === "eth_getLogs") {
@@ -390,6 +421,47 @@ describe("deploy-preflight ponder script", () => {
     assert.doesNotMatch(joined, /deploy_evidence/);
   });
 
+  it("planted oversized assumed block time refuses with block_time_exceeds_chain", async () => {
+    const { lines, write } = captureWrite();
+    const fastFetch: typeof fetch = async (input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        method: string;
+        params: unknown[];
+      };
+      if (body.method === "eth_getBlockByNumber") {
+        const url = String(input);
+        const chainId = chainIdForUrl(url);
+        const tag = body.params[0];
+        if (tag === "latest" || (typeof tag === "string" && tag !== startHexForUrl(url))) {
+          const number =
+            tag === "latest" ? SAMPLE_HEAD : Number.parseInt(String(tag), 16);
+          const timestamp = Math.floor((number * 50) / 1000);
+          return jsonRpcResponse({
+            result: {
+              number: `0x${number.toString(16)}`,
+              timestamp: `0x${timestamp.toString(16)}`,
+            },
+          });
+        }
+      }
+      return happyFetch()(input, init);
+    };
+    const code = await runPonderDeployPreflight({
+      evaluateConfig: async () => ({}),
+      env: baseCommercialEnv(),
+      fetch: fastFetch,
+      stdoutWrite: write,
+    });
+    assert.equal(code, 1);
+    const joined = lines.join("");
+    assert.match(joined, /block_time=exceeds/);
+    assert.match(
+      joined,
+      /deploy_preflight service=ponder verdict=refused reason=block_time_exceeds_chain/,
+    );
+    assert.doesNotMatch(joined, /https:\/\//);
+  });
+
   it("green path prints ok provider lines and exits 0", async () => {
     const { lines, write } = captureWrite();
     const code = await runPonderDeployPreflight({
@@ -406,7 +478,7 @@ describe("deploy-preflight ponder script", () => {
     for (const line of lines) {
       assert.match(
         line,
-        /^deploy_preflight service=ponder chain=\d+ provider=\d+ verdict=ok\n$/,
+        /^deploy_preflight service=ponder chain=\d+ (provider=\d+ verdict=ok|block_time=ok)\n$/,
       );
     }
   });
@@ -472,7 +544,7 @@ describe("ADR 0013 preflight refuses on provider evidence", () => {
     for (const line of lines) {
       assert.match(
         line,
-        /^deploy_preflight service=ponder chain=\d+ provider=\d+ verdict=rate_limited\n$/,
+        /^deploy_preflight service=ponder chain=\d+ (provider=\d+ verdict=rate_limited|block_time=rate_limited)\n$/,
       );
     }
     assert.ok(lines.length >= 2, "expected one line per commercial provider");
