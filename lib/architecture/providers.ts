@@ -330,7 +330,6 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     id: "rpc-base-sepolia-publicnode",
     base: "https://base-sepolia-rpc.publicnode.com",
     ownerModule: "lib/web3/sepolia-addresses.ts",
-    ownerFiles: ["lib/architecture/erpc-upstream-config.ts"],
     class: "network",
     canary: "evm-rpc",
   },
@@ -386,6 +385,26 @@ export const PROVIDERS: readonly ProviderEntry[] = [
   {
     id: "rpc-erpc-ethereum-sepolia-drpc",
     base: "https://sepolia.drpc.org",
+    ownerModule: "lib/architecture/erpc-upstream-config.ts",
+    class: "network",
+    canary: null,
+    noCanaryReason:
+      "Admitted by pnpm erpc:upstream-probe against the production eRPC upstream table.",
+    coveredBy: "pnpm erpc:upstream-probe",
+  },
+  {
+    id: "rpc-erpc-base-sepolia-thirdweb",
+    base: "https://84532.rpc.thirdweb.com",
+    ownerModule: "lib/architecture/erpc-upstream-config.ts",
+    class: "network",
+    canary: null,
+    noCanaryReason:
+      "Admitted by pnpm erpc:upstream-probe against the production eRPC upstream table.",
+    coveredBy: "pnpm erpc:upstream-probe",
+  },
+  {
+    id: "rpc-erpc-ethereum-sepolia-sentio",
+    base: "https://sepolia.rpc.sentio.xyz",
     ownerModule: "lib/architecture/erpc-upstream-config.ts",
     class: "network",
     canary: null,

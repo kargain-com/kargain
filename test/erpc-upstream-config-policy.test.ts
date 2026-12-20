@@ -12,10 +12,12 @@ import { fileURLToPath } from "node:url";
 import {
   buildErpcConfig,
   ERPC_PROTECTED_BUDGET_MAX_COUNT,
+  erpcVendorFromEndpoint,
   PRODUCTION_ERPC_UPSTREAM_TABLE,
   productionErpcUpstreamChainIds,
   productionTableChainIdsAgreeWithWriterTransport,
   type ErpcConfigTable,
+  type ErpcUpstreamRow,
 } from "../lib/architecture/erpc-upstream-config.ts";
 import { commercialErpcGetLogsMaxAllowedRange } from "../lib/architecture/erpc-writer-transport.ts";
 import { extractStaticImportSpecifiers } from "../scripts/lib/static-import-specifiers.ts";
@@ -23,6 +25,44 @@ import { extractStaticImportSpecifiers } from "../scripts/lib/static-import-spec
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OWNER = path.join(ROOT, "lib/architecture/erpc-upstream-config.ts");
 const PRODUCTION_ENTRY = path.join(ROOT, "scripts/erpc/config/production.ts");
+
+/** Vendor-rule defects on one table (ADR 0022 §b correction 2026-12-20). */
+function erpcVendorRuleDefects(table: ErpcConfigTable): string[] {
+  const defects: string[] = [];
+  const primaries = table.upstreams.filter((r) => r.role === "primary");
+  const protectedRows = table.upstreams.filter((r) => r.role === "protected");
+  for (let i = 0; i < primaries.length; i++) {
+    const a = primaries[i]!;
+    const vendorA = erpcVendorFromEndpoint(a.endpoint);
+    for (let j = i + 1; j < primaries.length; j++) {
+      const b = primaries[j]!;
+      if (erpcVendorFromEndpoint(b.endpoint) !== vendorA) continue;
+      if (a.chainId === b.chainId) {
+        defects.push(
+          `primaries ${a.id} and ${b.id} on chain ${a.chainId} share vendor ${vendorA}`,
+        );
+      } else {
+        defects.push(
+          `primaries ${a.id} and ${b.id} on chains ${a.chainId} and ${b.chainId} share vendor ${vendorA}`,
+        );
+      }
+    }
+    for (const row of protectedRows) {
+      if (erpcVendorFromEndpoint(row.endpoint) === vendorA) {
+        defects.push(
+          `primary ${a.id} shares vendor ${vendorA} with protected ${row.id}`,
+        );
+      }
+    }
+  }
+  return defects;
+}
+
+function plantPrimary(
+  row: Omit<ErpcUpstreamRow, "role" | "rateLimitBudget">,
+): ErpcUpstreamRow {
+  return { ...row, role: "primary" };
+}
 
 describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
   it("builder imports only erpc-writer-transport", () => {
@@ -58,12 +98,13 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
         `chain ${chainId} needs a floor-0 covering upstream`,
       );
       const primaries = rows.filter((r) => r.role === "primary");
-      // ADR 0022 §b correction 2026-12-18: one primary per chain today.
-      assert.equal(
-        primaries.length,
-        1,
-        `${chainId} has exactly one primary today`,
+      assert.ok(
+        primaries.length >= 1,
+        `${chainId} needs at least one primary`,
       );
+      for (const primary of primaries) {
+        assert.equal(primary.rateLimitBudget, undefined);
+      }
     }
     // Tenderly gateway upstreams share one protected budget (per-address egress).
     const tenderly = PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.filter((r) =>
@@ -79,31 +120,69 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
     for (const row of tenderly) {
       assert.equal(row.role, "protected");
     }
-    // Named sole primaries (maintainer decision 2026-12-18).
     // Keyless primaries carry no Kargain budget (§d correction 2026-12-19 item 3).
-    const basePrimary = (byChain.get(84532) ?? []).find(
-      (r) => r.role === "primary",
-    );
-    assert.ok(basePrimary?.endpoint.includes("publicnode"));
-    assert.equal(basePrimary?.rateLimitBudget, undefined);
-    const ethPrimary = (byChain.get(11155111) ?? []).find(
-      (r) => r.role === "primary",
-    );
-    assert.ok(ethPrimary?.endpoint.includes("drpc"));
-    assert.equal(ethPrimary?.rateLimitBudget, undefined);
     assert.deepEqual(
       PRODUCTION_ERPC_UPSTREAM_TABLE.budgets.map((b) => b.id),
       ["budget-tenderly-gateway"],
     );
-    // No thirdweb in the production table.
-    for (const row of PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams) {
-      assert.doesNotMatch(row.endpoint, /thirdweb/i);
-    }
     assert.equal(
       PRODUCTION_ERPC_UPSTREAM_TABLE.budgets.some(
         (b) => b.id === "budget-thirdweb",
       ),
       false,
+    );
+  });
+
+  it("vendor identity is the registrable domain of the endpoint host", () => {
+    assert.equal(
+      erpcVendorFromEndpoint("https://sepolia.drpc.org"),
+      "drpc.org",
+    );
+    assert.equal(
+      erpcVendorFromEndpoint("https://84532.rpc.thirdweb.com"),
+      "thirdweb.com",
+    );
+    assert.equal(
+      erpcVendorFromEndpoint("https://base-sepolia.gateway.tenderly.co"),
+      "tenderly.co",
+    );
+    assert.equal(
+      erpcVendorFromEndpoint("https://sepolia.rpc.sentio.xyz"),
+      "sentio.xyz",
+    );
+  });
+
+  it("production table obeys the vendor rule", () => {
+    assert.deepEqual(erpcVendorRuleDefects(PRODUCTION_ERPC_UPSTREAM_TABLE), []);
+  });
+
+  it("vendor rule is red when the Ethereum Sepolia primary vendor is a Base Sepolia primary", () => {
+    const ethDrpc = PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.find(
+      (r) =>
+        r.chainId === 11155111 &&
+        r.role === "primary" &&
+        erpcVendorFromEndpoint(r.endpoint) === "drpc.org",
+    );
+    assert.ok(ethDrpc);
+    const planted: ErpcConfigTable = {
+      budgets: PRODUCTION_ERPC_UPSTREAM_TABLE.budgets,
+      upstreams: [
+        ...PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams,
+        plantPrimary({
+          id: "84532-eth-primary-vendor-plant",
+          endpoint: ethDrpc.endpoint,
+          chainId: 84532,
+          blockAvailabilityLower: 0,
+          getLogsAutoSplittingRangeThreshold: 100,
+        }),
+      ],
+    };
+    const defects = erpcVendorRuleDefects(planted);
+    assert.ok(
+      defects.some((d) =>
+        d.includes("share vendor") && d.includes("drpc.org"),
+      ),
+      `expected cross-chain vendor defect, got: ${defects.join("; ")}`,
     );
   });
 

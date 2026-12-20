@@ -263,14 +263,34 @@ function protectedBudget(id: string): ErpcBudgetSpec {
 }
 
 /**
- * Production upstream table (ADR 0022 §b correction 2026-12-18 / #145).
+ * Vendor identity of an eRPC upstream (ADR 0022 §b correction 2026-12-20).
+ * The registrable domain of the endpoint host — one function, no second list.
+ */
+export function erpcVendorFromEndpoint(endpoint: string): string {
+  const host = new URL(endpoint).hostname.toLowerCase();
+  const labels = host.split(".").filter((label) => label.length > 0);
+  if (labels.length < 2) {
+    throw new Error(
+      `erpcVendorFromEndpoint: host has no registrable domain: ${host}`,
+    );
+  }
+  return labels.slice(-2).join(".");
+}
+
+/**
+ * Production upstream table (ADR 0022 §b correction 2026-12-20 / #154).
  * Floors and thresholds from probe admission; no secrets; public keyless only.
  * Never admits a provider that answers null/empty below its floor.
  *
- * One primary per commercial chain today (maintainer decision 2026-12-18):
- * Base Sepolia = publicnode (head floor); Ethereum Sepolia = drpc.
+ * Vendor rule: no free vendor is a primary on more than one chain; two
+ * primaries on the same chain do not share a vendor; no primary shares a
+ * vendor with a protected row. Identity is {@link erpcVendorFromEndpoint}.
+ *
+ * Base Sepolia keeps one primary: thirdweb (floor 0). No second documented
+ * keyless candidate passed admission on this correction.
+ * Ethereum Sepolia has two primaries from different vendors: drpc and sentio.
  * History below a head floor / start-block coverage = protected Tenderly
- * within its budget. Sole-primary failure → tip hits protected → exit-75.
+ * within its budget. Sole-primary failure on Base → tip hits protected → exit-75.
  *
  * Budgets: Tenderly gateway egress is per client address across both chains →
  * one shared protected budget. Keyless primaries carry no Kargain budget
@@ -282,13 +302,13 @@ export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
     protectedBudget("budget-tenderly-gateway"),
   ],
   upstreams: [
-    // Base Sepolia — one primary (publicnode) + protected Tenderly
+    // Base Sepolia — one primary (thirdweb) + protected Tenderly
     {
-      id: "84532-publicnode",
-      endpoint: "https://base-sepolia-rpc.publicnode.com",
+      id: "84532-thirdweb",
+      endpoint: "https://84532.rpc.thirdweb.com",
       chainId: 84532,
       role: "primary",
-      blockAvailabilityLower: 59_500_000,
+      blockAvailabilityLower: 0,
       getLogsAutoSplittingRangeThreshold: 1_000,
     },
     {
@@ -300,10 +320,18 @@ export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
       blockAvailabilityLower: 0,
       getLogsAutoSplittingRangeThreshold: 10_000,
     },
-    // Ethereum Sepolia — one primary (drpc) + protected Tenderly
+    // Ethereum Sepolia — two primaries (drpc, sentio) + protected Tenderly
     {
       id: "11155111-drpc",
       endpoint: "https://sepolia.drpc.org",
+      chainId: 11155111,
+      role: "primary",
+      blockAvailabilityLower: 0,
+      getLogsAutoSplittingRangeThreshold: 100,
+    },
+    {
+      id: "11155111-sentio",
+      endpoint: "https://sepolia.rpc.sentio.xyz",
       chainId: 11155111,
       role: "primary",
       blockAvailabilityLower: 0,
