@@ -24,6 +24,10 @@ import {
   providerFixturePublicnodeGetBlockBelowFloor,
   providerFixturePublicnodeGetBlockHead,
   providerFixturePublicnodeGetLogsBelowFloor,
+  providerFixtureTenderlyEthBlockNumber,
+  providerFixtureTenderlyEthChainId84532,
+  providerFixtureTenderlyGetBlockBelowStart84532,
+  providerFixtureTenderlyGetBlockStart84532,
 } from "./fixtures/providers/index.ts";
 
 const CHAIN = 84532;
@@ -42,6 +46,10 @@ const MEASURED_FLOOR = Number.parseInt(
 );
 const HEAD = Number.parseInt(
   providerFixturePublicnodeEthBlockNumber.result,
+  16,
+);
+const TENDERLY_HEAD = Number.parseInt(
+  providerFixtureTenderlyEthBlockNumber.result,
   16,
 );
 
@@ -207,6 +215,60 @@ describe("eRPC upstream admission (ADR 0022 §b)", () => {
     assert.equal(result.upstreams[0]?.measuredFloor, MEASURED_FLOOR);
     assert.equal(result.upstreams[0]?.configuredFloor, CONFIGURED_FLOOR);
     assert.equal(result.upstreams[0]?.head, HEAD);
+  });
+
+  it("head-floor primary refused when the registry start block is served (floor-0 row)", async () => {
+    const url = "https://base-sepolia.gateway.tenderly.co";
+    let belowStartReads = 0;
+    const result = await probeErpcUpstreamTableForChain(CHAIN, {
+      table: headFloorTable(url, CONFIGURED_FLOOR),
+      startBlock: START,
+      window: WINDOW,
+      addresses: ADDR,
+      fetch: makeFetch({
+        [url]: (method, params) => {
+          if (method === "eth_chainId") {
+            return { result: providerFixtureTenderlyEthChainId84532.result };
+          }
+          if (method === "eth_blockNumber") {
+            return { result: providerFixtureTenderlyEthBlockNumber.result };
+          }
+          if (method === "eth_getBlockByNumber") {
+            const n = hexToNum(params[0]);
+            if (n < START) {
+              belowStartReads += 1;
+              return {
+                result: providerFixtureTenderlyGetBlockBelowStart84532.result,
+              };
+            }
+            if (n === START) {
+              return {
+                result: providerFixtureTenderlyGetBlockStart84532.result,
+              };
+            }
+            if (n === TENDERLY_HEAD) {
+              return {
+                result: {
+                  ...providerFixtureTenderlyGetBlockStart84532.result,
+                  number: providerFixtureTenderlyEthBlockNumber.result,
+                },
+              };
+            }
+            return { error: { message: `unexpected block ${n}` } };
+          }
+          return { error: { message: `unexpected ${method}` } };
+        },
+      }),
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.upstreams[0]?.verdict, "rpc_error");
+    assert.equal(result.upstreams[0]?.admitted, false);
+    assert.ok(
+      result.upstreams[0]?.detail?.includes(
+        `serves registry start block ${START}`,
+      ),
+    );
+    assert.equal(belowStartReads, 0);
   });
 
   it("head-floor primary admitted on recorded earliest available N refuse", async () => {

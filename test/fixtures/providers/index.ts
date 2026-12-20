@@ -51,6 +51,13 @@
  * - rpc-drpc-get-block-start-84532.json — eth_getBlockByNumber(46119704)
  *   https://base-sepolia.drpc.org
  *
+ * Provenance (live, keyless, 2026-12-20T18:37:49Z, #168 review):
+ * POST `{"jsonrpc":"2.0","id":1,...}` to https://base-sepolia.gateway.tenderly.co
+ * - rpc-tenderly-eth-chain-id-84532.json — eth_chainId
+ * - rpc-tenderly-eth-block-number.json — eth_blockNumber
+ * - rpc-tenderly-get-block-start-84532.json — eth_getBlockByNumber(46119704)
+ * - rpc-tenderly-get-block-below-start-84532.json — eth_getBlockByNumber(46119703)
+ *
  * Provenance (pinned eRPC image erpcImageRef(), ADR harness, 2026-12-18, #138):
  * - erpc-budget-exhausted.json — budget-plus-floor profile: spent protected
  *   2/min budget + head primary below floor (18 Dec shape). cause[] has
@@ -235,3 +242,23 @@ export const providerFixtureDrpcGetBlockStart84532 = readJson<{
   result: null;
   id: number;
 }>("rpc-drpc-get-block-start-84532.json");
+
+/** #168 2026-12-20: Tenderly gateway eth_chainId. */
+export const providerFixtureTenderlyEthChainId84532 = readJson<
+  JsonRpcOk<string>
+>("rpc-tenderly-eth-chain-id-84532.json");
+
+/** #168 2026-12-20: Tenderly gateway eth_blockNumber at recording time. */
+export const providerFixtureTenderlyEthBlockNumber = readJson<
+  JsonRpcOk<string>
+>("rpc-tenderly-eth-block-number.json");
+
+/** #168 2026-12-20: Tenderly serves the registry start block. */
+export const providerFixtureTenderlyGetBlockStart84532 = readJson<
+  JsonRpcOk<Record<string, unknown>>
+>("rpc-tenderly-get-block-start-84532.json");
+
+/** #168 2026-12-20: Tenderly serves one block below the registry start (archive). */
+export const providerFixtureTenderlyGetBlockBelowStart84532 = readJson<
+  JsonRpcOk<Record<string, unknown>>
+>("rpc-tenderly-get-block-below-start-84532.json");

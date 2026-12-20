@@ -771,7 +771,10 @@ async function probeHeadFloorUpstream(
       if (startRead.kind === "stop") {
         stop(startRead.stop);
       } else if (startRead.kind === "served") {
-        measuredFloor = startBlock;
+        stop({
+          verdict: "rpc_error",
+          detail: `serves registry start block ${startBlock} — head-floor admission does not apply; configure floor 0`,
+        });
       } else {
         let lo = startBlock;
         let hi = head;
@@ -819,18 +822,6 @@ async function probeHeadFloorUpstream(
             detail: `eth_getBlockByNumber(${measuredFloor}) was not served at the measured floor`,
           });
         }
-      }
-    }
-
-    if (verdict === "ok" && head != null) {
-      const tip = await readHeadFloorBlock(fetchFn, row.endpoint, head);
-      if (tip.kind === "stop") {
-        stop(tip.stop);
-      } else if (tip.kind === "unserved") {
-        stop({
-          verdict: "rpc_error",
-          detail: `eth_getBlockByNumber(${head}) was not served at the tip`,
-        });
       }
     }
 
