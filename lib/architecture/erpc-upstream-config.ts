@@ -5,6 +5,7 @@
  *
  * Roles (ADR 0022 §b correction 2026-12-17): primary vs protected are about quota,
  * not history depth. Primaries carry tip; protected stay on a tight budget.
+ * Keyless primaries carry no Kargain budget (ADR 0022 §d correction 2026-12-19 item 3).
  */
 
 import {
@@ -28,14 +29,10 @@ export type ErpcBudgetSpec = {
   period: string;
 };
 
-/** One admitted upstream row (probe owns admission; this table records the result). */
-export type ErpcUpstreamRow = {
+type ErpcUpstreamRowFields = {
   id: string;
   endpoint: string;
   chainId: number;
-  role: ErpcUpstreamRole;
-  /** Budget id — upstreams that share a vendor quota share this id (§d correction). */
-  rateLimitBudget: string;
   /** `evm.blockAvailability.lower.exactBlock`. */
   blockAvailabilityLower: number;
   /** Per-upstream getLogs auto-split threshold (probe window). */
@@ -48,8 +45,27 @@ export type ErpcUpstreamRow = {
 };
 
 /**
- * Input to {@link buildErpcConfig}. Upstream list and budgets are required;
- * other fields are production defaults unless a harness plant mutates them.
+ * Tip-carrying upstream. Production primaries omit `rateLimitBudget`
+ * (ADR 0022 §d correction 2026-12-19 item 3). A plant may still name one.
+ */
+export type ErpcPrimaryRow = ErpcUpstreamRowFields & {
+  role: "primary";
+  rateLimitBudget?: string;
+};
+
+/** Protected upstreams always draw on a budget shared per vendor quota (§d correction). */
+export type ErpcProtectedRow = ErpcUpstreamRowFields & {
+  role: "protected";
+  rateLimitBudget: string;
+};
+
+/** One admitted upstream row (probe owns admission; this table records the result). */
+export type ErpcUpstreamRow = ErpcPrimaryRow | ErpcProtectedRow;
+
+/**
+ * Input to {@link buildErpcConfig}. Upstream list is required. Budgets may be
+ * empty only when no row names a budget. Other fields are production defaults
+ * unless a harness plant mutates them.
  */
 export type ErpcConfigTable = {
   upstreams: readonly ErpcUpstreamRow[];
@@ -63,15 +79,6 @@ export type ErpcConfigTable = {
 
 const PRIMARY_SCORE = 2;
 const PROTECTED_SCORE = 0.2;
-
-/**
- * Writer tip poll ≈ 1/s per chain → 3600/h (#140 / #141).
- * eRPC primary state poller at default 30 s → 2 req/tick × 120 = 240/h
- * (`architecture/evm/evm_state_poller.go` L502–~600; `common/defaults.go` L2175–2179).
- * Primary budget must carry tip: 3600 + 240 + margin.
- */
-export const ERPC_PRIMARY_BUDGET_MAX_COUNT = 10_000;
-export const ERPC_PRIMARY_BUDGET_PERIOD = "1h";
 
 /**
  * Protected budget without tip (§d correction 2026-12-17):
@@ -112,6 +119,11 @@ function scoreFor(row: ErpcUpstreamRow): number {
   return row.role === "primary" ? PRIMARY_SCORE : PROTECTED_SCORE;
 }
 
+function rowBudgetId(row: ErpcUpstreamRow): string | undefined {
+  if (row.role === "protected") return row.rateLimitBudget;
+  return row.rateLimitBudget;
+}
+
 function buildUpstream(row: ErpcUpstreamRow, table: ErpcConfigTable): Record<string, unknown> {
   const isProtected = row.role === "protected";
   const evm: Record<string, unknown> = {
@@ -125,10 +137,11 @@ function buildUpstream(row: ErpcUpstreamRow, table: ErpcConfigTable): Record<str
     evm.statePollerInterval =
       table.protectedStatePollerInterval ?? "5m";
   }
+  const budgetId = rowBudgetId(row);
   return {
     id: row.id,
     endpoint: row.endpoint,
-    rateLimitBudget: row.rateLimitBudget,
+    ...(budgetId != null ? { rateLimitBudget: budgetId } : {}),
     rateLimitAutoTune: { enabled: false },
     routing: {
       scoreMultipliers: [
@@ -157,14 +170,18 @@ export function buildErpcConfig(table: ErpcConfigTable): Record<string, unknown>
   if (table.upstreams.length === 0) {
     throw new Error("buildErpcConfig: upstream table is empty");
   }
-  if (table.budgets.length === 0) {
-    throw new Error("buildErpcConfig: budget list is empty");
-  }
   const budgetIds = new Set(table.budgets.map((b) => b.id));
   for (const row of table.upstreams) {
-    if (!budgetIds.has(row.rateLimitBudget)) {
+    if (row.role === "protected" && row.rateLimitBudget.length === 0) {
       throw new Error(
-        `buildErpcConfig: upstream ${row.id} references unknown budget ${row.rateLimitBudget}`,
+        `buildErpcConfig: protected upstream ${row.id} requires a budget`,
+      );
+    }
+    const budgetId = rowBudgetId(row);
+    if (budgetId == null) continue;
+    if (!budgetIds.has(budgetId)) {
+      throw new Error(
+        `buildErpcConfig: upstream ${row.id} references unknown budget ${budgetId}`,
       );
     }
   }
@@ -242,14 +259,6 @@ export function productionErpcUpstreamChainIds(): number[] {
   return chainIdsInTable(PRODUCTION_ERPC_UPSTREAM_TABLE);
 }
 
-function primaryBudget(id: string): ErpcBudgetSpec {
-  return {
-    id,
-    maxCount: ERPC_PRIMARY_BUDGET_MAX_COUNT,
-    period: ERPC_PRIMARY_BUDGET_PERIOD,
-  };
-}
-
 function protectedBudget(id: string): ErpcBudgetSpec {
   return {
     id,
@@ -269,12 +278,11 @@ function protectedBudget(id: string): ErpcBudgetSpec {
  * within its budget. Sole-primary failure → tip hits protected → exit-75.
  *
  * Budgets: Tenderly gateway egress is per client address across both chains →
- * one shared protected budget. Each primary has its own tip-sized budget.
+ * one shared protected budget. Keyless primaries carry no Kargain budget
+ * (ADR 0022 §d correction 2026-12-19 item 3).
  */
 export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
   budgets: [
-    primaryBudget("budget-publicnode-84532"),
-    primaryBudget("budget-drpc-11155111"),
     // Shared across both Tenderly gateway upstreams (per-address egress).
     protectedBudget("budget-tenderly-gateway"),
   ],
@@ -285,7 +293,6 @@ export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
       endpoint: "https://base-sepolia-rpc.publicnode.com",
       chainId: 84532,
       role: "primary",
-      rateLimitBudget: "budget-publicnode-84532",
       blockAvailabilityLower: 59_500_000,
       getLogsAutoSplittingRangeThreshold: 1_000,
     },
@@ -304,7 +311,6 @@ export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
       endpoint: "https://sepolia.drpc.org",
       chainId: 11155111,
       role: "primary",
-      rateLimitBudget: "budget-drpc-11155111",
       blockAvailabilityLower: 0,
       getLogsAutoSplittingRangeThreshold: 100,
     },
