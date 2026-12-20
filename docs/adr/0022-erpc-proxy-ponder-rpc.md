@@ -54,6 +54,12 @@ The Ponder writer reaches public keyless RPC providers through a self-hosted [eR
 
   **Correction (2026-12-18, #145 / PR #152):** Production today has **one primary per commercial chain** — Base Sepolia: `base-sepolia-rpc.publicnode.com`; Ethereum Sepolia: `sepolia.drpc.org`. Sole-primary failure → tip hits the protected Tenderly budget → writer exit-75 until the primary recovers (#142 names it). A second primary joins only via `pnpm erpc:upstream-probe` on a documented keyless path (no secrets, no User-Agent override).
 
+  **Correction (2026-12-20, #154):** Vendor rule: vendor identity is the registrable domain of the endpoint host (`erpcVendorFromEndpoint` in [`lib/architecture/erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts)). No free vendor is a primary on more than one chain. Two primaries on the same chain do not share a vendor. No primary shares a vendor with a protected row. Probe admission is unchanged. Existing production rows stay. A refused existing primary is recorded, not replaced. thirdweb stays excluded by the 18 Dec 2026 maintainer decision.
+
+  Production table on this correction:
+  - **Base Sepolia** keeps **one** primary: `https://base-sepolia-rpc.publicnode.com` (existing head-floor row). No remaining documented keyless Base candidate passed admission. thirdweb is excluded by the 18 Dec 2026 maintainer decision. Sole-primary failure remains: tip hits the protected Tenderly budget → writer exit-75 until the primary recovers.
+  - **Ethereum Sepolia** has **two** primaries from different vendors: `https://sepolia.drpc.org` and `https://sepolia.rpc.sentio.xyz` (both floor 0, split threshold 100). Failover tip is primary → primary while either is healthy.
+
 ### c. Routing proof
 
 For requests whose block number eRPC can resolve, an upstream whose configured `blockAvailability` does not cover that number is skipped (`erpc/networks.go` `checkEvmUpstreamBlockAvailability`, eRPC `0.6.0` L4839–4904; below-bound refuse at L4897–4904). That covers numeric start-block reads, numeric tip reads, and `eth_getLogs` ranges (range gate requires both `fromBlock` and `toBlock` available — `architecture/evm/block_range.go` L50–110).
@@ -78,7 +84,7 @@ A rate budget alone does not keep tip traffic off a full-history peer: that peer
 | May | Must not (while any primary is healthy) |
 |---|---|
 | Start-block / below-floor reads (when no primary covers the block) | Writer tip polls `eth_getBlockByNumber(..., true)` (full transactions) — Context 3’s egress driver |
-| Planned backfill under the hour budget | Failover tip while a primary is healthy (second primary only after probe; today sole-primary failure → protected → exit-75) |
+| Planned backfill under the hour budget | Failover tip while a primary is healthy (Ethereum Sepolia: second primary; Base Sepolia: sole-primary failure → protected → exit-75) |
 
 eRPC’s own state poller uses `eth_getBlockByNumber` with `params:["…", false]` (header only — `architecture/evm/evm_state_poller.go` L2817), not full transactions.
 
@@ -89,6 +95,8 @@ eRPC’s own state poller uses `eth_getBlockByNumber` with `params:["…", false
 **Correction (2026-12-17, #145 cutover evidence) — measured Base tip-on-primary.** A 600 s tip-poll sample through production eRPC (`eth_getBlockByNumber(["latest"], true)` at 1 Hz, concurrent with a fresh-DB backfill) measured Base Sepolia tip on `84532-publicnode` at **596 / 600 s ≈ 3576/h**, with protected tip delta **0** on Base. **Primary `10000/h` still covers tip + poller + margin when the primary is healthy.** *Superseded by the correction of 2026-12-19 (#157): the 1 Hz sample counted only `latest`; the writer also fetches every skipped block by number.*
 
 **Correction (2026-12-18, #145 / PR #152):** Tip-sample rows that assumed two Eth primaries (including thirdweb) are withdrawn. Eth tip → protected under sole-primary pressure remains the named sole-primary failure mode (tip hits protected budget → exit-75). No budget constant change.
+
+**Correction (2026-12-20, #154):** The 2026-12-18 withdrawal of a second Ethereum Sepolia primary is superseded. Ethereum Sepolia now has two admitted primaries (`sepolia.drpc.org`, `sepolia.rpc.sentio.xyz`). Base Sepolia keeps one primary (`base-sepolia-rpc.publicnode.com`).
 
 **Decision — protected `statePollerInterval: 5m`** (`common/config.go` L1496). Steady poller tax: `2 × 12 ticks/h = 24/h`. **Cost:** protected’s observed tip/finalized can lag up to ~5 m. Acceptable: tip preference is score-based on primaries; protected `blockAvailability.lower` is a static floor; protected is not the tip vote. **`skipStatePoller` is not used** on protected — that would drop known-block state entirely (`common/config.go` L1528–1535). *The poller arithmetic is superseded by the correction of 2026-12-19 (#157); the 5 m interval stays, for the reason given there.*
 
@@ -105,6 +113,8 @@ This protects the Tenderly gateway’s daily **byte** budget (Context 3): tip fu
 **When a primary budget is spent or the sole primary of a chain refuses:** tip may reach protected and spend its tight budget quickly → eRPC returns `ErrUpstreamRateLimitRuleExceeded` (HTTP 429) → writer exit-75. *Corrected 2026-12-19 (#157):* there is no primary budget. A registered but failing sole primary no longer sends tip to protected (§d correction item 4). Tip reaches protected only when no primary of the chain is registered. *Correction (2026-12-20):* item 4 is not applied. Production keeps the default selection policy and one protected row per chain. Sole-primary failure remains the mode named in §b: tip hits the protected budget until the primary recovers. Why some tip reads reach the protected row while the primary is healthy is not established; no design depends on that until production data shows it matters.
 
 **Correction (2026-12-18, #145 / PR #152):** Production has one primary per commercial chain, so tip failover is **not** primary→primary today. When the sole primary is healthy, tip stays on it (Docker harness: tip on primary only; protected budget sees no tip reads). When the sole primary fails, tip hits protected — the named exit-75 failure mode until recovery. A second primary (and primary→primary failover) returns only after `pnpm erpc:upstream-probe` admits another keyless peer.
+
+**Correction (2026-12-20, #154):** Ethereum Sepolia tip failover is primary→primary (`sepolia.drpc.org`, `sepolia.rpc.sentio.xyz`). Base Sepolia still has one primary, so Base sole-primary failure remains tip → protected → exit-75.
 
 **Correction (2026-12-19, #157) — budgets and poller follow measured traffic.** This supersedes, in §d: the state-poller tax (30 s, 2 requests per tick, 240/h); the primary `10000/h` and its `3600 + 240 + margin` derivation; and the poller row of the protected budget. Inputs:
 - the steady-state sample posted on #157 (production `d30cce7`, 15 minutes starting 90 s after an eRPC restart, before any budget was reached);
@@ -143,9 +153,9 @@ The constants live only in [`lib/architecture/erpc-upstream-config.ts`](../../li
 
    A full block there averages 358 KB (p90 483 KB), so the writer receives about 1.3 GB/h.
 
-   **Decision: the Ethereum Sepolia volume is a named risk on the sole primary, and the lever is the writer's poll interval.**
+   **Decision: the Ethereum Sepolia volume is a named risk on the sole primary, and the lever is the writer's poll interval.** *Correction (2026-12-20, #154):* Ethereum Sepolia now has two primaries. One vendor’s refusal moves tip to the other primary. This correction does not claim a measured split of the volume. The poll interval remains Ponder's default 1 000 ms.
    - **Why the two chains differ.** On Base Sepolia a block arrives every 200 ms, so every 1 s poll brings new blocks and the volume follows the block rate: 18 000 blocks × 8.3 KB ≈ 150 MB/h, whatever the interval. On Ethereum Sepolia one block arrives per 12.8 s, so about 12 of every 13 one-second `latest` polls return a block the writer already holds. The new blocks alone are 281 × 358 KB ≈ 100 MB/h; the repeats bring the total to about 1.3 GB/h, about 31 GB/day.
-   - **Risk.** The whole volume goes to one keyless provider that publishes no quota. A provider that throttles or blocks a client address by volume refuses the chain's only primary. Item 4 keeps tip off the protected row, so tip then fails, and the writer exits 75 (§b). eRPC cannot absorb the repeats, because the cache stores finalized answers only (§e). *Correction (2026-12-20):* item 4 is not applied. Sole-primary refusal still sends tip to the protected budget (§b).
+   - **Risk.** The whole volume goes to one keyless provider that publishes no quota. A provider that throttles or blocks a client address by volume refuses the chain's only primary. Item 4 keeps tip off the protected row, so tip then fails, and the writer exits 75 (§b). eRPC cannot absorb the repeats, because the cache stores finalized answers only (§e). *Correction (2026-12-20):* item 4 is not applied. Sole-primary refusal still sends tip to the protected budget (§b). *Correction (2026-12-20, #154):* Ethereum Sepolia has two primaries from different vendors, so one vendor refusal fails over to the other primary. The accepted volume remains.
    - **Lever.** The writer's poll interval for that chain, owned by the polling-interval follow-up (#141). At an interval near the block time, the Ethereum Sepolia volume falls to about the new-block figure, 100 MB/h, in line with Base Sepolia. This ADR sets no interval. *Correction (2026-12-20):* #141 was closed on 19 Dec without a decision. The interval stays at Ponder's default 1 000 ms, and the Ethereum Sepolia volume stays an accepted risk.
 
    After a writer restart, Ponder catches up with up to `MAX_QUEUED_BLOCKS = 50` by-number fetches per poll (`sync-realtime/index.js:12`, `:715–732`). That is about 180 000/h while it catches up.

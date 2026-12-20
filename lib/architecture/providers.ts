@@ -393,6 +393,16 @@ export const PROVIDERS: readonly ProviderEntry[] = [
       "Admitted by pnpm erpc:upstream-probe against the production eRPC upstream table.",
     coveredBy: "pnpm erpc:upstream-probe",
   },
+  {
+    id: "rpc-erpc-ethereum-sepolia-sentio",
+    base: "https://sepolia.rpc.sentio.xyz",
+    ownerModule: "lib/architecture/erpc-upstream-config.ts",
+    class: "network",
+    canary: null,
+    noCanaryReason:
+      "Admitted by pnpm erpc:upstream-probe against the production eRPC upstream table.",
+    coveredBy: "pnpm erpc:upstream-probe",
+  },
   // --- Explorers and explorer API (network class) ---
   {
     id: "explorer-basescan-sepolia",
