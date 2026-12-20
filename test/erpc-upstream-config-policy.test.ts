@@ -20,11 +20,13 @@ import {
   type ErpcUpstreamRow,
 } from "../lib/architecture/erpc-upstream-config.ts";
 import { commercialErpcGetLogsMaxAllowedRange } from "../lib/architecture/erpc-writer-transport.ts";
+import { commercialIndexFromBlock } from "../scripts/lib/ponder-env.ts";
 import { extractStaticImportSpecifiers } from "../scripts/lib/static-import-specifiers.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const OWNER = path.join(ROOT, "lib/architecture/erpc-upstream-config.ts");
 const PRODUCTION_ENTRY = path.join(ROOT, "scripts/erpc/config/production.ts");
+const BASE_SEPOLIA = 84532;
 
 /** Vendor-rule defects on one table (ADR 0022 §b correction 2026-12-20). */
 function erpcVendorRuleDefects(table: ErpcConfigTable): string[] {
@@ -58,10 +60,69 @@ function erpcVendorRuleDefects(table: ErpcConfigTable): string[] {
   return defects;
 }
 
+function startWindowEnd(chainId: number): number {
+  return (
+    commercialIndexFromBlock(chainId) +
+    commercialErpcGetLogsMaxAllowedRange(chainId) -
+    1
+  );
+}
+
+function rowCovers(row: ErpcUpstreamRow, block: number): boolean {
+  if (block < row.blockAvailabilityLower) return false;
+  if (row.role === "protected") {
+    if (
+      typeof row.blockAvailabilityUpper !== "number" ||
+      block > row.blockAvailabilityUpper
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Start-window bound defects (ADR 0022 correction 2026-12-20).
+ * A protected row requires the recorded bound; the bound equals the last
+ * block of the registry start window.
+ */
+function erpcProtectedStartWindowDefects(table: ErpcConfigTable): string[] {
+  const defects: string[] = [];
+  for (const row of table.upstreams) {
+    if (row.role !== "protected") continue;
+    const upper = (row as { blockAvailabilityUpper?: unknown })
+      .blockAvailabilityUpper;
+    if (typeof upper !== "number" || !Number.isInteger(upper)) {
+      defects.push(`protected ${row.id} has no start-window bound`);
+      continue;
+    }
+    const expected = startWindowEnd(row.chainId);
+    if (upper !== expected) {
+      defects.push(
+        `protected ${row.id} bound ${upper} is off the start window end ${expected}`,
+      );
+    }
+  }
+  return defects;
+}
+
 function plantPrimary(
   row: Omit<ErpcUpstreamRow, "role" | "rateLimitBudget">,
 ): ErpcUpstreamRow {
   return { ...row, role: "primary" };
+}
+
+function plantProtectedTable(
+  mutate: (row: Extract<ErpcUpstreamRow, { role: "protected" }>) => ErpcUpstreamRow,
+): ErpcConfigTable {
+  return {
+    budgets: PRODUCTION_ERPC_UPSTREAM_TABLE.budgets,
+    upstreams: PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.map((row) =>
+      row.role === "protected" && row.chainId === BASE_SEPOLIA
+        ? mutate(row)
+        : row,
+    ),
+  };
 }
 
 describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
@@ -80,7 +141,7 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
     assert.match(src, /export default/);
   });
 
-  it("production table: every chain has a covering peer; budgets match vendor scope", () => {
+  it("production table: start window, head, and named Base gap; budgets match vendor scope", () => {
     assert.equal(productionTableChainIdsAgreeWithWriterTransport(), true);
     const byChain = new Map<
       number,
@@ -92,20 +153,53 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
     }
     for (const chainId of productionErpcUpstreamChainIds()) {
       const rows = byChain.get(chainId) ?? [];
-      const covering = rows.filter((r) => r.blockAvailabilityLower === 0);
+      const start = commercialIndexFromBlock(chainId);
+      const end = startWindowEnd(chainId);
+      const protectedCover = rows.some(
+        (r) =>
+          r.role === "protected" && rowCovers(r, start) && rowCovers(r, end),
+      );
       assert.ok(
-        covering.length >= 1,
-        `chain ${chainId} needs a floor-0 covering upstream`,
+        protectedCover,
+        `chain ${chainId} start window must be covered by a protected row`,
       );
       const primaries = rows.filter((r) => r.role === "primary");
       assert.ok(
         primaries.length >= 1,
         `${chainId} needs at least one primary`,
       );
+      assert.ok(
+        primaries.some((p) => !("blockAvailabilityUpper" in p)),
+        `chain ${chainId} head must be covered by a primary`,
+      );
       for (const primary of primaries) {
         assert.equal(primary.rateLimitBudget, undefined);
+        assert.equal(
+          "blockAvailabilityUpper" in primary,
+          false,
+          `${primary.id} is a primary and has no upper bound`,
+        );
+      }
+      if (chainId === BASE_SEPOLIA) {
+        const headFloor = Math.min(
+          ...primaries.map((r) => r.blockAvailabilityLower),
+        );
+        const gapBlock = end + 1;
+        assert.ok(
+          gapBlock < headFloor,
+          `Base Sepolia named gap #115 starts above the start window`,
+        );
+        assert.equal(
+          rows.some((r) => rowCovers(r, gapBlock)),
+          false,
+          `Base Sepolia band ${gapBlock}..${headFloor - 1} is the named gap #115, not a covering peer`,
+        );
       }
     }
+    assert.deepEqual(
+      erpcProtectedStartWindowDefects(PRODUCTION_ERPC_UPSTREAM_TABLE),
+      [],
+    );
     // Tenderly gateway upstreams share one protected budget (per-address egress).
     const tenderly = PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.filter((r) =>
       r.endpoint.includes("tenderly"),
@@ -134,6 +228,30 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
         (b) => b.id === "budget-thirdweb",
       ),
       false,
+    );
+  });
+
+  it("protected start-window bound is red when a protected row has no bound", () => {
+    const planted = plantProtectedTable((row) => {
+      const { blockAvailabilityUpper: _bound, ...rest } = row;
+      return rest as ErpcUpstreamRow;
+    });
+    const defects = erpcProtectedStartWindowDefects(planted);
+    assert.ok(
+      defects.some((d) => d.includes("has no start-window bound")),
+      `expected missing-bound defect, got: ${defects.join("; ")}`,
+    );
+  });
+
+  it("protected start-window bound is red when a protected bound is off by one", () => {
+    const planted = plantProtectedTable((row) => ({
+      ...row,
+      blockAvailabilityUpper: row.blockAvailabilityUpper + 1,
+    }));
+    const defects = erpcProtectedStartWindowDefects(planted);
+    assert.ok(
+      defects.some((d) => d.includes("is off the start window end")),
+      `expected off-by-one bound defect, got: ${defects.join("; ")}`,
     );
   });
 
@@ -244,11 +362,23 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
               role: "protected",
               rateLimitBudget: "",
               blockAvailabilityLower: 0,
+              blockAvailabilityUpper: startWindowEnd(84532),
               getLogsAutoSplittingRangeThreshold: 100,
             },
           ],
         }),
       /requires a budget/,
+    );
+  });
+
+  it("builder refuses a protected row without the start-window bound", () => {
+    const planted = plantProtectedTable((row) => {
+      const { blockAvailabilityUpper: _bound, ...rest } = row;
+      return rest as ErpcUpstreamRow;
+    });
+    assert.throws(
+      () => buildErpcConfig(planted),
+      /requires blockAvailabilityUpper/,
     );
   });
 
@@ -261,7 +391,10 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
       };
       projects: {
         id: string;
-        networks: { evm: { chainId: number; getLogsMaxAllowedRange: number } }[];
+        networks: {
+          evm: { chainId: number; getLogsMaxAllowedRange: number };
+          selectionPolicy?: unknown;
+        }[];
         upstreams: {
           id: string;
           rateLimitBudget?: string;
@@ -269,7 +402,10 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
           evm: {
             chainId: number;
             statePollerInterval?: string;
-            blockAvailability: { lower: { exactBlock: number } };
+            blockAvailability: {
+              lower: { exactBlock: number };
+              upper?: { exactBlock: number };
+            };
           };
         }[];
       }[];
@@ -297,6 +433,7 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
         net.evm.getLogsMaxAllowedRange,
         commercialErpcGetLogsMaxAllowedRange(net.evm.chainId),
       );
+      assert.equal(net.selectionPolicy, undefined);
     }
     for (const up of cfg.projects[0]!.upstreams) {
       const row = PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.find(
@@ -307,10 +444,15 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
         assert.equal(up.evm.statePollerInterval, "5m");
         assert.equal(up.routing.scoreMultipliers[0]?.overall, 0.2);
         assert.equal(up.rateLimitBudget, row.rateLimitBudget);
+        assert.equal(
+          up.evm.blockAvailability.upper?.exactBlock,
+          row.blockAvailabilityUpper,
+        );
       } else {
         assert.equal(up.evm.statePollerInterval, undefined);
         assert.equal(up.routing.scoreMultipliers[0]?.overall, 2);
         assert.equal(up.rateLimitBudget, undefined);
+        assert.equal(up.evm.blockAvailability.upper, undefined);
       }
       assert.doesNotMatch(JSON.stringify(up), /tier:fallback|tier":"fallback/);
       assert.doesNotMatch(JSON.stringify(up), /User-Agent|user-agent/);
