@@ -125,6 +125,10 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
       PRODUCTION_ERPC_UPSTREAM_TABLE.budgets.map((b) => b.id),
       ["budget-tenderly-gateway"],
     );
+    // No thirdweb in the production table.
+    for (const row of PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams) {
+      assert.doesNotMatch(row.endpoint, /thirdweb/i);
+    }
     assert.equal(
       PRODUCTION_ERPC_UPSTREAM_TABLE.budgets.some(
         (b) => b.id === "budget-thirdweb",

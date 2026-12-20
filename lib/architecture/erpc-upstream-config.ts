@@ -286,8 +286,8 @@ export function erpcVendorFromEndpoint(endpoint: string): string {
  * primaries on the same chain do not share a vendor; no primary shares a
  * vendor with a protected row. Identity is {@link erpcVendorFromEndpoint}.
  *
- * Base Sepolia keeps one primary: thirdweb (floor 0). No second documented
- * keyless candidate passed admission on this correction.
+ * Base Sepolia keeps one primary: publicnode (head floor). Existing rows stay
+ * unchanged; thirdweb stays excluded (maintainer decision 2026-12-18).
  * Ethereum Sepolia has two primaries from different vendors: drpc and sentio.
  * History below a head floor / start-block coverage = protected Tenderly
  * within its budget. Sole-primary failure on Base → tip hits protected → exit-75.
@@ -302,13 +302,13 @@ export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
     protectedBudget("budget-tenderly-gateway"),
   ],
   upstreams: [
-    // Base Sepolia — one primary (thirdweb) + protected Tenderly
+    // Base Sepolia — one primary (publicnode) + protected Tenderly
     {
-      id: "84532-thirdweb",
-      endpoint: "https://84532.rpc.thirdweb.com",
+      id: "84532-publicnode",
+      endpoint: "https://base-sepolia-rpc.publicnode.com",
       chainId: 84532,
       role: "primary",
-      blockAvailabilityLower: 0,
+      blockAvailabilityLower: 59_500_000,
       getLogsAutoSplittingRangeThreshold: 1_000,
     },
     {

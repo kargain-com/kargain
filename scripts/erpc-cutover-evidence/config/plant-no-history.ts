@@ -10,35 +10,33 @@ import {
   type ErpcPrimaryRow,
 } from "../../../lib/architecture/erpc-upstream-config";
 
-function requirePrimaryForChain(chainId: number): ErpcPrimaryRow {
-  const row = PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.find(
-    (u) => u.chainId === chainId && u.role === "primary",
-  );
+function requirePrimary(id: string): ErpcPrimaryRow {
+  const row = PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.find((u) => u.id === id);
   if (!row) {
-    throw new Error(`plant-no-history: missing production primary for ${chainId}`);
+    throw new Error(`plant-no-history: missing production upstream ${id}`);
   }
   if (row.role !== "primary") {
-    throw new Error(`plant-no-history: ${chainId} row is not a primary`);
+    throw new Error(`plant-no-history: ${id} is not a primary`);
   }
   return row;
 }
 
-const basePrimary = requirePrimaryForChain(84532);
-const ethPrimary = requirePrimaryForChain(11155111);
+const publicnode = requirePrimary("84532-publicnode");
+const drpc = requirePrimary("11155111-drpc");
 
 /** Head-only peers above both commercial start blocks — history removed. */
 const PLANT_NO_HISTORY_TABLE: ErpcConfigTable = {
   budgets: [],
   upstreams: [
     {
-      ...basePrimary,
-      id: "84532-primary-plant",
-      // Planted floor above Base Sepolia start (46_119_704).
-      blockAvailabilityLower: 59_500_000,
+      ...publicnode,
+      id: "84532-publicnode-plant",
+      // Keep the measured head floor (above Base Sepolia start).
+      blockAvailabilityLower: publicnode.blockAvailabilityLower,
     },
     {
-      ...ethPrimary,
-      id: "11155111-primary-plant",
+      ...drpc,
+      id: "11155111-drpc-plant",
       // Planted floor above Ethereum Sepolia start (11_591_966).
       blockAvailabilityLower: 20_000_000,
     },
