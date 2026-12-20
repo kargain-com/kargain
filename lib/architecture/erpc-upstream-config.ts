@@ -6,6 +6,7 @@
  * Roles (ADR 0022 §b correction 2026-12-17): primary vs protected are about quota,
  * not history depth. Primaries carry tip; protected stay on a tight budget.
  * Keyless primaries carry no Kargain budget (ADR 0022 §d correction 2026-12-19 item 3).
+ * Protected rows are bounded to the start window (ADR 0022 correction 2026-12-20).
  */
 
 import {
@@ -18,7 +19,8 @@ import {
 /**
  * Routing role (ADR 0022 §b correction 2026-12-17).
  * - primary: tip + failover; floor 0 when full history, else measured head floor.
- * - protected: tight quota; start / below-floor / planned backfill only.
+ * - protected: tight quota; start window only. The recorded upper bound is the
+ *   last block of that window.
  */
 export type ErpcUpstreamRole = "primary" | "protected";
 
@@ -47,16 +49,23 @@ type ErpcUpstreamRowFields = {
 /**
  * Tip-carrying upstream. Production primaries omit `rateLimitBudget`
  * (ADR 0022 §d correction 2026-12-19 item 3). A plant may still name one.
+ * Primaries have no upper availability bound.
  */
 export type ErpcPrimaryRow = ErpcUpstreamRowFields & {
   role: "primary";
   rateLimitBudget?: string;
 };
 
-/** Protected upstreams always draw on a budget shared per vendor quota (§d correction). */
+/**
+ * Protected upstreams always draw on a budget shared per vendor quota
+ * (§d correction). `blockAvailabilityUpper` is required and is the last
+ * block of the start window.
+ */
 export type ErpcProtectedRow = ErpcUpstreamRowFields & {
   role: "protected";
   rateLimitBudget: string;
+  /** `evm.blockAvailability.upper.exactBlock`. */
+  blockAvailabilityUpper: number;
 };
 
 /** One admitted upstream row (probe owns admission; this table records the result). */
@@ -81,8 +90,11 @@ const PRIMARY_SCORE = 2;
 const PROTECTED_SCORE = 0.2;
 
 /**
- * Protected budget without tip (§d correction 2026-12-17):
- * state poller at 5 m (2×12=24/h) + planned backfill 60/h = 84/h.
+ * Protected budget (ADR 0022 §d, correction 2026-12-20). Permit takers:
+ * each protected row's `finalized` poll takes one permit per poll
+ * (`statePollerInterval` 5 m → 12/h per row; head asks take no permit),
+ * plus the start and preflight reads of ADR 0022 §d item 5. The value
+ * stays 84 unless a measurement shows it is wrong.
  */
 export const ERPC_PROTECTED_BUDGET_MAX_COUNT = 84;
 export const ERPC_PROTECTED_BUDGET_PERIOD = "1h";
@@ -119,14 +131,33 @@ function scoreFor(row: ErpcUpstreamRow): number {
   return row.role === "primary" ? PRIMARY_SCORE : PROTECTED_SCORE;
 }
 
+function requireProtectedUpper(row: ErpcProtectedRow): number {
+  const upper = row.blockAvailabilityUpper;
+  if (typeof upper !== "number" || !Number.isInteger(upper) || upper <= 0) {
+    throw new Error(
+      `buildErpcConfig: protected upstream ${row.id} requires blockAvailabilityUpper`,
+    );
+  }
+  if (row.blockAvailabilityLower > upper) {
+    throw new Error(
+      `buildErpcConfig: protected upstream ${row.id} has its lower bound above the start window`,
+    );
+  }
+  return upper;
+}
+
 function buildUpstream(row: ErpcUpstreamRow, table: ErpcConfigTable): Record<string, unknown> {
   const isProtected = row.role === "protected";
+  const blockAvailability: Record<string, unknown> = {
+    lower: { exactBlock: row.blockAvailabilityLower },
+  };
+  if (row.role === "protected") {
+    blockAvailability.upper = { exactBlock: requireProtectedUpper(row) };
+  }
   const evm: Record<string, unknown> = {
     chainId: row.chainId,
     getLogsAutoSplittingRangeThreshold: row.getLogsAutoSplittingRangeThreshold,
-    blockAvailability: {
-      lower: { exactBlock: row.blockAvailabilityLower },
-    },
+    blockAvailability,
   };
   if (isProtected) {
     evm.statePollerInterval =
@@ -159,7 +190,8 @@ function chainIdsInTable(table: ErpcConfigTable): number[] {
 
 /**
  * Build a default-exportable eRPC config object from one upstream table.
- * Implements ADR 0022 §d–§f (scores, budgets, poller, cache, getLogs range).
+ * Implements ADR 0022 §d–§f (scores, budgets, poller, cache, getLogs range)
+ * and the protected start-window bound (correction 2026-12-20).
  */
 export function buildErpcConfig(table: ErpcConfigTable): Record<string, unknown> {
   if (table.upstreams.length === 0) {
@@ -171,6 +203,9 @@ export function buildErpcConfig(table: ErpcConfigTable): Record<string, unknown>
       throw new Error(
         `buildErpcConfig: protected upstream ${row.id} requires a budget`,
       );
+    }
+    if (row.role === "protected") {
+      requireProtectedUpper(row);
     }
     const budgetId = row.rateLimitBudget;
     if (budgetId == null) continue;
@@ -279,8 +314,9 @@ export function erpcVendorFromEndpoint(endpoint: string): string {
 
 /**
  * Production upstream table (ADR 0022 §b correction 2026-12-20 / #154).
- * Floors and thresholds from probe admission; no secrets; public keyless only.
- * Never admits a provider that answers null/empty below its floor.
+ * Floors, start-window bounds and thresholds from probe admission; no secrets;
+ * public keyless only. Never admits a provider that answers null/empty below
+ * its floor.
  *
  * Vendor rule: no free vendor is a primary on more than one chain; two
  * primaries on the same chain do not share a vendor; no primary shares a
@@ -289,8 +325,9 @@ export function erpcVendorFromEndpoint(endpoint: string): string {
  * Base Sepolia keeps one primary: publicnode (head floor). Existing rows stay
  * unchanged; thirdweb stays excluded (maintainer decision 2026-12-18).
  * Ethereum Sepolia has two primaries from different vendors: drpc and sentio.
- * History below a head floor / start-block coverage = protected Tenderly
- * within its budget. Sole-primary failure on Base → tip hits protected → exit-75.
+ * Each protected Tenderly row serves the start window only. Tip never reaches
+ * a protected row while a primary is registered. On Base Sepolia the band
+ * between the start window and the primary floor is a named gap (#115).
  *
  * Budgets: Tenderly gateway egress is per client address across both chains →
  * one shared protected budget. Keyless primaries carry no Kargain budget
@@ -318,6 +355,7 @@ export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
       role: "protected",
       rateLimitBudget: "budget-tenderly-gateway",
       blockAvailabilityLower: 0,
+      blockAvailabilityUpper: 46_129_703,
       getLogsAutoSplittingRangeThreshold: 10_000,
     },
     // Ethereum Sepolia — two primaries (drpc, sentio) + protected Tenderly
@@ -344,6 +382,7 @@ export const PRODUCTION_ERPC_UPSTREAM_TABLE: ErpcConfigTable = {
       role: "protected",
       rateLimitBudget: "budget-tenderly-gateway",
       blockAvailabilityLower: 0,
+      blockAvailabilityUpper: 11_592_965,
       getLogsAutoSplittingRangeThreshold: 100,
     },
   ],

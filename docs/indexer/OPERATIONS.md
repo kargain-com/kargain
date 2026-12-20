@@ -162,7 +162,7 @@ The writer reaches public keyless RPCs only through the Compose `erpc` service o
 | Fact | Owner |
 |------|--------|
 | Writer URL + getLogs window | [`lib/architecture/erpc-writer-transport.ts`](../../lib/architecture/erpc-writer-transport.ts) |
-| Upstream table, floors, budgets, cache | [`lib/architecture/erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts) · entry [`scripts/erpc/config/production.ts`](../../scripts/erpc/config/production.ts) |
+| Upstream table, floors, protected start-window bounds, budgets, cache | [`lib/architecture/erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts) · entry [`scripts/erpc/config/production.ts`](../../scripts/erpc/config/production.ts) |
 | Image pin | [`lib/architecture/erpc-pin.ts`](../../lib/architecture/erpc-pin.ts) |
 | Mounts | [`lib/architecture/erpc-config-mounts.ts`](../../lib/architecture/erpc-config-mounts.ts) (`ERPC_PRODUCTION_CONFIG_MOUNT_PATHS`) |
 | Configuration identity (deploy recreate) | [`lib/architecture/erpc-config-identity.ts`](../../lib/architecture/erpc-config-identity.ts) |

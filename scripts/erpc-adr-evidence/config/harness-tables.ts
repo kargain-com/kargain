@@ -7,6 +7,7 @@
 import {
   ERPC_PROTECTED_BUDGET_MAX_COUNT,
   ERPC_PROTECTED_BUDGET_PERIOD,
+  PRODUCTION_ERPC_UPSTREAM_TABLE,
   type ErpcBudgetSpec,
   type ErpcConfigTable,
   type ErpcPrimaryRow,
@@ -49,7 +50,19 @@ const PRIMARY_B: ErpcPrimaryRow = {
   scoreOverall: 2.1,
 };
 
-/** Protected full-history peer (tight budget; no tip while primaries healthy). */
+function productionProtectedUpper(chainId: number): number {
+  const row = PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.find(
+    (r) => r.role === "protected" && r.chainId === chainId,
+  );
+  if (row == null || row.role !== "protected") {
+    throw new Error(
+      `harness-tables: no production protected row for chain ${chainId}`,
+    );
+  }
+  return row.blockAvailabilityUpper;
+}
+
+/** Protected start-window peer (tight budget; no tip while primaries healthy). */
 const PROTECTED: ErpcProtectedRow = {
   id: "protected",
   endpoint: "http://mock-protected:18547",
@@ -57,6 +70,7 @@ const PROTECTED: ErpcProtectedRow = {
   role: "protected",
   rateLimitBudget: BUDGET_PROTECTED,
   blockAvailabilityLower: 0,
+  blockAvailabilityUpper: productionProtectedUpper(HARNESS_CHAIN),
   getLogsAutoSplittingRangeThreshold: 10_000,
 };
 
