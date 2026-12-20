@@ -119,11 +119,6 @@ function scoreFor(row: ErpcUpstreamRow): number {
   return row.role === "primary" ? PRIMARY_SCORE : PROTECTED_SCORE;
 }
 
-function rowBudgetId(row: ErpcUpstreamRow): string | undefined {
-  if (row.role === "protected") return row.rateLimitBudget;
-  return row.rateLimitBudget;
-}
-
 function buildUpstream(row: ErpcUpstreamRow, table: ErpcConfigTable): Record<string, unknown> {
   const isProtected = row.role === "protected";
   const evm: Record<string, unknown> = {
@@ -137,7 +132,7 @@ function buildUpstream(row: ErpcUpstreamRow, table: ErpcConfigTable): Record<str
     evm.statePollerInterval =
       table.protectedStatePollerInterval ?? "5m";
   }
-  const budgetId = rowBudgetId(row);
+  const budgetId = row.rateLimitBudget;
   return {
     id: row.id,
     endpoint: row.endpoint,
@@ -177,7 +172,7 @@ export function buildErpcConfig(table: ErpcConfigTable): Record<string, unknown>
         `buildErpcConfig: protected upstream ${row.id} requires a budget`,
       );
     }
-    const budgetId = rowBudgetId(row);
+    const budgetId = row.rateLimitBudget;
     if (budgetId == null) continue;
     if (!budgetIds.has(budgetId)) {
       throw new Error(
