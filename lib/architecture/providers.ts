@@ -359,8 +359,8 @@ export const PROVIDERS: readonly ProviderEntry[] = [
     class: "network",
     canary: null,
     noCanaryReason:
-      "Internal Compose URL (http://erpc:…/main/evm/<chainId>); no public host. Upstreams are owned by erpc-upstream-config and admitted by pnpm ponder:rpc-probe.",
-    coveredBy: "pnpm ponder:rpc-probe",
+      "Internal Compose URL (http://erpc:…/main/evm/<chainId>); no public host. Upstreams are owned by erpc-upstream-config and admitted by pnpm erpc:upstream-probe.",
+    coveredBy: "pnpm erpc:upstream-probe",
   },
   // --- eRPC commercial upstreams (ADR 0022) ---
   {

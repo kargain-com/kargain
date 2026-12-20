@@ -101,6 +101,8 @@ export type ErpcUpstreamProbeResult = {
   role: ErpcUpstreamRole;
   configuredFloor: number;
   measuredFloor?: number;
+  /** Endpoint head (`eth_blockNumber`) when the head-floor path read it. */
+  head?: number;
   verdict: PonderRpcProbeVerdict;
   /** True when the upstream may sit in the production table under its role. */
   admitted: boolean;
@@ -161,19 +163,32 @@ const WINDOW_REJECTED_PATTERNS = [
   /ranges over .+ not supported/i,
 ] as const;
 
-const EARLIEST_AVAILABLE_RE =
-  /earliest available(?:\s+block)?\s*[:=]?\s*(\d+)/i;
-
 export function isWindowRejectedMessage(message: string): boolean {
   return WINDOW_REJECTED_PATTERNS.some((re) => re.test(message));
 }
 
-/** Parse an explicit prune message for a numeric earliest-available floor. */
-export function parseEarliestAvailableFloor(message: string): number | undefined {
-  const m = EARLIEST_AVAILABLE_RE.exec(message);
-  if (!m) return undefined;
-  const n = Number.parseInt(m[1]!, 10);
+function parseHexQuantity(value: unknown): number | undefined {
+  if (typeof value !== "string" || !/^0x[0-9a-fA-F]+$/.test(value)) {
+    return undefined;
+  }
+  const n = Number.parseInt(value, 16);
   return Number.isFinite(n) ? n : undefined;
+}
+
+/** Rate limit is the only error class the head-floor path still reads from text. */
+function isRateLimitedFailure(
+  httpStatus: number,
+  body: JsonRpcResponse,
+): boolean {
+  if (httpStatus === 429) return true;
+  if (!body.error) return false;
+  return classifyRpcFailure(httpStatus, body) === "rate_limited";
+}
+
+/** Step bound for lowest-served-block bisection: ceil(log2(span)). */
+function bisectionStepBound(span: number): number {
+  if (span <= 1) return 0;
+  return Math.ceil(Math.log2(span));
 }
 
 async function jsonRpc(
@@ -609,20 +624,88 @@ async function probeFullHistoryUpstream(
   };
 }
 
+type HeadFloorStop = {
+  verdict: PonderRpcProbeVerdict;
+  detail: string;
+};
+
+type BlockRead =
+  | { kind: "served" }
+  | { kind: "unserved" }
+  | { kind: "stop"; stop: HeadFloorStop };
+
 /**
- * Head-floor primary admission (ADR 0022 §b): below the floor must be an explicit error.
- * Null block or empty logs → never admitted (`silent_prune`).
+ * Read one numbered block for head-floor admission.
+ * Served: result is that block. Unserved: any explicit error that is not a
+ * rate limit. Null is `silent_prune`. Rate limit and transport stop the probe.
+ */
+async function readHeadFloorBlock(
+  fetchFn: typeof globalThis.fetch,
+  url: string,
+  block: number,
+): Promise<BlockRead> {
+  const blockRes = await jsonRpc(fetchFn, url, "eth_getBlockByNumber", [
+    toHexBlock(block),
+    false,
+  ]);
+  if (isRateLimitedFailure(blockRes.httpStatus, blockRes.body)) {
+    return {
+      kind: "stop",
+      stop: {
+        verdict: "rate_limited",
+        detail:
+          blockRes.body.error?.message ?? `http ${blockRes.httpStatus}`,
+      },
+    };
+  }
+  if (blockRes.body.result == null && !blockRes.body.error) {
+    return {
+      kind: "stop",
+      stop: {
+        verdict: "silent_prune",
+        detail: `eth_getBlockByNumber(${block}) returned null — never admit`,
+      },
+    };
+  }
+  if (blockRes.body.error) {
+    return { kind: "unserved" };
+  }
+  const got = parseHexQuantity(
+    (blockRes.body.result as { number?: unknown } | null)?.number,
+  );
+  if (got !== block) {
+    return {
+      kind: "stop",
+      stop: {
+        verdict: "rpc_error",
+        detail: `block_number_mismatch got=${got ?? "none"} want=${block}`,
+      },
+    };
+  }
+  return { kind: "served" };
+}
+
+/**
+ * Head-floor primary admission (ADR 0022 §b): measure the lowest served block
+ * by bisection, confirm that floor and the tip, and require an explicit error
+ * one block below the measured floor. Null or a log array below the floor is
+ * `silent_prune`. The wording of a below-floor error is not read.
  */
 async function probeHeadFloorUpstream(
   row: ErpcUpstreamRow,
   startBlock: number,
   fetchFn: typeof globalThis.fetch,
 ): Promise<ErpcUpstreamProbeResult> {
-  const floor = row.blockAvailabilityLower;
-  const below = Math.max(0, floor > 0 ? floor - 1 : startBlock);
+  const configuredFloor = row.blockAvailabilityLower;
   let verdict: PonderRpcProbeVerdict = "ok";
   let detail: string | undefined;
   let measuredFloor: number | undefined;
+  let head: number | undefined;
+
+  const stop = (next: HeadFloorStop): void => {
+    verdict = next.verdict;
+    detail = next.detail;
+  };
 
   try {
     const chainRes = await jsonRpc(fetchFn, row.endpoint, "eth_chainId", []);
@@ -638,100 +721,157 @@ async function probeHeadFloorUpstream(
     }
 
     if (verdict === "ok") {
-      const blockRes = await jsonRpc(fetchFn, row.endpoint, "eth_getBlockByNumber", [
-        toHexBlock(below),
-        false,
-      ]);
-      if (blockRes.httpStatus === 429) {
-        verdict = "rate_limited";
-        detail = `http ${blockRes.httpStatus}`;
-      } else if (blockRes.body.result == null && !blockRes.body.error) {
-        verdict = "silent_prune";
-        detail = `eth_getBlockByNumber(${below}) returned null — never admit`;
-      } else if (blockRes.body.error) {
-        const classified = classifyRpcFailure(blockRes.httpStatus, blockRes.body);
-        if (classified === "history_pruned") {
-          measuredFloor =
-            parseEarliestAvailableFloor(blockRes.body.error.message ?? "") ??
-            floor;
-          detail = blockRes.body.error.message;
-          // Explicit refuse is required for admission; keep verdict ok for now.
-        } else if (classified === "rate_limited") {
-          verdict = "rate_limited";
-          detail = blockRes.body.error.message;
-        } else {
-          verdict = classified;
-          detail = blockRes.body.error.message;
-        }
+      const headRes = await jsonRpc(fetchFn, row.endpoint, "eth_blockNumber", []);
+      if (isRateLimitedFailure(headRes.httpStatus, headRes.body)) {
+        stop({
+          verdict: "rate_limited",
+          detail: headRes.body.error?.message ?? `http ${headRes.httpStatus}`,
+        });
+      } else if (headRes.body.error) {
+        verdict = classifyRpcFailure(headRes.httpStatus, headRes.body);
+        detail = headRes.body.error.message;
       } else {
-        // Provider answered a block below the configured floor — floor is wrong.
-        verdict = "rpc_error";
-        detail = `eth_getBlockByNumber(${below}) succeeded below configured floor ${floor}`;
+        const parsed = parseHexQuantity(headRes.body.result);
+        if (parsed == null) {
+          stop({
+            verdict: "rpc_error",
+            detail: "eth_blockNumber result is not a block quantity",
+          });
+        } else {
+          head = parsed;
+        }
       }
     }
 
-    if (verdict === "ok") {
-      const logsRes = await jsonRpc(fetchFn, row.endpoint, "eth_getLogs", [
-        {
-          fromBlock: toHexBlock(below),
-          toBlock: toHexBlock(below),
-        },
-      ]);
-      if (logsRes.httpStatus === 429) {
-        verdict = "rate_limited";
-        detail = `http ${logsRes.httpStatus}`;
-      } else if (Array.isArray(logsRes.body.result) && !logsRes.body.error) {
-        // Empty or non-empty array without error below floor = silent skip.
-        verdict = "silent_prune";
-        detail = `eth_getLogs below floor returned array (len=${logsRes.body.result.length}) — never admit`;
-      } else if (logsRes.body.error) {
-        const classified = classifyRpcFailure(logsRes.httpStatus, logsRes.body);
-        if (classified === "history_pruned") {
-          measuredFloor =
-            measuredFloor ??
-            parseEarliestAvailableFloor(logsRes.body.error.message ?? "") ??
-            floor;
-          if (!detail) detail = logsRes.body.error.message;
-        } else if (classified === "rate_limited") {
-          verdict = "rate_limited";
-          detail = logsRes.body.error.message;
-        } else if (classified === "window_rejected") {
-          // Range limit is not a prune shape; still not an explicit history refuse.
-          verdict = "window_rejected";
-          detail = logsRes.body.error.message;
-        } else {
-          verdict = classified;
-          detail = logsRes.body.error.message;
-        }
+    if (verdict === "ok" && head != null) {
+      if (head < startBlock) {
+        stop({
+          verdict: "rpc_error",
+          detail: `endpoint serves no block in [${startBlock}, ${head}]`,
+        });
       } else {
-        verdict = "rpc_error";
-        detail = "eth_getLogs below floor returned neither error nor array";
+        const tip = await readHeadFloorBlock(fetchFn, row.endpoint, head);
+        if (tip.kind === "stop") {
+          stop(tip.stop);
+        } else if (tip.kind === "unserved") {
+          stop({
+            verdict: "rpc_error",
+            detail: `eth_getBlockByNumber(${head}) was not served at the tip`,
+          });
+        }
       }
     }
 
-    // Confirm the configured floor (or measured) is served.
-    if (verdict === "ok") {
-      const checkFloor = measuredFloor ?? floor;
-      if (checkFloor <= 0) {
-        verdict = "rpc_error";
-        detail = "head-floor primary floor must be a positive block number";
+    if (verdict === "ok" && head != null) {
+      const startRead = await readHeadFloorBlock(
+        fetchFn,
+        row.endpoint,
+        startBlock,
+      );
+      if (startRead.kind === "stop") {
+        stop(startRead.stop);
+      } else if (startRead.kind === "served") {
+        measuredFloor = startBlock;
       } else {
-        const atFloor = await jsonRpc(
+        let lo = startBlock;
+        let hi = head;
+        const maxSteps = bisectionStepBound(head - startBlock + 1);
+        let steps = 0;
+        while (lo + 1 < hi) {
+          steps += 1;
+          if (steps > maxSteps) {
+            stop({
+              verdict: "rpc_error",
+              detail: `floor bisection exceeded ${maxSteps} steps`,
+            });
+            break;
+          }
+          const mid = lo + Math.floor((hi - lo) / 2);
+          const midRead = await readHeadFloorBlock(fetchFn, row.endpoint, mid);
+          if (midRead.kind === "stop") {
+            stop(midRead.stop);
+            break;
+          }
+          if (midRead.kind === "served") hi = mid;
+          else lo = mid;
+        }
+        if (verdict === "ok") measuredFloor = hi;
+      }
+    }
+
+    if (verdict === "ok" && measuredFloor != null) {
+      if (measuredFloor <= 0) {
+        stop({
+          verdict: "rpc_error",
+          detail: "head-floor primary floor must be a positive block number",
+        });
+      } else {
+        const atFloor = await readHeadFloorBlock(
           fetchFn,
           row.endpoint,
-          "eth_getBlockByNumber",
-          [toHexBlock(checkFloor), false],
+          measuredFloor,
         );
-        if (atFloor.httpStatus === 429) {
-          verdict = "rate_limited";
-          detail = `http ${atFloor.httpStatus}`;
-        } else if (atFloor.body.error) {
-          verdict = classifyRpcFailure(atFloor.httpStatus, atFloor.body);
-          detail = atFloor.body.error.message;
-        } else if (atFloor.body.result == null) {
-          verdict = "silent_prune";
-          detail = `eth_getBlockByNumber(${checkFloor}) returned null at configured floor`;
+        if (atFloor.kind === "stop") {
+          stop(atFloor.stop);
+        } else if (atFloor.kind === "unserved") {
+          stop({
+            verdict: "rpc_error",
+            detail: `eth_getBlockByNumber(${measuredFloor}) was not served at the measured floor`,
+          });
         }
+      }
+    }
+
+    if (verdict === "ok" && head != null) {
+      const tip = await readHeadFloorBlock(fetchFn, row.endpoint, head);
+      if (tip.kind === "stop") {
+        stop(tip.stop);
+      } else if (tip.kind === "unserved") {
+        stop({
+          verdict: "rpc_error",
+          detail: `eth_getBlockByNumber(${head}) was not served at the tip`,
+        });
+      }
+    }
+
+    if (verdict === "ok" && measuredFloor != null && measuredFloor > 0) {
+      const below = measuredFloor - 1;
+      const belowBlock = await readHeadFloorBlock(
+        fetchFn,
+        row.endpoint,
+        below,
+      );
+      if (belowBlock.kind === "stop") {
+        stop(belowBlock.stop);
+      } else if (belowBlock.kind === "served") {
+        stop({
+          verdict: "rpc_error",
+          detail: `eth_getBlockByNumber(${below}) succeeded below measured floor ${measuredFloor}`,
+        });
+      } else {
+        const logsRes = await jsonRpc(fetchFn, row.endpoint, "eth_getLogs", [
+          {
+            fromBlock: toHexBlock(below),
+            toBlock: toHexBlock(below),
+          },
+        ]);
+        if (isRateLimitedFailure(logsRes.httpStatus, logsRes.body)) {
+          stop({
+            verdict: "rate_limited",
+            detail: logsRes.body.error?.message ?? `http ${logsRes.httpStatus}`,
+          });
+        } else if (Array.isArray(logsRes.body.result) && !logsRes.body.error) {
+          stop({
+            verdict: "silent_prune",
+            detail: `eth_getLogs below floor returned array (len=${logsRes.body.result.length}) — never admit`,
+          });
+        } else if (!logsRes.body.error) {
+          stop({
+            verdict: "rpc_error",
+            detail: "eth_getLogs below floor returned neither error nor array",
+          });
+        }
+        // Any other error below the floor is a refusal, whatever its text.
       }
     }
   } catch (err) {
@@ -745,8 +885,9 @@ async function probeHeadFloorUpstream(
     url: row.endpoint,
     chainId: row.chainId,
     role: row.role,
-    configuredFloor: floor,
+    configuredFloor,
     ...(measuredFloor != null ? { measuredFloor } : {}),
+    ...(head != null ? { head } : {}),
     verdict,
     admitted,
     ...(detail ? { detail } : {}),

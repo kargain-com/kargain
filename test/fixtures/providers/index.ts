@@ -36,6 +36,21 @@
  * - erpc-get-logs-empty.json — empty eth_getLogs result
  * - erpc-rate-limited.json — JSON-RPC rate limit error (-32005)
  *
+ * Provenance (live, keyless, 2026-12-20T17:44:00Z, #167):
+ * POST with `{"jsonrpc":"2.0","id":1,...}` to the three Context endpoints.
+ * - rpc-publicnode-eth-chain-id-84532.json — eth_chainId
+ *   https://base-sepolia-rpc.publicnode.com
+ * - rpc-publicnode-eth-block-number.json — eth_blockNumber (head 74333859)
+ * - rpc-publicnode-get-block-below-floor.json — eth_getBlockByNumber(60499999)
+ * - rpc-publicnode-get-logs-below-floor.json — eth_getLogs 60499999..60499999
+ * - rpc-publicnode-get-block-at-floor.json — eth_getBlockByNumber(60500000)
+ * - rpc-publicnode-get-block-head.json — eth_getBlockByNumber(74333859)
+ * - rpc-base-org-get-block-below-floor.json — eth_getBlockByNumber(60499999)
+ *   https://sepolia.base.org
+ * - rpc-base-org-get-logs-below-floor.json — eth_getLogs 60499999..60499999
+ * - rpc-drpc-get-block-start-84532.json — eth_getBlockByNumber(46119704)
+ *   https://base-sepolia.drpc.org
+ *
  * Provenance (pinned eRPC image erpcImageRef(), ADR harness, 2026-12-18, #138):
  * - erpc-budget-exhausted.json — budget-plus-floor profile: spent protected
  *   2/min budget + head primary below floor (18 Dec shape). cause[] has
@@ -166,3 +181,57 @@ export const providerFixtureErpcMissingHistoryCauses =
 /** #138: history-capable upstream transport failure (may mix below-floor). */
 export const providerFixtureErpcUpstreamUnreachable =
   readJson<ErpcWireError>("erpc-upstream-unreachable.json");
+
+type JsonRpcOk<T> = { jsonrpc: string; result: T; id: number };
+type JsonRpcErr = {
+  jsonrpc: string;
+  id: number;
+  error: { code: number; message: string };
+};
+
+/** #167 2026-12-20: publicnode eth_chainId. */
+export const providerFixturePublicnodeEthChainId84532 = readJson<
+  JsonRpcOk<string>
+>("rpc-publicnode-eth-chain-id-84532.json");
+
+/** #167 2026-12-20: publicnode eth_blockNumber at recording time. */
+export const providerFixturePublicnodeEthBlockNumber = readJson<
+  JsonRpcOk<string>
+>("rpc-publicnode-eth-block-number.json");
+
+/** #167 2026-12-20: publicnode eth_getBlockByNumber below its floor. */
+export const providerFixturePublicnodeGetBlockBelowFloor = readJson<JsonRpcErr>(
+  "rpc-publicnode-get-block-below-floor.json",
+);
+
+/** #167 2026-12-20: publicnode eth_getLogs below its floor. */
+export const providerFixturePublicnodeGetLogsBelowFloor = readJson<JsonRpcErr>(
+  "rpc-publicnode-get-logs-below-floor.json",
+);
+
+/** #167 2026-12-20: publicnode eth_getBlockByNumber at its floor. */
+export const providerFixturePublicnodeGetBlockAtFloor = readJson<
+  JsonRpcOk<Record<string, unknown>>
+>("rpc-publicnode-get-block-at-floor.json");
+
+/** #167 2026-12-20: publicnode eth_getBlockByNumber at the recorded head. */
+export const providerFixturePublicnodeGetBlockHead = readJson<
+  JsonRpcOk<Record<string, unknown>>
+>("rpc-publicnode-get-block-head.json");
+
+/** #167 2026-12-20: sepolia.base.org eth_getBlockByNumber below its floor. */
+export const providerFixtureBaseOrgGetBlockBelowFloor = readJson<JsonRpcErr>(
+  "rpc-base-org-get-block-below-floor.json",
+);
+
+/** #167 2026-12-20: sepolia.base.org eth_getLogs below its floor. */
+export const providerFixtureBaseOrgGetLogsBelowFloor = readJson<
+  JsonRpcOk<unknown[]>
+>("rpc-base-org-get-logs-below-floor.json");
+
+/** #167 2026-12-20: base-sepolia.drpc.org eth_getBlockByNumber at the start block. */
+export const providerFixtureDrpcGetBlockStart84532 = readJson<{
+  jsonrpc: string;
+  result: null;
+  id: number;
+}>("rpc-drpc-get-block-start-84532.json");

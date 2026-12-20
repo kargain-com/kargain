@@ -59,6 +59,8 @@ This ADR replaces three passages of [ADR 0012](./0012-deploy-preflight.md) §2. 
 
 3. **The maintainer CLI stays strict.** `pnpm ponder:rpc-probe` keeps exit 0 only when every provider is `ok`. It is the verification step for a `.env` change, where a new provider must be proven, not merely not disproven.
 
+   **Correction (2026-12-20):** the maintainer CLI is `pnpm erpc:upstream-probe`. It keeps exit 0 only when every production-table upstream is admitted.
+
 ## One rejected alternative and why
 
 Record a verified-configuration digest on the server, and accept `rate_limited` only for a configuration verified before. Rejected: it adds server state that has to be written from a one-off container; it refuses until a lucky `ok`, which today means never for the current provider; and it is a cached measurement that goes stale silently when a provider later prunes history. Verification belongs to the event that changes the configuration, the `.env` edit (Context, last items).

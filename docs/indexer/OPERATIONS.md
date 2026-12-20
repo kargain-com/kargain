@@ -16,7 +16,7 @@ A change to `ponder.schema.ts`, an indexed handler, the registry (`COMMERCIAL_AC
 | Eth contracts | `COMMERCIAL_ACTIVE[11155111]` / SPEC I.9.2 — `indexFromBlock` **11591966** |
 | Solana | `COMMERCIAL_ACTIVE[2000040168]` — start cursor `min(blocks.*)` (staking floor **490463509**); writer = `svm-ingest` |
 | Start blocks | `COMMERCIAL_ACTIVE[chainId].blocks.*` only (ADR 0016 §a); no env key |
-| Hub / Eth RPC | Compose service `erpc` (ADR 0022) — writer URLs from [`erpc-writer-transport.ts`](../../lib/architecture/erpc-writer-transport.ts); upstreams in [`erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts). Admit with `pnpm ponder:rpc-probe` |
+| Hub / Eth RPC | Compose service `erpc` (ADR 0022) — writer URLs from [`erpc-writer-transport.ts`](../../lib/architecture/erpc-writer-transport.ts); upstreams in [`erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts). Admit with `pnpm erpc:upstream-probe` |
 | Address resolution | Per-chain `COMMERCIAL_ACTIVE` in git (`lib/web3/commercial-active.ts`) only; `deployments/<chainId>.json` is never read by the indexer |
 | Ponder deploy | Deploy Ponder workflow → [`scripts/ponder-deploy.sh`](../../scripts/ponder-deploy.sh) (no manual `docker compose build ponder`) |
 | Writer | `kargain-ponder:writer`; its schema is the image's `ENV DATABASE_SCHEMA`; record in `/opt/kargain/.ponder-deploy/state.json` |
@@ -167,7 +167,7 @@ The writer reaches public keyless RPCs only through the Compose `erpc` service o
 | Mounts | [`lib/architecture/erpc-config-mounts.ts`](../../lib/architecture/erpc-config-mounts.ts) (`ERPC_PRODUCTION_CONFIG_MOUNT_PATHS`) |
 | Configuration identity (deploy recreate) | [`lib/architecture/erpc-config-identity.ts`](../../lib/architecture/erpc-config-identity.ts) |
 
-**Admit an upstream:** edit the production table, run `pnpm ponder:rpc-probe` (same admission as `pnpm erpc:upstream-probe`). Null / empty-for-missing history is never admitted. A provider change does **not** change the indexing identity.
+**Admit an upstream:** edit the production table, run `pnpm erpc:upstream-probe`. Null / empty-for-missing history is never admitted. A provider change does **not** change the indexing identity.
 
 **Read eRPC health** (from a client that can reach the internal network, e.g. the ponder container):
 
@@ -271,7 +271,7 @@ Examples that **do not** restart Ponder:
 
 - SSH access to the VPS with the repo and `docker-compose.yml`
 - **`git pull`** so Ponder uses committed `COMMERCIAL_ACTIVE` (84532 + 11155111) from `lib/web3/commercial-active.ts`
-- Compose `erpc` healthy on the internal network; admit upstreams with `pnpm ponder:rpc-probe`
+- Compose `erpc` healthy on the internal network; admit upstreams with `pnpm erpc:upstream-probe`
 - No `PONDER_RPC_URLS_*` / `PONDER_GETLOGS_BLOCK_RANGE_*`, no start-block key, no `PONDER_*_ADDRESS` key and no `DATABASE_SCHEMA` in `.env` (the preflight refuses removed/local keys)
 
 ---
@@ -536,8 +536,8 @@ Local agent auction lifecycle (chain + Ponder phase polls) is covered by `./scri
 
 | Symptom | Action |
 |---------|--------|
-| `eth_getLogs` window rejected / rate limits through eRPC | Run `pnpm ponder:rpc-probe`; check eRPC `/healthcheck`; adjust upstream table / floors in git (ADR 0022) |
-| Upstream `history_pruned` / `budget_exhausted` / `unreachable` / `window_rejected` / `silent_prune` / `rate_limited` | Edit [`erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts); re-admit with `pnpm ponder:rpc-probe`; deploy recreates `erpc` from the configuration identity (#138). From the eRPC cause tree: `budget_exhausted` = any asked upstream hit a budget rule; `history_pruned` = every asked upstream answered missing/below-floor; `unreachable` = a history peer failed on transport (not missing history). ADR 0013 `rate_limited` = tip contention without budget causes (does not refuse) |
+| `eth_getLogs` window rejected / rate limits through eRPC | Run `pnpm erpc:upstream-probe`; check eRPC `/healthcheck`; adjust upstream table / floors in git (ADR 0022) |
+| Upstream `history_pruned` / `budget_exhausted` / `unreachable` / `window_rejected` / `silent_prune` / `rate_limited` | Edit [`erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts); re-admit with `pnpm erpc:upstream-probe`; deploy recreates `erpc` from the configuration identity (#138). From the eRPC cause tree: `budget_exhausted` = any asked upstream hit a budget rule; `history_pruned` = every asked upstream answered missing/below-floor; `unreachable` = a history peer failed on transport (not missing history). ADR 0013 `rate_limited` = tip contention without budget causes (does not refuse) |
 | `Unable to find available JSON-RPC provider` | eRPC has no healthy upstream for that request; check `docker compose logs erpc` and `/healthcheck` |
 | `Cannot read properties of undefined (reading 'id')` in handlers | Ensure image has `context.chain.id` indexing (not `event.chain`) — pull + rebuild |
 | `MigrationError` / "different Ponder app" | The schema was written by another identity — a defect of ADR 0016 §a (a server env key or untracked file changed `build_id`). Do not drop the schema; check the preflight refusals and `deploy_evidence` lines, then roll back by dispatch |
@@ -560,7 +560,7 @@ Local agent auction lifecycle (chain + Ponder phase polls) is covered by `./scri
 | `scripts/lib/ponder-deploy-switch.ts` | Deploy, rollback, resumption and first run (ADR 0016 §f–§k) |
 | `scripts/lib/ponder-deploy-retention.ts` | Schema and image retention (owned names only) |
 | `scripts/ponder-config.ts` | Read-only stack diagnostic (`pnpm ponder:config`) |
-| `scripts/ponder-rpc-probe.ts` | CLI: probe every commercial RPC at the configured getLogs window (`pnpm ponder:rpc-probe`) |
+| `scripts/erpc-upstream-probe.ts` | CLI: admit the production eRPC upstream table (`pnpm erpc:upstream-probe`) |
 | `scripts/lib/ponder-rpc-probe.ts` | Sole owner of RPC capability verdicts |
 | `scripts/lib/resolve-sepolia-stack.ts` | `resolveCommercialStack`: `COMMERCIAL_ACTIVE` only |
 | `Dockerfile.ponder` | Copy `patches/` before `pnpm install` (Docker build on VPS) |
