@@ -131,9 +131,9 @@ function scoreFor(row: ErpcUpstreamRow): number {
   return row.role === "primary" ? PRIMARY_SCORE : PROTECTED_SCORE;
 }
 
-function requireProtectedUpper(row: ErpcProtectedRow): number {
+function requireProtectedUpper(row: ErpcProtectedRow): void {
   const upper = row.blockAvailabilityUpper;
-  if (typeof upper !== "number" || !Number.isInteger(upper) || upper <= 0) {
+  if (!Number.isInteger(upper) || upper <= 0) {
     throw new Error(
       `buildErpcConfig: protected upstream ${row.id} requires blockAvailabilityUpper`,
     );
@@ -143,7 +143,6 @@ function requireProtectedUpper(row: ErpcProtectedRow): number {
       `buildErpcConfig: protected upstream ${row.id} has its lower bound above the start window`,
     );
   }
-  return upper;
 }
 
 function buildUpstream(row: ErpcUpstreamRow, table: ErpcConfigTable): Record<string, unknown> {
@@ -152,7 +151,7 @@ function buildUpstream(row: ErpcUpstreamRow, table: ErpcConfigTable): Record<str
     lower: { exactBlock: row.blockAvailabilityLower },
   };
   if (row.role === "protected") {
-    blockAvailability.upper = { exactBlock: requireProtectedUpper(row) };
+    blockAvailability.upper = { exactBlock: row.blockAvailabilityUpper };
   }
   const evm: Record<string, unknown> = {
     chainId: row.chainId,
