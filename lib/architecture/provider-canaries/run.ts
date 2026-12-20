@@ -568,12 +568,15 @@ export async function runEvmRpcCanary(): Promise<CanaryResult[]> {
 }
 
 /** Same block-time invariant as deploy preflight, read from a production primary. */
-export async function runChainBlockTimeCanary(): Promise<CanaryResult[]> {
+export async function runChainBlockTimeCanary(
+  opts: RunOptions = {},
+): Promise<CanaryResult[]> {
   const out: CanaryResult[] = [];
   for (const chainId of commercialEip155Ids()) {
     const url = productionPrimaryRpcUrl(chainId);
     const checked = await checkChainBlockTime(chainId, url, {
       timeoutMs: RPC_TIMEOUT_MS,
+      fetch: opts.fetch,
     });
     const findings: Finding[] = [];
     if (checked.verdict === "exceeds") {
@@ -584,7 +587,15 @@ export async function runChainBlockTimeCanary(): Promise<CanaryResult[]> {
         expected: `assumed block time at most the measured chain value`,
         observed: `assumed ${checked.assumedMs} ms exceeds measured upper ${checked.measuredUpperMs} ms`,
       });
-    } else if (checked.verdict !== "ok" && checked.verdict !== "rate_limited") {
+    } else if (checked.verdict === "rate_limited") {
+      findings.push({
+        canary: "evm-rpc",
+        check: "block-time",
+        subject: String(chainId),
+        expected: "two block timestamps a stated distance apart",
+        observed: `chain ${chainId} rate_limited; no measurement was taken`,
+      });
+    } else if (checked.verdict !== "ok") {
       findings.push({
         canary: "evm-rpc",
         check: "block-time",
@@ -796,7 +807,7 @@ export async function runProviderCanaries(opts: RunOptions = {}): Promise<Canary
     safely("vincent", "vincent-decode", VINCENT_CANARY_VIN, () => runVincentCanary()),
     safely("evm-rpc", "evm-rpc-chain-id", "RPC URLs", () => runEvmRpcCanary()),
     safely("evm-rpc", "block-time", "commercial chains", () =>
-      runChainBlockTimeCanary(),
+      runChainBlockTimeCanary(opts),
     ),
     safely("chainlink", "chainlink-feed", "feeds", () => runChainlinkCanary()),
     safely("photon", "photon-suggest", PHOTON_CANARY_QUERY, () => runPhotonCanary()),

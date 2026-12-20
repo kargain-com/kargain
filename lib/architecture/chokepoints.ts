@@ -1262,8 +1262,12 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "chain-block-time",
     owner: "lib/architecture/chain-block-time.ts",
-    rule: "Ponder finalized-block search stays near the head only when the assumed block time (installed viem chain blockTime, else Ponder 1 s) is at most the chain value measured from two timestamps a stated distance apart; deploy preflight reads through eRPC and daily canaries read a production primary; the check refuses when the assumed value is larger",
-    guardTests: ["chain-block-time.test.ts", "deploy-preflight.test.ts"],
+    rule: "Ponder finalized-block search stays near the head only when the assumed block time (installed viem chain blockTime, else Ponder 1 s) is at most the chain value measured from two timestamps a stated distance apart; deploy preflight reads through eRPC and daily canaries read a production primary; the check refuses when the assumed value is larger; a canary rate_limited result is a finding that no measurement was taken",
+    guardTests: [
+      "chain-block-time.test.ts",
+      "deploy-preflight.test.ts",
+      "provider-canary-verdicts.test.ts",
+    ],
   },
   {
     id: "env-example-coverage",

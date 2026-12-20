@@ -22,6 +22,7 @@ import type {
   IssueContext,
 } from "@/lib/architecture/provider-canaries/types";
 import {
+  runChainBlockTimeCanary,
   runIndexerLivenessCanary,
   runMetadataStatusCanary,
   runReadGatewayCanary,
@@ -881,5 +882,27 @@ describe("indexer liveness verdicts", () => {
       results[0]!.findings.some((f) => f.observed.includes("min ago")),
       results[0]!.findings.map((f) => f.observed).join("; "),
     );
+  });
+});
+
+describe("chain block-time canary", () => {
+  it("rate_limited is a finding that no measurement was taken", async () => {
+    const out = await runChainBlockTimeCanary({
+      fetch: async () => new Response("rate limited", { status: 429 }),
+    });
+    assert.equal(out.length, commercialEip155Ids().length);
+    for (const row of out) {
+      assert.equal(row.check, "block-time");
+      assertRed(row.findings, [
+        row.subject,
+        "no measurement was taken",
+      ]);
+      assert.ok(
+        row.findings.some((finding) =>
+          finding.observed.includes(`chain ${row.subject} rate_limited`),
+        ),
+        row.findings.map((finding) => finding.observed).join("; "),
+      );
+    }
   });
 });

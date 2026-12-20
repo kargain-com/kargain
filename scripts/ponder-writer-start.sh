@@ -73,7 +73,7 @@ done
 if [[ "$ready" != "1" ]]; then
   echo "ERROR: eRPC not ready" >&2
   "${COMPOSE[@]}" logs erpc >&2 || true
-  exit 1
+  fail_after_scrape
 fi
 echo "erpc_ready: $(cat /tmp/kargain-writer-start-chain.json)"
 
@@ -102,6 +102,26 @@ writer_running() {
   [[ "$state" == "running" ]]
 }
 
+# Scrape before every exit after eRPC is up, including writer failures.
+# Prints the failed eth_getBlockByNumber count from the metric itself.
+# Returns 0 only when the scrape answered and the total is 0.
+scrape_failed_get_block() {
+  local metrics
+  echo "==> eRPC erpc_network_failed_request_total category=eth_getBlockByNumber"
+  if ! metrics="$(curl -sf "$ERPC_METRICS")"; then
+    echo "writer_start failed_eth_getBlockByNumber=unmeasured reason=metrics_scrape_failed"
+    echo "ERROR: eRPC metrics scrape failed" >&2
+    return 2
+  fi
+  printf '%s\n' "$metrics" | grep -E '^erpc_network_failed_request_total\{' | grep -F 'category="eth_getBlockByNumber"' || true
+  printf '%s\n' "$metrics" | node --import tsx scripts/lib/writer-start-failed-get-block.ts
+}
+
+fail_after_scrape() {
+  scrape_failed_get_block || true
+  exit 1
+}
+
 echo "==> wait up to ${START_TIMEOUT_SECS}s for both commercial chains to start"
 started_at=$SECONDS
 hub_ok=0
@@ -116,7 +136,7 @@ while (( SECONDS - started_at < START_TIMEOUT_SECS )); do
     if ! chain_started "$SPOKE_CHAIN_NAME"; then
       echo "ERROR: chain ${SPOKE_CHAIN_ID} did not log ${START_LINE}" >&2
     fi
-    exit 1
+    fail_after_scrape
   fi
   if chain_started "$HUB_CHAIN_NAME"; then hub_ok=1; fi
   if chain_started "$SPOKE_CHAIN_NAME"; then spoke_ok=1; fi
@@ -129,47 +149,24 @@ done
 if [[ "$hub_ok" != "1" ]]; then
   echo "ERROR: chain ${HUB_CHAIN_ID} did not log ${START_LINE} within ${START_TIMEOUT_SECS}s" >&2
   dump_start_logs
-  exit 1
+  fail_after_scrape
 fi
 if [[ "$spoke_ok" != "1" ]]; then
   echo "ERROR: chain ${SPOKE_CHAIN_ID} did not log ${START_LINE} within ${START_TIMEOUT_SECS}s" >&2
   dump_start_logs
-  exit 1
+  fail_after_scrape
 fi
 if ! writer_running; then
   echo "ERROR: writer exited after the start lines" >&2
   dump_start_logs
-  exit 1
+  fail_after_scrape
 fi
 
 echo "writer_start hub=${HUB_CHAIN_ID} started=1"
 echo "writer_start spoke=${SPOKE_CHAIN_ID} started=1"
 
-echo "==> eRPC erpc_upstream_request_total"
-metrics="$(curl -sf "$ERPC_METRICS" || true)"
-printf '%s\n' "$metrics" | grep -E '^(erpc_)?upstream_request_total' || true
-
-unserved="$(
-  printf '%s\n' "$metrics" | node --input-type=module -e '
-const chunks = [];
-for await (const chunk of process.stdin) chunks.push(chunk);
-const text = Buffer.concat(chunks).toString("utf8");
-let unserved = 0;
-for (const line of text.split(/\n/)) {
-  if (!line.startsWith("erpc_upstream_request_total") && !line.startsWith("upstream_request_total")) continue;
-  if (!/method="eth_getBlockByNumber"/.test(line)) continue;
-  const err = /error="([^"]*)"/.exec(line);
-  if (err && err[1] && err[1] !== "none" && err[1] !== "") {
-    const n = Number(line.trim().split(/\s+/).pop());
-    if (Number.isFinite(n)) unserved += n;
-  }
-}
-process.stdout.write(String(unserved));
-'
-)"
-echo "writer_start unserved_eth_getBlockByNumber=${unserved}"
-if [[ "$unserved" != "0" ]]; then
-  echo "ERROR: eth_getBlockByNumber unserved before both chains logged the start line" >&2
+if ! scrape_failed_get_block; then
+  echo "ERROR: eth_getBlockByNumber failed before both chains logged the start line" >&2
   exit 1
 fi
 
