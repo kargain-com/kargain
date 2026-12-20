@@ -4,51 +4,39 @@
  * Endpoints come only from the production upstream table owner.
  */
 import {
-  ERPC_PRIMARY_BUDGET_MAX_COUNT,
-  ERPC_PRIMARY_BUDGET_PERIOD,
   PRODUCTION_ERPC_UPSTREAM_TABLE,
   buildErpcConfig,
   type ErpcConfigTable,
-  type ErpcUpstreamRow,
+  type ErpcPrimaryRow,
 } from "../../../lib/architecture/erpc-upstream-config";
 
-function requireUpstream(id: string): ErpcUpstreamRow {
+function requirePrimary(id: string): ErpcPrimaryRow {
   const row = PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.find((u) => u.id === id);
   if (!row) {
     throw new Error(`plant-no-history: missing production upstream ${id}`);
   }
+  if (row.role !== "primary") {
+    throw new Error(`plant-no-history: ${id} is not a primary`);
+  }
   return row;
 }
 
-const publicnode = requireUpstream("84532-publicnode");
-const drpc = requireUpstream("11155111-drpc");
+const publicnode = requirePrimary("84532-publicnode");
+const drpc = requirePrimary("11155111-drpc");
 
 /** Head-only peers above both commercial start blocks — history removed. */
 const PLANT_NO_HISTORY_TABLE: ErpcConfigTable = {
-  budgets: [
-    {
-      id: "budget-plant-84532",
-      maxCount: ERPC_PRIMARY_BUDGET_MAX_COUNT,
-      period: ERPC_PRIMARY_BUDGET_PERIOD,
-    },
-    {
-      id: "budget-plant-11155111",
-      maxCount: ERPC_PRIMARY_BUDGET_MAX_COUNT,
-      period: ERPC_PRIMARY_BUDGET_PERIOD,
-    },
-  ],
+  budgets: [],
   upstreams: [
     {
       ...publicnode,
       id: "84532-publicnode-plant",
-      rateLimitBudget: "budget-plant-84532",
       // Keep the measured head floor (above Base Sepolia start).
       blockAvailabilityLower: publicnode.blockAvailabilityLower,
     },
     {
       ...drpc,
       id: "11155111-drpc-plant",
-      rateLimitBudget: "budget-plant-11155111",
       // Planted floor above Ethereum Sepolia start (11_591_966).
       blockAvailabilityLower: 20_000_000,
     },
