@@ -342,4 +342,4 @@ What eRPC *does* split is a range larger than an upstream's `getLogsAutoSplittin
 
 ## Status
 
-Proposed. The maintainer's merge of this ADR PR is the acceptance.
+Superseded by [0023](./0023-kargain-history-archive.md).
