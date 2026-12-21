@@ -45,41 +45,6 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-if ! command -v docker >/dev/null 2>&1; then
-  echo "ERROR: docker is required for ponder-writer-start" >&2
-  exit 1
-fi
-
-echo "==> pull pinned eRPC ${ERPC_IMAGE}"
-docker pull "$ERPC_IMAGE"
-
-echo "==> build ponder image ${PONDER_IMAGE}"
-docker build -f Dockerfile.ponder -t "$PONDER_IMAGE" .
-
-echo "==> up postgres + production erpc"
-"${COMPOSE[@]}" up -d --force-recreate postgres erpc
-
-ready=0
-for _ in $(seq 1 90); do
-  if curl -sf -o /tmp/kargain-writer-start-chain.json -X POST "${ERPC_HTTP}/main/evm/${HUB_CHAIN_ID}" \
-    -H 'content-type: application/json' \
-    --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' 2>/dev/null \
-    && grep -q '0x14a34' /tmp/kargain-writer-start-chain.json 2>/dev/null; then
-    ready=1
-    break
-  fi
-  sleep 1
-done
-if [[ "$ready" != "1" ]]; then
-  echo "ERROR: eRPC not ready" >&2
-  "${COMPOSE[@]}" logs erpc >&2 || true
-  fail_after_scrape
-fi
-echo "erpc_ready: $(cat /tmp/kargain-writer-start-chain.json)"
-
-echo "==> up writer on an empty database"
-"${COMPOSE[@]}" up -d --force-recreate ponder
-
 chain_started() {
   local chain_name="$1"
   local logs
@@ -121,6 +86,41 @@ fail_after_scrape() {
   scrape_failed_get_block || true
   exit 1
 }
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "ERROR: docker is required for ponder-writer-start" >&2
+  exit 1
+fi
+
+echo "==> pull pinned eRPC ${ERPC_IMAGE}"
+docker pull "$ERPC_IMAGE"
+
+echo "==> build ponder image ${PONDER_IMAGE}"
+docker build -f Dockerfile.ponder -t "$PONDER_IMAGE" .
+
+echo "==> up postgres + production erpc"
+"${COMPOSE[@]}" up -d --force-recreate postgres erpc
+
+ready=0
+for _ in $(seq 1 90); do
+  if curl -sf -o /tmp/kargain-writer-start-chain.json -X POST "${ERPC_HTTP}/main/evm/${HUB_CHAIN_ID}" \
+    -H 'content-type: application/json' \
+    --data '{"jsonrpc":"2.0","id":1,"method":"eth_chainId","params":[]}' 2>/dev/null \
+    && grep -q '0x14a34' /tmp/kargain-writer-start-chain.json 2>/dev/null; then
+    ready=1
+    break
+  fi
+  sleep 1
+done
+if [[ "$ready" != "1" ]]; then
+  echo "ERROR: eRPC not ready" >&2
+  "${COMPOSE[@]}" logs erpc >&2 || true
+  fail_after_scrape
+fi
+echo "erpc_ready: $(cat /tmp/kargain-writer-start-chain.json)"
+
+echo "==> up writer on an empty database"
+"${COMPOSE[@]}" up -d --force-recreate ponder
 
 echo "==> wait up to ${START_TIMEOUT_SECS}s for both commercial chains to start"
 started_at=$SECONDS

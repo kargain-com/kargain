@@ -3,11 +3,16 @@
  * `erpc_network_failed_request_total`, not labels that metric does not carry.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   measureFailedGetBlockByNumber,
 } from "../scripts/lib/writer-start-failed-get-block.ts";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 const UPSTREAM_ONLY = `
 # HELP erpc_upstream_request_total Total number of actual requests to upstreams.
@@ -53,5 +58,25 @@ describe("writer-start failed eth_getBlockByNumber count", () => {
       kind: "unmeasured",
       reason: "empty_metrics_scrape",
     });
+  });
+
+  it("defines scrape helpers before the eRPC-not-ready branch calls them", () => {
+    const lines = readFileSync(
+      join(ROOT, "scripts/ponder-writer-start.sh"),
+      "utf8",
+    ).split(/\n/);
+    for (const name of ["scrape_failed_get_block", "fail_after_scrape"] as const) {
+      const defined = lines.findIndex((line) => line.startsWith(`${name}()`));
+      const firstCall = lines.findIndex(
+        (line, index) =>
+          index !== defined && new RegExp(`\\b${name}\\b`).test(line),
+      );
+      assert.ok(defined >= 0, `${name} must be defined`);
+      assert.ok(firstCall >= 0, `${name} must be called`);
+      assert.ok(
+        defined < firstCall,
+        `${name} is called on line ${firstCall + 1} before its definition on line ${defined + 1}`,
+      );
+    }
   });
 });
