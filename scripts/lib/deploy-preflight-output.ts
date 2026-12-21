@@ -31,6 +31,11 @@ export function createDeployPreflightPrinter(
         `deploy_preflight service=ponder chain=${opts.chainId} provider=${opts.providerIndex} verdict=${opts.verdict}\n`,
       );
     },
+    ponderBlockTime(opts: { chainId: number; verdict: string }): void {
+      write(
+        `deploy_preflight service=ponder chain=${opts.chainId} block_time=${opts.verdict}\n`,
+      );
+    },
     svmProgram(opts: {
       evidenceKey: string;
       verdict: SvmProgramPreflightVerdict;

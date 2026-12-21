@@ -88,6 +88,10 @@ import {
   SEPOLIA_PUBLIC_RPC,
 } from "@/lib/web3/sepolia-addresses";
 import { rpcUrlForChain } from "@/lib/web3/supported-chains";
+import {
+  checkChainBlockTime,
+  productionPrimaryRpcUrl,
+} from "@/lib/architecture/chain-block-time";
 
 export type CanaryFetch = typeof fetch;
 
@@ -563,6 +567,48 @@ export async function runEvmRpcCanary(): Promise<CanaryResult[]> {
   return out;
 }
 
+/** Same block-time invariant as deploy preflight, read from a production primary. */
+export async function runChainBlockTimeCanary(
+  opts: RunOptions = {},
+): Promise<CanaryResult[]> {
+  const out: CanaryResult[] = [];
+  for (const chainId of commercialEip155Ids()) {
+    const url = productionPrimaryRpcUrl(chainId);
+    const checked = await checkChainBlockTime(chainId, url, {
+      timeoutMs: RPC_TIMEOUT_MS,
+      fetch: opts.fetch,
+    });
+    const findings: Finding[] = [];
+    if (checked.verdict === "exceeds") {
+      findings.push({
+        canary: "evm-rpc",
+        check: "block-time",
+        subject: String(chainId),
+        expected: `assumed block time at most the measured chain value`,
+        observed: `assumed ${checked.assumedMs} ms exceeds measured upper ${checked.measuredUpperMs} ms`,
+      });
+    } else if (checked.verdict === "rate_limited") {
+      findings.push({
+        canary: "evm-rpc",
+        check: "block-time",
+        subject: String(chainId),
+        expected: "two block timestamps a stated distance apart",
+        observed: `chain ${chainId} rate_limited; no measurement was taken`,
+      });
+    } else if (checked.verdict !== "ok") {
+      findings.push({
+        canary: "evm-rpc",
+        check: "block-time",
+        subject: String(chainId),
+        expected: "two block timestamps a stated distance apart",
+        observed: checked.verdict,
+      });
+    }
+    out.push(result("evm-rpc", "block-time", String(chainId), findings));
+  }
+  return out;
+}
+
 // ----------------------------------------------------------------- chainlink
 
 const AGGREGATOR_LATEST_ROUND_ABI = [
@@ -760,6 +806,9 @@ export async function runProviderCanaries(opts: RunOptions = {}): Promise<Canary
     safely("metadata-status", "metadata-status", "public indexer", () => runMetadataStatusCanary(opts)),
     safely("vincent", "vincent-decode", VINCENT_CANARY_VIN, () => runVincentCanary()),
     safely("evm-rpc", "evm-rpc-chain-id", "RPC URLs", () => runEvmRpcCanary()),
+    safely("evm-rpc", "block-time", "commercial chains", () =>
+      runChainBlockTimeCanary(opts),
+    ),
     safely("chainlink", "chainlink-feed", "feeds", () => runChainlinkCanary()),
     safely("photon", "photon-suggest", PHOTON_CANARY_QUERY, () => runPhotonCanary()),
     safely("coingecko", "coingecko-rates", "fetchCoinGeckoRates", () => runCoinGeckoCanary()),

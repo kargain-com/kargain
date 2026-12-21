@@ -103,6 +103,7 @@ A result counts only on the commit being accepted. Never quote a fixed test coun
 | `pnpm test:svm-stand` | CI (path-filtered) | Local cross-VM stand (`--live-both`) |
 | Layer suites | CI | All run in CI; [`.github/workflows/ci.yml`](.github/workflows/ci.yml) is the list |
 | `pnpm test:e2e` | CI (path-filtered) | Strict local E2E (Hardhat + Postgres + Ponder) |
+| `pnpm ponder:writer-start` | local — attach output on PR head | eRPC upstream table or builder; `pnpm-lock.yaml`; `ponder` or `viem` version; `ponder.config.ts` and its closure |
 
 ## Local Docker
 

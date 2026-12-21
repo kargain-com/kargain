@@ -2,9 +2,15 @@
  * Deploy preflight for ponder (ADR 0012, ADR 0016 §a/§c): refuse removed keys,
  * a DATABASE_SCHEMA override and local mode in the env Compose resolves for
  * `ponder`, evaluate ponder.config.ts, then probe every commercial RPC
- * provider. Prints only `deploy_preflight` lines — never URLs, messages, or
- * `deploy_evidence` (the deploy owner prints evidence).
+ * provider and the chain block-time invariant. Prints only `deploy_preflight`
+ * lines — never URLs, messages, or `deploy_evidence` (the deploy owner prints
+ * evidence).
  */
+import {
+  checkCommercialChainBlockTimes,
+  chainBlockTimeRefusal,
+} from "../lib/architecture/chain-block-time.js";
+import { commercialErpcRpcUrl } from "../lib/architecture/erpc-writer-transport.js";
 import { ponderDeployEnvRefusal } from "./lib/ponder-indexing-env-census.js";
 import { PonderEnvRefusalError } from "./lib/ponder-env.js";
 import {
@@ -62,6 +68,20 @@ export async function runPonderDeployPreflight(
     );
     if (refusesDeploy) {
       print.refused("ponder", "rpc_probe_failed");
+      return 1;
+    }
+    const blockTimes = await checkCommercialChainBlockTimes(
+      deps?.rpcUrl ?? commercialErpcRpcUrl,
+      { fetch: deps?.fetch },
+    );
+    for (const row of blockTimes) {
+      print.ponderBlockTime({ chainId: row.chainId, verdict: row.verdict });
+    }
+    const blockTimeRefusal = blockTimes
+      .map((row) => chainBlockTimeRefusal(row.verdict))
+      .find((reason) => reason !== undefined);
+    if (blockTimeRefusal) {
+      print.refused("ponder", blockTimeRefusal);
       return 1;
     }
     return 0;

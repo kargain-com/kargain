@@ -140,6 +140,13 @@ export const DOCKER_OWNED_SCRIPTS: readonly DockerOwnedScript[] = [
     imageRepositories: ["kargain-145-erpc-cutover-ponder"],
   },
   {
+    script: "scripts/ponder-writer-start.sh",
+    class: "harness",
+    composeProject: "kargain-writer-start",
+    containerNames: [],
+    imageRepositories: ["kargain-writer-start-ponder"],
+  },
+  {
     script: "scripts/dev-local.sh",
     class: "developer_stack",
     composeProject: DEVELOPER_STACK_PROJECT,

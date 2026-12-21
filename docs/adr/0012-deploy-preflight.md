@@ -61,6 +61,7 @@ Add a preflight step that refuses before `docker compose up` replaces the runnin
 2. **Ponder preflight.**
    - It evaluates `ponder.config.ts` itself, the file Ponder loads at `stage=config`. It does not make a parallel call into `buildPonderRuntime`.
    - It then runs `probeAllCommercialPonderRpcs` (`scripts/lib/ponder-rpc-probe.ts`). Every provider must return `ok`, with no retry. A provider that cannot serve the probe's three requests cannot serve the indexer. A false red costs one `workflow_dispatch` re-run while the old container keeps serving.
+   - **Correction (2026-12-20):** after that probe, the preflight compares each commercial chain's assumed block time with the value measured through eRPC ([`lib/architecture/chain-block-time.ts`](../../lib/architecture/chain-block-time.ts)). The assumed value is the installed viem chain `blockTime` Ponder matches by id, or Ponder's 1 s default when viem omits it. The measured value is the largest mean consistent with the integer-second timestamps of two blocks 10 000 apart near the head. The deploy refuses when the assumed value is larger (`block_time_exceeds_chain`) or when those timestamps cannot be read (`block_time_unmeasured`). `rate_limited` does not refuse (ADR 0013).
 
 3. **Typed refusals and closed reason codes.** Config owners throw one typed refusal: a closed union of codes plus the env key name (where applicable). The preflight prints `reason=<code>` from that type (or from the closed non-config codes below) and never parses message text and never prints message text. Existing human messages keep their wording.
 
@@ -86,6 +87,8 @@ Add a preflight step that refuses before `docker compose up` replaces the runnin
    | Code | Meaning |
    |------|---------|
    | `rpc_probe_failed` | At least one provider returned a non-`ok` verdict; per-provider lines carry the verdict |
+   | `block_time_exceeds_chain` | Assumed block time is larger than the measured chain value |
+   | `block_time_unmeasured` | Head or sample-block timestamps could not be read |
 
    **svm-ingest runtime** — `buildSvmIngestRuntime` in `lib/svm/ingest-config.ts` throws the same typed refusal shape:
 
@@ -122,6 +125,14 @@ Add a preflight step that refuses before `docker compose up` replaces the runnin
    ```
 
    `<index>` is the provider's zero-based index in that chain's RPC list. `<verdict>` is the probe verdict (`ok`, `unreachable`, …).
+
+   **Correction (2026-12-20):** per commercial chain, after the block-time check:
+
+   ```text
+   deploy_preflight service=ponder chain=<chainId> block_time=<verdict>
+   ```
+
+   `<verdict>` is `ok`, `exceeds`, `unmeasured`, or `rate_limited`.
 
    Per followed program (svm-ingest), after the account check:
 
