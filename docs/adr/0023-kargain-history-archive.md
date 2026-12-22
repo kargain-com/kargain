@@ -145,19 +145,19 @@ The floor step on those points is 500 000 blocks. The 17 Dec point, floor 59 500
 
 Ethereum Sepolia primaries measured floor 0 this session. No earlier Ethereum Sepolia floor point is on record. The window is treated as constant, the floor moves with the head, and the margin canary is the instrument that measures the floor from then on. While that floor remains 0, a Base Sepolia step is not copied onto Ethereum Sepolia.
 
-Canary interval is one day (`.github/workflows/provider-canaries.yml:9–10`). Writer ranges are 10 000 and 1 000 (`lib/architecture/erpc-writer-transport.ts:27–28`). Publication latency has no measured review duration. The bound is a rule of the path in §g: a red canary is built, reviewed, merged, and deployed before the next daily canary. That publication interval is one day.
+Canary interval is one day (`.github/workflows/provider-canaries.yml:9–10`). Writer ranges are 10 000 and 1 000 (`lib/architecture/erpc-writer-transport.ts:27–28`). Publication latency is the maintainer's decision of 22 Dec 2026: 7 days for a red canary to be built, reviewed, merged, and deployed on the path in §g.
 
 Base Sepolia threshold, in blocks:
 
-500 000 + 432 000 + 432 000 + 10 000 = 1 374 000
+500 000 + 432 000 + 7 × 432 000 + 10 000 = 3 966 000
 
-At 432 000 blocks per day that threshold is 3.18 days. The canary turns red when `newest cut − measured primary floor` is below 1 374 000. The writer range stays the point at which a spanning `eth_getLogs` has no single holder. The canary does not wait for that range.
+At 432 000 blocks per day that threshold is 9.18 days. The canary turns red when `newest cut − measured primary floor` is below 3 966 000. The writer range stays the point at which a spanning `eth_getLogs` has no single holder. The canary does not wait for that range.
 
-Inequality. A green canary has margin at least 1 374 000. One 500 000-block step immediately after leaves at least 874 000. 874 000 equals one canary interval, plus the publication interval, plus the writer range: 432 000 + 432 000 + 10 000. The gap cannot open before the new cut is deployed.
+Inequality. A green canary has margin at least 3 966 000. One 500 000-block step immediately after leaves at least 3 466 000. 3 466 000 equals one canary interval, plus 7 days of publication, plus the writer range: 432 000 + 3 024 000 + 10 000. The gap cannot open before the new cut is deployed.
 
-Publication interval implied by this session's window: margin falls from 13 826 327 to the threshold 1 374 000, a drop of 12 452 327 blocks, which is 28.82 days at 432 000 blocks per day. The worst margin the rule allows while the canary is still green is the threshold, 1 374 000 blocks.
+Publication interval implied by this session's window: margin falls from 13 826 327 to the threshold 3 966 000, a drop of 9 860 327 blocks, which is 22.82 days at 432 000 blocks per day. The worst margin the rule allows while the canary is still green is the threshold, 3 966 000 blocks.
 
-Ethereum Sepolia threshold, while the canary still measures floor 0 and no step has been observed: one canary interval plus the publication interval plus the writer range, at this session's rate. One day is 6 725.829 blocks. The threshold is 6 725.829 + 6 725.829 + 1 000 = 14 451.658 blocks, 2.15 days. If the canary later measures a positive floor and a step, the threshold adds that measured step. Until then the margin is the newest cut itself.
+Ethereum Sepolia threshold, while the canary still measures floor 0 and no step has been observed: one canary interval plus 7 days of publication plus the writer range, at this session's rate. One day is 6 725.829 blocks. The threshold is 8 × 6 725.829 + 1 000 = 54 806.632 blocks, 8.15 days. If the canary later measures a positive floor and a step, the threshold adds that measured step. Until then the margin is the newest cut itself.
 
 Two residuals remain:
 
@@ -270,7 +270,7 @@ A scheduled workflow can build a segment and upload the release asset with `GITH
 
 The maintainer command builds the segment from keyless sources. The first Base Sepolia seed may read the Tenderly gateway once, within that gateway's measured budget. The command runs on the maintainer's machine with credentials the maintainer already has. It uploads the release asset and opens a pull request for the manifest. That pull request is not opened by `GITHUB_TOKEN`, so its `gates` run starts without an approval banner. The manifest lands only through a reviewed merge with `gates` green. After the merge, restore uses the merged manifest.
 
-The pick is the maintainer command. Per publication the maintainer runs that command, reviews the manifest pull request, and merges it. On the Base Sepolia interval implied by this session's window, that is about once every 28.82 days. The daily canary says when the command is due. The manifest stays the trust anchor.
+The pick is the maintainer command. Per publication the maintainer runs that command, reviews the manifest pull request, and merges it. On the Base Sepolia interval implied by this session's window, that is about once every 22.82 days. The daily canary says when the command is due. The manifest stays the trust anchor.
 
 The seed is checked against the server's `ponder_rpc_cache_1`: every cached log of the registry addresses is in the archive, and every cached block hash matches. The archive may hold more logs than the cache.
 
@@ -310,7 +310,7 @@ Until that implementation lands, the current table remains the running configura
 
 ### j. Margin canary
 
-The daily provider canaries (`.github/workflows/provider-canaries.yml:9–10`) gain one row per commercial EVM primary. The row measures that primary's floor by the same bisection admission uses, and reads the newest cut from the manifest. It turns red when `newest cut − floor` is below the threshold in the sliding-floor model: 1 374 000 blocks on Base Sepolia, and 14 451.658 blocks on Ethereum Sepolia while that chain's measured floor remains 0 and no step has been observed. The writer range is not the canary threshold.
+The daily provider canaries (`.github/workflows/provider-canaries.yml:9–10`) gain one row per commercial EVM primary. The row measures that primary's floor by the same bisection admission uses, and reads the newest cut from the manifest. It turns red when `newest cut − floor` is below the threshold in the sliding-floor model: 3 966 000 blocks on Base Sepolia, and 54 806.632 blocks on Ethereum Sepolia while that chain's measured floor remains 0 and no step has been observed. The writer range is not the canary threshold.
 
 ### k. Invariants and gates
 
