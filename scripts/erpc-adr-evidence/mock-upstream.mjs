@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * Recorded-behaviour mock upstreams for ADR 0022 Docker evidence.
- * KIND: history | head_refuse | head_empty | rate_limited
+ * Recorded-behaviour mock upstreams for ADR 0022 / ADR 0023 Docker evidence.
+ * KIND: history | head_refuse | head_empty | rate_limited | archive |
+ *       archive_latest_cut
  */
 import { createServer } from "node:http";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
@@ -12,6 +13,12 @@ const KIND = process.argv[2] || "history";
 const PORT = Number(process.env.PORT || "18545");
 const FLOOR = Number(process.env.HEAD_FLOOR || "59500000");
 const START = 46_119_704;
+const ARCHIVE_CUT = Number(process.env.ARCHIVE_CUT || "59501000");
+const ARCHIVE_MISSING_BLOCK = Number(
+  process.env.ARCHIVE_MISSING_BLOCK || "46119705",
+);
+const ARCHIVE_KINDS = new Set(["archive", "archive_latest_cut"]);
+const ARCHIVE_REFUSAL = "requested data is not available";
 const START_HASH =
   "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const LOG = process.env.HIT_LOG || "/tmp/erpc-hits.jsonl";
@@ -39,6 +46,9 @@ const counters = {
   finalized: 0,
   fullTxTip: 0,
   bytes: 0,
+  pollerRefused: 0,
+  latestServed: 0,
+  numberedAboveCut: 0,
   resetAt: Date.now(),
 };
 
@@ -47,6 +57,9 @@ function resetCounters() {
   counters.finalized = 0;
   counters.fullTxTip = 0;
   counters.bytes = 0;
+  counters.pollerRefused = 0;
+  counters.latestServed = 0;
+  counters.numberedAboveCut = 0;
   counters.resetAt = Date.now();
 }
 
@@ -69,6 +82,77 @@ function hexToNum(h) {
     return FLOOR + 1_000_000;
   }
   return Number.parseInt(h, 16);
+}
+
+function archiveRefuse(id) {
+  return reply(id, {
+    jsonrpc: "2.0",
+    error: { code: -32000, message: ARCHIVE_REFUSAL },
+  });
+}
+
+function archiveBlockPayload(n, fullTx) {
+  const payload = blockPayload(n);
+  if (fullTx === true && n === START) {
+    payload.result = {
+      ...payload.result,
+      transactions: [
+        {
+          hash: HISTORY_MARKER_LOG.transactionHash,
+          blockNumber: `0x${n.toString(16)}`,
+        },
+      ],
+    };
+  }
+  return payload;
+}
+
+function handleArchive(body) {
+  const method = body?.method;
+  const id = body?.id ?? 1;
+  const params = body?.params ?? [];
+
+  if (method === "eth_chainId") return reply(id, FIX.chainId);
+  if (method === "eth_syncing") {
+    return reply(id, { jsonrpc: "2.0", result: false });
+  }
+
+  if (method === "eth_getBlockByNumber") {
+    const tag = params[0];
+    if (tag === "latest" || tag === "finalized") {
+      if (KIND === "archive_latest_cut" && tag === "latest") {
+        counters.latestServed += 1;
+        return reply(id, archiveBlockPayload(ARCHIVE_CUT, params[1] === true));
+      }
+      counters.pollerRefused += 1;
+      return archiveRefuse(id);
+    }
+    const n = hexToNum(tag);
+    if (typeof n === "number" && n > ARCHIVE_CUT) {
+      counters.numberedAboveCut += 1;
+    }
+    if (n === ARCHIVE_MISSING_BLOCK || !(n <= ARCHIVE_CUT) || n < 0) {
+      return archiveRefuse(id);
+    }
+    return reply(id, archiveBlockPayload(n, params[1] === true));
+  }
+
+  if (method === "eth_getLogs") {
+    const from = hexToNum(params[0]?.fromBlock);
+    const to = hexToNum(params[0]?.toBlock);
+    if (!(from <= ARCHIVE_CUT) || !(to <= ARCHIVE_CUT) || from < 0 || to < 0) {
+      return archiveRefuse(id);
+    }
+    if (from <= START && START <= to && START !== ARCHIVE_MISSING_BLOCK) {
+      return reply(id, {
+        jsonrpc: "2.0",
+        result: [HISTORY_MARKER_LOG],
+      });
+    }
+    return reply(id, { jsonrpc: "2.0", result: [] });
+  }
+
+  return archiveRefuse(id);
 }
 
 function record(body, responseBytes) {
@@ -118,13 +202,18 @@ function reply(id, payload) {
   return JSON.stringify({ ...payload, id: id ?? 1 });
 }
 
+function blockHash(n) {
+  if (n === START) return START_HASH;
+  return `0x${n.toString(16).padStart(64, "0")}`;
+}
+
 function blockPayload(n) {
   return {
     ...FIX.block,
     result: {
       ...FIX.block.result,
       number: `0x${n.toString(16)}`,
-      hash: n === START ? START_HASH : FIX.block.result.hash,
+      hash: blockHash(n),
     },
   };
 }
@@ -133,6 +222,8 @@ function handle(body) {
   const method = body?.method;
   const id = body?.id ?? 1;
   const params = body?.params ?? [];
+
+  if (ARCHIVE_KINDS.has(KIND)) return handleArchive(body);
 
   if (KIND === "rate_limited") return reply(id, FIX.rate);
 
