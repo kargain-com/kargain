@@ -3,8 +3,10 @@
  * one share of a range: a production primary at or above its measured floor,
  * or the seed endpoint given on the command line below that floor.
  *
- * A rate limit is retried at most {@link RATE_LIMIT_RETRY_DELAYS_MS}.length
- * times with those delays, then the run fails. Any other error fails at once.
+ * A rate limit, or a free-plan timeout (HTTP 408, ADR 0023 measurement: retried,
+ * never read as a prune), is retried at most
+ * {@link RATE_LIMIT_RETRY_DELAYS_MS}.length times with those delays, then the
+ * run fails. Any other error fails at once.
  * An empty log array counts only when the same source serves the lowest block
  * of its share before and after the scan.
  */
@@ -55,7 +57,7 @@ export const defaultSourceDeps: SourceDeps = {
 type RpcBody = { result?: unknown; error?: { code?: number; message?: string } };
 
 function isRateLimited(status: number, body: RpcBody | null): boolean {
-  if (status === 429) return true;
+  if (status === 429 || status === 408) return true;
   const err = body?.error;
   if (!err) return false;
   return err.code === -32005 || /rate limit|too many requests/i.test(err.message ?? "");
@@ -85,7 +87,7 @@ export async function rpcCall(
       if (wait === undefined) {
         throw new SourceRefusedError(
           source.label,
-          `${method} still rate limited after ${RATE_LIMIT_RETRY_DELAYS_MS.length} retries`,
+          `${method} still rate limited or timed out after ${RATE_LIMIT_RETRY_DELAYS_MS.length} retries`,
         );
       }
       await deps.delay(wait);

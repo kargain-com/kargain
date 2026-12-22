@@ -85,7 +85,7 @@ describe("history archive build sources", () => {
     const delays: number[] = [];
     await assert.rejects(
       readBlock(SOURCE, 5, false, fakeDeps(() => ({ status: 429, body: {} }), delays)),
-      /still rate limited after 5 retries/,
+      /still rate limited or timed out after 5 retries/,
     );
     assert.deepEqual(delays, [...RATE_LIMIT_RETRY_DELAYS_MS]);
     let calls = 0;
@@ -101,6 +101,26 @@ describe("history archive build sources", () => {
       }),
     );
     assert.equal(ok.number, "0x5");
+  });
+
+  it("a free-plan timeout (HTTP 408) is retried within the same bound, then fails", async () => {
+    let calls = 0;
+    const served = await readBlock(
+      SOURCE,
+      5,
+      false,
+      fakeDeps(() => {
+        calls += 1;
+        return calls < 2 ? { status: 408, body: {} } : { body: { result: block(5) } };
+      }),
+    );
+    assert.equal(served.number, "0x5");
+    const delays: number[] = [];
+    await assert.rejects(
+      readBlock(SOURCE, 5, false, fakeDeps(() => ({ status: 408, body: {} }), delays)),
+      /still rate limited or timed out after 5 retries/,
+    );
+    assert.deepEqual(delays, [...RATE_LIMIT_RETRY_DELAYS_MS]);
   });
 
   it("each production primary is scanned within its own split threshold, never the wider writer range", () => {
