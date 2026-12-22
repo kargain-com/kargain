@@ -62,6 +62,7 @@ Executable registry: [`lib/architecture/chokepoints.ts`](lib/architecture/chokep
 | SVM ingest | [`svm-ingest/svm-raw-writer.ts`](svm-ingest/svm-raw-writer.ts) |
 | Metadata capture | [`lib/metadata-capture/run-pass.ts`](lib/metadata-capture/run-pass.ts) · [`metadata-capture/`](metadata-capture/) · join: [`src/lib/ponder-metadata-join.ts`](src/lib/ponder-metadata-join.ts) |
 | Custody fold | [`lib/custody/fold.ts`](lib/custody/fold.ts) |
+| History archive | [`lib/history-archive/manifest.ts`](lib/history-archive/manifest.ts) · [`scripts/history-archive/served-set.ts`](scripts/history-archive/served-set.ts) |
 | Storage | [`lib/storage/storage-deposit.ts`](lib/storage/storage-deposit.ts) |
 | Messaging | [`lib/messaging/session-registry.ts`](lib/messaging/session-registry.ts) |
 | Bridge | [`lib/web3/bridge/bridge-config.ts`](lib/web3/bridge/bridge-config.ts) |

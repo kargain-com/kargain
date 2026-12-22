@@ -11,6 +11,9 @@
  *   archive-cold-start | archive-history | archive-history-after-poller |
  *   archive-tip | archive-no-holder | archive-primary-down |
  *   plant-archive-latest-cut | plant-archive-tolerance-zero
+ *
+ * The archive pool is the real archive server: its request counts come from
+ * its `/health`; the P4 stub keeps `/counters`.
  */
 const ERPC = process.env.ERPC_URL || "http://127.0.0.1:14000/main/evm/84532";
 const MODE = process.env.EVIDENCE_MODE || "design";
@@ -24,7 +27,8 @@ const MARKER = "0x00000000000000000000000000000000000000aa";
 const PORT_PRIMARY_A = 18545;
 const PORT_PRIMARY_B = 18546;
 const PORT_PROTECTED = 18547;
-const PORT_ARCHIVE = 18548;
+const PORT_ARCHIVE_STUB = 18548;
+const PORT_ARCHIVE_SERVER = 18550;
 const ARCHIVE_CUT = 59_501_000;
 const ARCHIVE_MISSING = 46_119_705;
 const WRITER_RANGE = 10_000;
@@ -114,6 +118,14 @@ async function mockCounters(port) {
   const res = await fetch(`http://127.0.0.1:${port}/counters`);
   assert(res.ok, `counters ${port}: HTTP ${res.status}`);
   return res.json();
+}
+
+/** Served and refused counts of the real archive server, keyed `method` and `method:reason`. */
+async function archiveServerCounts() {
+  const res = await fetch(`http://127.0.0.1:${PORT_ARCHIVE_SERVER}/health`);
+  assert(res.ok, `archive server health: HTTP ${res.status}`);
+  const health = await res.json();
+  return { served: health.requests.served, refused: health.requests.refused };
 }
 
 async function mockReset(port) {
@@ -531,7 +543,7 @@ async function archiveHistoryReads(label) {
     {
       fromBlock: hexBlock(START),
       toBlock: hexBlock(START + WRITER_RANGE - 1),
-      address: "0x0000000000000000000000000000000000000001",
+      address: MARKER,
     },
   ]);
   assert(logs.ok, `${label} history getLogs: ${JSON.stringify(logs.error)}`);
@@ -607,14 +619,14 @@ async function archiveHistoryAfterPoller() {
   await waitReady();
   let refused = 0;
   for (let i = 0; i < 90; i++) {
-    const c = await mockCounters(PORT_ARCHIVE);
-    refused = Number(c.pollerRefused || 0);
+    const c = await archiveServerCounts();
+    refused = Number(c.refused["eth_getBlockByNumber:tag"] || 0);
     if (refused >= 3) break;
     await new Promise((r) => setTimeout(r, 1000));
   }
   assert(
     refused >= 3,
-    `archive stub must refuse at least 3 poller requests (got ${refused})`,
+    `archive server must refuse at least 3 poller requests (got ${refused})`,
   );
   const reads = await archiveHistoryReads("history-after-poller");
   console.log(
@@ -629,7 +641,7 @@ async function archiveHistoryAfterPoller() {
 
 async function archiveTip() {
   await waitReady();
-  await mockReset(PORT_ARCHIVE);
+  const before = await archiveServerCounts();
   const latest = await rpc("eth_getBlockByNumber", ["latest", true]);
   assert(latest.ok && latest.result != null, `tip latest: ${JSON.stringify(latest.error)}`);
   for (let i = 0; i < 5; i++) {
@@ -640,22 +652,22 @@ async function archiveTip() {
       `numbered tip must stay on the primary (upstream=${tip.upstream}; ${tip.upstreams})`,
     );
   }
-  const archiveC = await mockCounters(PORT_ARCHIVE);
+  const after = await archiveServerCounts();
+  const delta = (key) => Number(after.refused[key] || 0) - Number(before.refused[key] || 0);
+  const servedBlocks =
+    Number(after.served.eth_getBlockByNumber || 0) - Number(before.served.eth_getBlockByNumber || 0);
+  assert(servedBlocks === 0, `the archive must not serve a tip block (served ${servedBlocks})`);
   assert(
-    Number(archiveC.latestServed || 0) === 0,
-    `archive must not serve latest (got ${archiveC.latestServed})`,
-  );
-  assert(
-    Number(archiveC.numberedAboveCut || 0) === 0,
-    `no numbered read above the cut may reach the archive (got ${archiveC.numberedAboveCut})`,
+    delta("eth_getBlockByNumber:above_cut") === 0,
+    `no numbered read above the cut may reach the archive (got ${delta("eth_getBlockByNumber:above_cut")})`,
   );
   console.log(
     JSON.stringify({
       mode: "archive-tip",
       ok: true,
-      latest_served: archiveC.latestServed,
-      numbered_above_cut: archiveC.numberedAboveCut,
-      poller_latest: archiveC.latest,
+      archive_blocks_served: servedBlocks,
+      numbered_above_cut: delta("eth_getBlockByNumber:above_cut"),
+      poller_tag_refused: delta("eth_getBlockByNumber:tag"),
     }),
   );
 }
@@ -683,7 +695,7 @@ async function archiveNoHolder() {
     {
       fromBlock: hexBlock(crossFrom),
       toBlock: hexBlock(crossTo),
-      address: "0x0000000000000000000000000000000000000001",
+      address: MARKER,
     },
   ]);
   assert(
@@ -738,7 +750,7 @@ async function plantArchiveLatestCut() {
   await waitReady();
   let served = 0;
   for (let i = 0; i < 90; i++) {
-    const c = await mockCounters(PORT_ARCHIVE);
+    const c = await mockCounters(PORT_ARCHIVE_STUB);
     served = Number(c.latestServed || 0);
     if (served >= 1) break;
     await new Promise((r) => setTimeout(r, 1000));
@@ -774,7 +786,7 @@ async function plantArchiveToleranceZero() {
     {
       fromBlock: hexBlock(START),
       toBlock: hexBlock(START + WRITER_RANGE - 1),
-      address: "0x0000000000000000000000000000000000000001",
+      address: MARKER,
     },
   ]);
   expectRed(

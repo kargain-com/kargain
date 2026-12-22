@@ -216,6 +216,8 @@ A Compose JSON-RPC process on the internal `kargain` network answers the archive
 
 The process answers only what the loaded segments hold, plus the eRPC probes in §d. Any other request returns JSON-RPC error message `requested data is not available`.
 
+**Correction (2026-12-22, maintainer decision on #174):** the process serves only the set that restore last verified: a copy of the manifest and the segments it names, switched as one step. It never reads the manifest from the checkout. A failed restore refuses the deploy and leaves the previous verified set in service. Preflight compares the digest of the served manifest with the committed one. Reason, from a model of the deploy with a crash after every mutation, with and without a host reboot, plus a failed restore and an archive that does not start (48 end states, 24 of them for a new segment on a running archive): container file mounts resolve the checkout again on restart, and a refused deploy leaves the checkout at the new commit. A server that reads the manifest from the checkout leaves 9 of 24 new-segment end states red, because a refused restore followed by a reboot leaves the archive down and the writer cannot start. A restore that is not atomic leaves 9 of 30 red. A server that reads only the last verified set leaves 5 of 24 red, all the same fault: a verified set whose server does not start.
+
 ### d. Answers to eRPC's own requests
 
 Pinned eRPC `0.6.0` source:
@@ -260,6 +262,8 @@ The eRPC row's `upper.exactBlock` and `headLagToleranceBlocks` are the newest cu
 
 Segment files are public GitHub release assets of this repository. The manifest names the asset and the digest.
 
+**Correction (2026-12-22, maintainer decision on #174):** the manifest also records the two dumps of the newest publication, `kargain_svm_raw` and `kargain_metadata`: store, format version, byte size, SHA-256, and asset. Without that record restore cannot check them.
+
 ### g. Publication path
 
 Two paths were compared on the constraint that holds.
@@ -284,6 +288,10 @@ Restore order on deploy and rollback:
 2. Start eRPC, whose archive row upper bound and head-lag tolerance come from the manifest.
 3. Restore `kargain_svm_raw` and `kargain_metadata` dumps.
 4. Run preflight, then start the writer, `svm-ingest`, and metadata capture.
+
+**Correction (2026-12-22, maintainer decision on #174):** step 1 restores into a new verified set and switches the served set in one step only after every segment passed the check (§c correction). A failed restore refuses the deploy, and the previous verified set stays in service. Preflight compares the served manifest with the committed one.
+
+**Correction (2026-12-22, maintainer decision on #174):** the dumps of step 3 are restored by the deploy that starts `svm-ingest` and `metadata-capture`, before those services start, and only into an empty store. A store that holds rows is never changed; restore reports it as kept.
 
 Scenarios:
 
@@ -335,6 +343,8 @@ Every published byte is public chain data or a field the public indexer API alre
 
 `kargain_metadata.capture_pass` (`schema.ts:51–54`): `id` and `completed_at`. `completed_at` is served as `lastPassCompletedAt` (`src/api/lib/ponder-metadata-status.ts:37–44`).
 
+The retired table `kargain_svm_raw.metadata_snapshot` is not published: it has no reader and is not converted ([ADR 0020](./0020-metadata-captured-outside-indexers.md)).
+
 The EVM archive holds node JSON of logs and blocks. Those objects are public chain data. `ponder_rpc_cache_1` is not published; the seed check reads it on the server. Its log and block columns (`node_modules/ponder/dist/esm/sync-store/schema.js:34–54`, `:108–120`) are chain fields Ponder cached.
 
 ### m. Extension
@@ -358,4 +368,4 @@ Keeping the Tenderly protected rows as the history source. A cold backfill of th
 
 ## Status
 
-Proposed. The maintainer's merge of this ADR PR is the acceptance.
+Accepted (2026-12-22). The corrections dated 2026-12-22 are the maintainer decision on #174.

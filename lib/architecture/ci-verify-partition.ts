@@ -497,6 +497,10 @@ export const AREA_GATE_MAP: Record<AreaKey, AreaGateEntry> = {
       "scripts/metadata-capture-harness.sh",
       "scripts/metadata-capture-replay-harness.sh",
       "scripts/lib/metadata-replay-*.ts",
+      "lib/history-archive/**",
+      "scripts/history-archive/**",
+      "test/history-archive-*.test.ts",
+      "test/fixtures/history-archive/**",
     ],
     gates: [
       "typecheck",

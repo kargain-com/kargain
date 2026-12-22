@@ -1,0 +1,367 @@
+/**
+ * `pnpm history-archive:build --out <dir> [--seed <chainId>=<url>]...
+ *   [--export <file>] [--chain <id>] [--to <block>] [--publish]`
+ *
+ * Maintainer command of ADR 0023 §g. Declarative: compares the registry with
+ * the committed manifest and builds, per chain and address set, what is
+ * missing from each address's covered end (or the chain start) to the newest
+ * finalized block. A new address with an earlier start is the same case (§e).
+ *
+ * Sources: the production primaries, each only at or above the floor measured
+ * in this run; below that floor, the seed endpoint given per chain (never
+ * written into the repository). Before anything is published every segment
+ * passes the one loader, the export passes its digest, and the seed check
+ * holds against `ponder_rpc_cache_1`. Without `--publish` it builds, checks,
+ * and prints a summary. `--chain` and `--to` narrow a build for recording;
+ * they refuse `--publish`.
+ */
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { parseArgs } from "node:util";
+
+import {
+  HISTORY_ARCHIVE_MANIFEST,
+  historyArchiveChainIds,
+  historyArchiveCoveredEnd,
+  historyArchiveCut,
+} from "../../lib/history-archive/manifest.ts";
+import type {
+  HistoryArchiveDumpRecord,
+  HistoryArchiveManifest,
+  HistoryArchiveSegmentRecord,
+} from "../../lib/history-archive/manifest.ts";
+import { PRODUCTION_ERPC_UPSTREAM_TABLE } from "../../lib/architecture/erpc-upstream-config.ts";
+import { commercialErpcGetLogsMaxAllowedRange } from "../../lib/architecture/erpc-writer-transport.ts";
+import { probeErpcUpstreamTableForChain } from "../lib/ponder-rpc-probe.ts";
+import {
+  readBlock,
+  readChainId,
+  readTagNumber,
+  scanShare,
+} from "./chain-source.ts";
+import type { ChainSource } from "./chain-source.ts";
+import {
+  buildDump,
+  HISTORY_ARCHIVE_DUMP_FORMAT_VERSION,
+  HISTORY_ARCHIVE_DUMP_STORES,
+  parseExport,
+} from "./dump-format.ts";
+import type { ExportContents } from "./dump-format.ts";
+import { verifyDump } from "./dump-restore.ts";
+import { historyArchiveManifestDefects } from "./manifest-check.ts";
+import { seedCheckDefects } from "./seed-check.ts";
+import { publishHistoryArchive } from "./publish.ts";
+import { historyArchiveRegistry } from "./registry.ts";
+import type { HistoryArchiveRegistryChain } from "./manifest-check.ts";
+import {
+  encodeSegment,
+  HISTORY_ARCHIVE_SEGMENT_FORMAT_VERSION,
+  loadSegment,
+  parseQuantity,
+  segmentRecordFor,
+  sha256Hex,
+} from "./segment-format.ts";
+import type { RpcBlock, RpcLog } from "./segment-format.ts";
+
+type BuiltAsset = { name: string; bytes: Buffer };
+
+type ChainSummary = {
+  chainId: number;
+  primaries: { id: string; admitted: boolean; floor: number | null; detail?: string }[];
+  source: string;
+  floor: number;
+  finalized: number;
+  end: number;
+  segments: {
+    fromBlock: number;
+    toBlock: number;
+    addresses: number;
+    ranges: number;
+    logs: number;
+    blocks: number;
+    fullBlockBytes: number;
+    segmentBytes: number;
+  }[];
+  elapsedSeconds: number;
+};
+
+function parseSeeds(values: string[] | undefined): Map<number, string> {
+  const seeds = new Map<number, string>();
+  for (const value of values ?? []) {
+    const eq = value.indexOf("=");
+    const chainId = Number(value.slice(0, eq));
+    if (eq <= 0 || !Number.isSafeInteger(chainId)) {
+      throw new Error(`--seed expects <chainId>=<url>, got ${value}`);
+    }
+    seeds.set(chainId, value.slice(eq + 1));
+  }
+  return seeds;
+}
+
+/** Production primaries admitted in this run, lowest measured floor first. */
+async function measuredPrimaries(chainId: number): Promise<{
+  chosen: ChainSource;
+  report: ChainSummary["primaries"];
+}> {
+  const table = {
+    ...PRODUCTION_ERPC_UPSTREAM_TABLE,
+    upstreams: PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.filter((r) => r.role === "primary"),
+  };
+  const probe = await probeErpcUpstreamTableForChain(chainId, { table });
+  const report = probe.upstreams.map((u) => ({
+    id: u.id,
+    admitted: u.admitted,
+    floor: u.admitted ? (u.measuredFloor ?? u.configuredFloor) : null,
+    ...(u.detail ? { detail: u.detail } : {}),
+  }));
+  const admitted = probe.upstreams
+    .filter((u) => u.admitted)
+    .map((u) => ({ label: u.id, url: u.url, floor: u.measuredFloor ?? u.configuredFloor }))
+    .sort((a, b) => a.floor - b.floor);
+  const chosen = admitted[0];
+  if (!chosen) {
+    throw new Error(`chain ${chainId}: no production primary was admitted in this run`);
+  }
+  return { chosen, report };
+}
+
+function sourceFor(n: number, primary: ChainSource, seed: ChainSource | undefined): ChainSource {
+  if (n >= primary.floor) return primary;
+  if (!seed) throw new Error(`block ${n} has no source`);
+  return seed;
+}
+
+async function buildChain(opts: {
+  chain: HistoryArchiveRegistryChain;
+  manifest: HistoryArchiveManifest;
+  seedUrl: string | undefined;
+  to: number | undefined;
+}): Promise<{ summary: ChainSummary; built: { contents: Buffer; record: Omit<HistoryArchiveSegmentRecord, "asset">; name: string }[] }> {
+  const started = Date.now();
+  const { chain, manifest } = opts;
+  const { chosen: primary, report } = await measuredPrimaries(chain.chainId);
+  const finalized = await readTagNumber(primary, "finalized");
+  const end = opts.to === undefined ? finalized : Math.min(opts.to, finalized);
+  let seed: ChainSource | undefined;
+  if (opts.seedUrl) {
+    seed = { label: `seed ${chain.chainId}`, url: opts.seedUrl, floor: 0 };
+    const seedChain = await readChainId(seed);
+    if (seedChain !== chain.chainId) {
+      throw new Error(`--seed for chain ${chain.chainId} answers chain ${seedChain}`);
+    }
+  }
+
+  const groups = new Map<number, string[]>();
+  for (const address of chain.addresses) {
+    const covered = historyArchiveCoveredEnd(manifest, chain.chainId, address, chain.startBlock);
+    groups.set(covered, [...(groups.get(covered) ?? []), address]);
+  }
+
+  const range = commercialErpcGetLogsMaxAllowedRange(chain.chainId);
+  const summary: ChainSummary = {
+    chainId: chain.chainId,
+    primaries: report,
+    source: primary.label,
+    floor: primary.floor,
+    finalized,
+    end,
+    segments: [],
+    elapsedSeconds: 0,
+  };
+  const built: { contents: Buffer; record: Omit<HistoryArchiveSegmentRecord, "asset">; name: string }[] = [];
+
+  for (const [covered, addresses] of [...groups].sort((a, b) => a[0] - b[0])) {
+    const from = covered + 1;
+    if (from > end) continue;
+    if (from < primary.floor && !seed) {
+      throw new Error(
+        `chain ${chain.chainId}: blocks ${from}–${Math.min(end, primary.floor - 1)} lie below the measured floor ${primary.floor} of every admitted primary; pass --seed ${chain.chainId}=<url>`,
+      );
+    }
+    const shares: { source: ChainSource; from: number; to: number }[] = [];
+    if (from < primary.floor) {
+      shares.push({ source: seed!, from, to: Math.min(end, primary.floor - 1) });
+    }
+    if (end >= primary.floor) {
+      shares.push({ source: primary, from: Math.max(from, primary.floor), to: end });
+    }
+    const logs: RpcLog[] = [];
+    let ranges = 0;
+    for (const share of shares) {
+      const scan = await scanShare(share.source, addresses, share.from, share.to, range);
+      logs.push(...scan.logs);
+      ranges += scan.ranges;
+    }
+    const needed = new Set<number>([from, end]);
+    for (const log of logs) needed.add(parseQuantity(log.blockNumber)!);
+    const blocks: RpcBlock[] = [];
+    let fullBlockBytes = 0;
+    for (const n of [...needed].sort((a, b) => a - b)) {
+      const block = await readBlock(sourceFor(n, primary, seed), n, true);
+      fullBlockBytes += Buffer.byteLength(JSON.stringify(block));
+      blocks.push(block);
+    }
+    const segment = {
+      formatVersion: HISTORY_ARCHIVE_SEGMENT_FORMAT_VERSION,
+      chainId: chain.chainId,
+      fromBlock: from,
+      toBlock: end,
+      addresses,
+      logs,
+      blocks,
+    };
+    const contents = encodeSegment(segment);
+    const record = segmentRecordFor(contents, segment);
+    built.push({
+      contents,
+      record,
+      name: `segment-${chain.chainId}-${from}-${end}-${record.sha256.slice(0, 12)}.json`,
+    });
+    summary.segments.push({
+      fromBlock: from,
+      toBlock: end,
+      addresses: addresses.length,
+      ranges,
+      logs: logs.length,
+      blocks: blocks.length,
+      fullBlockBytes,
+      segmentBytes: contents.length,
+    });
+  }
+  summary.elapsedSeconds = Math.round((Date.now() - started) / 100) / 10;
+  return { summary, built };
+}
+
+function releaseTag(shas: readonly string[]): string {
+  return `history-archive-${sha256Hex(Buffer.from([...shas].sort().join("\n"))).slice(0, 12)}`;
+}
+
+async function main(): Promise<void> {
+  const { values } = parseArgs({
+    options: {
+      out: { type: "string" },
+      seed: { type: "string", multiple: true },
+      export: { type: "string" },
+      chain: { type: "string" },
+      to: { type: "string" },
+      publish: { type: "boolean", default: false },
+    },
+    strict: true,
+  });
+  if (!values.out) throw new Error("--out <dir> is required");
+  const out = resolve(values.out);
+  const rel = relative(process.cwd(), out);
+  if (!rel.startsWith("..") && !isAbsolute(rel)) {
+    throw new Error("--out must be outside the repository");
+  }
+  const narrowed = values.chain !== undefined || values.to !== undefined;
+  if (values.publish && narrowed) throw new Error("--chain and --to refuse --publish");
+  if (values.publish && !values.export) throw new Error("--publish requires --export");
+  const to = values.to === undefined ? undefined : Number(values.to);
+  if (to !== undefined && !Number.isSafeInteger(to)) throw new Error("--to expects a block number");
+  const seeds = parseSeeds(values.seed);
+  const registry = historyArchiveRegistry().filter(
+    (c) => values.chain === undefined || c.chainId === Number(values.chain),
+  );
+  if (registry.length === 0) throw new Error(`--chain ${values.chain} is not a commercial EVM chain`);
+
+  const manifest = HISTORY_ARCHIVE_MANIFEST;
+  const started = Date.now();
+  const summaries: ChainSummary[] = [];
+  const built: { contents: Buffer; record: Omit<HistoryArchiveSegmentRecord, "asset">; name: string }[] = [];
+  for (const chain of registry) {
+    const result = await buildChain({ chain, manifest, seedUrl: seeds.get(chain.chainId), to });
+    summaries.push(result.summary);
+    built.push(...result.built);
+    process.stderr.write(`${JSON.stringify(result.summary)}\n`);
+  }
+
+  let exportContents: ExportContents | undefined;
+  const dumps: { record: Omit<HistoryArchiveDumpRecord, "asset">; asset: BuiltAsset }[] = [];
+  if (values.export) {
+    exportContents = parseExport(readFileSync(values.export));
+    for (const store of HISTORY_ARCHIVE_DUMP_STORES) {
+      const bytes = buildDump(exportContents, store);
+      const sha256 = sha256Hex(bytes);
+      dumps.push({
+        record: { store, formatVersion: HISTORY_ARCHIVE_DUMP_FORMAT_VERSION, byteSize: bytes.length, sha256 },
+        asset: { name: `dump-${store}-${sha256.slice(0, 12)}.ndjson`, bytes },
+      });
+    }
+  }
+
+  const tag = releaseTag([...built.map((b) => b.record.sha256), ...dumps.map((d) => d.record.sha256)]);
+  const segments: HistoryArchiveSegmentRecord[] = built.map((b) => ({
+    ...b.record,
+    asset: { tag, name: b.name },
+  }));
+  const candidate: HistoryArchiveManifest = {
+    segments: [...manifest.segments, ...segments],
+    dumps: exportContents
+      ? dumps.map((d) => ({ ...d.record, asset: { tag, name: d.asset.name } }))
+      : manifest.dumps,
+  };
+
+  const loaded = built.map((b, i) => loadSegment(b.contents, segments[i]!));
+  for (const d of dumps) {
+    verifyDump(d.asset.bytes, { ...d.record, asset: { tag, name: d.asset.name } });
+  }
+  const checks: Record<string, unknown> = { segmentsLoaded: loaded.length };
+  if (exportContents) {
+    const seed = seedCheckDefects(loaded, exportContents, registry);
+    checks.seed = seed;
+    if (seed.defects.length > 0 && values.publish) {
+      throw new Error(`seed check failed: ${seed.defects.join("; ")}`);
+    }
+  }
+  const defects = historyArchiveManifestDefects(candidate, narrowed ? registry : historyArchiveRegistry());
+  checks.manifestDefects = defects;
+
+  mkdirSync(out, { recursive: true });
+  for (const b of built) writeFileSync(join(out, b.name), b.contents);
+  for (const d of dumps) writeFileSync(join(out, d.asset.name), d.asset.bytes);
+  writeFileSync(join(out, "manifest.json"), `${JSON.stringify(candidate, null, 2)}\n`);
+
+  const cuts: Record<string, number> = {};
+  for (const chainId of historyArchiveChainIds(candidate)) {
+    try {
+      cuts[String(chainId)] = historyArchiveCut(candidate, chainId);
+    } catch {
+      continue;
+    }
+  }
+  process.stdout.write(
+    `${JSON.stringify(
+      {
+        tag,
+        out,
+        chains: summaries,
+        dumps: dumps.map((d) => d.record),
+        cuts,
+        checks,
+        elapsedSeconds: Math.round((Date.now() - started) / 100) / 10,
+        published: values.publish,
+      },
+      null,
+      2,
+    )}\n`,
+  );
+
+  if (!values.publish) return;
+  if (built.length === 0) throw new Error("nothing to publish: the manifest already covers the registry");
+  if (defects.length > 0) throw new Error(`manifest check failed: ${defects.join("; ")}`);
+  await publishHistoryArchive({
+    tag,
+    assets: [
+      ...built.map((b) => ({ name: b.name, bytes: b.contents })),
+      ...dumps.map((d) => d.asset),
+    ],
+    manifest: candidate,
+    summary: summaries,
+  });
+}
+
+main().catch((err: unknown) => {
+  process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+  process.exitCode = 1;
+});

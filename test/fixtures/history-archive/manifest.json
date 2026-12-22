@@ -1,0 +1,25 @@
+{
+  "segments": [
+    {
+      "chainId": 84532,
+      "fromBlock": 46119704,
+      "toBlock": 46119726,
+      "addresses": [
+        "0x003f379c8592aab993b43770414c9033fcd7004c",
+        "0x3a7742eac882769351df11112bf2f8bf2d11a7a5",
+        "0x496351cd0788c7312deea4b15da71b521d534dc5",
+        "0x7324046854342587999984683c4833852fa81827",
+        "0x86a3911bd2e06990d2fede37c9c552f5fffc4e99",
+        "0xec97fc815055cbd51746f7d6966340a1318ac6f8"
+      ],
+      "formatVersion": 1,
+      "byteSize": 187881,
+      "sha256": "bf7452310221e80f7dbd2a528a147911890d9f1db18e7010dd019595e70f55e5",
+      "asset": {
+        "tag": "history-archive-08fd085db82a",
+        "name": "segment-84532-46119704-46119726-bf7452310221.json"
+      }
+    }
+  ],
+  "dumps": []
+}
