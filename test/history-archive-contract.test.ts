@@ -295,8 +295,10 @@ describe("history archive contract (recorded Base Sepolia segment)", () => {
           [
             urlOf(next.record),
             (() => {
+              // One hex digit of a block's stateRoot: still a well-formed segment, so only the digest catches it.
               const b = Buffer.from(next.bytes);
-              b[100] = b[100]! ^ 0x01;
+              const at = b.indexOf('"stateRoot":"0x') + '"stateRoot":"0x'.length;
+              b[at] = b[at] === 0x30 ? 0x31 : 0x30;
               return b;
             })(),
           ],

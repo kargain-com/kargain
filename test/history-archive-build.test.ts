@@ -9,9 +9,12 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { PRODUCTION_ERPC_UPSTREAM_TABLE } from "../lib/architecture/erpc-upstream-config.ts";
+import { commercialErpcGetLogsMaxAllowedRange } from "../lib/architecture/erpc-writer-transport.ts";
 import { HISTORY_ARCHIVE_MANIFEST } from "../lib/history-archive/manifest.ts";
 import type { HistoryArchiveManifest } from "../lib/history-archive/manifest.ts";
 import {
+  productionRowScanRange,
   RATE_LIMIT_RETRY_DELAYS_MS,
   readBlock,
   scanShare,
@@ -98,6 +101,19 @@ describe("history archive build sources", () => {
       }),
     );
     assert.equal(ok.number, "0x5");
+  });
+
+  it("each production primary is scanned within its own split threshold, never the wider writer range", () => {
+    const primaries = PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.filter((r) => r.role === "primary");
+    assert.ok(primaries.length > 0);
+    for (const row of primaries) {
+      const range = productionRowScanRange(row);
+      assert.ok(range <= row.getLogsAutoSplittingRangeThreshold, `${row.id}: ${range}`);
+      assert.ok(range <= commercialErpcGetLogsMaxAllowedRange(row.chainId), `${row.id}: ${range}`);
+    }
+    const drpc = primaries.find((r) => r.id === "11155111-drpc")!;
+    assert.equal(commercialErpcGetLogsMaxAllowedRange(drpc.chainId), 1_000);
+    assert.equal(productionRowScanRange(drpc), 100, "the free plan refuses getLogs ranges over 100 blocks");
   });
 
   it("a null block is refused", async () => {

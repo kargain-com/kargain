@@ -8,6 +8,11 @@
  * An empty log array counts only when the same source serves the lowest block
  * of its share before and after the scan.
  */
+import {
+  erpcRowGetLogsThreshold,
+  type ErpcUpstreamRow,
+} from "../../lib/architecture/erpc-upstream-config.ts";
+import { commercialErpcGetLogsMaxAllowedRange } from "../../lib/architecture/erpc-writer-transport.ts";
 import type { RpcBlock, RpcLog } from "./segment-format.ts";
 import { parseQuantity, toQuantity } from "./segment-format.ts";
 
@@ -27,6 +32,15 @@ export type ChainSource = {
   /** Lowest block this source is used for. */
   floor: number;
 };
+
+/**
+ * Widest `eth_getLogs` range the build sends to a production row: its split
+ * threshold from the production table (what the endpoint accepts), never
+ * wider than the writer range of its chain.
+ */
+export function productionRowScanRange(row: ErpcUpstreamRow): number {
+  return Math.min(commercialErpcGetLogsMaxAllowedRange(row.chainId), erpcRowGetLogsThreshold(row));
+}
 
 export type SourceDeps = {
   fetch: typeof globalThis.fetch;

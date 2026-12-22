@@ -34,6 +34,7 @@ import { PRODUCTION_ERPC_UPSTREAM_TABLE } from "../../lib/architecture/erpc-upst
 import { commercialErpcGetLogsMaxAllowedRange } from "../../lib/architecture/erpc-writer-transport.ts";
 import { probeErpcUpstreamTableForChain } from "../lib/ponder-rpc-probe.ts";
 import {
+  productionRowScanRange,
   readBlock,
   readChainId,
   readTagNumber,
@@ -65,11 +66,15 @@ import type { RpcBlock, RpcLog } from "./segment-format.ts";
 
 type BuiltAsset = { name: string; bytes: Buffer };
 
+/** A source and the widest `eth_getLogs` range it accepts. */
+type ScanSource = { source: ChainSource; range: number };
+
 type ChainSummary = {
   chainId: number;
   primaries: { id: string; admitted: boolean; floor: number | null; detail?: string }[];
   source: string;
   floor: number;
+  getLogsRange: number;
   finalized: number;
   end: number;
   segments: {
@@ -98,15 +103,16 @@ function parseSeeds(values: string[] | undefined): Map<number, string> {
   return seeds;
 }
 
-/** Production primaries admitted in this run, lowest measured floor first. */
+/**
+ * Production primaries admitted in this run, lowest measured floor first, each
+ * with its own scan range ({@link productionRowScanRange}).
+ */
 async function measuredPrimaries(chainId: number): Promise<{
-  chosen: ChainSource;
+  chosen: ScanSource;
   report: ChainSummary["primaries"];
 }> {
-  const table = {
-    ...PRODUCTION_ERPC_UPSTREAM_TABLE,
-    upstreams: PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.filter((r) => r.role === "primary"),
-  };
+  const primaries = PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.filter((r) => r.role === "primary");
+  const table = { ...PRODUCTION_ERPC_UPSTREAM_TABLE, upstreams: primaries };
   const probe = await probeErpcUpstreamTableForChain(chainId, { table });
   const report = probe.upstreams.map((u) => ({
     id: u.id,
@@ -116,8 +122,14 @@ async function measuredPrimaries(chainId: number): Promise<{
   }));
   const admitted = probe.upstreams
     .filter((u) => u.admitted)
-    .map((u) => ({ label: u.id, url: u.url, floor: u.measuredFloor ?? u.configuredFloor }))
-    .sort((a, b) => a.floor - b.floor);
+    .map((u) => {
+      const row = primaries.find((r) => r.id === u.id)!;
+      return {
+        source: { label: u.id, url: u.url, floor: u.measuredFloor ?? u.configuredFloor },
+        range: productionRowScanRange(row),
+      };
+    })
+    .sort((a, b) => a.source.floor - b.source.floor);
   const chosen = admitted[0];
   if (!chosen) {
     throw new Error(`chain ${chainId}: no production primary was admitted in this run`);
@@ -139,7 +151,8 @@ async function buildChain(opts: {
 }): Promise<{ summary: ChainSummary; built: { contents: Buffer; record: Omit<HistoryArchiveSegmentRecord, "asset">; name: string }[] }> {
   const started = Date.now();
   const { chain, manifest } = opts;
-  const { chosen: primary, report } = await measuredPrimaries(chain.chainId);
+  const { chosen, report } = await measuredPrimaries(chain.chainId);
+  const primary = chosen.source;
   const finalized = await readTagNumber(primary, "finalized");
   const end = opts.to === undefined ? finalized : Math.min(opts.to, finalized);
   let seed: ChainSource | undefined;
@@ -157,12 +170,12 @@ async function buildChain(opts: {
     groups.set(covered, [...(groups.get(covered) ?? []), address]);
   }
 
-  const range = commercialErpcGetLogsMaxAllowedRange(chain.chainId);
   const summary: ChainSummary = {
     chainId: chain.chainId,
     primaries: report,
     source: primary.label,
     floor: primary.floor,
+    getLogsRange: chosen.range,
     finalized,
     end,
     segments: [],
@@ -178,17 +191,18 @@ async function buildChain(opts: {
         `chain ${chain.chainId}: blocks ${from}–${Math.min(end, primary.floor - 1)} lie below the measured floor ${primary.floor} of every admitted primary; pass --seed ${chain.chainId}=<url>`,
       );
     }
-    const shares: { source: ChainSource; from: number; to: number }[] = [];
+    const shares: (ScanSource & { from: number; to: number })[] = [];
     if (from < primary.floor) {
-      shares.push({ source: seed!, from, to: Math.min(end, primary.floor - 1) });
+      const range = commercialErpcGetLogsMaxAllowedRange(chain.chainId);
+      shares.push({ source: seed!, range, from, to: Math.min(end, primary.floor - 1) });
     }
     if (end >= primary.floor) {
-      shares.push({ source: primary, from: Math.max(from, primary.floor), to: end });
+      shares.push({ ...chosen, from: Math.max(from, primary.floor), to: end });
     }
     const logs: RpcLog[] = [];
     let ranges = 0;
     for (const share of shares) {
-      const scan = await scanShare(share.source, addresses, share.from, share.to, range);
+      const scan = await scanShare(share.source, addresses, share.from, share.to, share.range);
       logs.push(...scan.logs);
       ranges += scan.ranges;
     }
