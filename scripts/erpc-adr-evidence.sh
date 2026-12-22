@@ -24,6 +24,7 @@ export ERPC_IMAGE
 ERPC_URL="http://127.0.0.1:14000/main/evm/84532"
 HIT_LOG="${HIT_LOG_DIR}/erpc-hits.jsonl"
 export ERPC_PROFILE=design
+export ARCHIVE_STUB_KIND=archive
 
 cleaned=0
 cleanup() {
@@ -32,6 +33,7 @@ cleanup() {
   if [[ "$cleaned" == "0" ]]; then
     cleaned=1
     HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="${ERPC_PROFILE:-design}" \
+      ARCHIVE_STUB_KIND="${ARCHIVE_STUB_KIND:-archive}" \
       "${COMPOSE[@]}" down -v --remove-orphans --timeout 5 \
       >/dev/null 2>&1 || true
     rm -rf "$HIT_LOG_DIR" >/dev/null 2>&1 || true
@@ -54,11 +56,18 @@ docker pull "$ERPC_IMAGE"
 up_with_profile() {
   local profile="$1"
   export ERPC_PROFILE="$profile"
+  if [[ "$profile" == "plant-archive-latest-cut" ]]; then
+    export ARCHIVE_STUB_KIND=archive_latest_cut
+  else
+    export ARCHIVE_STUB_KIND=archive
+  fi
   echo "==> up with profile ${profile} (TS config)"
   HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
+    ARCHIVE_STUB_KIND="$ARCHIVE_STUB_KIND" \
     "${COMPOSE[@]}" down -v --remove-orphans --timeout 5 >/dev/null 2>&1 || true
   # Literal `docker compose up` for local-docker policy (flags between break the scan).
   HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
+    ARCHIVE_STUB_KIND="$ARCHIVE_STUB_KIND" \
     COMPOSE_PROJECT_NAME="$PROJECT" COMPOSE_FILE="$COMPOSE_FILE" \
     docker compose up -d --force-recreate
   local ready=0
@@ -80,6 +89,25 @@ up_with_profile() {
     exit 1
   fi
   echo "erpc_ready: $(cat /tmp/erpc-adr-chain.json)"
+  # Head-floor primary_b must have been polled before routing assertions.
+  # eth_chainId can succeed while that upstream is still unseen.
+  case "$profile" in
+    design|plant-low-floor|plant-cache-disabled|archive|plant-archive-latest-cut|plant-archive-tolerance-zero)
+      local polled=0
+      for _ in $(seq 1 90); do
+        latest_b="$(curl -sf http://127.0.0.1:18546/counters 2>/dev/null | sed -n 's/.*"latest":\([0-9][0-9]*\).*/\1/p')"
+        if [[ "${latest_b:-0}" -ge 1 ]]; then
+          polled=1
+          break
+        fi
+        sleep 1
+      done
+      if [[ "$polled" != "1" ]]; then
+        echo "ERROR: primary_b was not polled with profile ${profile}" >&2
+        exit 1
+      fi
+      ;;
+  esac
 }
 
 run_writer() {
@@ -169,7 +197,55 @@ echo "$out3" | grep -qE '"red"[[:space:]]*:[[:space:]]*true' || {
 }
 echo "P3: RED as expected"
 
-echo "==> numbers"
-echo 'adr_numbers: {"design_properties":["tip_on_primaries_only","by_hash_failopen","unsplit_catchup","failover_primary_to_primary","tip_survives_one_primary_removed","protected_no_tip_while_primary_healthy","poller_idle_quiet_at_5m","cache_serves_start_while_covering_stopped","budget_exhaust_refuses"],"design":"green","planted":3,"planted_red":3,"P1":"low_floor","P2":"empty_logs","P3":"cache_disabled"}'
+echo "==> ARCHIVE path (ADR 0023): Base Sepolia pool, one head-floor primary + archive"
+up_with_profile archive
+run_writer archive-cold-start
+echo "design_property: archive_cold_start_primary_head"
 
-echo "==> ADR 0022 evidence OK"
+run_writer archive-history
+echo "design_property: archive_history_from_archive"
+
+run_writer archive-history-after-poller
+echo "design_property: archive_history_holds_after_poller_refusals"
+
+run_writer archive-tip
+echo "design_property: archive_tip_on_primaries_only"
+
+run_writer archive-no-holder
+echo "design_property: archive_no_holder_explicit"
+
+echo "==> ARCHIVE primary down: stop head-floor primary; latest must fail explicitly"
+HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
+  ARCHIVE_STUB_KIND="$ARCHIVE_STUB_KIND" \
+  "${COMPOSE[@]}" stop mock-primary-b
+run_writer archive-primary-down
+echo "design_property: archive_primary_down_latest_fails"
+
+echo "==> P4 plant-archive-latest-cut (must RED)"
+up_with_profile plant-archive-latest-cut
+# Isolate the stub: with the primary healthy, latest stays on the primary head.
+HIT_LOG_DIR="$HIT_LOG_DIR" ERPC_IMAGE="$ERPC_IMAGE" ERPC_PROFILE="$ERPC_PROFILE" \
+  ARCHIVE_STUB_KIND="$ARCHIVE_STUB_KIND" \
+  "${COMPOSE[@]}" stop mock-primary-b
+out4="$(run_writer plant-archive-latest-cut)"
+echo "$out4"
+echo "$out4" | grep -qE '"red"[[:space:]]*:[[:space:]]*true' || {
+  echo "ERROR: P4 planted archive latest=cut stayed green" >&2
+  exit 1
+}
+echo "P4: RED as expected"
+
+echo "==> P5 plant-archive-tolerance-zero (must RED)"
+up_with_profile plant-archive-tolerance-zero
+out5="$(run_writer plant-archive-tolerance-zero)"
+echo "$out5"
+echo "$out5" | grep -qE '"red"[[:space:]]*:[[:space:]]*true' || {
+  echo "ERROR: P5 planted archive tolerance 0 stayed green" >&2
+  exit 1
+}
+echo "P5: RED as expected"
+
+echo "==> numbers"
+echo 'adr_numbers: {"design_properties":["tip_on_primaries_only","by_hash_failopen","unsplit_catchup","failover_primary_to_primary","tip_survives_one_primary_removed","protected_no_tip_while_primary_healthy","poller_idle_quiet_at_5m","cache_serves_start_while_covering_stopped","budget_exhaust_refuses","archive_cold_start_primary_head","archive_history_from_archive","archive_history_holds_after_poller_refusals","archive_tip_on_primaries_only","archive_no_holder_explicit","archive_primary_down_latest_fails"],"design":"green","planted":5,"planted_red":5,"P1":"low_floor","P2":"empty_logs","P3":"cache_disabled","P4":"archive_latest_cut","P5":"archive_tolerance_zero"}'
+
+echo "==> ADR 0022 / ADR 0023 evidence OK"

@@ -11,6 +11,8 @@ import {
   type ErpcUpstreamRole,
   type ErpcUpstreamRow,
   PRODUCTION_ERPC_UPSTREAM_TABLE,
+  erpcRowBlockAvailabilityLower,
+  erpcRowGetLogsThreshold,
   productionErpcUpstreamChainIds,
 } from "../../lib/architecture/erpc-upstream-config.js";
 import {
@@ -543,7 +545,7 @@ async function probeFullHistoryUpstream(
 ): Promise<ErpcUpstreamProbeResult> {
   // Admit at the upstream's own split threshold (ADR 0022 Context 4).
   // The network getLogsMaxAllowedRange is what Ponder asks eRPC; eRPC splits.
-  const window = row.getLogsAutoSplittingRangeThreshold;
+  const window = erpcRowGetLogsThreshold(row);
   const toBlock = startBlock + window - 1;
   let verdict: PonderRpcProbeVerdict = "ok";
   let detail: string | undefined;
@@ -617,7 +619,7 @@ async function probeFullHistoryUpstream(
     url: row.endpoint,
     chainId: row.chainId,
     role: row.role,
-    configuredFloor: row.blockAvailabilityLower,
+    configuredFloor: erpcRowBlockAvailabilityLower(row),
     verdict,
     admitted: verdict === "ok",
     ...(detail ? { detail } : {}),
@@ -696,7 +698,7 @@ async function probeHeadFloorUpstream(
   startBlock: number,
   fetchFn: typeof globalThis.fetch,
 ): Promise<ErpcUpstreamProbeResult> {
-  const configuredFloor = row.blockAvailabilityLower;
+  const configuredFloor = erpcRowBlockAvailabilityLower(row);
   let verdict: PonderRpcProbeVerdict = "ok";
   let detail: string | undefined;
   let measuredFloor: number | undefined;
@@ -904,14 +906,14 @@ export async function probeErpcUpstreamTableForChain(
 
   const upstreams: ErpcUpstreamProbeResult[] = [];
   for (const row of rows) {
-    if (row.blockAvailabilityLower > 0) {
+    if (erpcRowBlockAvailabilityLower(row) > 0) {
       if (row.role !== "primary") {
         upstreams.push({
           id: row.id,
           url: row.endpoint,
           chainId: row.chainId,
           role: row.role,
-          configuredFloor: row.blockAvailabilityLower,
+          configuredFloor: erpcRowBlockAvailabilityLower(row),
           verdict: "rpc_error",
           admitted: false,
           detail: "protected upstream must have floor 0 (full history)",

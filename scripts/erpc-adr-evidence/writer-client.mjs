@@ -7,7 +7,10 @@
  * Modes via EVIDENCE_MODE:
  *   design | failover-tip | failover-primary-removed | cache-warm |
  *   cache-after-covering-stop | budget-exhaust | poller-idle |
- *   plant-low-floor | plant-empty-logs | plant-cache-disabled-after-covering-stop
+ *   plant-low-floor | plant-empty-logs | plant-cache-disabled-after-covering-stop |
+ *   archive-cold-start | archive-history | archive-history-after-poller |
+ *   archive-tip | archive-no-holder | archive-primary-down |
+ *   plant-archive-latest-cut | plant-archive-tolerance-zero
  */
 const ERPC = process.env.ERPC_URL || "http://127.0.0.1:14000/main/evm/84532";
 const MODE = process.env.EVIDENCE_MODE || "design";
@@ -21,6 +24,11 @@ const MARKER = "0x00000000000000000000000000000000000000aa";
 const PORT_PRIMARY_A = 18545;
 const PORT_PRIMARY_B = 18546;
 const PORT_PROTECTED = 18547;
+const PORT_ARCHIVE = 18548;
+const ARCHIVE_CUT = 59_501_000;
+const ARCHIVE_MISSING = 46_119_705;
+const WRITER_RANGE = 10_000;
+const MOCK_HEAD = FLOOR + 1_000_000;
 
 /**
  * @returns {Promise<{ ok: boolean, result: unknown, error: unknown, upstream: string, upstreams: string, status: number }>}
@@ -500,6 +508,288 @@ async function plantEmptyLogs() {
   );
 }
 
+function hexBlock(n) {
+  return `0x${n.toString(16)}`;
+}
+
+function servedByArchive(r) {
+  return r.upstream === "archive" || r.upstreams.includes("archive");
+}
+
+async function archiveHistoryReads(label) {
+  const startBlock = await rpc("eth_getBlockByNumber", [hexBlock(START), false]);
+  assert(
+    startBlock.ok && startBlock.result != null,
+    `${label} start block: ${JSON.stringify(startBlock.error)}`,
+  );
+  assert(
+    servedByArchive(startBlock),
+    `${label} start block must be served by the archive (upstream=${startBlock.upstream}; ${startBlock.upstreams})`,
+  );
+
+  const logs = await rpc("eth_getLogs", [
+    {
+      fromBlock: hexBlock(START),
+      toBlock: hexBlock(START + WRITER_RANGE - 1),
+      address: "0x0000000000000000000000000000000000000001",
+    },
+  ]);
+  assert(logs.ok, `${label} history getLogs: ${JSON.stringify(logs.error)}`);
+  assert(hasMarker(logs.result), `${label} history getLogs must carry the archive log`);
+  assert(
+    servedByArchive(logs),
+    `${label} history getLogs must be served by the archive (upstream=${logs.upstream}; ${logs.upstreams})`,
+  );
+
+  const full = await rpc("eth_getBlockByNumber", [hexBlock(START), true]);
+  assert(
+    full.ok && full.result != null,
+    `${label} full block: ${JSON.stringify(full.error)}`,
+  );
+  assert(
+    Array.isArray(full.result.transactions) && full.result.transactions.length > 0,
+    `${label} full block must hold a log`,
+  );
+  assert(
+    servedByArchive(full),
+    `${label} full block must be served by the archive (upstream=${full.upstream}; ${full.upstreams})`,
+  );
+  return { startBlock, logs, full };
+}
+
+async function archiveColdStart() {
+  await waitReady();
+  const latest = await rpc("eth_getBlockByNumber", ["latest", false]);
+  const finalized = await rpc("eth_getBlockByNumber", ["finalized", false]);
+  assert(
+    latest.ok && latest.result != null,
+    `cold-start latest: ${JSON.stringify(latest.error)}`,
+  );
+  assert(
+    finalized.ok && finalized.result != null,
+    `cold-start finalized: ${JSON.stringify(finalized.error)}`,
+  );
+  const latestN = Number.parseInt(latest.result.number, 16);
+  const finalizedN = Number.parseInt(finalized.result.number, 16);
+  assert(
+    latestN === MOCK_HEAD,
+    `cold-start latest must be the primary head ${MOCK_HEAD}, got ${latestN}`,
+  );
+  assert(
+    finalizedN === MOCK_HEAD,
+    `cold-start finalized must be the primary head ${MOCK_HEAD}, got ${finalizedN}`,
+  );
+  console.log(
+    JSON.stringify({
+      mode: "archive-cold-start",
+      ok: true,
+      latest: latestN,
+      finalized: finalizedN,
+    }),
+  );
+}
+
+async function archiveHistory() {
+  await waitReady();
+  const reads = await archiveHistoryReads("history");
+  console.log(
+    JSON.stringify({
+      mode: "archive-history",
+      ok: true,
+      start_upstream: reads.startBlock.upstream,
+      logs_upstream: reads.logs.upstream,
+      full_upstream: reads.full.upstream,
+    }),
+  );
+}
+
+async function archiveHistoryAfterPoller() {
+  await waitReady();
+  let refused = 0;
+  for (let i = 0; i < 90; i++) {
+    const c = await mockCounters(PORT_ARCHIVE);
+    refused = Number(c.pollerRefused || 0);
+    if (refused >= 3) break;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  assert(
+    refused >= 3,
+    `archive stub must refuse at least 3 poller requests (got ${refused})`,
+  );
+  const reads = await archiveHistoryReads("history-after-poller");
+  console.log(
+    JSON.stringify({
+      mode: "archive-history-after-poller",
+      ok: true,
+      poller_refused: refused,
+      start_upstream: reads.startBlock.upstream,
+    }),
+  );
+}
+
+async function archiveTip() {
+  await waitReady();
+  await mockReset(PORT_ARCHIVE);
+  const latest = await rpc("eth_getBlockByNumber", ["latest", true]);
+  assert(latest.ok && latest.result != null, `tip latest: ${JSON.stringify(latest.error)}`);
+  for (let i = 0; i < 5; i++) {
+    const tip = await rpc("eth_getBlockByNumber", [hexBlock(MOCK_HEAD - i), true]);
+    assert(tip.ok && tip.result != null, `tip ${i}: ${JSON.stringify(tip.error)}`);
+    assert(
+      tip.upstream === "primary_b" || tip.upstreams.includes("primary_b"),
+      `numbered tip must stay on the primary (upstream=${tip.upstream}; ${tip.upstreams})`,
+    );
+  }
+  const archiveC = await mockCounters(PORT_ARCHIVE);
+  assert(
+    Number(archiveC.latestServed || 0) === 0,
+    `archive must not serve latest (got ${archiveC.latestServed})`,
+  );
+  assert(
+    Number(archiveC.numberedAboveCut || 0) === 0,
+    `no numbered read above the cut may reach the archive (got ${archiveC.numberedAboveCut})`,
+  );
+  console.log(
+    JSON.stringify({
+      mode: "archive-tip",
+      ok: true,
+      latest_served: archiveC.latestServed,
+      numbered_above_cut: archiveC.numberedAboveCut,
+      poller_latest: archiveC.latest,
+    }),
+  );
+}
+
+function clientError(r) {
+  return !r.ok || (r.error != null && r.result == null);
+}
+
+async function archiveNoHolder() {
+  await waitReady();
+  const missing = await rpc("eth_getBlockByNumber", [hexBlock(ARCHIVE_MISSING), false]);
+  assert(
+    clientError(missing),
+    `missing block must be an error, not null (ok=${missing.ok}; result=${JSON.stringify(missing.result)}; error=${JSON.stringify(missing.error)})`,
+  );
+  assert(
+    missing.result !== null || missing.error != null,
+    "missing block must not return null",
+  );
+
+  // Writer range is 10 000; stay inside it so the refusal is no-holder, not max-range.
+  const crossFrom = FLOOR - 50;
+  const crossTo = ARCHIVE_CUT + 1;
+  const cross = await rpc("eth_getLogs", [
+    {
+      fromBlock: hexBlock(crossFrom),
+      toBlock: hexBlock(crossTo),
+      address: "0x0000000000000000000000000000000000000001",
+    },
+  ]);
+  assert(
+    clientError(cross),
+    `range across the cut must be an error (ok=${cross.ok}; result=${JSON.stringify(cross.result)}; error=${JSON.stringify(cross.error)})`,
+  );
+  assert(
+    !Array.isArray(cross.result),
+    "range across the cut must not return an array",
+  );
+  console.log(
+    JSON.stringify({
+      mode: "archive-no-holder",
+      ok: true,
+      missing_error: missing.error,
+      cross_error: cross.error,
+    }),
+  );
+}
+
+async function archivePrimaryDown() {
+  await waitReady();
+  let latest = null;
+  // eRPC keeps the last primary head until the state poller observes the stop.
+  for (let attempt = 0; attempt < 90; attempt++) {
+    latest = await rpc("eth_getBlockByNumber", ["latest", false]);
+    if (clientError(latest)) break;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  const latestN =
+    latest != null && latest.ok && latest.result != null
+      ? Number.parseInt(latest.result.number, 16)
+      : null;
+  assert(
+    latest != null && clientError(latest),
+    `primary down: latest must fail explicitly (ok=${latest?.ok}; number=${latestN}; error=${JSON.stringify(latest?.error)})`,
+  );
+  assert(
+    latestN == null || latestN > ARCHIVE_CUT,
+    `primary down: latest must not resolve to a block at or below the cut (got ${latestN})`,
+  );
+  console.log(
+    JSON.stringify({
+      mode: "archive-primary-down",
+      ok: true,
+      error: latest.error,
+    }),
+  );
+}
+
+async function plantArchiveLatestCut() {
+  await waitReady();
+  let served = 0;
+  for (let i = 0; i < 90; i++) {
+    const c = await mockCounters(PORT_ARCHIVE);
+    served = Number(c.latestServed || 0);
+    if (served >= 1) break;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  let latest = null;
+  let latestN = null;
+  for (let attempt = 0; attempt < 90; attempt++) {
+    latest = await rpc("eth_getBlockByNumber", ["latest", false]);
+    latestN =
+      latest.ok && latest.result != null
+        ? Number.parseInt(latest.result.number, 16)
+        : null;
+    if (latestN === ARCHIVE_CUT) break;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  expectRed(
+    latestN === ARCHIVE_CUT,
+    `stub answering latest with the cut must resolve latest to the cut (got ${latestN}; served=${served}; error=${JSON.stringify(latest?.error)})`,
+  );
+  console.log(
+    JSON.stringify({
+      mode: "plant-archive-latest-cut",
+      red: true,
+      latest: latestN,
+      latest_served: served,
+    }),
+  );
+}
+
+async function plantArchiveToleranceZero() {
+  await waitReady();
+  const logs = await rpc("eth_getLogs", [
+    {
+      fromBlock: hexBlock(START),
+      toBlock: hexBlock(START + WRITER_RANGE - 1),
+      address: "0x0000000000000000000000000000000000000001",
+    },
+  ]);
+  expectRed(
+    clientError(logs),
+    `tolerance 0 must refuse history eth_getLogs (ok=${logs.ok}; result=${JSON.stringify(logs.result)}; error=${JSON.stringify(logs.error)})`,
+  );
+  console.log(
+    JSON.stringify({
+      mode: "plant-archive-tolerance-zero",
+      red: true,
+      error: logs.error,
+    }),
+  );
+}
+
 async function main() {
   switch (MODE) {
     case "design":
@@ -531,6 +821,30 @@ async function main() {
       break;
     case "plant-cache-disabled-after-covering-stop":
       await plantCacheDisabledAfterCoveringStop();
+      break;
+    case "archive-cold-start":
+      await archiveColdStart();
+      break;
+    case "archive-history":
+      await archiveHistory();
+      break;
+    case "archive-history-after-poller":
+      await archiveHistoryAfterPoller();
+      break;
+    case "archive-tip":
+      await archiveTip();
+      break;
+    case "archive-no-holder":
+      await archiveNoHolder();
+      break;
+    case "archive-primary-down":
+      await archivePrimaryDown();
+      break;
+    case "plant-archive-latest-cut":
+      await plantArchiveLatestCut();
+      break;
+    case "plant-archive-tolerance-zero":
+      await plantArchiveToleranceZero();
       break;
     default:
       throw new Error(`unknown EVIDENCE_MODE=${MODE}`);
