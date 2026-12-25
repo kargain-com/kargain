@@ -432,9 +432,16 @@ async function publishCheckedOutput(request: HistoryArchiveBuildRequest): Promis
     throw new Error(`publish refused: ${join(out, "manifest.json")} was not read: ${err instanceof Error ? err.message : String(err)}`);
   }
 
+  for (const old of committed.segments) {
+    const held = candidate.segments.find((segment) => sameSegment(segment, old));
+    if (!held) throw new Error(`publish refused: committed segment ${old.asset.name} is missing or changed`);
+  }
+
   const assets: { name: string; bytes: Buffer }[] = [];
-  const loaded = [];
+  const fresh = [];
+  const tags = new Set<string>();
   for (const record of candidate.segments) {
+    if (committed.segments.some((old) => sameSegment(old, record))) continue;
     const path = join(out, record.asset.name);
     let bytes: Buffer;
     try {
@@ -445,8 +452,9 @@ async function publishCheckedOutput(request: HistoryArchiveBuildRequest): Promis
     if (bytes.length !== record.byteSize || sha256Hex(bytes) !== record.sha256) {
       throw new Error(`publish refused: ${record.asset.name} does not match its manifest digest`);
     }
-    loaded.push(loadSegment(bytes, record));
+    fresh.push(loadSegment(bytes, record));
     assets.push({ name: record.asset.name, bytes });
+    tags.add(record.asset.tag);
   }
   for (const record of candidate.dumps) {
     const path = join(out, record.asset.name);
@@ -461,16 +469,10 @@ async function publishCheckedOutput(request: HistoryArchiveBuildRequest): Promis
     }
     verifyDump(bytes, record);
     assets.push({ name: record.asset.name, bytes });
-  }
-
-  for (const old of committed.segments) {
-    const held = candidate.segments.find((segment) => sameSegment(segment, old));
-    if (!held) throw new Error(`publish refused: committed segment ${old.asset.name} is missing or changed`);
+    tags.add(record.asset.tag);
   }
 
   const exportContents = parseExport(readFileSync(request.exportPath));
-  const committedShas = new Set(committed.segments.map((segment) => segment.sha256));
-  const fresh = loaded.filter((segment) => !committedShas.has(segment.record.sha256));
   const seed = seedCheckDefects(fresh, exportContents, registry);
   const defects = [
     ...seed.defects,
@@ -479,10 +481,7 @@ async function publishCheckedOutput(request: HistoryArchiveBuildRequest): Promis
   if (defects.length > 0) throw new Error(`check failed: ${defects.join("; ")}`);
   if (fresh.length === 0) throw new Error("nothing to publish: the manifest already covers the registry");
 
-  const tags = new Set(
-    [...candidate.segments, ...candidate.dumps].map((record) => record.asset.tag),
-  );
-  if (tags.size !== 1) throw new Error("publish refused: the output manifest names more than one release tag");
+  if (tags.size !== 1) throw new Error("publish refused: this output names more than one release tag");
   const tag = [...tags][0]!;
   process.stdout.write(
     `${JSON.stringify({ tag, out, cuts: Object.fromEntries(historyArchiveChainIds(candidate).map((chainId) => [String(chainId), historyArchiveCut(candidate, chainId)])), published: true }, null, 2)}\n`,

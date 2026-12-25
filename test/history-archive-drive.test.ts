@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { PRODUCTION_ERPC_UPSTREAM_TABLE } from "../lib/architecture/erpc-upstream-config.ts";
 import { commercialErpcGetLogsMaxAllowedRange } from "../lib/architecture/erpc-writer-transport.ts";
 import type { HistoryArchiveManifest } from "../lib/history-archive/manifest.ts";
+import { historyArchiveCut } from "../lib/history-archive/manifest.ts";
 import { commercialIndexFromBlock } from "../scripts/lib/ponder-env.ts";
 import { probeErpcEndToEnd } from "../scripts/lib/ponder-rpc-probe.ts";
 import { productionRowScanRange } from "../scripts/history-archive/chain-source.ts";
@@ -78,7 +79,7 @@ function sourceUrl(chainId: number, role: string): string {
 }
 
 describe("history archive build drive", () => {
-  it("reads each chain range once, starts at the chain start, resumes after a moved floor, publishes the checked output, and answers the deploy probe", async () => {
+  it("reads each chain range once, starts at the chain start, resumes after a moved floor, publishes the checked output, publishes again after the head moves and after a replaced contract, and answers the deploy probe", async () => {
     const registry = historyArchiveRegistry();
     assert.equal(registry.length, 2);
     const chains = new Map<number, ChainEmulation>();
@@ -613,6 +614,179 @@ describe("history archive build drive", () => {
         writeFileSync(manifestPath, manifestText);
         if (!committedRefused) defects.push("1: committed segment missing was published");
         if (published.length !== beforeCommitted) defects.push("1: committed segment missing reached the publisher");
+
+        const writeCycleExport = (
+          file: string,
+          logs: { chainId: number; address: string; block: number }[],
+        ) => {
+          const chunks: string[] = [];
+          const writer = new DigestedNdjsonWriter((chunk) => chunks.push(chunk));
+          writer.line({
+            kind: "header",
+            format: HISTORY_ARCHIVE_EXPORT_FORMAT,
+            formatVersion: HISTORY_ARCHIVE_EXPORT_FORMAT_VERSION,
+          });
+          for (const log of logs) {
+            writer.line({
+              kind: "cache_log",
+              log: {
+                chainId: log.chainId,
+                blockNumber: log.block,
+                logIndex: 0,
+                blockHash: hashOf(log.block),
+                transactionHash: `0x${"c".repeat(64)}`,
+                address: log.address,
+                topics: [],
+                data: "0x",
+              },
+            });
+            writer.line({
+              kind: "cache_block",
+              block: { chainId: log.chainId, number: log.block, hash: hashOf(log.block) },
+            });
+          }
+          writer.finish();
+          writeFileSync(file, chunks.join(""));
+        };
+
+        const sameRecord = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+        const publishedBytes = new Map<string, Buffer>();
+        for (const record of [...checkedManifest.segments, ...checkedManifest.dumps]) {
+          publishedBytes.set(record.asset.name, readFileSync(path.join(publishOut, record.asset.name)));
+        }
+
+        const publishCycle = async (
+          label: string,
+          committed: HistoryArchiveManifest,
+          nextRegistry: typeof registry,
+        ): Promise<HistoryArchiveManifest | null> => {
+          const cycleOut = mkdtempSync(path.join(tmpdir(), "kargain-archive-cycle-"));
+          const cycleExport = path.join(cycleOut, "export.ndjson");
+          try {
+            writeCycleExport(
+              cycleExport,
+              registry.map((chain) => {
+                const emulated = chains.get(chain.chainId)!;
+                return { chainId: chain.chainId, address: emulated.logAddress, block: emulated.logBlock };
+              }),
+            );
+            const built = await runHistoryArchiveBuild({
+              out: cycleOut,
+              seeds,
+              exportPath: cycleExport,
+              deps: {
+                registry: nextRegistry,
+                manifest: committed,
+                measurePrimaries: measure(FLOOR_BEFORE),
+                sourceDeps: depsOf(false),
+              },
+            });
+            if (built !== 0) {
+              defects.push(`${label}: build exited ${built}`);
+              return null;
+            }
+            const before = published.length;
+            try {
+              const code = await runHistoryArchiveBuild({
+                out: cycleOut,
+                seeds,
+                exportPath: cycleExport,
+                publish: true,
+                deps: { ...publishDeps, registry: nextRegistry, manifest: committed },
+              });
+              if (code !== 0) defects.push(`${label}: publication exited ${code}`);
+            } catch (err) {
+              defects.push(`${label}: publication refused: ${err instanceof Error ? err.message : String(err)}`);
+              return null;
+            }
+            if (published.length !== before + 1) {
+              defects.push(`${label}: did not publish`);
+              return null;
+            }
+            const request = published[before]!;
+            const added = request.manifest.segments.filter(
+              (segment) => !committed.segments.some((old) => old.sha256 === segment.sha256),
+            );
+            const expected = [...added.map((s) => s.asset.name), ...request.manifest.dumps.map((d) => d.asset.name)].sort();
+            const uploaded = request.assets.map((asset) => asset.name).sort();
+            if (uploaded.join("\n") !== expected.join("\n")) {
+              defects.push(`${label}: uploaded ${uploaded.join(", ")}, expected ${expected.join(", ")}`);
+            }
+            for (const old of committed.segments) {
+              if (!request.manifest.segments.some((segment) => sameRecord(segment, old))) {
+                defects.push(`${label}: committed segment ${old.asset.name} changed`);
+              }
+            }
+            for (const chain of registry) {
+              const beforeCut = historyArchiveCut(committed, chain.chainId);
+              const afterCut = historyArchiveCut(request.manifest, chain.chainId);
+              if (!(afterCut > beforeCut)) {
+                defects.push(`${label}: chain ${chain.chainId} cut ${afterCut} did not move past ${beforeCut}`);
+              }
+            }
+            const tags = new Set(request.manifest.segments.map((segment) => segment.asset.tag));
+            if (tags.size < 2) defects.push(`${label}: published manifest names ${tags.size} release tags`);
+            for (const asset of request.assets) {
+              publishedBytes.set(asset.name, Buffer.from(asset.bytes));
+            }
+            const cycleStore = mkdtempSync(path.join(tmpdir(), "kargain-archive-cycle-store-"));
+            try {
+              await restoreServedSet({
+                store: cycleStore,
+                manifest: request.manifest,
+                fetchAsset: async (url) => {
+                  for (const record of request.manifest.segments) {
+                    if (historyArchiveAssetUrl(record.asset) !== url) continue;
+                    const bytes = publishedBytes.get(record.asset.name);
+                    if (!bytes) throw new Error(`download ${url} answered HTTP 404`);
+                    return bytes;
+                  }
+                  throw new Error(`download ${url} answered HTTP 404`);
+                },
+              });
+            } catch (err) {
+              defects.push(`${label}: restore refused: ${err instanceof Error ? err.message : String(err)}`);
+            } finally {
+              rmSync(cycleStore, { recursive: true, force: true });
+            }
+            return request.manifest;
+          } catch (err) {
+            defects.push(`${label}: ${err instanceof Error ? err.message : String(err)}`);
+            return null;
+          } finally {
+            rmSync(cycleOut, { recursive: true, force: true });
+          }
+        };
+
+        const raiseHead = (by: number) => {
+          for (const chain of chains.values()) {
+            chain.finalized += by;
+            chain.latest = chain.finalized + 64;
+          }
+        };
+
+        raiseHead(40);
+        for (const chain of chains.values()) chain.logBlock = chain.finalized - 20;
+        await publishCycle("second publication", checkedManifest, registry);
+        const newAddress = "0x00000000000000000000000000000000000000aa";
+        const replacedRegistry = registry.map((chain) => ({
+          ...chain,
+          addresses: chain.addresses
+            .map((entry, i) => (i === 0 ? { address: newAddress, startBlock: entry.startBlock } : entry))
+            .sort((a, b) => (a.address < b.address ? -1 : 1)),
+        }));
+        for (const chain of chains.values()) {
+          chain.logAddress = newAddress;
+          chain.logBlock = commercialIndexFromBlock(chain.chainId) + 1;
+        }
+        raiseHead(40);
+        const afterReplace = await publishCycle("replacement publication", checkedManifest, replacedRegistry);
+        if (afterReplace) {
+          raiseHead(40);
+          for (const chain of chains.values()) chain.logBlock = chain.finalized - 20;
+          await publishCycle("replacement second publication", afterReplace, replacedRegistry);
+        }
       } finally {
         rmSync(publishOut, { recursive: true, force: true });
         for (const chain of registry) {
