@@ -62,7 +62,6 @@ Executable registry: [`lib/architecture/chokepoints.ts`](lib/architecture/chokep
 | SVM ingest | [`svm-ingest/svm-raw-writer.ts`](svm-ingest/svm-raw-writer.ts) |
 | Metadata capture | [`lib/metadata-capture/run-pass.ts`](lib/metadata-capture/run-pass.ts) · [`metadata-capture/`](metadata-capture/) · join: [`src/lib/ponder-metadata-join.ts`](src/lib/ponder-metadata-join.ts) |
 | Custody fold | [`lib/custody/fold.ts`](lib/custody/fold.ts) |
-| History archive | [`lib/history-archive/manifest.ts`](lib/history-archive/manifest.ts) · [`scripts/history-archive/served-set.ts`](scripts/history-archive/served-set.ts) |
 | Storage | [`lib/storage/storage-deposit.ts`](lib/storage/storage-deposit.ts) |
 | Messaging | [`lib/messaging/session-registry.ts`](lib/messaging/session-registry.ts) |
 | Bridge | [`lib/web3/bridge/bridge-config.ts`](lib/web3/bridge/bridge-config.ts) |
@@ -126,6 +125,7 @@ A result counts only on the commit being accepted. Never quote a fixed test coun
 | UI | [`docs/design-spec.md`](docs/design-spec.md) ([§10 Instrument Layer](docs/design-spec.md#10-instrument-layer) wins over §4 for factual typography, accent, and trust colours) |
 | Env | [`.env.example`](.env.example) |
 | On-chain operations | [`docs/ops/deploys/`](docs/ops/deploys/) |
+| Commercial RPC | [ADR 0025](docs/adr/0025-commercial-rpc-layer.md) |
 | Decisions | [`docs/adr/`](docs/adr/) |
 | Engineering method | [`docs/engineering/`](docs/engineering/) |
 

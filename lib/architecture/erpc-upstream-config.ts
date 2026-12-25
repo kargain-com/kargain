@@ -7,10 +7,6 @@
  * not history depth. Primaries carry tip; protected stay on a tight budget.
  * Keyless primaries carry no Kargain budget (ADR 0022 §d correction 2026-12-19 item 3).
  * Protected rows are bounded to the start window (ADR 0022 correction 2026-12-20).
- *
- * Archive role (ADR 0023 §a/§d/§f): history at or below the newest cut. The cut
- * is a builder input per chain, not a row field. The production table does not
- * carry an archive row until the implementation that follows this harness.
  */
 
 import {
@@ -21,14 +17,12 @@ import {
 } from "./erpc-writer-transport";
 
 /**
- * Routing role (ADR 0022 §b correction 2026-12-17; ADR 0023 archive).
+ * Routing role (ADR 0022 §b correction 2026-12-17).
  * - primary: tip + failover; floor 0 when full history, else measured head floor.
  * - protected: tight quota; start window only. The recorded upper bound is the
  *   last block of that window.
- * - archive: Kargain history; lower bound 0, upper bound and head-lag tolerance
- *   are the newest cut for that chain.
  */
-export type ErpcUpstreamRole = "primary" | "protected" | "archive";
+export type ErpcUpstreamRole = "primary" | "protected";
 
 /** One rate-limit budget id. Shared when upstreams draw on one vendor quota. */
 export type ErpcBudgetSpec = {
@@ -36,9 +30,6 @@ export type ErpcBudgetSpec = {
   maxCount: number;
   period: string;
 };
-
-/** Newest archive cut per chain id. The manifest owns this value (ADR 0023 §f). */
-export type ErpcArchiveCuts = Readonly<Record<number, number>>;
 
 type ErpcUpstreamRowFields = {
   id: string;
@@ -77,24 +68,8 @@ export type ErpcProtectedRow = ErpcUpstreamRowFields & {
   blockAvailabilityUpper: number;
 };
 
-/**
- * Archive upstream (ADR 0023 §a/§d). Endpoint and chain id; the cut is not a
- * row field. No budget. Lower bound 0 and the writer-range split threshold
- * are emitted by the builder.
- */
-export type ErpcArchiveRow = {
-  id: string;
-  endpoint: string;
-  chainId: number;
-  role: "archive";
-  /**
-   * Optional score override. Default: 0.2, the non-primary score (ADR 0022 §d).
-   */
-  scoreOverall?: number;
-};
-
 /** One admitted upstream row (probe owns admission; this table records the result). */
-export type ErpcUpstreamRow = ErpcPrimaryRow | ErpcProtectedRow | ErpcArchiveRow;
+export type ErpcUpstreamRow = ErpcPrimaryRow | ErpcProtectedRow;
 
 /**
  * Input to {@link buildErpcConfig}. Upstream list is required. Budgets may be
@@ -156,18 +131,6 @@ function scoreFor(row: ErpcUpstreamRow): number {
   return row.role === "primary" ? PRIMARY_SCORE : PROTECTED_SCORE;
 }
 
-/** Lower availability bound the builder emits for `row`. Archive is always 0. */
-export function erpcRowBlockAvailabilityLower(row: ErpcUpstreamRow): number {
-  return row.role === "archive" ? 0 : row.blockAvailabilityLower;
-}
-
-/** Per-upstream getLogs split threshold the builder emits for `row`. */
-export function erpcRowGetLogsThreshold(row: ErpcUpstreamRow): number {
-  return row.role === "archive"
-    ? commercialErpcGetLogsMaxAllowedRange(row.chainId)
-    : row.getLogsAutoSplittingRangeThreshold;
-}
-
 function requireProtectedUpper(row: ErpcProtectedRow): void {
   const upper = row.blockAvailabilityUpper;
   if (!Number.isInteger(upper) || upper <= 0) {
@@ -182,69 +145,7 @@ function requireProtectedUpper(row: ErpcProtectedRow): void {
   }
 }
 
-function requireArchiveCut(
-  row: ErpcArchiveRow,
-  archiveCuts: ErpcArchiveCuts | undefined,
-): number {
-  const cut = archiveCuts?.[row.chainId];
-  if (cut == null) {
-    throw new Error(
-      `buildErpcConfig: archive upstream ${row.id} requires a cut for chain ${row.chainId}`,
-    );
-  }
-  if (!Number.isInteger(cut) || cut <= 0) {
-    throw new Error(
-      `buildErpcConfig: archive cut for chain ${row.chainId} must be a positive integer`,
-    );
-  }
-  return cut;
-}
-
-function requireAtMostOneArchivePerChain(table: ErpcConfigTable): void {
-  const seen = new Map<number, string>();
-  for (const row of table.upstreams) {
-    if (row.role !== "archive") continue;
-    const prior = seen.get(row.chainId);
-    if (prior != null) {
-      throw new Error(
-        `buildErpcConfig: at most one archive row per chain (chain ${row.chainId}: ${prior}, ${row.id})`,
-      );
-    }
-    seen.set(row.chainId, row.id);
-  }
-}
-
-function buildUpstream(
-  row: ErpcUpstreamRow,
-  table: ErpcConfigTable,
-  archiveCuts: ErpcArchiveCuts | undefined,
-): Record<string, unknown> {
-  if (row.role === "archive") {
-    const cut = requireArchiveCut(row, archiveCuts);
-    return {
-      id: row.id,
-      endpoint: row.endpoint,
-      rateLimitAutoTune: { enabled: false },
-      routing: {
-        scoreMultipliers: [
-          {
-            network: "*",
-            method: "*",
-            overall: scoreFor(row),
-          },
-        ],
-      },
-      evm: {
-        chainId: row.chainId,
-        getLogsAutoSplittingRangeThreshold: erpcRowGetLogsThreshold(row),
-        blockAvailability: {
-          lower: { exactBlock: 0 },
-          upper: { exactBlock: cut },
-        },
-        headLagToleranceBlocks: cut,
-      },
-    };
-  }
+function buildUpstream(row: ErpcUpstreamRow, table: ErpcConfigTable): Record<string, unknown> {
   const isProtected = row.role === "protected";
   const blockAvailability: Record<string, unknown> = {
     lower: { exactBlock: row.blockAvailabilityLower },
@@ -290,22 +191,13 @@ function chainIdsInTable(table: ErpcConfigTable): number[] {
  * Build a default-exportable eRPC config object from one upstream table.
  * Implements ADR 0022 §d–§f (scores, budgets, poller, cache, getLogs range)
  * and the protected start-window bound (correction 2026-12-20).
- * Archive rows take the newest cut per chain from `archiveCuts` (ADR 0023 §f).
  */
-export function buildErpcConfig(
-  table: ErpcConfigTable,
-  archiveCuts?: ErpcArchiveCuts,
-): Record<string, unknown> {
+export function buildErpcConfig(table: ErpcConfigTable): Record<string, unknown> {
   if (table.upstreams.length === 0) {
     throw new Error("buildErpcConfig: upstream table is empty");
   }
-  requireAtMostOneArchivePerChain(table);
   const budgetIds = new Set(table.budgets.map((b) => b.id));
   for (const row of table.upstreams) {
-    if (row.role === "archive") {
-      requireArchiveCut(row, archiveCuts);
-      continue;
-    }
     if (row.role === "protected" && row.rateLimitBudget.length === 0) {
       throw new Error(
         `buildErpcConfig: protected upstream ${row.id} requires a budget`,
@@ -370,9 +262,7 @@ export function buildErpcConfig(
             getLogsSplitConcurrency: 1,
           },
         })),
-        upstreams: table.upstreams.map((row) =>
-          buildUpstream(row, table, archiveCuts),
-        ),
+        upstreams: table.upstreams.map((row) => buildUpstream(row, table)),
       },
     ],
   };

@@ -37,7 +37,6 @@ type FinalizedModule = {
 function covers(blockNumber: number): boolean {
   return PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.some((row) => {
     if (row.chainId !== HUB) return false;
-    if (row.role === "archive") return false;
     if (blockNumber < row.blockAvailabilityLower) return false;
     if (
       row.role === "protected" &&
