@@ -111,6 +111,31 @@ describe("history archive build sources", () => {
     );
   });
 
+  it("a latest spread of 62 blocks does not refuse a source that holds the lower head", async () => {
+    let latestReads = 0;
+    let unheldReads = 0;
+    await assertLogsRefuseUnheldBlock(
+      SOURCE,
+      ADDRESS,
+      fakeDeps((method, params) => {
+        if (method === "eth_getBlockByNumber" && params[0] === "latest") {
+          latestReads += 1;
+          return { body: { result: block(latestReads === 1 ? 200 : 262) } };
+        }
+        if (method === "eth_getLogs") {
+          const from = Number.parseInt((params[0] as { fromBlock: string }).fromBlock, 16);
+          if (from > 262) {
+            unheldReads += 1;
+            return { body: { error: { code: -32000, message: "block is beyond the latest block of this node" } } };
+          }
+          return { body: { result: [] } };
+        }
+        return { body: { result: block(Number.parseInt(String(params[0]), 16)) } };
+      }),
+    );
+    assert.equal(unheldReads, 16);
+  });
+
   it("a rate limit, an HTTP error, or one array for the unheld block refuses the source", async () => {
     await assert.rejects(
       assertLogsRefuseUnheldBlock(SOURCE, ADDRESS, fakeDeps(() => ({ status: 429, body: {} }))),

@@ -14,8 +14,9 @@
  * written into the repository). Before anything is published every segment
  * passes the one loader, the export passes its digest, and the seed check
  * holds against `ponder_rpc_cache_1`. Without `--publish` it builds, checks,
- * and prints a summary. `--chain` and `--to` narrow a build for recording;
- * they refuse `--publish`.
+ * and prints a summary. `--publish` reads that checked output, refuses a
+ * mismatch, and uploads the same bytes. It does not scan. `--chain` and
+ * `--to` narrow a build for recording; they refuse `--publish`.
  */
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
@@ -42,7 +43,6 @@ import {
   readBlock,
   readChainId,
   defaultSourceDeps,
-  readScanProgress,
   readTagNumber,
   scanShare,
 } from "./chain-source.ts";
@@ -83,12 +83,21 @@ export type MeasuredPrimaries = {
   report: ChainSummary["primaries"];
 };
 
+/** Assets a publication uploads. The command line hands them to `publishHistoryArchive`. */
+export type HistoryArchivePublishRequest = {
+  tag: string;
+  assets: readonly { name: string; bytes: Buffer }[];
+  manifest: HistoryArchiveManifest;
+  summary: unknown;
+};
+
 /** Injected sources and fetch for an offline build. The command line uses the live defaults. */
 export type HistoryArchiveBuildDeps = {
   measurePrimaries?: (chainId: number) => Promise<MeasuredPrimaries>;
   sourceDeps?: SourceDeps;
   registry?: HistoryArchiveRegistryChain[];
   manifest?: HistoryArchiveManifest;
+  publish?: (request: HistoryArchivePublishRequest) => Promise<void>;
 };
 
 type ChainSummary = {
@@ -170,23 +179,28 @@ function scanProgressPath(out: string, chainId: number, from: number, end: numbe
   return join(out, `scan-${chainId}-${from}-${end}.json`);
 }
 
-/** End block already recorded for this chain, or `null` when no scan progress is present. */
+function scanEndPath(out: string, chainId: number): string {
+  return join(out, `scan-end-${chainId}.json`);
+}
+
+/** End block already recorded for this chain, or `null` when no build end is present. */
 export function recordedScanEnd(out: string, chainId: number): number | null {
-  let names: string[] = [];
+  let text: string;
   try {
-    names = readdirSync(out).filter((name) => name.startsWith(`scan-${chainId}-`) && name.endsWith(".json"));
+    text = readFileSync(scanEndPath(out, chainId), "utf8");
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw err;
   }
-  const ends = new Set<number>();
-  for (const name of names) {
-    const record = readScanProgress(join(out, name));
-    if (record) ends.add(record.end);
+  const record = JSON.parse(text) as { chainId?: unknown; end?: unknown };
+  if (record.chainId !== chainId || !Number.isSafeInteger(record.end)) {
+    throw new Error(`chain ${chainId}: scan end record is incomplete`);
   }
-  if (ends.size === 0) return null;
-  if (ends.size > 1) throw new Error(`chain ${chainId}: scan progress records more than one end block`);
-  return [...ends][0]!;
+  return record.end as number;
+}
+
+function writeScanEnd(out: string, chainId: number, end: number): void {
+  writeFileSync(scanEndPath(out, chainId), `${JSON.stringify({ chainId, end })}\n`);
 }
 
 /** Ranges this build still has to read. Each block range of the chain appears once. */
@@ -265,6 +279,7 @@ async function buildChain(opts: {
     throw new Error(`chain ${chain.chainId}: scan progress ends at ${recorded}, past finalized ${finalized}`);
   }
   const end = recorded ?? (opts.to === undefined ? finalized : Math.min(opts.to, finalized));
+  if (recorded === null) writeScanEnd(opts.out, chain.chainId, end);
   let seed: ChainSource | undefined;
   if (opts.seedUrl) {
     seed = { label: `seed ${chain.chainId}`, url: opts.seedUrl, floor: 0 };
@@ -400,12 +415,94 @@ export type HistoryArchiveBuildRequest = {
   deps?: HistoryArchiveBuildDeps;
 };
 
+function sameSegment(a: HistoryArchiveSegmentRecord, b: HistoryArchiveSegmentRecord): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+/** Publish the checked output in `--out`. Makes no chain request. */
+async function publishCheckedOutput(request: HistoryArchiveBuildRequest): Promise<0> {
+  const out = request.out;
+  if (!request.exportPath) throw new Error("--publish requires --export");
+  const registry = request.deps?.registry ?? historyArchiveRegistry();
+  const committed = request.deps?.manifest ?? HISTORY_ARCHIVE_MANIFEST;
+  let candidate: HistoryArchiveManifest;
+  try {
+    candidate = JSON.parse(readFileSync(join(out, "manifest.json"), "utf8")) as HistoryArchiveManifest;
+  } catch (err) {
+    throw new Error(`publish refused: ${join(out, "manifest.json")} was not read: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  const assets: { name: string; bytes: Buffer }[] = [];
+  const loaded = [];
+  for (const record of candidate.segments) {
+    const path = join(out, record.asset.name);
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(path);
+    } catch (err) {
+      throw new Error(`publish refused: ${record.asset.name} was not read: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (bytes.length !== record.byteSize || sha256Hex(bytes) !== record.sha256) {
+      throw new Error(`publish refused: ${record.asset.name} does not match its manifest digest`);
+    }
+    loaded.push(loadSegment(bytes, record));
+    assets.push({ name: record.asset.name, bytes });
+  }
+  for (const record of candidate.dumps) {
+    const path = join(out, record.asset.name);
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(path);
+    } catch (err) {
+      throw new Error(`publish refused: ${record.asset.name} was not read: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (bytes.length !== record.byteSize || sha256Hex(bytes) !== record.sha256) {
+      throw new Error(`publish refused: ${record.asset.name} does not match its manifest digest`);
+    }
+    verifyDump(bytes, record);
+    assets.push({ name: record.asset.name, bytes });
+  }
+
+  for (const old of committed.segments) {
+    const held = candidate.segments.find((segment) => sameSegment(segment, old));
+    if (!held) throw new Error(`publish refused: committed segment ${old.asset.name} is missing or changed`);
+  }
+
+  const exportContents = parseExport(readFileSync(request.exportPath));
+  const committedShas = new Set(committed.segments.map((segment) => segment.sha256));
+  const fresh = loaded.filter((segment) => !committedShas.has(segment.record.sha256));
+  const seed = seedCheckDefects(fresh, exportContents, registry);
+  const defects = [
+    ...seed.defects,
+    ...historyArchiveManifestDefects(candidate, registry, { dumps: "required" }),
+  ];
+  if (defects.length > 0) throw new Error(`check failed: ${defects.join("; ")}`);
+  if (fresh.length === 0) throw new Error("nothing to publish: the manifest already covers the registry");
+
+  const tags = new Set(
+    [...candidate.segments, ...candidate.dumps].map((record) => record.asset.tag),
+  );
+  if (tags.size !== 1) throw new Error("publish refused: the output manifest names more than one release tag");
+  const tag = [...tags][0]!;
+  process.stdout.write(
+    `${JSON.stringify({ tag, out, cuts: Object.fromEntries(historyArchiveChainIds(candidate).map((chainId) => [String(chainId), historyArchiveCut(candidate, chainId)])), published: true }, null, 2)}\n`,
+  );
+  await (request.deps?.publish ?? publishHistoryArchive)({
+    tag,
+    assets,
+    manifest: candidate,
+    summary: candidate,
+  });
+  return 0;
+}
+
 /** Build, check, and write the archive output. Returns the process exit code. */
 export async function runHistoryArchiveBuild(request: HistoryArchiveBuildRequest): Promise<0 | 1> {
   const out = request.out;
   const narrowed = request.chainId !== undefined || request.to !== undefined;
   if (request.publish && narrowed) throw new Error("--chain and --to refuse --publish");
   if (request.publish && !request.exportPath) throw new Error("--publish requires --export");
+  if (request.publish) return publishCheckedOutput(request);
   const to = request.to;
   const seeds = request.seeds;
   const registry = (request.deps?.registry ?? historyArchiveRegistry()).filter(
@@ -515,30 +612,14 @@ export async function runHistoryArchiveBuild(request: HistoryArchiveBuildRequest
         cuts,
         checks,
         elapsedSeconds: Math.round((Date.now() - started) / 100) / 10,
-        published: request.publish === true,
+        published: false,
       },
       null,
       2,
     )}\n`,
   );
 
-  const exitCode = historyArchiveBuildExitCode(seedDefects, defects);
-  if (exitCode !== 0) {
-    if (!request.publish) return exitCode;
-    throw new Error(`check failed: ${[...seedDefects, ...defects].join("; ")}`);
-  }
-  if (!request.publish) return 0;
-  if (built.length === 0) throw new Error("nothing to publish: the manifest already covers the registry");
-  await publishHistoryArchive({
-    tag,
-    assets: [
-      ...built.map((b) => ({ name: b.name, bytes: b.contents })),
-      ...dumps.map((d) => d.asset),
-    ],
-    manifest: candidate,
-    summary: summaries,
-  });
-  return 0;
+  return historyArchiveBuildExitCode(seedDefects, defects);
 }
 
 async function main(): Promise<void> {

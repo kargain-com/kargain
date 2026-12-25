@@ -1,13 +1,13 @@
 /**
- * Closing build test (PR #176 review A, B, E): the real build, emulated
- * sources, and the real registry view of both commercial EVM chains. The
- * output then starts the real server, and the deploy probe reads it.
- * No network.
+ * Closing build test (PR #176): the real build, emulated sources, and the
+ * real registry view of both commercial EVM chains. The output then starts
+ * the real server, and the deploy probe reads it. Publication reads that
+ * output. No network.
  */
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -21,9 +21,14 @@ import { probeErpcEndToEnd } from "../scripts/lib/ponder-rpc-probe.ts";
 import { productionRowScanRange } from "../scripts/history-archive/chain-source.ts";
 import type { SourceDeps } from "../scripts/history-archive/chain-source.ts";
 import { runHistoryArchiveBuild } from "../scripts/history-archive/build.ts";
-import type { MeasuredPrimaries } from "../scripts/history-archive/build.ts";
+import type { HistoryArchivePublishRequest, MeasuredPrimaries } from "../scripts/history-archive/build.ts";
+import {
+  DigestedNdjsonWriter,
+  HISTORY_ARCHIVE_EXPORT_FORMAT,
+  HISTORY_ARCHIVE_EXPORT_FORMAT_VERSION,
+} from "../scripts/history-archive/dump-format.ts";
 import { historyArchiveRegistry } from "../scripts/history-archive/registry.ts";
-import { parseQuantity } from "../scripts/history-archive/segment-format.ts";
+import { parseQuantity, sha256Hex } from "../scripts/history-archive/segment-format.ts";
 import {
   historyArchiveAssetUrl,
   restoreServedSet,
@@ -73,7 +78,7 @@ function sourceUrl(chainId: number, role: string): string {
 }
 
 describe("history archive build drive", () => {
-  it("reads each chain range once, starts at the chain start, resumes after a moved floor, and answers the deploy probe", async () => {
+  it("reads each chain range once, starts at the chain start, resumes after a moved floor, publishes the checked output, and answers the deploy probe", async () => {
     const registry = historyArchiveRegistry();
     assert.equal(registry.length, 2);
     const chains = new Map<number, ChainEmulation>();
@@ -230,6 +235,12 @@ describe("history archive build drive", () => {
         }
       }
 
+      const bytesOf = (dir: string, written: HistoryArchiveManifest) =>
+        written.segments
+          .map((s) => `${s.chainId}:${readFileSync(path.join(dir, s.asset.name)).toString("hex")}`)
+          .sort()
+          .join("\n");
+
       const replacedOut = mkdtempSync(path.join(tmpdir(), "kargain-archive-replace-"));
       try {
         const replaceTo = TO + 40;
@@ -285,6 +296,100 @@ describe("history archive build drive", () => {
             defects.push(`A: chain ${chain.chainId} replacement did not read the range above the cut`);
           }
         }
+        const replacedManifest = JSON.parse(
+          readFileSync(path.join(replacedOut, "manifest.json"), "utf8"),
+        ) as HistoryArchiveManifest;
+        const writtenHere = (written: HistoryArchiveManifest) => ({
+          ...written,
+          segments: written.segments.filter((s) => !manifest.segments.some((old) => old.sha256 === s.sha256)),
+        });
+        const replaceBytes = bytesOf(replacedOut, writtenHere(replacedManifest));
+        const replaceEnds = new Map(
+          registry.map((chain) => [
+            chain.chainId,
+            Math.max(...replacedManifest.segments.filter((s) => s.chainId === chain.chainId).map((s) => s.toBlock)),
+          ]),
+        );
+
+        const resumeReplacement = async (label: string, stop: "below" | "above") => {
+          const out = mkdtempSync(path.join(tmpdir(), `kargain-archive-replace-${stop}-`));
+          try {
+            let stopped = false;
+            let belowWindows = 0;
+            const stopFetch: typeof globalThis.fetch = (async (url, init) => {
+              if (stopped) throw new Error("interrupted");
+              const chainId = chainOfUrl(String(url));
+              const parsed = JSON.parse(String(init?.body)) as { method: string; params: unknown[] };
+              if (parsed.method === "eth_getLogs") {
+                const filter = parsed.params[0] as { fromBlock: string; toBlock: string };
+                const from = parseQuantity(filter.fromBlock);
+                const to = parseQuantity(filter.toBlock);
+                const cut = manifest.segments.find((s) => s.chainId === chainId)?.toBlock;
+                if (from !== null && to !== null && cut !== undefined && from !== to) {
+                  if (stop === "below" && to <= cut) {
+                    belowWindows += 1;
+                    if (belowWindows > 2) {
+                      stopped = true;
+                      throw new Error("interrupted");
+                    }
+                  }
+                  if (stop === "above" && from > cut) {
+                    stopped = true;
+                    throw new Error("interrupted");
+                  }
+                }
+              }
+              return depsOf(false).fetch(url, init);
+            }) as typeof globalThis.fetch;
+            await assert.rejects(
+              runHistoryArchiveBuild({
+                out,
+                seeds,
+                to: replaceTo,
+                deps: {
+                  registry: replacedRegistry,
+                  manifest,
+                  measurePrimaries: measure(FLOOR_BEFORE),
+                  sourceDeps: { fetch: stopFetch, delay: async () => {} },
+                },
+              }),
+              /interrupted|still refused after 5 retries/,
+            );
+            const continued = await runHistoryArchiveBuild({
+              out,
+              seeds,
+              to: replaceTo,
+              deps: {
+                registry: replacedRegistry,
+                manifest,
+                measurePrimaries: measure(FLOOR_BEFORE),
+                sourceDeps: depsOf(false),
+              },
+            });
+            if (continued !== 0) {
+              defects.push(`2: ${label} continued build exited ${continued}`);
+              return;
+            }
+            const continuedManifest = JSON.parse(readFileSync(path.join(out, "manifest.json"), "utf8")) as HistoryArchiveManifest;
+            if (bytesOf(out, writtenHere(continuedManifest)) !== replaceBytes) {
+              defects.push(`2: ${label} continued build wrote different segment bytes`);
+            }
+            for (const chain of registry) {
+              const end = Math.max(
+                ...continuedManifest.segments.filter((s) => s.chainId === chain.chainId).map((s) => s.toBlock),
+              );
+              if (end !== replaceEnds.get(chain.chainId)) {
+                defects.push(`2: ${label} chain ${chain.chainId} ended at ${end}, uninterrupted end ${replaceEnds.get(chain.chainId)}`);
+              }
+            }
+          } catch (err) {
+            defects.push(`2: ${label} continued build refused: ${err instanceof Error ? err.message : String(err)}`);
+          } finally {
+            rmSync(out, { recursive: true, force: true });
+          }
+        };
+        await resumeReplacement("stop below the old cut", "below");
+        await resumeReplacement("stop above the old cut", "above");
       } finally {
         rmSync(replacedOut, { recursive: true, force: true });
         for (const chain of registry) {
@@ -296,12 +401,6 @@ describe("history archive build drive", () => {
           emulated.latest = end + 64;
         }
       }
-
-      const bytesOf = (dir: string, written: HistoryArchiveManifest) =>
-        written.segments
-          .map((s) => `${s.chainId}:${readFileSync(path.join(dir, s.asset.name)).toString("hex")}`)
-          .sort()
-          .join("\n");
 
       scanLogs = 0;
       provenTo.clear();
@@ -350,6 +449,180 @@ describe("history archive build drive", () => {
         }
       } catch (err) {
         defects.push(`E: continued build refused: ${err instanceof Error ? err.message : String(err)}`);
+      }
+
+      const publishOut = mkdtempSync(path.join(tmpdir(), "kargain-archive-publish-"));
+      const exportPath = path.join(publishOut, "export.ndjson");
+      try {
+        const chunks: string[] = [];
+        const writer = new DigestedNdjsonWriter((chunk) => chunks.push(chunk));
+        writer.line({
+          kind: "header",
+          format: HISTORY_ARCHIVE_EXPORT_FORMAT,
+          formatVersion: HISTORY_ARCHIVE_EXPORT_FORMAT_VERSION,
+        });
+        for (const chain of registry) {
+          const emulated = chains.get(chain.chainId)!;
+          writer.line({
+            kind: "cache_log",
+            log: {
+              chainId: chain.chainId,
+              blockNumber: emulated.logBlock,
+              logIndex: 0,
+              blockHash: hashOf(emulated.logBlock),
+              transactionHash: `0x${"c".repeat(64)}`,
+              address: emulated.logAddress,
+              topics: [],
+              data: "0x",
+            },
+          });
+          writer.line({
+            kind: "cache_block",
+            block: { chainId: chain.chainId, number: emulated.logBlock, hash: hashOf(emulated.logBlock) },
+          });
+        }
+        writer.finish();
+        writeFileSync(exportPath, chunks.join(""));
+
+        const checked = await runHistoryArchiveBuild({
+          out: publishOut,
+          seeds,
+          to: TO,
+          exportPath,
+          deps: {
+            registry,
+            measurePrimaries: measure(FLOOR_BEFORE),
+            sourceDeps: depsOf(false),
+          },
+        });
+        if (checked !== 0) defects.push(`1: checked build exited ${checked}`);
+        const checkedManifest = JSON.parse(readFileSync(path.join(publishOut, "manifest.json"), "utf8")) as HistoryArchiveManifest;
+        const checkedBytes = new Map(
+          [...checkedManifest.segments, ...checkedManifest.dumps].map((record) => [
+            record.asset.name,
+            readFileSync(path.join(publishOut, record.asset.name)),
+          ]),
+        );
+
+        for (const chain of chains.values()) {
+          chain.finalized += 40;
+          chain.latest = chain.finalized + 64;
+        }
+
+        const published: HistoryArchivePublishRequest[] = [];
+        let publishScans = 0;
+        const publishFetch: typeof globalThis.fetch = (async (url, init) => {
+          const parsed = JSON.parse(String(init?.body)) as { method: string };
+          if (parsed.method === "eth_getLogs") publishScans += 1;
+          return depsOf(false).fetch(url, init);
+        }) as typeof globalThis.fetch;
+        const publishDeps = {
+          registry,
+          measurePrimaries: measure(FLOOR_BEFORE),
+          sourceDeps: { fetch: publishFetch, delay: async () => {} },
+          publish: async (request: HistoryArchivePublishRequest) => {
+            published.push(request);
+          },
+        };
+        const publishOnce = async (label: string) => {
+          const before = published.length;
+          try {
+            const code = await runHistoryArchiveBuild({
+              out: publishOut,
+              seeds,
+              exportPath,
+              publish: true,
+              deps: publishDeps,
+            });
+            if (code !== 0) defects.push(`1: ${label} exited ${code}`);
+          } catch (err) {
+            defects.push(`1: ${label} refused: ${err instanceof Error ? err.message : String(err)}`);
+          }
+          if (published.length !== before + 1) defects.push(`1: ${label} did not publish`);
+          const request = published[before];
+          if (!request) return;
+          for (const asset of request.assets) {
+            const held = checkedBytes.get(asset.name);
+            if (!held || !held.equals(asset.bytes) || sha256Hex(held) !== sha256Hex(asset.bytes)) {
+              defects.push(`1: ${label} published other bytes for ${asset.name}`);
+            }
+          }
+        };
+        await publishOnce("first publication");
+        await publishOnce("repeated publication");
+        if (publishScans !== 0) defects.push(`1: publication requested eth_getLogs ${publishScans} times`);
+
+        const refusePublish = async (label: string, prepare: () => void, restore: () => void, nextRegistry = registry) => {
+          prepare();
+          const before = published.length;
+          let refused = false;
+          try {
+            await runHistoryArchiveBuild({
+              out: publishOut,
+              seeds,
+              exportPath,
+              publish: true,
+              deps: { ...publishDeps, registry: nextRegistry },
+            });
+          } catch {
+            refused = true;
+          }
+          restore();
+          if (!refused) defects.push(`1: ${label} was published`);
+          if (published.length !== before) defects.push(`1: ${label} reached the publisher`);
+        };
+
+        const segmentName = checkedManifest.segments[0]!.asset.name;
+        const segmentPath = path.join(publishOut, segmentName);
+        const segmentBytes = readFileSync(segmentPath);
+        await refusePublish(
+          "changed segment bytes",
+          () => {
+            const flipped = Buffer.from(segmentBytes);
+            flipped[flipped.length - 2] = flipped[flipped.length - 2]! ^ 1;
+            writeFileSync(segmentPath, flipped);
+          },
+          () => writeFileSync(segmentPath, segmentBytes),
+        );
+
+        const dropped = registry.map((chain, i) =>
+          i === 0 ? { ...chain, addresses: chain.addresses.slice(1) } : chain,
+        );
+        await refusePublish("registry mismatch", () => {}, () => {}, dropped);
+
+        const manifestPath = path.join(publishOut, "manifest.json");
+        const manifestText = readFileSync(manifestPath);
+        const committedPublish = { ...publishDeps, manifest: checkedManifest };
+        const beforeCommitted = published.length;
+        let committedRefused = false;
+        writeFileSync(
+          manifestPath,
+          `${JSON.stringify({ ...checkedManifest, segments: checkedManifest.segments.slice(1) }, null, 2)}\n`,
+        );
+        try {
+          await runHistoryArchiveBuild({
+            out: publishOut,
+            seeds,
+            exportPath,
+            publish: true,
+            deps: committedPublish,
+          });
+        } catch {
+          committedRefused = true;
+        }
+        writeFileSync(manifestPath, manifestText);
+        if (!committedRefused) defects.push("1: committed segment missing was published");
+        if (published.length !== beforeCommitted) defects.push("1: committed segment missing reached the publisher");
+      } finally {
+        rmSync(publishOut, { recursive: true, force: true });
+        for (const chain of registry) {
+          const start = commercialIndexFromBlock(chain.chainId);
+          const window = commercialErpcGetLogsMaxAllowedRange(chain.chainId);
+          const end = Math.min(TO, start + window + 20);
+          const emulated = chains.get(chain.chainId)!;
+          emulated.finalized = end;
+          emulated.latest = end + 64;
+        }
       }
 
       const assets = new Map<string, Uint8Array>();

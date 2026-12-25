@@ -11,9 +11,12 @@
  * answers counts as an empty window.
  *
  * A source may scan only when repeated requests return an array for a held
- * block behind the lowest latest seen and a JSON-RPC error for a block past
- * the highest latest seen. One
- * array for that unheld block refuses the source. A rate limit, timeout, HTTP
+ * block behind the lowest latest seen and a JSON-RPC error for a block
+ * {@link UNHELD_RANGE_AHEAD} past the highest latest seen. That distance is
+ * past the latest spreads measured on the production sources. The unheld
+ * block is asked {@link UNHELD_REPEATS} times: one array refuses the source,
+ * and a pool in which one node in four answers an array passes only if every
+ * repeat refuses, about 1% of the time. A rate limit, timeout, HTTP
  * error, or network failure is not a proof and refuses the source. A window
  * then counts only when `eth_getLogs` returns an array and the same source
  * serves the window's last block. One JSON-RPC batch is not treated as one
@@ -37,10 +40,21 @@ import { parseQuantity, toQuantity } from "./segment-format.ts";
 
 export const RATE_LIMIT_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_000, 8_000, 16_000];
 export const RPC_REQUEST_TIMEOUT_MS = 30_000;
-/** How far past `latest` the unheld-range probe asks. */
-export const UNHELD_RANGE_AHEAD = 32;
-/** How many times admission repeats the held-block and unheld-block probes. */
+/** How far behind the lowest latest the held-block probe asks. */
+export const HELD_RANGE_BEHIND = 32;
+/**
+ * How far past the highest latest the unheld-range probe asks. The live
+ * latest spreads were 62 blocks on the Base seed, 20 on publicnode, and 1 on
+ * sentio. 10 000 is past every one of those spreads.
+ */
+export const UNHELD_RANGE_AHEAD = 10_000;
+/** How many times admission repeats the latest and held-block probes. */
 export const ADMISSION_REPEATS = 3;
+/**
+ * How many times admission asks the unheld block. One array refuses the
+ * source. If one node in four answers an array, `(3/4)^16` is about 1%.
+ */
+export const UNHELD_REPEATS = 16;
 
 export class SourceRefusedError extends Error {
   /** True when the node answered a JSON-RPC error, rather than a transport or HTTP failure. */
@@ -274,7 +288,7 @@ export async function assertLogsRefuseUnheldBlock(
     if (latest < lowest) lowest = latest;
   }
   // A block behind the lowest latest stays held when another node is a block ahead.
-  const heldBlock = lowest > UNHELD_RANGE_AHEAD ? lowest - UNHELD_RANGE_AHEAD : lowest;
+  const heldBlock = lowest > HELD_RANGE_BEHIND ? lowest - HELD_RANGE_BEHIND : lowest;
   for (let i = 0; i < ADMISSION_REPEATS; i += 1) {
     let held: unknown;
     try {
@@ -295,7 +309,7 @@ export async function assertLogsRefuseUnheldBlock(
     }
   }
   const ahead = highest + UNHELD_RANGE_AHEAD;
-  for (let i = 0; i < ADMISSION_REPEATS; i += 1) {
+  for (let i = 0; i < UNHELD_REPEATS; i += 1) {
     let result: unknown;
     try {
       result = await rpcCall(
