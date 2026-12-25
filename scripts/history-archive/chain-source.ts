@@ -5,17 +5,23 @@
  *
  * A rate limit, a free-plan timeout (HTTP 408), a network error, or a request
  * timeout is retried at most {@link RATE_LIMIT_RETRY_DELAYS_MS}.length times
- * with those delays, then the run fails. The same bound applies to a window
- * whose logs call fails or whose last block the answering node does not hold.
- * None of those answers counts as an empty window.
+ * with those delays, then the run fails. A window has that one bound: any
+ * failed or missing answer is asked again, whatever the provider text, and a
+ * log outside the request or a removed log fails at once. None of those
+ * answers counts as an empty window.
  *
- * A source may scan only when it refuses `eth_getLogs` for a block past its
- * latest, rather than answering an array. A window then counts only when
- * `eth_getLogs` returns an array and the same source serves the window's last
- * block. One JSON-RPC batch is not treated as one node: a production primary
- * has answered the logs call and the header call of one batch from two nodes.
- * An empty log array also counts only when the same source serves the lowest
- * block of its share before and after the scan.
+ * A source may scan only when repeated requests return an array for a held
+ * block and a JSON-RPC error for a block past the highest latest seen. One
+ * array for that unheld block refuses the source. A rate limit, timeout, HTTP
+ * error, or network failure is not a proof and refuses the source. A window
+ * then counts only when `eth_getLogs` returns an array and the same source
+ * serves the window's last block. One JSON-RPC batch is not treated as one
+ * node: a production primary has answered the logs call and the header call of
+ * one batch from two nodes. An empty log array also counts only when the same
+ * source serves the lowest block of its share before and after the scan.
+ *
+ * Progress belongs to a chain, an address set, a start and an end block. A
+ * continued scan keeps every proven window and reads only the rest.
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -32,11 +38,24 @@ export const RATE_LIMIT_RETRY_DELAYS_MS: readonly number[] = [1_000, 2_000, 4_00
 export const RPC_REQUEST_TIMEOUT_MS = 30_000;
 /** How far past `latest` the unheld-range probe asks. */
 export const UNHELD_RANGE_AHEAD = 32;
+/** How many times admission repeats the held-block and unheld-block probes. */
+export const ADMISSION_REPEATS = 3;
 
 export class SourceRefusedError extends Error {
-  constructor(label: string, detail: string) {
+  /** True when the node answered a JSON-RPC error, rather than a transport or HTTP failure. */
+  readonly rpc: boolean;
+  constructor(label: string, detail: string, rpc = false) {
     super(`history archive source ${label} refused: ${detail}`);
     this.name = "SourceRefusedError";
+    this.rpc = rpc;
+  }
+}
+
+/** A window answer that is wrong rather than missing. The run fails at once. */
+class WrongWindowAnswer extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "WrongWindowAnswer";
   }
 }
 
@@ -97,6 +116,7 @@ async function rpcExchange(
   source: ChainSource,
   requests: readonly RpcRequest[],
   deps: SourceDeps,
+  retry: boolean,
 ): Promise<unknown[]> {
   const label = requests.map((r) => r.method).join("+");
   const payload =
@@ -114,6 +134,7 @@ async function rpcExchange(
       });
     } catch (err) {
       if (!isRetryableTransport(err)) throw err;
+      if (!retry) throw new SourceRefusedError(source.label, `${label} failed: ${err instanceof Error ? err.message : String(err)}`);
       await retryDelay(source, label, attempt, deps);
       continue;
     }
@@ -132,6 +153,7 @@ async function rpcExchange(
       isRateLimited(res.status, items?.[0] ?? null) ||
       (items ?? []).some((item) => isRateLimited(res.status, item));
     if (limited) {
+      if (!retry) throw new SourceRefusedError(source.label, `${label} answered HTTP ${res.status}`);
       await retryDelay(source, label, attempt, deps);
       continue;
     }
@@ -158,7 +180,7 @@ async function rpcExchange(
         throw new SourceRefusedError(source.label, `${label} answered no result for ${request.method}`);
       }
       if (item.error) {
-        throw new SourceRefusedError(source.label, `${request.method}: ${item.error.message ?? "error"}`);
+        throw new SourceRefusedError(source.label, `${request.method}: ${item.error.message ?? "error"}`, true);
       }
       return item.result;
     });
@@ -171,7 +193,17 @@ export async function rpcCall(
   params: unknown[],
   deps: SourceDeps = defaultSourceDeps,
 ): Promise<unknown> {
-  const [result] = await rpcExchange(source, [{ method, params }], deps);
+  const [result] = await rpcExchange(source, [{ method, params }], deps, true);
+  return result;
+}
+
+async function rpcCallOnce(
+  source: ChainSource,
+  method: string,
+  params: unknown[],
+  deps: SourceDeps,
+): Promise<unknown> {
+  const [result] = await rpcExchange(source, [{ method, params }], deps, false);
   return result;
 }
 
@@ -214,36 +246,72 @@ export async function readChainId(
 }
 
 /**
- * A source may scan only when it refuses logs for a block past its latest.
- * A source that answers an array for that block can answer an empty window
- * for a range it does not hold, so a later header read cannot prove the window.
+ * A source may scan only when repeated requests answer an array for a held
+ * block and a JSON-RPC error for a block no node can hold. The unheld block
+ * sits past the highest latest seen, so one lagging node does not refuse a
+ * good source. One array for the unheld block refuses the source. A rate
+ * limit, timeout, HTTP error, or network failure is not a proof.
  */
 export async function assertLogsRefuseUnheldBlock(
   source: ChainSource,
   address: string,
   deps: SourceDeps = defaultSourceDeps,
 ): Promise<void> {
-  const latest = await readTagNumber(source, "latest", deps);
-  const ahead = latest + UNHELD_RANGE_AHEAD;
-  let result: unknown;
-  try {
-    result = await rpcCall(
-      source,
-      "eth_getLogs",
-      [{ address: [address], fromBlock: toQuantity(ahead), toBlock: toQuantity(ahead) }],
-      deps,
-    );
-  } catch (err) {
-    if (err instanceof SourceRefusedError) return;
-    throw err;
+  let highest = 0;
+  for (let i = 0; i < ADMISSION_REPEATS; i += 1) {
+    let latest: number;
+    try {
+      latest = await readTagNumber(source, "latest", deps);
+    } catch (err) {
+      throw new SourceRefusedError(
+        source.label,
+        `latest was not proven: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    if (latest > highest) highest = latest;
+    let held: unknown;
+    try {
+      held = await rpcCall(
+        source,
+        "eth_getLogs",
+        [{ address: [address], fromBlock: toQuantity(latest), toBlock: toQuantity(latest) }],
+        deps,
+      );
+    } catch (err) {
+      throw new SourceRefusedError(
+        source.label,
+        `eth_getLogs of held block ${latest} was not proven: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    if (!Array.isArray(held)) {
+      throw new SourceRefusedError(source.label, `eth_getLogs of held block ${latest} did not answer an array`);
+    }
   }
-  if (Array.isArray(result)) {
-    throw new SourceRefusedError(
-      source.label,
-      `eth_getLogs of block ${ahead}, past latest ${latest}, answered an array`,
-    );
+  const ahead = highest + UNHELD_RANGE_AHEAD;
+  for (let i = 0; i < ADMISSION_REPEATS; i += 1) {
+    let result: unknown;
+    try {
+      result = await rpcCall(
+        source,
+        "eth_getLogs",
+        [{ address: [address], fromBlock: toQuantity(ahead), toBlock: toQuantity(ahead) }],
+        deps,
+      );
+    } catch (err) {
+      if (err instanceof SourceRefusedError && err.rpc) continue;
+      throw new SourceRefusedError(
+        source.label,
+        `eth_getLogs of block ${ahead}, past latest ${highest}, was not proven: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    if (Array.isArray(result)) {
+      throw new SourceRefusedError(
+        source.label,
+        `eth_getLogs of block ${ahead}, past latest ${highest}, answered an array`,
+      );
+    }
+    throw new SourceRefusedError(source.label, `eth_getLogs of block ${ahead} did not refuse`);
   }
-  throw new SourceRefusedError(source.label, `eth_getLogs of block ${ahead} did not refuse`);
 }
 
 export type ShareScan = { logs: RpcLog[]; ranges: number };
@@ -251,13 +319,9 @@ export type ShareScan = { logs: RpcLog[]; ranges: number };
 export type ScanProgressIdentity = {
   chainId: number;
   addresses: string[];
-  sourceUrl: string;
   from: number;
-  /** Last block of this share. */
+  /** End block of the build. A continued run reuses it. */
   end: number;
-  /** End block of the build this share belongs to. A continued run reuses it. */
-  chainEnd: number;
-  range: number;
 };
 
 export type ScanProgressRecord = ScanProgressIdentity & {
@@ -282,11 +346,8 @@ function sameIdentity(record: ScanProgressRecord, identity: ScanProgressIdentity
   const got = sortedAddresses(record.addresses);
   return (
     record.chainId === identity.chainId &&
-    record.sourceUrl === identity.sourceUrl &&
     record.from === identity.from &&
     record.end === identity.end &&
-    record.chainEnd === identity.chainEnd &&
-    record.range === identity.range &&
     want.length === got.length &&
     want.every((address, i) => address === got[i])
   );
@@ -310,11 +371,6 @@ function writeScanProgress(path: string, record: ScanProgressRecord): void {
   renameSync(tmp, path);
 }
 
-function windowRetryable(err: unknown): boolean {
-  if (!(err instanceof SourceRefusedError)) return false;
-  return /beyond the latest|was not served|did not answer an array|still refused after/i.test(err.message);
-}
-
 async function proveWindow(
   source: ChainSource,
   addresses: readonly string[],
@@ -325,7 +381,7 @@ async function proveWindow(
 ): Promise<RpcLog[]> {
   for (let attempt = 0; ; attempt += 1) {
     try {
-      const result = await rpcCall(
+      const result = await rpcCallOnce(
         source,
         "eth_getLogs",
         [{ address: [...addresses], fromBlock: toQuantity(a), toBlock: toQuantity(b) }],
@@ -334,7 +390,7 @@ async function proveWindow(
       if (!Array.isArray(result)) {
         throw new SourceRefusedError(source.label, `eth_getLogs ${a}–${b} did not answer an array`);
       }
-      const header = (await rpcCall(source, "eth_getBlockByNumber", [toQuantity(b), false], deps)) as RpcBlock | null;
+      const header = (await rpcCallOnce(source, "eth_getBlockByNumber", [toQuantity(b), false], deps)) as RpcBlock | null;
       if (!header || parseQuantity(header.number) !== b || typeof header.hash !== "string") {
         throw new SourceRefusedError(source.label, `eth_getLogs ${a}–${b}: block ${b} was not served`);
       }
@@ -342,16 +398,16 @@ async function proveWindow(
       for (const log of result as RpcLog[]) {
         const n = parseQuantity(log.blockNumber);
         if (n === null || n < a || n > b || !wanted.has(String(log.address).toLowerCase())) {
-          throw new SourceRefusedError(source.label, `eth_getLogs ${a}–${b} answered a log outside the request`);
+          throw new WrongWindowAnswer(`history archive source ${source.label} refused: eth_getLogs ${a}–${b} answered a log outside the request`);
         }
         if (log.removed === true) {
-          throw new SourceRefusedError(source.label, `eth_getLogs ${a}–${b} answered a removed log`);
+          throw new WrongWindowAnswer(`history archive source ${source.label} refused: eth_getLogs ${a}–${b} answered a removed log`);
         }
         logs.push(log);
       }
       return logs;
     } catch (err) {
-      if (!windowRetryable(err)) throw err;
+      if (err instanceof WrongWindowAnswer) throw err;
       await retryDelay(source, `eth_getLogs ${a}–${b}`, attempt, deps);
     }
   }
@@ -377,15 +433,17 @@ export async function scanShare(
   let logs: RpcLog[] = [];
   let ranges = 0;
   let next = from;
+  let resumedPast = false;
   if (progress) {
     const existing = readScanProgress(progress.path);
     if (existing) {
       if (!sameIdentity(existing, progress.identity)) {
-        throw new Error(`scan progress ${progress.path} does not match this chain, address set, source, start, or range`);
+        throw new Error(`scan progress ${progress.path} does not match this chain, address set, start, or end`);
       }
       logs = existing.logs;
       ranges = existing.ranges;
-      next = existing.complete ? to + 1 : existing.lastProvenEnd + 1;
+      next = Math.max(from, existing.complete ? to + 1 : existing.lastProvenEnd + 1);
+      resumedPast = next > to;
     }
   }
   for (let a = next; a <= to; a += range) {
@@ -406,12 +464,12 @@ export async function scanShare(
     }
   }
   await readBlock(source, from, false, deps);
-  if (progress) {
+  if (progress && !resumedPast) {
     writeScanProgress(progress.path, {
       ...progress.identity,
       addresses: sortedAddresses(progress.identity.addresses),
       lastProvenEnd: to,
-      complete: true,
+      complete: to === progress.identity.end,
       logs,
       ranges,
     });

@@ -1,12 +1,13 @@
 /**
- * Registry view of the history archive: per commercial EVM chain, each address
- * Ponder indexes and the block it starts from. The address set is
- * `commercialPonderRegistryAddresses`. The start is the same rule Ponder uses:
- * the contract's registry block, else the chain start. This file stays outside
- * the Ponder closures, so reading those starts does not change an identity.
+ * Registry view of the history archive: per commercial EVM chain, the chain
+ * start, each address Ponder indexes, and the block that address starts from.
+ * The address set is `commercialPonderRegistryAddresses`. The start is the same
+ * rule Ponder uses: the contract's registry block, else the chain start. This
+ * file stays outside the Ponder closures, so reading those starts does not
+ * change an identity.
  */
 import { commercialEip155Ids } from "../../lib/web3/commercial-active.ts";
-import { commercialPonderRegistryAddresses } from "../lib/ponder-env.ts";
+import { commercialIndexFromBlock, commercialPonderRegistryAddresses } from "../lib/ponder-env.ts";
 import { resolveCommercialStack } from "../lib/resolve-sepolia-stack.ts";
 import type { ContractBlockKey } from "../lib/ponder-env.ts";
 import type { HistoryArchiveRegistryChain } from "./manifest-check.ts";
@@ -48,6 +49,7 @@ export function historyArchiveRegistry(): HistoryArchiveRegistryChain[] {
     }
     return {
       chainId,
+      indexFromBlock: commercialIndexFromBlock(chainId),
       addresses: [...byAddress.entries()]
         .sort((a, b) => (a[0] < b[0] ? -1 : 1))
         .map(([address, startBlock]) => ({ address, startBlock })),

@@ -99,10 +99,49 @@ describe("history archive build sources", () => {
           return { body: { result: block(200) } };
         }
         if (method === "eth_getLogs") {
-          return { body: { error: { code: -32000, message: "block is beyond the latest block of this node" } } };
+          const filter = params[0] as { fromBlock: string };
+          const from = Number.parseInt(filter.fromBlock, 16);
+          if (from > 200) {
+            return { body: { error: { code: -32000, message: "block is beyond the latest block of this node" } } };
+          }
+          return { body: { result: [] } };
         }
         return { body: { result: block(Number.parseInt(String(params[0]), 16)) } };
       }),
+    );
+  });
+
+  it("a rate limit, an HTTP error, or one array for the unheld block refuses the source", async () => {
+    await assert.rejects(
+      assertLogsRefuseUnheldBlock(SOURCE, ADDRESS, fakeDeps(() => ({ status: 429, body: {} }))),
+      /not proven|still refused/,
+    );
+    await assert.rejects(
+      assertLogsRefuseUnheldBlock(SOURCE, ADDRESS, fakeDeps(() => ({ status: 500, body: {} }))),
+      /not proven|HTTP 500/,
+    );
+    let unheld = 0;
+    await assert.rejects(
+      assertLogsRefuseUnheldBlock(
+        SOURCE,
+        ADDRESS,
+        fakeDeps((method, params) => {
+          if (method === "eth_getBlockByNumber" && params[0] === "latest") {
+            return { body: { result: block(200) } };
+          }
+          if (method === "eth_getLogs") {
+            const from = Number.parseInt((params[0] as { fromBlock: string }).fromBlock, 16);
+            if (from > 200) {
+              unheld += 1;
+              if (unheld === 2) return { body: { result: [] } };
+              return { body: { error: { code: -32000, message: "block is beyond the latest block of this node" } } };
+            }
+            return { body: { result: [] } };
+          }
+          return { body: { result: block(Number.parseInt(String(params[0]), 16)) } };
+        }),
+      ),
+      /answered an array/,
     );
   });
 
@@ -121,6 +160,44 @@ describe("history archive build sources", () => {
     const scan = await scanShare(SOURCE, [ADDRESS], 100, 199, 1_000, deps);
     assert.deepEqual(scan, { logs: [], ranges: 1 });
     assert.deepEqual(delays, [RATE_LIMIT_RETRY_DELAYS_MS[0]]);
+  });
+
+  it("a window whose node says the header is missing is retried, whatever the text", async () => {
+    let headerReads = 0;
+    const delays: number[] = [];
+    const deps = fakeDeps((method, params) => {
+      if (method === "eth_getLogs") return { body: { result: [] } };
+      const n = Number.parseInt(String(params[0]), 16);
+      if (n === 199) {
+        headerReads += 1;
+        if (headerReads === 1) return { body: { error: { code: -32000, message: "header not found" } } };
+      }
+      return { body: { result: block(n) } };
+    }, delays);
+    const scan = await scanShare(SOURCE, [ADDRESS], 100, 199, 1_000, deps);
+    assert.deepEqual(scan, { logs: [], ranges: 1 });
+    assert.deepEqual(delays, [RATE_LIMIT_RETRY_DELAYS_MS[0]]);
+  });
+
+  it("a window with the network down uses one retry bound", async () => {
+    const delays: number[] = [];
+    let logCalls = 0;
+    const deps: SourceDeps = {
+      fetch: (async (_url: string, init?: RequestInit) => {
+        const parsed = JSON.parse(String(init?.body)) as { method: string };
+        if (parsed.method === "eth_getLogs") {
+          logCalls += 1;
+          throw new TypeError("fetch failed");
+        }
+        return new Response(JSON.stringify({ result: block(100) }), { status: 200 });
+      }) as typeof globalThis.fetch,
+      delay: async (ms) => {
+        delays.push(ms);
+      },
+    };
+    await assert.rejects(scanShare(SOURCE, [ADDRESS], 100, 199, 1_000, deps), /still refused after 5 retries/);
+    assert.deepEqual(delays, [...RATE_LIMIT_RETRY_DELAYS_MS]);
+    assert.equal(logCalls, RATE_LIMIT_RETRY_DELAYS_MS.length + 1);
   });
 
   it("a window whose last block stays unserved fails after the bound", async () => {
@@ -251,6 +328,7 @@ describe("history archive seed check", () => {
   const registry = [
     {
       chainId: 84532,
+      indexFromBlock: record.fromBlock,
       addresses: record.addresses.map((address) => ({ address, startBlock: record.fromBlock })),
     },
   ];
@@ -312,11 +390,8 @@ describe("history archive scan progress", () => {
   const identity = (over: Partial<ScanProgressIdentity> = {}): ScanProgressIdentity => ({
     chainId: 84532,
     addresses: [ADDRESS],
-    sourceUrl: SOURCE.url,
     from: 100,
     end: 299,
-    chainEnd: 299,
-    range: 100,
     ...over,
   });
 
@@ -350,7 +425,7 @@ describe("history archive scan progress", () => {
       const interrupting: Handler = (method, params) => {
         if (method === "eth_getLogs") {
           windows += 1;
-          if (windows === 2) throw new Error("interrupted");
+          if (windows >= 2) throw new Error("interrupted");
         }
         return handler(method, params);
       };
@@ -359,7 +434,7 @@ describe("history archive scan progress", () => {
           path: progressPath,
           identity: identity(),
         }),
-        /interrupted/,
+        /interrupted|still refused after 5 retries/,
       );
       const lines: string[] = [];
       const continued = await scanShare(SOURCE, [ADDRESS], 100, 299, 100, fakeDeps(handler), {
@@ -388,7 +463,7 @@ describe("history archive scan progress", () => {
     }
   });
 
-  it("progress from another chain, address set, source, or start is refused", async () => {
+  it("progress from another chain, address set, start, or end is refused, and another source is kept", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "kargain-scan-"));
     try {
       const progressPath = path.join(dir, "scan.json");
@@ -397,22 +472,28 @@ describe("history archive scan progress", () => {
       }));
       await scanShare(SOURCE, [ADDRESS], 100, 199, 100, deps, {
         path: progressPath,
-        identity: identity({ end: 199, chainEnd: 199 }),
+        identity: identity({ end: 199 }),
       });
       for (const over of [
         { chainId: 11155111 },
         { addresses: ["0x86a3911bd2e06990d2fede37c9c552f5fffc4e99"] },
-        { sourceUrl: "http://other.invalid" },
         { from: 101 },
+        { end: 198 },
       ]) {
         await assert.rejects(
           scanShare(SOURCE, [ADDRESS], 100, 199, 100, deps, {
             path: progressPath,
-            identity: identity({ end: 199, chainEnd: 199, ...over }),
+            identity: identity({ end: 199, ...over }),
           }),
           /does not match/,
         );
       }
+      const other = { label: "other", url: "http://other.invalid", floor: 0 };
+      const continued = await scanShare(other, [ADDRESS], 100, 199, 100, deps, {
+        path: progressPath,
+        identity: identity({ end: 199 }),
+      });
+      assert.equal(continued.ranges, 1);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

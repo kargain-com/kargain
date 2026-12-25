@@ -18,6 +18,8 @@ import { HISTORY_ARCHIVE_DUMP_STORES } from "./dump-format.ts";
 /** What the registry says one commercial EVM chain indexes. */
 export type HistoryArchiveRegistryChain = {
   chainId: number;
+  /** Chain start the deploy preflight reads. The first segment begins here. */
+  indexFromBlock: number;
   addresses: readonly { address: string; startBlock: number }[];
 };
 

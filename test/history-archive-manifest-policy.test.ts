@@ -34,8 +34,8 @@ const D = "0x00000000000000000000000000000000000000d4";
 const at = (address: string, startBlock: number) => ({ address, startBlock });
 
 const REGISTRY: HistoryArchiveRegistryChain[] = [
-  { chainId: 84532, addresses: [at(A, 100), at(B, 100)] },
-  { chainId: 11155111, addresses: [at(C, 50)] },
+  { chainId: 84532, indexFromBlock: 100, addresses: [at(A, 100), at(B, 100)] },
+  { chainId: 11155111, indexFromBlock: 50, addresses: [at(C, 50)] },
 ];
 
 function seg(
@@ -195,7 +195,9 @@ describe("history archive manifest policy", () => {
     const registry = historyArchiveRegistry();
     assert.ok(registry.length >= 2);
     for (const chain of registry) {
+      assert.ok(chain.indexFromBlock > 0);
       assert.ok(chain.addresses.length > 0);
+      for (const entry of chain.addresses) assert.ok(entry.startBlock >= chain.indexFromBlock);
       assert.deepEqual(
         chain.addresses.map((a) => a.address),
         [...chain.addresses.map((a) => a.address)].sort(),
@@ -213,12 +215,12 @@ describe("history archive registry changes", () => {
 
   it("a contract added: each published state passes and the next publication advances the cut", () => {
     const before = published([at(A, 100), at(B, 100)], [seg(84532, 100, 1000, [A, B])]);
-    const registryBefore: HistoryArchiveRegistryChain[] = [{ chainId: 84532, addresses: [at(A, 100), at(B, 100)] }];
+    const registryBefore: HistoryArchiveRegistryChain[] = [{ chainId: 84532, indexFromBlock: 100, addresses: [at(A, 100), at(B, 100)] }];
     assert.deepEqual(historyArchiveManifestDefects(before, registryBefore), []);
     assert.equal(historyArchiveCut(before, 84532), 1000);
 
     const added: HistoryArchiveRegistryChain[] = [
-      { chainId: 84532, addresses: [at(A, 100), at(B, 100), at(C, 800)] },
+      { chainId: 84532, indexFromBlock: 100, addresses: [at(A, 100), at(B, 100), at(C, 800)] },
     ];
     const covered = published(added[0]!.addresses, [
       seg(84532, 100, 1000, [A, B]),
@@ -236,7 +238,7 @@ describe("history archive registry changes", () => {
   });
 
   it("one contract replaced: the retired address does not freeze the cut", () => {
-    const registry: HistoryArchiveRegistryChain[] = [{ chainId: 84532, addresses: [at(A, 100), at(C, 100)] }];
+    const registry: HistoryArchiveRegistryChain[] = [{ chainId: 84532, indexFromBlock: 100, addresses: [at(A, 100), at(C, 100)] }];
     const replaced = published(registry[0]!.addresses, [
       seg(84532, 100, 1000, [A, B]),
       seg(84532, 100, 1000, [C]),
@@ -251,7 +253,7 @@ describe("history archive registry changes", () => {
   });
 
   it("a full redeploy with a later start: the new start has a cut and the next publication advances it", () => {
-    const registry: HistoryArchiveRegistryChain[] = [{ chainId: 84532, addresses: [at(C, 1500), at(D, 1500)] }];
+    const registry: HistoryArchiveRegistryChain[] = [{ chainId: 84532, indexFromBlock: 1500, addresses: [at(C, 1500), at(D, 1500)] }];
     const redeployed = published(registry[0]!.addresses, [
       seg(84532, 100, 1000, [A, B]),
       seg(84532, 1500, 2000, [C, D]),

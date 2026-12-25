@@ -3,9 +3,11 @@
  *   [--export <file>] [--chain <id>] [--to <block>] [--publish]`
  *
  * Maintainer command of ADR 0023 §g. Declarative: compares the registry with
- * the committed manifest and builds, per chain and address set, what is
- * missing from each address's covered end (or the chain start) to the newest
- * finalized block. A new address with an earlier start is the same case (§e).
+ * the committed manifest and builds, per chain, what is missing. The first
+ * segment of a chain begins at the chain start and names every current
+ * address. A later build reads a newly uncovered address from the chain start
+ * through the current cut, and reads the range above that cut once for every
+ * current address. Each block range of a chain is read at most once.
  *
  * Sources: the production primaries, each only at or above the floor measured
  * in this run; below that floor, the seed endpoint given per chain (never
@@ -45,7 +47,7 @@ import {
   scanShare,
 } from "./chain-source.ts";
 import type { ScanProgressIdentity } from "./chain-source.ts";
-import type { ChainSource } from "./chain-source.ts";
+import type { ChainSource, SourceDeps } from "./chain-source.ts";
 import {
   buildDump,
   HISTORY_ARCHIVE_DUMP_FORMAT_VERSION,
@@ -72,7 +74,22 @@ import type { RpcBlock, RpcLog } from "./segment-format.ts";
 type BuiltAsset = { name: string; bytes: Buffer };
 
 /** A source and the widest `eth_getLogs` range it accepts. */
-type ScanSource = { source: ChainSource; range: number };
+export type ScanSource = { source: ChainSource; range: number };
+
+/** Primaries admitted for one chain in this run. */
+export type MeasuredPrimaries = {
+  chosen: ScanSource;
+  admitted: ScanSource[];
+  report: ChainSummary["primaries"];
+};
+
+/** Injected sources and fetch for an offline build. The command line uses the live defaults. */
+export type HistoryArchiveBuildDeps = {
+  measurePrimaries?: (chainId: number) => Promise<MeasuredPrimaries>;
+  sourceDeps?: SourceDeps;
+  registry?: HistoryArchiveRegistryChain[];
+  manifest?: HistoryArchiveManifest;
+};
 
 type ChainSummary = {
   chainId: number;
@@ -149,8 +166,8 @@ function sourceFor(n: number, primary: ChainSource, seed: ChainSource | undefine
   return seed;
 }
 
-function scanProgressPath(out: string, chainId: number, from: number, sourceLabel: string): string {
-  return join(out, `scan-${chainId}-${from}-${sourceLabel.replaceAll(" ", "-")}.json`);
+function scanProgressPath(out: string, chainId: number, from: number, end: number): string {
+  return join(out, `scan-${chainId}-${from}-${end}.json`);
 }
 
 /** End block already recorded for this chain, or `null` when no scan progress is present. */
@@ -165,18 +182,47 @@ export function recordedScanEnd(out: string, chainId: number): number | null {
   const ends = new Set<number>();
   for (const name of names) {
     const record = readScanProgress(join(out, name));
-    if (record) ends.add(record.chainEnd);
+    if (record) ends.add(record.end);
   }
   if (ends.size === 0) return null;
   if (ends.size > 1) throw new Error(`chain ${chainId}: scan progress records more than one end block`);
   return [...ends][0]!;
 }
 
+/** Ranges this build still has to read. Each block range of the chain appears once. */
+function scanJobs(
+  chain: HistoryArchiveRegistryChain,
+  manifest: HistoryArchiveManifest,
+  end: number,
+): { from: number; to: number; addresses: string[] }[] {
+  const current = chain.addresses.map((entry) => entry.address);
+  const covered = chain.addresses.map((entry) => ({
+    address: entry.address,
+    startBlock: entry.startBlock,
+    end: historyArchiveCoveredEnd(manifest, chain.chainId, entry.address, entry.startBlock),
+  }));
+  const anchored = covered.filter((row) => row.end >= row.startBlock);
+  if (anchored.length === 0) {
+    if (chain.indexFromBlock > end) return [];
+    return [{ from: chain.indexFromBlock, to: end, addresses: current }];
+  }
+  const cut = Math.min(...anchored.map((row) => row.end));
+  const jobs: { from: number; to: number; addresses: string[] }[] = [];
+  const missing = covered.filter((row) => row.end < cut).map((row) => row.address);
+  const fillTo = Math.min(cut, end);
+  if (missing.length > 0 && chain.indexFromBlock <= fillTo) {
+    jobs.push({ from: chain.indexFromBlock, to: fillTo, addresses: missing });
+  }
+  if (end > cut) jobs.push({ from: cut + 1, to: end, addresses: current });
+  return jobs;
+}
+
 async function admitScanSource(
   source: ChainSource,
   address: string,
+  deps: SourceDeps,
 ): Promise<void> {
-  await assertLogsRefuseUnheldBlock(source, address);
+  await assertLogsRefuseUnheldBlock(source, address, deps);
 }
 
 async function buildChain(opts: {
@@ -185,17 +231,19 @@ async function buildChain(opts: {
   seedUrl: string | undefined;
   to: number | undefined;
   out: string;
+  measurePrimaries: (chainId: number) => Promise<MeasuredPrimaries>;
+  sourceDeps: SourceDeps;
 }): Promise<{ summary: ChainSummary; built: { contents: Buffer; record: Omit<HistoryArchiveSegmentRecord, "asset">; name: string }[] }> {
   const started = Date.now();
-  const { chain, manifest } = opts;
-  const measured = await measuredPrimaries(chain.chainId);
+  const { chain, manifest, sourceDeps } = opts;
+  const measured = await opts.measurePrimaries(chain.chainId);
   const probeAddress = chain.addresses[0]?.address;
   if (!probeAddress) throw new Error(`chain ${chain.chainId}: the registry indexes no address`);
   let chosen = measured.chosen;
   const report = measured.report;
   for (const candidate of measured.admitted) {
     try {
-      await admitScanSource(candidate.source, probeAddress);
+      await admitScanSource(candidate.source, probeAddress, sourceDeps);
       chosen = candidate;
       break;
     } catch (err) {
@@ -208,7 +256,7 @@ async function buildChain(opts: {
     }
   }
   const primary = chosen.source;
-  const finalized = await readTagNumber(primary, "finalized");
+  const finalized = await readTagNumber(primary, "finalized", sourceDeps);
   const recorded = recordedScanEnd(opts.out, chain.chainId);
   if (recorded !== null && opts.to !== undefined && opts.to !== recorded) {
     throw new Error(`chain ${chain.chainId}: scan progress ends at ${recorded}, not --to ${opts.to}`);
@@ -220,18 +268,14 @@ async function buildChain(opts: {
   let seed: ChainSource | undefined;
   if (opts.seedUrl) {
     seed = { label: `seed ${chain.chainId}`, url: opts.seedUrl, floor: 0 };
-    const seedChain = await readChainId(seed);
+    const seedChain = await readChainId(seed, sourceDeps);
     if (seedChain !== chain.chainId) {
       throw new Error(`--seed for chain ${chain.chainId} answers chain ${seedChain}`);
     }
-    await admitScanSource(seed, probeAddress);
+    await admitScanSource(seed, probeAddress, sourceDeps);
   }
 
-  const groups = new Map<number, string[]>();
-  for (const entry of chain.addresses) {
-    const covered = historyArchiveCoveredEnd(manifest, chain.chainId, entry.address, entry.startBlock);
-    groups.set(covered, [...(groups.get(covered) ?? []), entry.address]);
-  }
+  const jobs = scanJobs(chain, manifest, end);
 
   const summary: ChainSummary = {
     chainId: chain.chainId,
@@ -246,59 +290,60 @@ async function buildChain(opts: {
   };
   const built: { contents: Buffer; record: Omit<HistoryArchiveSegmentRecord, "asset">; name: string }[] = [];
 
-  for (const [covered, addresses] of [...groups].sort((a, b) => a[0] - b[0])) {
-    const from = covered + 1;
-    if (from > end) continue;
+  for (const job of jobs) {
+    const from = job.from;
+    const addresses = job.addresses;
+    const jobEnd = job.to;
+    if (from > jobEnd) continue;
     if (from < primary.floor && !seed) {
       throw new Error(
-        `chain ${chain.chainId}: blocks ${from}–${Math.min(end, primary.floor - 1)} lie below the measured floor ${primary.floor} of every admitted primary; pass --seed ${chain.chainId}=<url>`,
+        `chain ${chain.chainId}: blocks ${from}–${Math.min(jobEnd, primary.floor - 1)} lie below the measured floor ${primary.floor} of every admitted primary; pass --seed ${chain.chainId}=<url>`,
       );
     }
     const shares: (ScanSource & { from: number; to: number })[] = [];
     if (from < primary.floor) {
       const range = commercialErpcGetLogsMaxAllowedRange(chain.chainId);
-      shares.push({ source: seed!, range, from, to: Math.min(end, primary.floor - 1) });
+      shares.push({ source: seed!, range, from, to: Math.min(jobEnd, primary.floor - 1) });
     }
-    if (end >= primary.floor) {
-      shares.push({ ...chosen, from: Math.max(from, primary.floor), to: end });
+    if (jobEnd >= primary.floor) {
+      shares.push({ ...chosen, from: Math.max(from, primary.floor), to: jobEnd });
     }
-    const logs: RpcLog[] = [];
+    let logs: RpcLog[] = [];
     let ranges = 0;
+    const identity: ScanProgressIdentity = {
+      chainId: chain.chainId,
+      addresses,
+      from,
+      end: jobEnd,
+    };
+    const progressPath = scanProgressPath(opts.out, chain.chainId, from, jobEnd);
     for (const share of shares) {
-      const identity: ScanProgressIdentity = {
-        chainId: chain.chainId,
-        addresses,
-        sourceUrl: share.source.url,
-        from: share.from,
-        end: share.to,
-        chainEnd: end,
-        range: share.range,
-      };
-      const scan = await scanShare(share.source, addresses, share.from, share.to, share.range, defaultSourceDeps, {
-        path: scanProgressPath(opts.out, chain.chainId, share.from, share.source.label),
+      const scan = await scanShare(share.source, addresses, share.from, share.to, share.range, sourceDeps, {
+        path: progressPath,
         identity,
         onWindow: (provenEnd, logCount) => {
           process.stderr.write(
             `${JSON.stringify({
               chainId: chain.chainId,
               addresses: addresses.length,
-              from: share.from,
+              from,
               provenEnd,
-              to: share.to,
+              to: jobEnd,
               logs: logCount,
             })}\n`,
           );
         },
       });
-      logs.push(...scan.logs);
-      ranges += scan.ranges;
+      // Each share returns the logs and windows already proven for this range.
+      logs = scan.logs;
+      ranges = scan.ranges;
     }
-    const needed = new Set<number>([from, end]);
+    const needed = new Set<number>([from, jobEnd]);
     for (const log of logs) needed.add(parseQuantity(log.blockNumber)!);
     const blocks: RpcBlock[] = [];
     let fullBlockBytes = 0;
     for (const n of [...needed].sort((a, b) => a - b)) {
-      const block = await readBlock(sourceFor(n, primary, seed), n, true);
+      const block = await readBlock(sourceFor(n, primary, seed), n, true, sourceDeps);
       fullBlockBytes += Buffer.byteLength(JSON.stringify(block));
       blocks.push(block);
     }
@@ -306,7 +351,7 @@ async function buildChain(opts: {
       formatVersion: HISTORY_ARCHIVE_SEGMENT_FORMAT_VERSION,
       chainId: chain.chainId,
       fromBlock: from,
-      toBlock: end,
+      toBlock: jobEnd,
       addresses,
       logs,
       blocks,
@@ -316,11 +361,11 @@ async function buildChain(opts: {
     built.push({
       contents,
       record,
-      name: `segment-${chain.chainId}-${from}-${end}-${record.sha256.slice(0, 12)}.json`,
+      name: `segment-${chain.chainId}-${from}-${jobEnd}-${record.sha256.slice(0, 12)}.json`,
     });
     summary.segments.push({
       fromBlock: from,
-      toBlock: end,
+      toBlock: jobEnd,
       addresses: addresses.length,
       ranges,
       logs: logs.length,
@@ -345,42 +390,46 @@ export function historyArchiveBuildExitCode(
   return seedDefects.length > 0 || manifestDefects.length > 0 ? 1 : 0;
 }
 
-async function main(): Promise<void> {
-  const { values } = parseArgs({
-    options: {
-      out: { type: "string" },
-      seed: { type: "string", multiple: true },
-      export: { type: "string" },
-      chain: { type: "string" },
-      to: { type: "string" },
-      publish: { type: "boolean", default: false },
-    },
-    strict: true,
-  });
-  if (!values.out) throw new Error("--out <dir> is required");
-  const out = resolve(values.out);
-  const rel = relative(process.cwd(), out);
-  if (!rel.startsWith("..") && !isAbsolute(rel)) {
-    throw new Error("--out must be outside the repository");
-  }
-  const narrowed = values.chain !== undefined || values.to !== undefined;
-  if (values.publish && narrowed) throw new Error("--chain and --to refuse --publish");
-  if (values.publish && !values.export) throw new Error("--publish requires --export");
-  const to = values.to === undefined ? undefined : Number(values.to);
-  if (to !== undefined && !Number.isSafeInteger(to)) throw new Error("--to expects a block number");
-  const seeds = parseSeeds(values.seed);
-  const registry = historyArchiveRegistry().filter(
-    (c) => values.chain === undefined || c.chainId === Number(values.chain),
-  );
-  if (registry.length === 0) throw new Error(`--chain ${values.chain} is not a commercial EVM chain`);
+export type HistoryArchiveBuildRequest = {
+  out: string;
+  seeds: ReadonlyMap<number, string>;
+  exportPath?: string;
+  chainId?: number;
+  to?: number;
+  publish?: boolean;
+  deps?: HistoryArchiveBuildDeps;
+};
 
-  const manifest = HISTORY_ARCHIVE_MANIFEST;
+/** Build, check, and write the archive output. Returns the process exit code. */
+export async function runHistoryArchiveBuild(request: HistoryArchiveBuildRequest): Promise<0 | 1> {
+  const out = request.out;
+  const narrowed = request.chainId !== undefined || request.to !== undefined;
+  if (request.publish && narrowed) throw new Error("--chain and --to refuse --publish");
+  if (request.publish && !request.exportPath) throw new Error("--publish requires --export");
+  const to = request.to;
+  const seeds = request.seeds;
+  const registry = (request.deps?.registry ?? historyArchiveRegistry()).filter(
+    (c) => request.chainId === undefined || c.chainId === request.chainId,
+  );
+  if (registry.length === 0) throw new Error(`--chain ${request.chainId} is not a commercial EVM chain`);
+
+  const manifest = request.deps?.manifest ?? HISTORY_ARCHIVE_MANIFEST;
+  const measure = request.deps?.measurePrimaries ?? measuredPrimaries;
+  const sourceDeps = request.deps?.sourceDeps ?? defaultSourceDeps;
   mkdirSync(out, { recursive: true });
   const started = Date.now();
   const summaries: ChainSummary[] = [];
   const built: { contents: Buffer; record: Omit<HistoryArchiveSegmentRecord, "asset">; name: string }[] = [];
   for (const chain of registry) {
-    const result = await buildChain({ chain, manifest, seedUrl: seeds.get(chain.chainId), to, out });
+    const result = await buildChain({
+      chain,
+      manifest,
+      seedUrl: seeds.get(chain.chainId),
+      to,
+      out,
+      measurePrimaries: measure,
+      sourceDeps,
+    });
     summaries.push(result.summary);
     built.push(...result.built);
     process.stderr.write(`${JSON.stringify(result.summary)}\n`);
@@ -388,8 +437,8 @@ async function main(): Promise<void> {
 
   let exportContents: ExportContents | undefined;
   const dumps: { record: Omit<HistoryArchiveDumpRecord, "asset">; asset: BuiltAsset }[] = [];
-  if (values.export) {
-    exportContents = parseExport(readFileSync(values.export));
+  if (request.exportPath) {
+    exportContents = parseExport(readFileSync(request.exportPath));
     for (const store of HISTORY_ARCHIVE_DUMP_STORES) {
       const bytes = buildDump(exportContents, store);
       const sha256 = sha256Hex(bytes);
@@ -436,7 +485,7 @@ async function main(): Promise<void> {
   }
   const defects = historyArchiveManifestDefects(
     candidate,
-    narrowed ? registry : historyArchiveRegistry(),
+    narrowed ? registry : (request.deps?.registry ?? historyArchiveRegistry()),
     { dumps: exportContents ? "required" : "not-checked" },
   );
   checks.manifestDefects = defects;
@@ -466,7 +515,7 @@ async function main(): Promise<void> {
         cuts,
         checks,
         elapsedSeconds: Math.round((Date.now() - started) / 100) / 10,
-        published: values.publish,
+        published: request.publish === true,
       },
       null,
       2,
@@ -475,11 +524,10 @@ async function main(): Promise<void> {
 
   const exitCode = historyArchiveBuildExitCode(seedDefects, defects);
   if (exitCode !== 0) {
-    process.exitCode = exitCode;
-    if (!values.publish) return;
+    if (!request.publish) return exitCode;
     throw new Error(`check failed: ${[...seedDefects, ...defects].join("; ")}`);
   }
-  if (!values.publish) return;
+  if (!request.publish) return 0;
   if (built.length === 0) throw new Error("nothing to publish: the manifest already covers the registry");
   await publishHistoryArchive({
     tag,
@@ -490,6 +538,40 @@ async function main(): Promise<void> {
     manifest: candidate,
     summary: summaries,
   });
+  return 0;
+}
+
+async function main(): Promise<void> {
+  const { values } = parseArgs({
+    options: {
+      out: { type: "string" },
+      seed: { type: "string", multiple: true },
+      export: { type: "string" },
+      chain: { type: "string" },
+      to: { type: "string" },
+      publish: { type: "boolean", default: false },
+    },
+    strict: true,
+  });
+  if (!values.out) throw new Error("--out <dir> is required");
+  const out = resolve(values.out);
+  const rel = relative(process.cwd(), out);
+  if (!rel.startsWith("..") && !isAbsolute(rel)) {
+    throw new Error("--out must be outside the repository");
+  }
+  const to = values.to === undefined ? undefined : Number(values.to);
+  if (to !== undefined && !Number.isSafeInteger(to)) throw new Error("--to expects a block number");
+  const chainId = values.chain === undefined ? undefined : Number(values.chain);
+  if (chainId !== undefined && !Number.isSafeInteger(chainId)) throw new Error("--chain expects a chain id");
+  const exitCode = await runHistoryArchiveBuild({
+    out,
+    seeds: parseSeeds(values.seed),
+    exportPath: values.export,
+    chainId,
+    to,
+    publish: values.publish,
+  });
+  if (exitCode !== 0) process.exitCode = exitCode;
 }
 
 const invoked = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
