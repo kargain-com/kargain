@@ -1,8 +1,8 @@
 /**
- * Planted case: same archive row as the design path. The stub answers
- * `latest` with its cut (Compose `ARCHIVE_STUB_KIND=archive_latest_cut`).
+ * Planted case: the archive row of the design path pointed at a stub that
+ * answers `latest` with its cut (a server defect the real server cannot have).
  */
 import { buildErpcConfig } from "../../../lib/architecture/erpc-upstream-config";
-import { harnessArchiveCuts, harnessArchiveTable } from "./harness-tables";
+import { harnessArchiveCuts, harnessArchiveLatestCutStubTable } from "./harness-tables";
 
-export default buildErpcConfig(harnessArchiveTable(), harnessArchiveCuts());
+export default buildErpcConfig(harnessArchiveLatestCutStubTable(), harnessArchiveCuts());

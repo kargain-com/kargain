@@ -198,6 +198,50 @@ The pinned eRPC image is distroless (no in-container HTTP client); Compose start
 4. **Verify tip:** `/status` vs a public tip; `/ready` returns 200.
 5. **Rollback:** previous writer tag (ADR 0016) **together with** the `.env` backup from step 1 — never one without the other.
 
+### History archive publication (ADR 0023)
+
+The history archive holds what the public endpoints no longer serve: raw node logs and full blocks from each indexed address's own start up to the chain's cut, and the two store dumps (`kargain_svm_raw`, `kargain_metadata`). The committed manifest is the trust anchor; release assets are only bytes checked against it. The cut follows the addresses indexed now. A contract that left the registry keeps its segments; they no longer bound the cut.
+
+| Fact | Owner |
+|------|--------|
+| Manifest records, cut per chain | [`lib/history-archive/manifest.ts`](../../lib/history-archive/manifest.ts) · rules [`scripts/history-archive/manifest-check.ts`](../../scripts/history-archive/manifest-check.ts) |
+| Segment format (one loader) | [`scripts/history-archive/segment-format.ts`](../../scripts/history-archive/segment-format.ts) |
+| Served set, atomic switch | [`scripts/history-archive/served-set.ts`](../../scripts/history-archive/served-set.ts) |
+| Archive server | [`scripts/history-archive/server.ts`](../../scripts/history-archive/server.ts) |
+| Published store columns, export, dump restore | [`scripts/history-archive/dump-format.ts`](../../scripts/history-archive/dump-format.ts) · [`export-snapshot.ts`](../../scripts/history-archive/export-snapshot.ts) · [`dump-restore.ts`](../../scripts/history-archive/dump-restore.ts) |
+
+**Publish (maintainer only).**
+
+1. Export, read-only, in the deploy tooling service:
+
+   ```bash
+   docker compose --profile deploy run --rm -T ponder-deploy \
+     node --import tsx scripts/history-archive/export.ts > export.ndjson
+   ```
+
+   The export fails on any table or column ADR 0023 §l does not list, and on a URL in an `ingest_refusal.detail`. It skips the retired `kargain_svm_raw.metadata_snapshot` by name and says so on standard error.
+2. Build and check without publishing, with a seed endpoint for each chain whose primaries do not reach its start (the seed is never written into the repository):
+
+   ```bash
+   pnpm history-archive:build --out <dir outside the repository> \
+     --seed <chainId>=<endpoint> --export export.ndjson
+   ```
+
+   The build measures each primary's floor in the run, reads below the lowest floor from the seed, and reads each block range of a chain at most once. The first segment of a chain begins at the chain start. A source is scanned only when repeated requests answer an array for a held block and a JSON-RPC error for a block 10 000 past the highest latest seen. That distance is past the latest spreads of 62 blocks on the Base seed, 20 on publicnode, and 1 on sentio. The unheld block is asked 16 times; one array refuses the source. If one node in four answers an array, the chance that all 16 answers are refusals is `(3/4)^16`, about 1%. A window has one retry bound: any failed or missing answer is asked again, and a log outside the request or a removed log fails at once. It writes the segments, the two dumps and `manifest.json` into `--out`, prints a summary, and exits non-zero when the seed check or the manifest check has a defect. Without `--export` the summary reports the dumps and the seed check as not checked. A rerun with the same `--out` continues from the last proven window and prints that progress. Progress belongs to a chain, an address set, a start and an end block; another admitted source or a moved floor does not discard a proven window. A continued run reuses the recorded end block of the whole build.
+3. Restore drill on an empty local database from the build output: `pnpm history-archive:restore-dumps --manifest <dir>/manifest.json --assets-dir <dir>`.
+4. Publish the drilled output. This command reads `--out` and `--export`, checks the digests, the registry, the committed manifest and the seed, and uploads those same bytes. It does not scan. A publication that stops half way is repeated from the same `--out`.
+
+   ```bash
+   pnpm history-archive:build --out <dir outside the repository> \
+     --export export.ndjson --publish
+   ```
+
+   It uploads the assets to a release that is never marked latest, downloads each asset back and compares its digest, then opens a pull request that changes only the manifest literal. Nothing is served until that pull request is merged.
+
+**Restore on a server.** `pnpm history-archive:restore --store <dir>` downloads the assets the committed manifest names, verifies each with the loader, writes the new set beside the old one and switches the `current` link in one rename. A failed restore leaves the previous set served. `pnpm history-archive:serve --store <dir> --port <port>` serves only the verified set and refuses everything else with `requested data is not available`; `GET /health` returns the manifest digest, the cuts and the served and refused request counts.
+
+**Dump restore** runs before `svm-ingest` and `metadata-capture` start: `pnpm history-archive:restore-dumps` (database from `DATABASE_URL`). Both dumps are verified before any write. A store that already holds rows is never changed and is reported as `kept`.
+
 ### Start blocks and addresses
 
 Start blocks and addresses come from `COMMERCIAL_ACTIVE` in git only. They decide which rows exist, so they change through a reviewed registry change, never through a server edit. The server `.env` sets **no** start-block key, **no** `PONDER_*_ADDRESS` key and **no** `DATABASE_SCHEMA`; the deploy preflight refuses each by key (`reason=removed_env_key key=<KEY>`, `reason=database_schema_override`, `reason=local_mode_set key=<KEY>`) before any mutation.

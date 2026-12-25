@@ -184,14 +184,23 @@ export function harnessMissingHistoryOnlyTable(): ErpcConfigTable {
   };
 }
 
+/** The real archive server (`scripts/history-archive/server.ts`) on the harness served set. */
 const ARCHIVE: ErpcArchiveRow = {
+  id: "archive",
+  endpoint: `http://history-archive:18548/${HARNESS_CHAIN}`,
+  chainId: HARNESS_CHAIN,
+  role: "archive",
+};
+
+/** Stub that answers `latest` with the cut: the P4 planted server defect only. */
+const ARCHIVE_LATEST_CUT_STUB: ErpcArchiveRow = {
   id: "archive",
   endpoint: "http://mock-archive:18548",
   chainId: HARNESS_CHAIN,
   role: "archive",
 };
 
-/** Base Sepolia archive pool: one head-floor primary plus the archive stub. */
+/** Base Sepolia archive pool: one head-floor primary plus the archive server. */
 export function harnessArchiveTable(): ErpcConfigTable {
   return {
     budgets: [],
@@ -199,6 +208,11 @@ export function harnessArchiveTable(): ErpcConfigTable {
     // Finalized cache would serve `latest` after the primary stops.
     cacheEnabled: false,
   };
+}
+
+/** Same pool with the archive replaced by the latest-is-cut stub (P4). */
+export function harnessArchiveLatestCutStubTable(): ErpcConfigTable {
+  return { ...harnessArchiveTable(), upstreams: [PRIMARY_B, ARCHIVE_LATEST_CUT_STUB] };
 }
 
 /** Harness cut per chain; the builder input, not a row field (ADR 0023 §f). */

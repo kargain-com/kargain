@@ -1,0 +1,7 @@
+{
+  "recordedAt": "2026-12-22T20:21:32Z",
+  "command": "node --import tsx scripts/history-archive/build.ts --out /tmp/kargain-174-fixture --chain 84532 --to 46119726 --seed 84532=<Base Sepolia history endpoint>",
+  "sources": "84532-publicnode admitted at measured floor 61500000; blocks 46119704-46119726 from the seed endpoint given as the argument",
+  "contents": "Base Sepolia registry start block 46119704 through block 46119726: 3 logs of 2 registry addresses, 4 full blocks",
+  "files": ["segment-84532-46119704-46119726-bf7452310221.json", "manifest.json"]
+}

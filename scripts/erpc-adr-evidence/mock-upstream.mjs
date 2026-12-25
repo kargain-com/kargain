@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Recorded-behaviour mock upstreams for ADR 0022 / ADR 0023 Docker evidence.
- * KIND: history | head_refuse | head_empty | rate_limited | archive |
- *       archive_latest_cut
+ * KIND: history | head_refuse | head_empty | rate_limited | archive_latest_cut
+ * The archive pool itself is served by scripts/history-archive/server.ts;
+ * archive_latest_cut is the P4 planted server defect (answers `latest` with the cut).
  */
 import { createServer } from "node:http";
 import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
@@ -14,10 +15,6 @@ const PORT = Number(process.env.PORT || "18545");
 const FLOOR = Number(process.env.HEAD_FLOOR || "59500000");
 const START = 46_119_704;
 const ARCHIVE_CUT = Number(process.env.ARCHIVE_CUT || "59501000");
-const ARCHIVE_MISSING_BLOCK = Number(
-  process.env.ARCHIVE_MISSING_BLOCK || "46119705",
-);
-const ARCHIVE_KINDS = new Set(["archive", "archive_latest_cut"]);
 const ARCHIVE_REFUSAL = "requested data is not available";
 const START_HASH =
   "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -48,7 +45,6 @@ const counters = {
   bytes: 0,
   pollerRefused: 0,
   latestServed: 0,
-  numberedAboveCut: 0,
   resetAt: Date.now(),
 };
 
@@ -59,7 +55,6 @@ function resetCounters() {
   counters.bytes = 0;
   counters.pollerRefused = 0;
   counters.latestServed = 0;
-  counters.numberedAboveCut = 0;
   counters.resetAt = Date.now();
 }
 
@@ -120,7 +115,7 @@ function handleArchive(body) {
   if (method === "eth_getBlockByNumber") {
     const tag = params[0];
     if (tag === "latest" || tag === "finalized") {
-      if (KIND === "archive_latest_cut" && tag === "latest") {
+      if (tag === "latest") {
         counters.latestServed += 1;
         return reply(id, archiveBlockPayload(ARCHIVE_CUT, params[1] === true));
       }
@@ -128,10 +123,7 @@ function handleArchive(body) {
       return archiveRefuse(id);
     }
     const n = hexToNum(tag);
-    if (typeof n === "number" && n > ARCHIVE_CUT) {
-      counters.numberedAboveCut += 1;
-    }
-    if (n === ARCHIVE_MISSING_BLOCK || !(n <= ARCHIVE_CUT) || n < 0) {
+    if (!(n <= ARCHIVE_CUT) || n < 0) {
       return archiveRefuse(id);
     }
     return reply(id, archiveBlockPayload(n, params[1] === true));
@@ -143,7 +135,7 @@ function handleArchive(body) {
     if (!(from <= ARCHIVE_CUT) || !(to <= ARCHIVE_CUT) || from < 0 || to < 0) {
       return archiveRefuse(id);
     }
-    if (from <= START && START <= to && START !== ARCHIVE_MISSING_BLOCK) {
+    if (from <= START && START <= to) {
       return reply(id, {
         jsonrpc: "2.0",
         result: [HISTORY_MARKER_LOG],
@@ -223,7 +215,7 @@ function handle(body) {
   const id = body?.id ?? 1;
   const params = body?.params ?? [];
 
-  if (ARCHIVE_KINDS.has(KIND)) return handleArchive(body);
+  if (KIND === "archive_latest_cut") return handleArchive(body);
 
   if (KIND === "rate_limited") return reply(id, FIX.rate);
 

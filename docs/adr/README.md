@@ -35,4 +35,4 @@ Short, numbered, immutable records of decisions that shape the codebase.
 | [0020](./0020-metadata-captured-outside-indexers.md) | Metadata is captured once, outside the indexers, and joined at read | Accepted |
 | [0021](./0021-indexed-uri-became-current.md) | Indexed time a metadata URI became current | Accepted |
 | [0022](./0022-erpc-proxy-ponder-rpc.md) | eRPC proxy for Ponder commercial RPC | Superseded by [0023](./0023-kargain-history-archive.md) |
-| [0023](./0023-kargain-history-archive.md) | Kargain history archive | Proposed |
+| [0023](./0023-kargain-history-archive.md) | Kargain history archive | Accepted |
