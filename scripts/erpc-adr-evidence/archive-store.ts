@@ -76,7 +76,11 @@ async function main(): Promise<void> {
     ...segmentRecordFor(bytes, contents),
     asset: { tag: "erpc-adr-evidence", name: "segment-harness.json" },
   };
-  const manifest: HistoryArchiveManifest = { segments: [record], dumps: [] };
+  const manifest: HistoryArchiveManifest = {
+    chains: [{ chainId: HARNESS_CHAIN, addresses: [{ address: MARKER, startBlock: START }] }],
+    segments: [record],
+    dumps: [],
+  };
   const url = historyArchiveAssetUrl(record.asset);
   const result = await restoreServedSet({
     store,

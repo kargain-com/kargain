@@ -7,7 +7,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -25,8 +25,8 @@ import {
 import type { SegmentContents } from "../scripts/history-archive/segment-format.ts";
 import {
   historyArchiveAssetUrl,
+  readServedSet,
   restoreServedSet,
-  servedSetDigest,
 } from "../scripts/history-archive/served-set.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -82,6 +82,20 @@ function plantedSegment(addresses: string[]): { record: HistoryArchiveSegmentRec
     asset: { tag: "history-archive-planted", name: `planted-${addresses.length}.json` },
   };
   return { record, bytes };
+}
+
+/** A manifest whose chain record lists the segment's addresses from the fixture start. */
+function manifestOf(record: HistoryArchiveSegmentRecord): HistoryArchiveManifest {
+  return {
+    chains: [
+      {
+        chainId: record.chainId,
+        addresses: record.addresses.map((address) => ({ address, startBlock: START })),
+      },
+    ],
+    segments: [record],
+    dumps: [],
+  };
 }
 
 type Running = { child: ChildProcess; port: number };
@@ -267,7 +281,7 @@ describe("history archive contract (recorded Base Sepolia segment)", () => {
       try {
         await restoreServedSet({
           store: plantedStore,
-          manifest: { segments: [planted.record], dumps: [] },
+          manifest: manifestOf(planted.record),
           fetchAsset: assetsFetcher(new Map([[urlOf(planted.record), planted.bytes]])),
         });
         const one = await startServer(plantedStore);
@@ -287,7 +301,7 @@ describe("history archive contract (recorded Base Sepolia segment)", () => {
     });
 
     const next = plantedSegment([A, B]);
-    const nextManifest: HistoryArchiveManifest = { segments: [next.record], dumps: [] };
+    const nextManifest = manifestOf(next.record);
     const damaged: [string, Assets][] = [
       [
         "a corrupted byte",
@@ -313,7 +327,7 @@ describe("history archive contract (recorded Base Sepolia segment)", () => {
           restoreServedSet({ store, manifest: nextManifest, fetchAsset: assetsFetcher(planted) }),
           /refused/,
         );
-        assert.equal(servedSetDigest(store), digest);
+        assert.equal(readServedSet(store).digest, digest);
         assert.equal((await health(running.port)).manifestDigest, digest);
         const restarted = await startServer(store);
         try {
@@ -323,6 +337,20 @@ describe("history archive contract (recorded Base Sepolia segment)", () => {
         }
       });
     }
+  });
+
+  it("a truncated stored segment is downloaded again and replaced", async () => {
+    const stored = path.join(store, "segments", `${FIXTURE_RECORD.sha256}.json`);
+    writeFileSync(stored, FIXTURE_BYTES.subarray(0, 1000));
+    const repaired = await restoreServedSet({
+      store,
+      manifest: FIXTURE_MANIFEST,
+      fetchAsset: assetsFetcher(new Map([[urlOf(FIXTURE_RECORD), FIXTURE_BYTES]])),
+    });
+    assert.equal(repaired.digest, digest);
+    assert.deepEqual(repaired.downloaded, [FIXTURE_RECORD.asset.name]);
+    assert.equal(readServedSet(store).digest, digest);
+    assert.equal(readFileSync(stored).length, FIXTURE_BYTES.length);
   });
 
   it("restore runs again safely and switches only on a new verified set", async () => {

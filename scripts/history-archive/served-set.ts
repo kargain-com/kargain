@@ -100,12 +100,19 @@ function fsyncDir(dir: string): void {
   }
 }
 
-/** Write bytes durably under a temporary name, then rename into place. */
+/** Write every byte durably under a temporary name, then rename into place. A short write fails. */
 function writeDurable(path: string, dir: string, bytes: Uint8Array): void {
   const tmp = `${path}.${process.pid}.tmp`;
   const fd = openSync(tmp, "w");
   try {
-    writeSync(fd, bytes);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const written = writeSync(fd, bytes, offset, bytes.length - offset);
+      if (written <= 0) {
+        throw new RestoreRefusedError(`write of ${path} stopped at ${offset} of ${bytes.length} bytes`);
+      }
+      offset += written;
+    }
     fsyncSync(fd);
   } finally {
     closeSync(fd);
@@ -172,13 +179,6 @@ export function readServedSet(store: string): ServedSet {
   return loadSet(store, manifest, digest);
 }
 
-/** Digest of the set `current` points at, or `null` when there is none. */
-export function servedSetDigest(store: string): string | null {
-  const link = currentLink(store);
-  if (!existsSync(link)) return null;
-  return readServedSet(store).digest;
-}
-
 export type FetchAsset = (url: string) => Promise<Uint8Array>;
 
 export async function fetchPublicAsset(url: string): Promise<Uint8Array> {
@@ -219,7 +219,14 @@ export async function restoreServedSet(opts: {
   const downloaded: string[] = [];
   for (const record of manifest.segments) {
     const path = segmentPath(store, record.sha256);
-    if (existsSync(path)) continue;
+    if (existsSync(path)) {
+      try {
+        loadSegment(readFileSync(path), record);
+        continue;
+      } catch {
+        // A stored file that fails the loader counts as lacking: download, check, replace.
+      }
+    }
     const url = historyArchiveAssetUrl(record.asset);
     let bytes: Uint8Array;
     try {

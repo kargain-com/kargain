@@ -254,6 +254,8 @@ Each segment records the address set it was built for. An old segment stays vali
 
 When a contract is added to indexing and its start block is below the newest cut, publication writes a new segment for that address from its start through the current cut, appends that segment to the manifest, and restore loads it. Only after that restore does the writer index the new address. The old segments are not rewritten.
 
+**Correction (2026-12-25, maintainer decision on #174):** the manifest states, per chain, the addresses that are indexed now and the start block of each. Publication writes them from the registry. Segments of a contract that left the registry stay valid, immutable and served. They are not rewritten or removed.
+
 ### f. File format, manifest, and cut
 
 The manifest in git is the trust anchor. For each segment it records chain, inclusive range, address set, format version, byte size, and SHA-256. Restore checks every byte against that record before the process serves.
@@ -263,6 +265,8 @@ The eRPC row's `upper.exactBlock` and `headLagToleranceBlocks` are the newest cu
 Segment files are public GitHub release assets of this repository. The manifest names the asset and the digest.
 
 **Correction (2026-12-22, maintainer decision on #174):** the manifest also records the two dumps of the newest publication, `kargain_svm_raw` and `kargain_metadata`: store, format version, byte size, SHA-256, and asset. Without that record restore cannot check them.
+
+**Correction (2026-12-25, maintainer decision on #174):** the cut of a chain is the lowest contiguous covered end over the addresses the manifest states for that chain, each counted from its own start. An address that is not in that list does not bound the cut. Every registry address, with its start, is in the list and is covered from its start through the cut.
 
 ### g. Publication path
 
@@ -368,4 +372,4 @@ Keeping the Tenderly protected rows as the history source. A cold backfill of th
 
 ## Status
 
-Accepted (2026-12-22). The corrections dated 2026-12-22 are the maintainer decision on #174.
+Accepted (2026-12-22). The corrections dated 2026-12-22 and 2026-12-25 are the maintainer decisions on #174.

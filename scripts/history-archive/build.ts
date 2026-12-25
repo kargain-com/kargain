@@ -17,6 +17,7 @@
  */
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 
 import {
@@ -35,6 +36,7 @@ import { commercialErpcGetLogsMaxAllowedRange } from "../../lib/architecture/erp
 import { probeErpcUpstreamTableForChain } from "../lib/ponder-rpc-probe.ts";
 import {
   productionRowScanRange,
+  assertBatchFromOneNode,
   readBlock,
   readChainId,
   readTagNumber,
@@ -153,7 +155,10 @@ async function buildChain(opts: {
   const { chain, manifest } = opts;
   const { chosen, report } = await measuredPrimaries(chain.chainId);
   const primary = chosen.source;
+  const probeAddress = chain.addresses[0]?.address;
+  if (!probeAddress) throw new Error(`chain ${chain.chainId}: the registry indexes no address`);
   const finalized = await readTagNumber(primary, "finalized");
+  await assertBatchFromOneNode(primary, probeAddress, finalized);
   const end = opts.to === undefined ? finalized : Math.min(opts.to, finalized);
   let seed: ChainSource | undefined;
   if (opts.seedUrl) {
@@ -162,12 +167,13 @@ async function buildChain(opts: {
     if (seedChain !== chain.chainId) {
       throw new Error(`--seed for chain ${chain.chainId} answers chain ${seedChain}`);
     }
+    await assertBatchFromOneNode(seed, probeAddress, finalized);
   }
 
   const groups = new Map<number, string[]>();
-  for (const address of chain.addresses) {
-    const covered = historyArchiveCoveredEnd(manifest, chain.chainId, address, chain.startBlock);
-    groups.set(covered, [...(groups.get(covered) ?? []), address]);
+  for (const entry of chain.addresses) {
+    const covered = historyArchiveCoveredEnd(manifest, chain.chainId, entry.address, entry.startBlock);
+    groups.set(covered, [...(groups.get(covered) ?? []), entry.address]);
   }
 
   const summary: ChainSummary = {
@@ -250,6 +256,14 @@ function releaseTag(shas: readonly string[]): string {
   return `history-archive-${sha256Hex(Buffer.from([...shas].sort().join("\n"))).slice(0, 12)}`;
 }
 
+/** Exit code of a build: 1 when the seed check or the manifest check has a defect. */
+export function historyArchiveBuildExitCode(
+  seedDefects: readonly string[],
+  manifestDefects: readonly string[],
+): 0 | 1 {
+  return seedDefects.length > 0 || manifestDefects.length > 0 ? 1 : 0;
+}
+
 async function main(): Promise<void> {
   const { values } = parseArgs({
     options: {
@@ -309,7 +323,15 @@ async function main(): Promise<void> {
     ...b.record,
     asset: { tag, name: b.name },
   }));
+  const builtChains = new Set(registry.map((c) => c.chainId));
   const candidate: HistoryArchiveManifest = {
+    chains: [
+      ...manifest.chains.filter((c) => !builtChains.has(c.chainId)),
+      ...registry.map((c) => ({
+        chainId: c.chainId,
+        addresses: c.addresses.map((a) => ({ address: a.address, startBlock: a.startBlock })),
+      })),
+    ].sort((a, b) => a.chainId - b.chainId),
     segments: [...manifest.segments, ...segments],
     dumps: exportContents
       ? dumps.map((d) => ({ ...d.record, asset: { tag, name: d.asset.name } }))
@@ -321,14 +343,20 @@ async function main(): Promise<void> {
     verifyDump(d.asset.bytes, { ...d.record, asset: { tag, name: d.asset.name } });
   }
   const checks: Record<string, unknown> = { segmentsLoaded: loaded.length };
+  const seedDefects: string[] = [];
   if (exportContents) {
     const seed = seedCheckDefects(loaded, exportContents, registry);
     checks.seed = seed;
-    if (seed.defects.length > 0 && values.publish) {
-      throw new Error(`seed check failed: ${seed.defects.join("; ")}`);
-    }
+    seedDefects.push(...seed.defects);
+  } else {
+    checks.seed = "not checked";
+    checks.dumps = "not checked";
   }
-  const defects = historyArchiveManifestDefects(candidate, narrowed ? registry : historyArchiveRegistry());
+  const defects = historyArchiveManifestDefects(
+    candidate,
+    narrowed ? registry : historyArchiveRegistry(),
+    { dumps: exportContents ? "required" : "not-checked" },
+  );
   checks.manifestDefects = defects;
 
   mkdirSync(out, { recursive: true });
@@ -361,9 +389,14 @@ async function main(): Promise<void> {
     )}\n`,
   );
 
+  const exitCode = historyArchiveBuildExitCode(seedDefects, defects);
+  if (exitCode !== 0) {
+    process.exitCode = exitCode;
+    if (!values.publish) return;
+    throw new Error(`check failed: ${[...seedDefects, ...defects].join("; ")}`);
+  }
   if (!values.publish) return;
   if (built.length === 0) throw new Error("nothing to publish: the manifest already covers the registry");
-  if (defects.length > 0) throw new Error(`manifest check failed: ${defects.join("; ")}`);
   await publishHistoryArchive({
     tag,
     assets: [
@@ -375,7 +408,10 @@ async function main(): Promise<void> {
   });
 }
 
-main().catch((err: unknown) => {
-  process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
-  process.exitCode = 1;
-});
+const invoked = process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (invoked) {
+  main().catch((err: unknown) => {
+    process.stderr.write(`${err instanceof Error ? err.message : String(err)}\n`);
+    process.exitCode = 1;
+  });
+}

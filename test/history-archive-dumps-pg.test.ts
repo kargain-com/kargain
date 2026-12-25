@@ -171,7 +171,7 @@ function manifestFor(dumps: Map<HistoryArchiveDumpStore, Buffer>): HistoryArchiv
     sha256: sha256Hex(bytes),
     asset: { tag: "history-archive-test", name: `dump-${store}.ndjson` },
   }));
-  return { segments: [], dumps: records };
+  return { chains: [], segments: [], dumps: records };
 }
 
 function readerOf(dumps: Map<HistoryArchiveDumpStore, Buffer>) {

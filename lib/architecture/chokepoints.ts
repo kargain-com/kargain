@@ -1297,7 +1297,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "history-archive-manifest",
     owner: "lib/history-archive/manifest.ts · scripts/history-archive/manifest-check.ts",
-    rule: "The committed manifest is the trust anchor of the history archive (ADR 0023 §f): segment and dump records only; the cut per chain is the lowest end of contiguous coverage over the chain's registry addresses from the chain start (historyArchiveCut); the module imports nothing and stays outside the Ponder closures; publication rewrites only its literal",
+    rule: "The committed manifest is the trust anchor of the history archive (ADR 0023 §f, correction 2026-12-25): segment and dump records, and per chain the addresses indexed now with the start of each; the cut per chain is the lowest end of contiguous coverage over those addresses, each from its own start (historyArchiveCut); a retired address does not bound the cut; the module imports nothing and stays outside the Ponder closures; publication rewrites only its literal",
     guardTests: [
       "history-archive-manifest-policy.test.ts",
       "history-archive-closure-policy.test.ts",

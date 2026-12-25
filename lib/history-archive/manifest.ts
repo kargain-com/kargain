@@ -1,8 +1,9 @@
 /**
  * Sole owner of the Kargain history archive manifest (ADR 0023 §f): the
- * segment list, the dump records of the newest publication, and the cut per
- * chain. The manifest in git is the trust anchor; restore checks every byte
- * against these records before the archive serves.
+ * segment list, the dump records of the newest publication, the addresses
+ * indexed now with the start block of each, and the cut per chain. The
+ * manifest in git is the trust anchor; restore checks every byte against
+ * these records before the archive serves.
  *
  * This file imports nothing, so the eRPC TypeScript entry can mount it as one
  * more file. `pnpm history-archive:build --publish` rewrites the literal at
@@ -40,7 +41,26 @@ export type HistoryArchiveDumpRecord = {
   asset: HistoryArchiveAsset;
 };
 
+/** One address indexed now, with the block Ponder starts it from (ADR 0023 §e and §f, correction 2026-12-25). */
+export type HistoryArchiveIndexedAddress = {
+  /** Lowercase hex. */
+  address: string;
+  startBlock: number;
+};
+
+/**
+ * The addresses indexed now on one chain, written by publication from the
+ * registry. Only these addresses bound the cut. An address that left the
+ * registry keeps its segments; they no longer bound the cut.
+ */
+export type HistoryArchiveChainRecord = {
+  chainId: number;
+  /** Sorted by address. */
+  addresses: readonly HistoryArchiveIndexedAddress[];
+};
+
 export type HistoryArchiveManifest = {
+  chains: readonly HistoryArchiveChainRecord[];
   segments: readonly HistoryArchiveSegmentRecord[];
   dumps: readonly HistoryArchiveDumpRecord[];
 };
@@ -52,21 +72,6 @@ function chainSegments(
   return manifest.segments
     .filter((s) => s.chainId === chainId)
     .sort((a, b) => a.fromBlock - b.fromBlock || a.toBlock - b.toBlock);
-}
-
-/**
- * Lowest block any segment of the chain starts at. Every address of the chain
- * is covered from this block. Throws when the chain has no segment.
- */
-export function historyArchiveChainStart(
-  manifest: HistoryArchiveManifest,
-  chainId: number,
-): number {
-  const segments = chainSegments(manifest, chainId);
-  if (segments.length === 0) {
-    throw new Error(`history archive: chain ${chainId} has no segment`);
-  }
-  return segments[0]!.fromBlock;
 }
 
 /**
@@ -89,51 +94,55 @@ export function historyArchiveCoveredEnd(
   return end;
 }
 
-/** Every address any segment of the chain names, sorted. */
-export function historyArchiveChainAddresses(
+/** The chain record of `chainId`, or undefined when the manifest states none. */
+export function historyArchiveChain(
   manifest: HistoryArchiveManifest,
   chainId: number,
-): string[] {
-  const out = new Set<string>();
-  for (const segment of chainSegments(manifest, chainId)) {
-    for (const address of segment.addresses) out.add(address);
-  }
-  return [...out].sort();
+): HistoryArchiveChainRecord | undefined {
+  return manifest.chains.find((c) => c.chainId === chainId);
 }
 
 /**
- * Newest cut of a chain: the last block up to which every address of the
- * chain is covered from the chain start with no gap. A chain without that
- * coverage has no cut, and the lookup throws.
+ * Newest cut of a chain: the last block up to which every address indexed now
+ * is covered from its own start with no gap. An address that is not in the
+ * chain record does not bound the cut. A chain without that coverage has no
+ * cut, and the lookup throws.
  */
 export function historyArchiveCut(
   manifest: HistoryArchiveManifest,
   chainId: number,
 ): number {
-  const start = historyArchiveChainStart(manifest, chainId);
-  let cut = Number.POSITIVE_INFINITY;
-  for (const address of historyArchiveChainAddresses(manifest, chainId)) {
-    const end = historyArchiveCoveredEnd(manifest, chainId, address, start);
-    if (end < cut) cut = end;
+  const chain = historyArchiveChain(manifest, chainId);
+  if (!chain || chain.addresses.length === 0) {
+    throw new Error(`history archive: chain ${chainId} has no cut (the manifest states no indexed address)`);
   }
-  if (!Number.isFinite(cut) || cut < start) {
-    throw new Error(
-      `history archive: chain ${chainId} has no cut (an address is not covered from block ${start})`,
-    );
+  let cut = Number.POSITIVE_INFINITY;
+  let floor = 0;
+  for (const entry of chain.addresses) {
+    const end = historyArchiveCoveredEnd(manifest, chainId, entry.address, entry.startBlock);
+    if (end < entry.startBlock) {
+      throw new Error(
+        `history archive: chain ${chainId} has no cut (${entry.address} is not covered from block ${entry.startBlock})`,
+      );
+    }
+    if (end < cut) cut = end;
+    if (entry.startBlock > floor) floor = entry.startBlock;
+  }
+  if (!Number.isFinite(cut) || cut < floor) {
+    throw new Error(`history archive: chain ${chainId} has no cut`);
   }
   return cut;
 }
 
-/** Chain ids that hold at least one segment, ascending. */
+/** Chain ids the manifest states, ascending. */
 export function historyArchiveChainIds(
   manifest: HistoryArchiveManifest,
 ): number[] {
-  return [...new Set(manifest.segments.map((s) => s.chainId))].sort(
-    (a, b) => a - b,
-  );
+  return [...new Set(manifest.chains.map((c) => c.chainId))].sort((a, b) => a - b);
 }
 
 export const HISTORY_ARCHIVE_MANIFEST: HistoryArchiveManifest = {
+  "chains": [],
   "segments": [],
   "dumps": []
 };

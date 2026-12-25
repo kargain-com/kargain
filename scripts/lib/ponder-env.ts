@@ -322,29 +322,50 @@ export function buildPonderRuntime() {
 }
 
 /**
+ * Registry contracts indexed by Ponder for a commercial chain, each with the
+ * block Ponder starts it from (required trio + present optionals).
+ */
+export function commercialPonderRegistryContracts(
+  chainId: number,
+): { address: `0x${string}`; startBlock: number }[] {
+  if (chainId !== SEPOLIA_CHAIN_ID && chainId !== SPOKE_CHAIN_ID) {
+    throw new Error(`Unsupported commercial Ponder chain id: ${chainId}`);
+  }
+  const bundle = ponderAddressesFromStack(resolveCommercialStack(chainId));
+  const contracts: { key: ContractBlockKey; address: `0x${string}` }[] = [
+    { key: "karPassport", address: bundle.karPassport },
+    { key: "karProPass", address: bundle.karProPass },
+    { key: "karProStaking", address: bundle.karProStaking },
+  ];
+  if (bundle.bridgeGateway) {
+    contracts.push({ key: "bridgeGateway", address: bundle.bridgeGateway });
+  }
+  if (bundle.fixedPriceConsignment) {
+    contracts.push({
+      key: "fixedPriceConsignment",
+      address: bundle.fixedPriceConsignment,
+    });
+  }
+  if (bundle.ascendingConsignment) {
+    contracts.push({
+      key: "ascendingConsignment",
+      address: bundle.ascendingConsignment,
+    });
+  }
+  return contracts.map((c) => ({
+    address: c.address,
+    startBlock: commercialContractStartBlock(chainId, c.key),
+  }));
+}
+
+/**
  * Registry contract addresses indexed by Ponder for a commercial chain
  * (required trio + present optionals). Used by the RPC capability probe.
  */
 export function commercialPonderRegistryAddresses(
   chainId: number,
 ): `0x${string}`[] {
-  if (chainId !== SEPOLIA_CHAIN_ID && chainId !== SPOKE_CHAIN_ID) {
-    throw new Error(`Unsupported commercial Ponder chain id: ${chainId}`);
-  }
-  const bundle = ponderAddressesFromStack(resolveCommercialStack(chainId));
-  const addresses: `0x${string}`[] = [
-    bundle.karPassport,
-    bundle.karProPass,
-    bundle.karProStaking,
-  ];
-  if (bundle.bridgeGateway) addresses.push(bundle.bridgeGateway);
-  if (bundle.fixedPriceConsignment) {
-    addresses.push(bundle.fixedPriceConsignment);
-  }
-  if (bundle.ascendingConsignment) {
-    addresses.push(bundle.ascendingConsignment);
-  }
-  return addresses;
+  return commercialPonderRegistryContracts(chainId).map((c) => c.address);
 }
 
 /**

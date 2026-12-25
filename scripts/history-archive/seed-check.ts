@@ -7,9 +7,11 @@ import type { HistoryArchiveRegistryChain } from "./manifest-check.ts";
 import type { LoadedSegment } from "./segment-format.ts";
 
 /**
- * Seed check (ADR 0023 §g): every cached log of the registry addresses inside
- * a new segment is in the archive, and every cached block hash inside a new
- * segment matches. Refuses an empty comparison.
+ * Seed check (ADR 0023 §g): every cached log of an address indexed now, inside
+ * a new segment, is in the archive, and the cached hash of every block that
+ * holds such a log matches. A cached block that holds no compared log is not
+ * compared: after a replacement it may belong to a contract that left the
+ * registry. Refuses an empty comparison.
  */
 export function seedCheckDefects(
   segments: readonly LoadedSegment[],
@@ -19,7 +21,10 @@ export function seedCheckDefects(
   const defects: string[] = [];
   let comparedLogs = 0;
   let comparedBlocks = 0;
-  const registryAddresses = new Map(registry.map((r) => [r.chainId, new Set(r.addresses)]));
+  const registryAddresses = new Map(
+    registry.map((r) => [r.chainId, new Set(r.addresses.map((a) => a.address))]),
+  );
+  const comparedBlockKeys = new Set<string>();
   for (const log of cache.cacheLogs) {
     const address = log.address.toLowerCase();
     if (!registryAddresses.get(log.chainId)?.has(address)) continue;
@@ -32,6 +37,7 @@ export function seedCheckDefects(
     );
     if (!segment) continue;
     comparedLogs += 1;
+    comparedBlockKeys.add(`${log.chainId}:${log.blockNumber}`);
     const held = segment.logs.find(
       (l) => l.blockNumber === log.blockNumber && l.logIndex === log.logIndex,
     );
@@ -48,6 +54,7 @@ export function seedCheckDefects(
     }
   }
   for (const block of cache.cacheBlocks) {
+    if (!comparedBlockKeys.has(`${block.chainId}:${block.number}`)) continue;
     const segment = segments.find(
       (s) =>
         s.record.chainId === block.chainId &&

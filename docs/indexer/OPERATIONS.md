@@ -200,7 +200,7 @@ The pinned eRPC image is distroless (no in-container HTTP client); Compose start
 
 ### History archive publication (ADR 0023)
 
-The history archive holds what the public endpoints no longer serve: raw node logs and full blocks from each commercial EVM chain start up to its cut, and the two store dumps (`kargain_svm_raw`, `kargain_metadata`). The committed manifest is the trust anchor; release assets are only bytes checked against it.
+The history archive holds what the public endpoints no longer serve: raw node logs and full blocks from each indexed address's own start up to the chain's cut, and the two store dumps (`kargain_svm_raw`, `kargain_metadata`). The committed manifest is the trust anchor; release assets are only bytes checked against it. The cut follows the addresses indexed now. A contract that left the registry keeps its segments; they no longer bound the cut.
 
 | Fact | Owner |
 |------|--------|
@@ -227,7 +227,7 @@ The history archive holds what the public endpoints no longer serve: raw node lo
      --seed <chainId>=<endpoint> --export export.ndjson
    ```
 
-   The build measures each primary's floor in the run, reads below the lowest floor from the seed, and fails on any gap: a block or log the source does not serve after the scan, a rate limit still refused after the bounded retries, a seed check that compares nothing. It writes the segments, the two dumps and `manifest.json` into `--out` and prints a summary.
+   The build measures each primary's floor in the run, reads below the lowest floor from the seed, and fails on any gap: a window whose last block the answering node does not serve, a block or log the source does not serve after the scan, a rate limit still refused after the bounded retries, a seed check that compares nothing. It writes the segments, the two dumps and `manifest.json` into `--out`, prints a summary, and exits non-zero when the seed check or the manifest check has a defect. Without `--export` the summary reports the dumps and the seed check as not checked.
 3. Restore drill on an empty local database from the build output: `pnpm history-archive:restore-dumps --manifest <dir>/manifest.json --assets-dir <dir>`.
 4. Publish: the same command with `--publish`. It uploads the assets to a release that is never marked latest, downloads each asset back and compares its digest, then opens a pull request that changes only the manifest literal. Nothing is served until that pull request is merged.
 

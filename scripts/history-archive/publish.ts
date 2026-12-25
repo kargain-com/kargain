@@ -87,6 +87,10 @@ export async function publishHistoryArchive(opts: {
 
     const branch = `history-archive/${tag}`;
     if (succeeds("gh", ["pr", "view", branch])) {
+      const state = run("gh", ["pr", "view", branch, "--json", "state", "-q", ".state"]).trim();
+      if (state !== "OPEN") {
+        throw new Error(`pull request for ${branch} is ${state}, not open`);
+      }
       process.stdout.write(`${run("gh", ["pr", "view", branch, "--json", "url", "-q", ".url"])}`);
       return;
     }

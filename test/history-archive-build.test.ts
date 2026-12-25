@@ -17,6 +17,7 @@ import {
   productionRowScanRange,
   RATE_LIMIT_RETRY_DELAYS_MS,
   readBlock,
+  assertBatchFromOneNode,
   scanShare,
 } from "../scripts/history-archive/chain-source.ts";
 import type { SourceDeps } from "../scripts/history-archive/chain-source.ts";
@@ -34,8 +35,18 @@ type Handler = (method: string, params: unknown[]) => { status?: number; body: u
 function fakeDeps(handler: Handler, delays: number[] = []): SourceDeps {
   return {
     fetch: (async (_url: string, init?: RequestInit) => {
-      const req = JSON.parse(String(init?.body)) as { method: string; params: unknown[] };
-      const { status, body } = handler(req.method, req.params);
+      const parsed = JSON.parse(String(init?.body)) as
+        | { id?: number; method: string; params: unknown[] }
+        | { id?: number; method: string; params: unknown[] }[];
+      if (Array.isArray(parsed)) {
+        const answers = parsed.map((req) => {
+          const { status, body } = handler(req.method, req.params);
+          return { status: status ?? 200, body: { ...(body as object), id: req.id } };
+        });
+        const status = answers.find((a) => a.status !== 200)?.status ?? 200;
+        return new Response(JSON.stringify(answers.map((a) => a.body)), { status });
+      }
+      const { status, body } = handler(parsed.method, parsed.params);
       return new Response(JSON.stringify(body), { status: status ?? 200 });
     }) as typeof globalThis.fetch,
     delay: async (ms) => {
@@ -55,13 +66,54 @@ describe("history archive build sources", () => {
   });
 
   it("no silent gap: the lowest block refused after the scan fails the run", async () => {
-    let blockReads = 0;
+    let fromReads = 0;
     const deps = fakeDeps((method, params) => {
       if (method === "eth_getLogs") return { body: { result: [] } };
-      blockReads += 1;
-      return { body: { result: blockReads === 1 ? block(Number.parseInt(String(params[0]), 16)) : null } };
+      const n = Number.parseInt(String(params[0]), 16);
+      if (n === 100) {
+        fromReads += 1;
+        return { body: { result: fromReads === 1 ? block(100) : null } };
+      }
+      return { body: { result: block(n) } };
     });
     await assert.rejects(scanShare(SOURCE, [ADDRESS], 100, 199, 1_000, deps), /block 100 was not served/);
+  });
+
+  it("a batch whose logs call does not hold the block its header serves is refused", async () => {
+    const deps = fakeDeps((method, params) => {
+      if (method === "eth_getLogs") {
+        return { body: { error: { code: -32000, message: "block is beyond the latest block of this node" } } };
+      }
+      return { body: { result: block(Number.parseInt(String(params[0]), 16)) } };
+    });
+    await assert.rejects(assertBatchFromOneNode(SOURCE, ADDRESS, 199, deps), /beyond the latest block/);
+    await assertBatchFromOneNode(
+      SOURCE,
+      ADDRESS,
+      199,
+      fakeDeps((method, params) => ({
+        body: { result: method === "eth_getLogs" ? [] : block(Number.parseInt(String(params[0]), 16)) },
+      })),
+    );
+  });
+
+  it("a window answered by a node behind its last block fails the run", async () => {
+    // Two nodes behind one URL. The batch of a window is answered by one node.
+    // The node behind returns an empty log array and does not hold the window's last block.
+    let batches = 0;
+    const deps = fakeDeps((method, params) => {
+      if (method === "eth_getLogs") {
+        batches += 1;
+        return { body: { result: [] } };
+      }
+      const n = Number.parseInt(String(params[0]), 16);
+      if (batches > 0 && n === 199) return { body: { result: null } };
+      return { body: { result: block(n) } };
+    });
+    await assert.rejects(
+      scanShare(SOURCE, [ADDRESS], 100, 199, 1_000, deps),
+      /block 199 was not served with the window/,
+    );
   });
 
   it("no silent gap: a pruned share fails before the scan", async () => {
@@ -145,7 +197,12 @@ describe("history archive seed check", () => {
   const manifest = JSON.parse(readFileSync(path.join(FIXTURES, "manifest.json"), "utf8")) as HistoryArchiveManifest;
   const record = manifest.segments[0]!;
   const segment = loadSegment(readFileSync(path.join(FIXTURES, record.asset.name)), record);
-  const registry = [{ chainId: 84532, startBlock: record.fromBlock, addresses: record.addresses }];
+  const registry = [
+    {
+      chainId: 84532,
+      addresses: record.addresses.map((address) => ({ address, startBlock: record.fromBlock })),
+    },
+  ];
   const held = segment.logs[0]!;
   const cachedLog = {
     chainId: 84532,
@@ -185,6 +242,27 @@ describe("history archive seed check", () => {
   it("an empty comparison is red, never green", () => {
     const result = seedCheckDefects([segment], { cacheLogs: [], cacheBlocks: [] }, registry);
     assert.deepEqual(result.defects, ["seed check compared no cached log"]);
+  });
+
+  it("a cached block that holds no compared log is not compared", () => {
+    const result = seedCheckDefects(
+      [segment],
+      {
+        cacheLogs: [cachedLog],
+        cacheBlocks: [cachedBlock, { chainId: 84532, number: record.fromBlock, hash: `0x${"2".repeat(64)}` }],
+      },
+      registry,
+    );
+    assert.deepEqual(result, { defects: [], comparedLogs: 1, comparedBlocks: 1 });
+  });
+});
+
+describe("history archive build exit", () => {
+  it("a clean check exits 0 and a seed or manifest defect exits 1", async () => {
+    const { historyArchiveBuildExitCode } = await import("../scripts/history-archive/build.ts");
+    assert.equal(historyArchiveBuildExitCode([], []), 0);
+    assert.equal(historyArchiveBuildExitCode(["seed check compared no cached log"], []), 1);
+    assert.equal(historyArchiveBuildExitCode([], ["dumps: 0 records for kargain_svm_raw, expected 1"]), 1);
   });
 });
 
