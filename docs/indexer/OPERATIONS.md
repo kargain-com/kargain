@@ -16,7 +16,7 @@ A change to `ponder.schema.ts`, an indexed handler, the registry (`COMMERCIAL_AC
 | Eth contracts | `COMMERCIAL_ACTIVE[11155111]` / SPEC I.9.2 — `indexFromBlock` **11591966** |
 | Solana | `COMMERCIAL_ACTIVE[2000040168]` — start cursor `min(blocks.*)` (staking floor **490463509**); writer = `svm-ingest` |
 | Start blocks | `COMMERCIAL_ACTIVE[chainId].blocks.*` only (ADR 0016 §a); no env key |
-| Hub / Eth RPC | Compose service `erpc` (ADR 0022) — writer URLs from [`erpc-writer-transport.ts`](../../lib/architecture/erpc-writer-transport.ts); upstreams in [`erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts). Admit with `pnpm erpc:upstream-probe` |
+| Hub / Eth RPC | Compose service `erpc` (ADR 0025) — writer URLs from [`erpc-writer-transport.ts`](../../lib/architecture/erpc-writer-transport.ts); upstreams in [`erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts). Admit with `pnpm erpc:upstream-probe` |
 | Address resolution | Per-chain `COMMERCIAL_ACTIVE` in git (`lib/web3/commercial-active.ts`) only; `deployments/<chainId>.json` is never read by the indexer |
 | Ponder deploy | Deploy Ponder workflow → [`scripts/ponder-deploy.sh`](../../scripts/ponder-deploy.sh) (no manual `docker compose build ponder`) |
 | Writer | `kargain-ponder:writer`; its schema is the image's `ENV DATABASE_SCHEMA`; record in `/opt/kargain/.ponder-deploy/state.json` |
@@ -155,7 +155,7 @@ Rollback (canonical detail: [ops/deploys/s9-b-solana-cutover.md](../ops/deploys/
 4. A later intentional rebuild (drop both SVM schemas, restart from evidence `min(deploySlot)`) is a new enable — not rollback.
 
 
-### Commercial RPC (eRPC — ADR 0022)
+### Commercial RPC (eRPC — ADR 0025)
 
 The writer reaches public keyless RPCs only through the Compose `erpc` service on the internal `kargain` network (no host publish).
 
@@ -178,7 +178,7 @@ docker compose exec ponder wget -qO- "http://erpc:4000/healthcheck?eval=any:init
 docker compose exec ponder wget -qO- http://erpc:4001/metrics | head
 ```
 
-The pinned eRPC image is distroless (no in-container HTTP client); Compose starts `ponder` after `erpc` with `depends_on: service_started`. The **deploy** owns reconcile/recreate/health for `erpc` (ADR 0016 §h / ADR 0022 §h / #138): on every deploy **and** rollback, before writer preflight (or the rollback switch), it runs `compose up -d --no-build erpc` when the configuration identity matches (Compose applies service-definition drift and restarts a stopped container), or `--force-recreate` when the identity differs; observation is **running** state; then it waits until every commercial `GET /main/evm/<chainId>/healthcheck` returns 200, and prints `deploy_evidence erpc=<digest> action=…`. A writer `outcome=unchanged` never skips that step.
+The pinned eRPC image is distroless (no in-container HTTP client); Compose starts `ponder` after `erpc` with `depends_on: service_started`. The **deploy** owns reconcile/recreate/health for `erpc` (ADR 0016 §h / ADR 0025 §g / #138): on every deploy **and** rollback, before writer preflight (or the rollback switch), it runs `compose up -d --no-build erpc` when the configuration identity matches (Compose applies service-definition drift and restarts a stopped container), or `--force-recreate` when the identity differs; observation is **running** state; then it waits until every commercial `GET /main/evm/<chainId>/healthcheck` returns 200, and prints `deploy_evidence erpc=<digest> action=…`. A writer `outcome=unchanged` never skips that step.
 
 **Cutover (ordered — do not reverse steps 2 and 3):**
 
@@ -197,50 +197,6 @@ The pinned eRPC image is distroless (no in-container HTTP client); Compose start
 3. **Merge / deploy** so the writer is recreated through Compose `erpc`. Wiring `erpc-writer-transport` into `ponder-env` is an indexing-identity change: the deploy switches schema once and backfills (ADR 0016).
 4. **Verify tip:** `/status` vs a public tip; `/ready` returns 200.
 5. **Rollback:** previous writer tag (ADR 0016) **together with** the `.env` backup from step 1 — never one without the other.
-
-### History archive publication (ADR 0023)
-
-The history archive holds what the public endpoints no longer serve: raw node logs and full blocks from each indexed address's own start up to the chain's cut, and the two store dumps (`kargain_svm_raw`, `kargain_metadata`). The committed manifest is the trust anchor; release assets are only bytes checked against it. The cut follows the addresses indexed now. A contract that left the registry keeps its segments; they no longer bound the cut.
-
-| Fact | Owner |
-|------|--------|
-| Manifest records, cut per chain | [`lib/history-archive/manifest.ts`](../../lib/history-archive/manifest.ts) · rules [`scripts/history-archive/manifest-check.ts`](../../scripts/history-archive/manifest-check.ts) |
-| Segment format (one loader) | [`scripts/history-archive/segment-format.ts`](../../scripts/history-archive/segment-format.ts) |
-| Served set, atomic switch | [`scripts/history-archive/served-set.ts`](../../scripts/history-archive/served-set.ts) |
-| Archive server | [`scripts/history-archive/server.ts`](../../scripts/history-archive/server.ts) |
-| Published store columns, export, dump restore | [`scripts/history-archive/dump-format.ts`](../../scripts/history-archive/dump-format.ts) · [`export-snapshot.ts`](../../scripts/history-archive/export-snapshot.ts) · [`dump-restore.ts`](../../scripts/history-archive/dump-restore.ts) |
-
-**Publish (maintainer only).**
-
-1. Export, read-only, in the deploy tooling service:
-
-   ```bash
-   docker compose --profile deploy run --rm -T ponder-deploy \
-     node --import tsx scripts/history-archive/export.ts > export.ndjson
-   ```
-
-   The export fails on any table or column ADR 0023 §l does not list, and on a URL in an `ingest_refusal.detail`. It skips the retired `kargain_svm_raw.metadata_snapshot` by name and says so on standard error.
-2. Build and check without publishing, with a seed endpoint for each chain whose primaries do not reach its start (the seed is never written into the repository):
-
-   ```bash
-   pnpm history-archive:build --out <dir outside the repository> \
-     --seed <chainId>=<endpoint> --export export.ndjson
-   ```
-
-   The build measures each primary's floor in the run, reads below the lowest floor from the seed, and reads each block range of a chain at most once. The first segment of a chain begins at the chain start. A source is scanned only when repeated requests answer an array for a held block and a JSON-RPC error for a block 10 000 past the highest latest seen. That distance is past the latest spreads of 62 blocks on the Base seed, 20 on publicnode, and 1 on sentio. The unheld block is asked 16 times; one array refuses the source. If one node in four answers an array, the chance that all 16 answers are refusals is `(3/4)^16`, about 1%. A window has one retry bound: any failed or missing answer is asked again, and a log outside the request or a removed log fails at once. It writes the segments, the two dumps and `manifest.json` into `--out`, prints a summary, and exits non-zero when the seed check or the manifest check has a defect. Without `--export` the summary reports the dumps and the seed check as not checked. A rerun with the same `--out` continues from the last proven window and prints that progress. Progress belongs to a chain, an address set, a start and an end block; another admitted source or a moved floor does not discard a proven window. A continued run reuses the recorded end block of the whole build.
-3. Restore drill on an empty local database from the build output: `pnpm history-archive:restore-dumps --manifest <dir>/manifest.json --assets-dir <dir>`.
-4. Publish the drilled output. This command reads `--out` and `--export`, checks the digests, the registry, the committed manifest and the seed, and uploads those same bytes. It does not scan. A publication that stops half way is repeated from the same `--out`.
-
-   ```bash
-   pnpm history-archive:build --out <dir outside the repository> \
-     --export export.ndjson --publish
-   ```
-
-   It uploads the assets to a release that is never marked latest, downloads each asset back and compares its digest, then opens a pull request that changes only the manifest literal. Nothing is served until that pull request is merged.
-
-**Restore on a server.** `pnpm history-archive:restore --store <dir>` downloads the assets the committed manifest names, verifies each with the loader, writes the new set beside the old one and switches the `current` link in one rename. A failed restore leaves the previous set served. `pnpm history-archive:serve --store <dir> --port <port>` serves only the verified set and refuses everything else with `requested data is not available`; `GET /health` returns the manifest digest, the cuts and the served and refused request counts.
-
-**Dump restore** runs before `svm-ingest` and `metadata-capture` start: `pnpm history-archive:restore-dumps` (database from `DATABASE_URL`). Both dumps are verified before any write. A store that already holds rows is never changed and is reported as `kept`.
 
 ### Start blocks and addresses
 
@@ -580,14 +536,14 @@ Local agent auction lifecycle (chain + Ponder phase polls) is covered by `./scri
 
 | Symptom | Action |
 |---------|--------|
-| `eth_getLogs` window rejected / rate limits through eRPC | Run `pnpm erpc:upstream-probe`; check eRPC `/healthcheck`; adjust upstream table / floors in git (ADR 0022) |
+| `eth_getLogs` window rejected / rate limits through eRPC | Run `pnpm erpc:upstream-probe`; check eRPC `/healthcheck`; adjust upstream table / floors in git (ADR 0025) |
 | Upstream `history_pruned` / `budget_exhausted` / `unreachable` / `window_rejected` / `silent_prune` / `rate_limited` | Edit [`erpc-upstream-config.ts`](../../lib/architecture/erpc-upstream-config.ts); re-admit with `pnpm erpc:upstream-probe`; deploy recreates `erpc` from the configuration identity (#138). From the eRPC cause tree: `budget_exhausted` = any asked upstream hit a budget rule; `history_pruned` = every asked upstream answered missing/below-floor; `unreachable` = a history peer failed on transport (not missing history). ADR 0013 `rate_limited` = tip contention without budget causes (does not refuse) |
 | `Unable to find available JSON-RPC provider` | eRPC has no healthy upstream for that request; check `docker compose logs erpc` and `/healthcheck` |
 | `Cannot read properties of undefined (reading 'id')` in handlers | Ensure image has `context.chain.id` indexing (not `event.chain`) — pull + rebuild |
 | `MigrationError` / "different Ponder app" | The schema was written by another identity — a defect of ADR 0016 §a (a server env key or untracked file changed `build_id`). Do not drop the schema; check the preflight refusals and `deploy_evidence` lines, then roll back by dispatch |
 | `deploy_state_invalid: <detail>` | Nothing changed. Compare `.ponder-deploy/state.json` with `docker inspect` of `kargain-ponder:writer` and the container; restore the observed state, then re-run |
 | `deploy_return_failed` | `switching` stays set; the next run repeats the return. Inspect `docker compose logs ponder` first |
-| Slow / stalled Base backfill | Confirm protected history upstreams are admitted and budgets are not spent; tip stays on primaries (ADR 0022 §d) |
+| Slow / stalled Base backfill | Confirm the protected start-window row is admitted and its budget is not spent; tip stays on primaries (ADR 0025 §d). The band between the start window and the primary floor has no production source |
 | Empty document fields / `vinCheck: unknown` | Capture has not stored the URI yet (or sandbox retention purged it). Check `GET /metadata-status` and capture `/ready`; indexing does not fetch metadata |
 | API shows v1 `passport id 0` after v2 deploy | Confirm `pnpm ponder:config` → v2 karPassport and that `COMMERCIAL_ACTIVE` on the deployed commit names it |
 | API 404 for passport | Token minted on deprecated pre-v1.1 contract — not in current index |

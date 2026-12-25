@@ -640,10 +640,9 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     id: "metadata-capture",
     owner:
       "lib/metadata-capture/run-pass.ts · lib/metadata-capture/ · metadata-capture/",
-    rule: "Sole writer of kargain_metadata; ANS-104 proof (types 3/4) before one insert; fields from parseMetadataJson/parseKarProMetadataJson only; in-memory backoff; pending URIs from every ADR 0016 owned writer schema and SVM projection; storage-row gateways only; Compose metadata-capture shares the svm-ingest image; /live+/ready only; same 64 KiB ceiling as metadata-document-read; the published dump restore (restore-store) writes only into an empty store (ADR 0023 §h)",
+    rule: "Sole writer of kargain_metadata; ANS-104 proof (types 3/4) before one insert; fields from parseMetadataJson/parseKarProMetadataJson only; in-memory backoff; pending URIs from every ADR 0016 owned writer schema and SVM projection; storage-row gateways only; Compose metadata-capture shares the svm-ingest image; /live+/ready only; same 64 KiB ceiling as metadata-document-read",
     guardTests: [
       "metadata-capture-port.test.ts",
-      "history-archive-dumps-pg.test.ts",
       "metadata-capture-uri-became-current.test.ts",
       "metadata-capture-fixtures.test.ts",
       "metadata-document-read-policy.test.ts",
@@ -882,10 +881,9 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "svm-raw-ingest",
     owner: "svm-ingest/svm-raw-writer.ts · svm-ingest/ · lib/svm/ingest-slot-discovery.ts",
-    rule: "Append-only kargain_svm_raw writes only via svm-raw-writer; projection via svm-projection-writer; provenance reads via ponder-passport-provenance; slot discovery sole owner ingest-slot-discovery (signatures→slots; getBlock only those); RPC 429 sole owner rpc-client (disableRetryOnRateLimit + with429Backoff); live poll sole owner follow-loop (serial, no setInterval overlap); svm-ingest-owned modules live under svm-ingest/ outside Ponder indexing glob; the published dump restore (restoreSvmRawStore) writes only into an empty store (ADR 0023 §h)",
+    rule: "Append-only kargain_svm_raw writes only via svm-raw-writer; projection via svm-projection-writer; provenance reads via ponder-passport-provenance; slot discovery sole owner ingest-slot-discovery (signatures→slots; getBlock only those); RPC 429 sole owner rpc-client (disableRetryOnRateLimit + with429Backoff); live poll sole owner follow-loop (serial, no setInterval overlap); svm-ingest-owned modules live under svm-ingest/ outside Ponder indexing glob",
     guardTests: [
       "svm-raw-ingest-writer-policy.test.ts",
-      "history-archive-dumps-pg.test.ts",
       "svm-raw-ingest-surface-policy.test.ts",
       "svm-projection-writer-policy.test.ts",
       "svm-metadata-snapshot-policy.test.ts",
@@ -1293,34 +1291,6 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     owner: "lib/architecture/providers.ts (PROVIDERS · PROVIDER_HOST_DEBT)",
     rule: "Every concrete http(s)/ws(s) literal in product TS, workflow YAML and tracked shell matches one registry base and sits in its owner, a recorded co-holder, or the shrink-only debt set; debt that gains or loses an entry is red; loopback exempt",
     guardTests: ["provider-host-policy.test.ts"],
-  },
-  {
-    id: "history-archive-manifest",
-    owner: "lib/history-archive/manifest.ts · scripts/history-archive/manifest-check.ts",
-    rule: "The committed manifest is the trust anchor of the history archive (ADR 0023 §f, correction 2026-12-25): segment and dump records, and per chain the addresses indexed now with the start of each; the cut per chain is the lowest end of contiguous coverage over those addresses, each from its own start (historyArchiveCut); a retired address does not bound the cut; the module imports nothing and stays outside the Ponder closures; publication rewrites only its literal",
-    guardTests: [
-      "history-archive-manifest-policy.test.ts",
-      "history-archive-closure-policy.test.ts",
-      "history-archive-build.test.ts",
-    ],
-  },
-  {
-    id: "history-archive-served-set",
-    owner:
-      "scripts/history-archive/segment-format.ts · scripts/history-archive/served-set.ts · scripts/history-archive/server.ts",
-    rule: "One segment loader for restore, server and build; the server answers only from the verified set the `current` link names (atomic switch, previous set kept on a failed restore); numbered blocks and covered logs at or below the cut, every other read refused with `requested data is not available`, never null or an empty array for data it does not hold; plain node with built-ins only",
-    guardTests: [
-      "history-archive-contract.test.ts",
-      "history-archive-segment-format.test.ts",
-      "history-archive-closure-policy.test.ts",
-    ],
-  },
-  {
-    id: "history-archive-dumps",
-    owner:
-      "scripts/history-archive/dump-format.ts · scripts/history-archive/export-snapshot.ts · scripts/history-archive/dump-restore.ts",
-    rule: "Published store columns are the ADR 0023 §l list held in dump-format; any other table or column fails the export, the retired kargain_svm_raw.metadata_snapshot is skipped by name and never read (ADR 0020); exports and dumps end with their own digest; restore verifies both dumps before any write and writes only into an empty store through the store owners, reporting a store with rows as kept",
-    guardTests: ["history-archive-dumps-pg.test.ts"],
   },
 ] as const;
 

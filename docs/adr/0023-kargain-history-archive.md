@@ -372,4 +372,4 @@ Keeping the Tenderly protected rows as the history source. A cold backfill of th
 
 ## Status
 
-Accepted (2026-12-22). The corrections dated 2026-12-22 and 2026-12-25 are the maintainer decisions on #174.
+Superseded by [0025](./0025-commercial-rpc-layer.md).

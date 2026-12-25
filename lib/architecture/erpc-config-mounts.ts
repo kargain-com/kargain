@@ -20,9 +20,6 @@ export const ERPC_CONFIG_MOUNT_PATHS = [
   "scripts/erpc-adr-evidence/config/plant-low-floor.ts",
   "scripts/erpc-adr-evidence/config/plant-empty-logs.ts",
   "scripts/erpc-adr-evidence/config/plant-cache-disabled.ts",
-  "scripts/erpc-adr-evidence/config/archive.ts",
-  "scripts/erpc-adr-evidence/config/plant-archive-latest-cut.ts",
-  "scripts/erpc-adr-evidence/config/plant-archive-tolerance-zero.ts",
 ] as const;
 
 export type ErpcConfigMountPath = (typeof ERPC_CONFIG_MOUNT_PATHS)[number];

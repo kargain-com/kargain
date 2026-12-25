@@ -62,58 +62,6 @@ services:
       HEAD_FLOOR: "59500000"
     networks: [erpc-adr]
 
-  # The real archive server on the served set written by archive-store.ts.
-  history-archive:
-    image: node:24.22.1-alpine
-    working_dir: /work
-    volumes:
-      - ../..:/work:ro
-      - ${ARCHIVE_STORE_DIR:?set ARCHIVE_STORE_DIR from erpc-adr-evidence.sh}:/store:ro
-    command:
-      [
-        "node",
-        "scripts/history-archive/server.ts",
-        "--store",
-        "/store",
-        "--port",
-        "18548",
-        "--host",
-        "0.0.0.0",
-      ]
-    # eRPC must find the archive listening when it initializes its upstreams.
-    healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "fetch('http://127.0.0.1:18548/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
-        ]
-      interval: 1s
-      timeout: 2s
-      retries: 30
-      start_period: 1s
-    ports:
-      - "127.0.0.1:18550:18548"
-    networks: [erpc-adr]
-
-  # P4 only: a stub that answers `latest` with the cut.
-  mock-archive:
-    image: node:24.22.1-alpine
-    working_dir: /work
-    volumes:
-      - ../..:/work:ro
-      - ${HIT_LOG_DIR}:/hits
-    command: ["node", "scripts/erpc-adr-evidence/mock-upstream.mjs", "archive_latest_cut"]
-    environment:
-      PORT: "18548"
-      HIT_LOG: /hits/erpc-hits.jsonl
-      HEAD_FLOOR: "59500000"
-      ARCHIVE_CUT: "59501000"
-    ports:
-      - "127.0.0.1:18548:18548"
-    networks: [erpc-adr]
-
   erpc:
     image: ${ERPC_IMAGE:?set ERPC_IMAGE from lib/architecture/erpc-pin.ts}
     working_dir: /work
@@ -133,9 +81,6 @@ services:
       - ./config/plant-low-floor.ts:/work/scripts/erpc-adr-evidence/config/plant-low-floor.ts:ro
       - ./config/plant-empty-logs.ts:/work/scripts/erpc-adr-evidence/config/plant-empty-logs.ts:ro
       - ./config/plant-cache-disabled.ts:/work/scripts/erpc-adr-evidence/config/plant-cache-disabled.ts:ro
-      - ./config/archive.ts:/work/scripts/erpc-adr-evidence/config/archive.ts:ro
-      - ./config/plant-archive-latest-cut.ts:/work/scripts/erpc-adr-evidence/config/plant-archive-latest-cut.ts:ro
-      - ./config/plant-archive-tolerance-zero.ts:/work/scripts/erpc-adr-evidence/config/plant-archive-tolerance-zero.ts:ro
     command:
       [
         "/erpc-server",
@@ -151,10 +96,6 @@ services:
         condition: service_started
       mock-head-empty:
         condition: service_started
-      mock-archive:
-        condition: service_started
-      history-archive:
-        condition: service_healthy
     ports:
       - "127.0.0.1:14000:4000"
     networks: [erpc-adr]

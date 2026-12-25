@@ -12,14 +12,11 @@ import { fileURLToPath } from "node:url";
 import {
   buildErpcConfig,
   ERPC_PROTECTED_BUDGET_MAX_COUNT,
-  erpcRowBlockAvailabilityLower,
   erpcVendorFromEndpoint,
   PRODUCTION_ERPC_UPSTREAM_TABLE,
   productionErpcUpstreamChainIds,
   productionTableChainIdsAgreeWithWriterTransport,
-  type ErpcArchiveRow,
   type ErpcConfigTable,
-  type ErpcPrimaryRow,
   type ErpcUpstreamRow,
 } from "../lib/architecture/erpc-upstream-config.ts";
 import { commercialErpcGetLogsMaxAllowedRange } from "../lib/architecture/erpc-writer-transport.ts";
@@ -72,7 +69,7 @@ function startWindowEnd(chainId: number): number {
 }
 
 function rowCovers(row: ErpcUpstreamRow, block: number): boolean {
-  if (block < erpcRowBlockAvailabilityLower(row)) return false;
+  if (block < row.blockAvailabilityLower) return false;
   if (row.role === "protected") {
     if (
       typeof row.blockAvailabilityUpper !== "number" ||
@@ -110,29 +107,9 @@ function erpcProtectedStartWindowDefects(table: ErpcConfigTable): string[] {
 }
 
 function plantPrimary(
-  row: Omit<ErpcPrimaryRow, "role" | "rateLimitBudget">,
-): ErpcPrimaryRow {
+  row: Omit<ErpcUpstreamRow, "role" | "rateLimitBudget">,
+): ErpcUpstreamRow {
   return { ...row, role: "primary" };
-}
-
-const ARCHIVE_CUT = 59_750_000;
-
-function archiveRow(
-  over: Partial<ErpcArchiveRow> = {},
-): ErpcArchiveRow {
-  return {
-    id: "84532-archive",
-    endpoint: "http://127.0.0.1:18548",
-    chainId: BASE_SEPOLIA,
-    role: "archive",
-    ...over,
-  };
-}
-
-function archiveTable(
-  upstreams: ErpcConfigTable["upstreams"] = [archiveRow()],
-): ErpcConfigTable {
-  return { budgets: [], upstreams };
 }
 
 function plantProtectedTable(
@@ -224,9 +201,8 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
       [],
     );
     // Tenderly gateway upstreams share one protected budget (per-address egress).
-    const tenderly = PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.filter(
-      (r): r is Extract<ErpcUpstreamRow, { role: "protected" }> =>
-        r.role === "protected" && r.endpoint.includes("tenderly"),
+    const tenderly = PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.filter((r) =>
+      r.endpoint.includes("tenderly"),
     );
     assert.ok(tenderly.length >= 2, "both chains use Tenderly gateway");
     const tenderlyBudgets = new Set(tenderly.map((r) => r.rateLimitBudget));
@@ -238,11 +214,6 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
     for (const row of tenderly) {
       assert.equal(row.role, "protected");
     }
-    assert.equal(
-      PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.some((r) => r.role === "archive"),
-      false,
-      "production table does not carry an archive row until the implementation",
-    );
     // Keyless primaries carry no Kargain budget (§d correction 2026-12-19 item 3).
     assert.deepEqual(
       PRODUCTION_ERPC_UPSTREAM_TABLE.budgets.map((b) => b.id),
@@ -477,13 +448,11 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
           up.evm.blockAvailability.upper?.exactBlock,
           row.blockAvailabilityUpper,
         );
-      } else if (row.role === "primary") {
+      } else {
         assert.equal(up.evm.statePollerInterval, undefined);
         assert.equal(up.routing.scoreMultipliers[0]?.overall, 2);
         assert.equal(up.rateLimitBudget, undefined);
         assert.equal(up.evm.blockAvailability.upper, undefined);
-      } else {
-        assert.fail(`production table has unexpected role ${row.role}`);
       }
       assert.doesNotMatch(JSON.stringify(up), /tier:fallback|tier":"fallback/);
       assert.doesNotMatch(JSON.stringify(up), /User-Agent|user-agent/);
@@ -494,74 +463,5 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
     for (const row of PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams) {
       assert.doesNotMatch(row.endpoint, /base-sepolia\.drpc\.org/);
     }
-  });
-
-  it("archive row: both bounds equal the given cut, no budget, poller kept", () => {
-    const cfg = buildErpcConfig(archiveTable(), {
-      [BASE_SEPOLIA]: ARCHIVE_CUT,
-    }) as {
-      projects: {
-        upstreams: {
-          id: string;
-          rateLimitBudget?: string;
-          routing: { scoreMultipliers: { overall: number }[] };
-          evm: {
-            statePollerInterval?: string;
-            headLagToleranceBlocks?: number;
-            getLogsAutoSplittingRangeThreshold: number;
-            blockAvailability: {
-              lower: { exactBlock: number };
-              upper?: { exactBlock: number };
-            };
-          };
-        }[];
-      }[];
-    };
-    const up = cfg.projects[0]!.upstreams[0]!;
-    assert.equal(up.evm.blockAvailability.lower.exactBlock, 0);
-    assert.equal(up.evm.blockAvailability.upper?.exactBlock, ARCHIVE_CUT);
-    assert.equal(up.evm.headLagToleranceBlocks, ARCHIVE_CUT);
-    assert.equal(up.rateLimitBudget, undefined);
-    assert.equal(up.evm.statePollerInterval, undefined);
-    assert.equal(up.routing.scoreMultipliers[0]?.overall, 0.2);
-    assert.equal(
-      up.evm.getLogsAutoSplittingRangeThreshold,
-      commercialErpcGetLogsMaxAllowedRange(BASE_SEPOLIA),
-    );
-  });
-
-  it("builder refuses an archive row without a cut for its chain", () => {
-    assert.throws(
-      () => buildErpcConfig(archiveTable()),
-      /requires a cut for chain 84532/,
-    );
-  });
-
-  it("builder refuses more than one archive row per chain", () => {
-    assert.throws(
-      () =>
-        buildErpcConfig(
-          archiveTable([
-            archiveRow(),
-            archiveRow({ id: "84532-archive-b" }),
-          ]),
-          { [BASE_SEPOLIA]: ARCHIVE_CUT },
-        ),
-      /at most one archive row per chain/,
-    );
-  });
-
-  it("production buildErpcConfig output is unchanged without archive rows", () => {
-    const withoutCuts = JSON.stringify(
-      buildErpcConfig(PRODUCTION_ERPC_UPSTREAM_TABLE),
-    );
-    const withUnusedCuts = JSON.stringify(
-      buildErpcConfig(PRODUCTION_ERPC_UPSTREAM_TABLE, {
-        [BASE_SEPOLIA]: ARCHIVE_CUT,
-      }),
-    );
-    assert.equal(withoutCuts, withUnusedCuts);
-    assert.doesNotMatch(withoutCuts, /headLagToleranceBlocks/);
-    assert.doesNotMatch(withoutCuts, /"archive"/);
   });
 });
