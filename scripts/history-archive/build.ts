@@ -15,7 +15,7 @@
  * and prints a summary. `--chain` and `--to` narrow a build for recording;
  * they refuse `--publish`.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
@@ -36,12 +36,15 @@ import { commercialErpcGetLogsMaxAllowedRange } from "../../lib/architecture/erp
 import { probeErpcUpstreamTableForChain } from "../lib/ponder-rpc-probe.ts";
 import {
   productionRowScanRange,
-  assertBatchFromOneNode,
+  assertLogsRefuseUnheldBlock,
   readBlock,
   readChainId,
+  defaultSourceDeps,
+  readScanProgress,
   readTagNumber,
   scanShare,
 } from "./chain-source.ts";
+import type { ScanProgressIdentity } from "./chain-source.ts";
 import type { ChainSource } from "./chain-source.ts";
 import {
   buildDump,
@@ -111,6 +114,7 @@ function parseSeeds(values: string[] | undefined): Map<number, string> {
  */
 async function measuredPrimaries(chainId: number): Promise<{
   chosen: ScanSource;
+  admitted: ScanSource[];
   report: ChainSummary["primaries"];
 }> {
   const primaries = PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams.filter((r) => r.role === "primary");
@@ -136,7 +140,7 @@ async function measuredPrimaries(chainId: number): Promise<{
   if (!chosen) {
     throw new Error(`chain ${chainId}: no production primary was admitted in this run`);
   }
-  return { chosen, report };
+  return { chosen, admitted, report };
 }
 
 function sourceFor(n: number, primary: ChainSource, seed: ChainSource | undefined): ChainSource {
@@ -145,21 +149,74 @@ function sourceFor(n: number, primary: ChainSource, seed: ChainSource | undefine
   return seed;
 }
 
+function scanProgressPath(out: string, chainId: number, from: number, sourceLabel: string): string {
+  return join(out, `scan-${chainId}-${from}-${sourceLabel.replaceAll(" ", "-")}.json`);
+}
+
+/** End block already recorded for this chain, or `null` when no scan progress is present. */
+export function recordedScanEnd(out: string, chainId: number): number | null {
+  let names: string[] = [];
+  try {
+    names = readdirSync(out).filter((name) => name.startsWith(`scan-${chainId}-`) && name.endsWith(".json"));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw err;
+  }
+  const ends = new Set<number>();
+  for (const name of names) {
+    const record = readScanProgress(join(out, name));
+    if (record) ends.add(record.chainEnd);
+  }
+  if (ends.size === 0) return null;
+  if (ends.size > 1) throw new Error(`chain ${chainId}: scan progress records more than one end block`);
+  return [...ends][0]!;
+}
+
+async function admitScanSource(
+  source: ChainSource,
+  address: string,
+): Promise<void> {
+  await assertLogsRefuseUnheldBlock(source, address);
+}
+
 async function buildChain(opts: {
   chain: HistoryArchiveRegistryChain;
   manifest: HistoryArchiveManifest;
   seedUrl: string | undefined;
   to: number | undefined;
+  out: string;
 }): Promise<{ summary: ChainSummary; built: { contents: Buffer; record: Omit<HistoryArchiveSegmentRecord, "asset">; name: string }[] }> {
   const started = Date.now();
   const { chain, manifest } = opts;
-  const { chosen, report } = await measuredPrimaries(chain.chainId);
-  const primary = chosen.source;
+  const measured = await measuredPrimaries(chain.chainId);
   const probeAddress = chain.addresses[0]?.address;
   if (!probeAddress) throw new Error(`chain ${chain.chainId}: the registry indexes no address`);
+  let chosen = measured.chosen;
+  const report = measured.report;
+  for (const candidate of measured.admitted) {
+    try {
+      await admitScanSource(candidate.source, probeAddress);
+      chosen = candidate;
+      break;
+    } catch (err) {
+      const row = report.find((r) => r.id === candidate.source.label);
+      if (row) {
+        row.admitted = false;
+        row.detail = err instanceof Error ? err.message : String(err);
+      }
+      if (candidate === measured.admitted[measured.admitted.length - 1]) throw err;
+    }
+  }
+  const primary = chosen.source;
   const finalized = await readTagNumber(primary, "finalized");
-  await assertBatchFromOneNode(primary, probeAddress, finalized);
-  const end = opts.to === undefined ? finalized : Math.min(opts.to, finalized);
+  const recorded = recordedScanEnd(opts.out, chain.chainId);
+  if (recorded !== null && opts.to !== undefined && opts.to !== recorded) {
+    throw new Error(`chain ${chain.chainId}: scan progress ends at ${recorded}, not --to ${opts.to}`);
+  }
+  if (recorded !== null && recorded > finalized) {
+    throw new Error(`chain ${chain.chainId}: scan progress ends at ${recorded}, past finalized ${finalized}`);
+  }
+  const end = recorded ?? (opts.to === undefined ? finalized : Math.min(opts.to, finalized));
   let seed: ChainSource | undefined;
   if (opts.seedUrl) {
     seed = { label: `seed ${chain.chainId}`, url: opts.seedUrl, floor: 0 };
@@ -167,7 +224,7 @@ async function buildChain(opts: {
     if (seedChain !== chain.chainId) {
       throw new Error(`--seed for chain ${chain.chainId} answers chain ${seedChain}`);
     }
-    await assertBatchFromOneNode(seed, probeAddress, finalized);
+    await admitScanSource(seed, probeAddress);
   }
 
   const groups = new Map<number, string[]>();
@@ -208,7 +265,31 @@ async function buildChain(opts: {
     const logs: RpcLog[] = [];
     let ranges = 0;
     for (const share of shares) {
-      const scan = await scanShare(share.source, addresses, share.from, share.to, share.range);
+      const identity: ScanProgressIdentity = {
+        chainId: chain.chainId,
+        addresses,
+        sourceUrl: share.source.url,
+        from: share.from,
+        end: share.to,
+        chainEnd: end,
+        range: share.range,
+      };
+      const scan = await scanShare(share.source, addresses, share.from, share.to, share.range, defaultSourceDeps, {
+        path: scanProgressPath(opts.out, chain.chainId, share.from, share.source.label),
+        identity,
+        onWindow: (provenEnd, logCount) => {
+          process.stderr.write(
+            `${JSON.stringify({
+              chainId: chain.chainId,
+              addresses: addresses.length,
+              from: share.from,
+              provenEnd,
+              to: share.to,
+              logs: logCount,
+            })}\n`,
+          );
+        },
+      });
       logs.push(...scan.logs);
       ranges += scan.ranges;
     }
@@ -294,11 +375,12 @@ async function main(): Promise<void> {
   if (registry.length === 0) throw new Error(`--chain ${values.chain} is not a commercial EVM chain`);
 
   const manifest = HISTORY_ARCHIVE_MANIFEST;
+  mkdirSync(out, { recursive: true });
   const started = Date.now();
   const summaries: ChainSummary[] = [];
   const built: { contents: Buffer; record: Omit<HistoryArchiveSegmentRecord, "asset">; name: string }[] = [];
   for (const chain of registry) {
-    const result = await buildChain({ chain, manifest, seedUrl: seeds.get(chain.chainId), to });
+    const result = await buildChain({ chain, manifest, seedUrl: seeds.get(chain.chainId), to, out });
     summaries.push(result.summary);
     built.push(...result.built);
     process.stderr.write(`${JSON.stringify(result.summary)}\n`);
@@ -359,8 +441,10 @@ async function main(): Promise<void> {
   );
   checks.manifestDefects = defects;
 
-  mkdirSync(out, { recursive: true });
   for (const b of built) writeFileSync(join(out, b.name), b.contents);
+  for (const name of readdirSync(out)) {
+    if (name.startsWith("scan-") && name.endsWith(".json")) rmSync(join(out, name));
+  }
   for (const d of dumps) writeFileSync(join(out, d.asset.name), d.asset.bytes);
   writeFileSync(join(out, "manifest.json"), `${JSON.stringify(candidate, null, 2)}\n`);
 

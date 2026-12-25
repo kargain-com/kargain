@@ -13,14 +13,17 @@ import { PRODUCTION_ERPC_UPSTREAM_TABLE } from "../lib/architecture/erpc-upstrea
 import { commercialErpcGetLogsMaxAllowedRange } from "../lib/architecture/erpc-writer-transport.ts";
 import { HISTORY_ARCHIVE_MANIFEST } from "../lib/history-archive/manifest.ts";
 import type { HistoryArchiveManifest } from "../lib/history-archive/manifest.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import {
   productionRowScanRange,
   RATE_LIMIT_RETRY_DELAYS_MS,
   readBlock,
-  assertBatchFromOneNode,
+  assertLogsRefuseUnheldBlock,
   scanShare,
 } from "../scripts/history-archive/chain-source.ts";
-import type { SourceDeps } from "../scripts/history-archive/chain-source.ts";
+import type { ScanProgressIdentity, SourceDeps } from "../scripts/history-archive/chain-source.ts";
+import { encodeSegment, HISTORY_ARCHIVE_SEGMENT_FORMAT_VERSION } from "../scripts/history-archive/segment-format.ts";
 import { renderManifestModule } from "../scripts/history-archive/manifest-render.ts";
 import { seedCheckDefects } from "../scripts/history-archive/seed-check.ts";
 import { loadSegment } from "../scripts/history-archive/segment-format.ts";
@@ -79,41 +82,89 @@ describe("history archive build sources", () => {
     await assert.rejects(scanShare(SOURCE, [ADDRESS], 100, 199, 1_000, deps), /block 100 was not served/);
   });
 
-  it("a batch whose logs call does not hold the block its header serves is refused", async () => {
+  it("a source that answers an array for a block past its latest is refused", async () => {
     const deps = fakeDeps((method, params) => {
-      if (method === "eth_getLogs") {
-        return { body: { error: { code: -32000, message: "block is beyond the latest block of this node" } } };
+      if (method === "eth_getBlockByNumber" && params[0] === "latest") {
+        return { body: { result: block(200) } };
       }
+      if (method === "eth_getLogs") return { body: { result: [] } };
       return { body: { result: block(Number.parseInt(String(params[0]), 16)) } };
     });
-    await assert.rejects(assertBatchFromOneNode(SOURCE, ADDRESS, 199, deps), /beyond the latest block/);
-    await assertBatchFromOneNode(
+    await assert.rejects(assertLogsRefuseUnheldBlock(SOURCE, ADDRESS, deps), /answered an array/);
+    await assertLogsRefuseUnheldBlock(
       SOURCE,
       ADDRESS,
-      199,
-      fakeDeps((method, params) => ({
-        body: { result: method === "eth_getLogs" ? [] : block(Number.parseInt(String(params[0]), 16)) },
-      })),
+      fakeDeps((method, params) => {
+        if (method === "eth_getBlockByNumber" && params[0] === "latest") {
+          return { body: { result: block(200) } };
+        }
+        if (method === "eth_getLogs") {
+          return { body: { error: { code: -32000, message: "block is beyond the latest block of this node" } } };
+        }
+        return { body: { result: block(Number.parseInt(String(params[0]), 16)) } };
+      }),
     );
   });
 
-  it("a window answered by a node behind its last block fails the run", async () => {
-    // Two nodes behind one URL. The batch of a window is answered by one node.
-    // The node behind returns an empty log array and does not hold the window's last block.
-    let batches = 0;
+  it("a window whose last block is not served is retried, and an empty array is not kept", async () => {
+    let headerReads = 0;
+    const delays: number[] = [];
     const deps = fakeDeps((method, params) => {
-      if (method === "eth_getLogs") {
-        batches += 1;
-        return { body: { result: [] } };
-      }
+      if (method === "eth_getLogs") return { body: { result: [] } };
       const n = Number.parseInt(String(params[0]), 16);
-      if (batches > 0 && n === 199) return { body: { result: null } };
+      if (n === 199) {
+        headerReads += 1;
+        return { body: { result: headerReads === 1 ? null : block(199) } };
+      }
       return { body: { result: block(n) } };
-    });
+    }, delays);
+    const scan = await scanShare(SOURCE, [ADDRESS], 100, 199, 1_000, deps);
+    assert.deepEqual(scan, { logs: [], ranges: 1 });
+    assert.deepEqual(delays, [RATE_LIMIT_RETRY_DELAYS_MS[0]]);
+  });
+
+  it("a window whose last block stays unserved fails after the bound", async () => {
+    const delays: number[] = [];
+    const deps = fakeDeps((method, params) => {
+      if (method === "eth_getLogs") return { body: { result: [] } };
+      const tag = params[0];
+      const n = typeof tag === "string" && tag.startsWith("0x") ? Number.parseInt(tag, 16) : 0;
+      if (n === 199) return { body: { result: null } };
+      return { body: { result: block(n) } };
+    }, delays);
+    await assert.rejects(scanShare(SOURCE, [ADDRESS], 100, 199, 1_000, deps), /still refused after 5 retries/);
+    assert.deepEqual(delays, [...RATE_LIMIT_RETRY_DELAYS_MS]);
+  });
+
+  it("a network error is retried within the same bound, then fails", async () => {
+    const delays: number[] = [];
+    let calls = 0;
+    const deps: SourceDeps = {
+      fetch: (async () => {
+        calls += 1;
+        if (calls < 3) throw new TypeError("fetch failed");
+        return new Response(JSON.stringify({ result: block(5) }), { status: 200 });
+      }) as typeof globalThis.fetch,
+      delay: async (ms) => {
+        delays.push(ms);
+      },
+    };
+    const served = await readBlock(SOURCE, 5, false, deps);
+    assert.equal(served.number, "0x5");
+    assert.deepEqual(delays, [1_000, 2_000]);
+    const failDelays: number[] = [];
     await assert.rejects(
-      scanShare(SOURCE, [ADDRESS], 100, 199, 1_000, deps),
-      /block 199 was not served with the window/,
+      readBlock(SOURCE, 5, false, {
+        fetch: (async () => {
+          throw new TypeError("fetch failed");
+        }) as typeof globalThis.fetch,
+        delay: async (ms) => {
+          failDelays.push(ms);
+        },
+      }),
+      /still refused after 5 retries/,
     );
+    assert.deepEqual(failDelays, [...RATE_LIMIT_RETRY_DELAYS_MS]);
   });
 
   it("no silent gap: a pruned share fails before the scan", async () => {
@@ -137,7 +188,7 @@ describe("history archive build sources", () => {
     const delays: number[] = [];
     await assert.rejects(
       readBlock(SOURCE, 5, false, fakeDeps(() => ({ status: 429, body: {} }), delays)),
-      /still rate limited or timed out after 5 retries/,
+      /still refused after 5 retries/,
     );
     assert.deepEqual(delays, [...RATE_LIMIT_RETRY_DELAYS_MS]);
     let calls = 0;
@@ -170,7 +221,7 @@ describe("history archive build sources", () => {
     const delays: number[] = [];
     await assert.rejects(
       readBlock(SOURCE, 5, false, fakeDeps(() => ({ status: 408, body: {} }), delays)),
-      /still rate limited or timed out after 5 retries/,
+      /still refused after 5 retries/,
     );
     assert.deepEqual(delays, [...RATE_LIMIT_RETRY_DELAYS_MS]);
   });
@@ -254,6 +305,117 @@ describe("history archive seed check", () => {
       registry,
     );
     assert.deepEqual(result, { defects: [], comparedLogs: 1, comparedBlocks: 1 });
+  });
+});
+
+describe("history archive scan progress", () => {
+  const identity = (over: Partial<ScanProgressIdentity> = {}): ScanProgressIdentity => ({
+    chainId: 84532,
+    addresses: [ADDRESS],
+    sourceUrl: SOURCE.url,
+    from: 100,
+    end: 299,
+    chainEnd: 299,
+    range: 100,
+    ...over,
+  });
+
+  function logAt(n: number) {
+    return {
+      address: ADDRESS,
+      blockNumber: `0x${n.toString(16)}`,
+      blockHash: `0x${"b".repeat(64)}`,
+      transactionHash: `0x${"c".repeat(64)}`,
+      logIndex: "0x0",
+      topics: [],
+      data: "0x",
+      removed: false,
+    };
+  }
+
+  it("a continued scan writes the same segment bytes as an uninterrupted scan", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "kargain-scan-"));
+    try {
+      const progressPath = path.join(dir, "scan.json");
+      const handler: Handler = (method, params) => {
+        if (method === "eth_getLogs") {
+          const filter = params[0] as { fromBlock: string };
+          const from = Number.parseInt(filter.fromBlock, 16);
+          return { body: { result: from === 200 ? [logAt(200)] : [] } };
+        }
+        return { body: { result: block(Number.parseInt(String(params[0]), 16)) } };
+      };
+      const uninterrupted = await scanShare(SOURCE, [ADDRESS], 100, 299, 100, fakeDeps(handler));
+      let windows = 0;
+      const interrupting: Handler = (method, params) => {
+        if (method === "eth_getLogs") {
+          windows += 1;
+          if (windows === 2) throw new Error("interrupted");
+        }
+        return handler(method, params);
+      };
+      await assert.rejects(
+        scanShare(SOURCE, [ADDRESS], 100, 299, 100, fakeDeps(interrupting), {
+          path: progressPath,
+          identity: identity(),
+        }),
+        /interrupted/,
+      );
+      const lines: string[] = [];
+      const continued = await scanShare(SOURCE, [ADDRESS], 100, 299, 100, fakeDeps(handler), {
+        path: progressPath,
+        identity: identity(),
+        onWindow: (provenEnd, logs) => {
+          lines.push(`${provenEnd}:${logs}`);
+        },
+      });
+      assert.deepEqual(continued.logs, uninterrupted.logs);
+      assert.deepEqual(lines, ["299:1"]);
+      const blocks = [100, 200, 299].map((n) => ({ ...block(n), transactions: [] }));
+      const encode = (logs: typeof uninterrupted.logs) =>
+        encodeSegment({
+          formatVersion: HISTORY_ARCHIVE_SEGMENT_FORMAT_VERSION,
+          chainId: 84532,
+          fromBlock: 100,
+          toBlock: 299,
+          addresses: [ADDRESS],
+          logs,
+          blocks,
+        });
+      assert.equal(encode(continued.logs).equals(encode(uninterrupted.logs)), true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("progress from another chain, address set, source, or start is refused", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "kargain-scan-"));
+    try {
+      const progressPath = path.join(dir, "scan.json");
+      const deps = fakeDeps((method, params) => ({
+        body: { result: method === "eth_getLogs" ? [] : block(Number.parseInt(String(params[0]), 16)) },
+      }));
+      await scanShare(SOURCE, [ADDRESS], 100, 199, 100, deps, {
+        path: progressPath,
+        identity: identity({ end: 199, chainEnd: 199 }),
+      });
+      for (const over of [
+        { chainId: 11155111 },
+        { addresses: ["0x86a3911bd2e06990d2fede37c9c552f5fffc4e99"] },
+        { sourceUrl: "http://other.invalid" },
+        { from: 101 },
+      ]) {
+        await assert.rejects(
+          scanShare(SOURCE, [ADDRESS], 100, 199, 100, deps, {
+            path: progressPath,
+            identity: identity({ end: 199, chainEnd: 199, ...over }),
+          }),
+          /does not match/,
+        );
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
