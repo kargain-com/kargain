@@ -28,6 +28,45 @@ const OWNER = path.join(ROOT, "lib/architecture/erpc-upstream-config.ts");
 const PRODUCTION_ENTRY = path.join(ROOT, "scripts/erpc/config/production.ts");
 const BASE_SEPOLIA = 84532;
 
+/**
+ * Memory-only cache: every connector on the emitted production config is
+ * `memory`. A missing cache, an empty connector list, or any other driver
+ * is a defect. Database credentials must not reach the eRPC process.
+ */
+function erpcMemoryOnlyCacheDefects(cfg: unknown): string[] {
+  const defects: string[] = [];
+  if (cfg == null || typeof cfg !== "object") {
+    defects.push("emitted config is not an object");
+    return defects;
+  }
+  const database = (cfg as { database?: unknown }).database;
+  if (database == null || typeof database !== "object") {
+    defects.push("emitted production cache is absent");
+    return defects;
+  }
+  const cache = (database as { evmJsonRpcCache?: unknown }).evmJsonRpcCache;
+  if (cache == null || typeof cache !== "object") {
+    defects.push("emitted production cache has no evmJsonRpcCache");
+    return defects;
+  }
+  const connectors = (cache as { connectors?: unknown }).connectors;
+  if (!Array.isArray(connectors) || connectors.length === 0) {
+    defects.push("emitted production cache has no connectors");
+    return defects;
+  }
+  for (const [i, raw] of connectors.entries()) {
+    if (raw == null || typeof raw !== "object") {
+      defects.push(`connector ${i} is not an object`);
+      continue;
+    }
+    const driver = (raw as { driver?: unknown }).driver;
+    if (driver !== "memory") {
+      defects.push(`connector ${i} driver is ${String(driver)}, not memory`);
+    }
+  }
+  return defects;
+}
+
 /** Vendor-rule defects on one table (ADR 0022 §b correction 2026-12-20). */
 function erpcVendorRuleDefects(table: ErpcConfigTable): string[] {
   const defects: string[] = [];
@@ -410,7 +449,11 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
         }[];
       }[];
     };
-    assert.ok(cfg.database, "memory cache present");
+    assert.deepEqual(
+      erpcMemoryOnlyCacheDefects(cfg),
+      [],
+      "emitted production cache connectors must all be memory",
+    );
     assert.equal(
       cfg.server.includeErrorDetails,
       true,
@@ -463,5 +506,31 @@ describe("eRPC upstream-config policy (ADR 0022 / #144)", () => {
     for (const row of PRODUCTION_ERPC_UPSTREAM_TABLE.upstreams) {
       assert.doesNotMatch(row.endpoint, /base-sepolia\.drpc\.org/);
     }
+  });
+
+  it("constructed: a postgresql cache connector is red", () => {
+    const cfg = structuredClone(
+      buildErpcConfig(PRODUCTION_ERPC_UPSTREAM_TABLE),
+    ) as {
+      database: {
+        evmJsonRpcCache: {
+          connectors: Record<string, unknown>[];
+        };
+      };
+    };
+    cfg.database.evmJsonRpcCache.connectors = [
+      {
+        id: "postgresql",
+        driver: "postgresql",
+        postgresql: {
+          connectionUri: "postgresql://erpc:secret@127.0.0.1:5432/erpc",
+        },
+      },
+    ];
+    const defects = erpcMemoryOnlyCacheDefects(cfg);
+    assert.ok(
+      defects.some((d) => d.includes("not memory")),
+      `expected a non-memory connector defect, got: ${defects.join("; ")}`,
+    );
   });
 });

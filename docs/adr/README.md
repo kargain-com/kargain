@@ -36,4 +36,4 @@ Short, numbered, immutable records of decisions that shape the codebase.
 | [0021](./0021-indexed-uri-became-current.md) | Indexed time a metadata URI became current | Accepted |
 | [0022](./0022-erpc-proxy-ponder-rpc.md) | eRPC proxy for Ponder commercial RPC | Superseded by [0023](./0023-kargain-history-archive.md) |
 | [0023](./0023-kargain-history-archive.md) | Kargain history archive | Superseded by [0025](./0025-commercial-rpc-layer.md) |
-| [0025](./0025-commercial-rpc-layer.md) | Commercial RPC layer | Proposed |
+| [0025](./0025-commercial-rpc-layer.md) | Commercial RPC layer | Accepted |

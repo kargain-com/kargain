@@ -32,7 +32,7 @@ Commercial chains have no websocket URL: the writer RPC is `commercialErpcRpcUrl
 | Realtime transport | `eth_subscribe` / `eth_unsubscribe` | never on a commercial chain: the subscription path opens only when `chain.ws` is set | `rpc/index.js:544–556` |
 | Handler read | `eth_call` | never: no indexing file calls `context.client` | `indexing/client.js:95` |
 
-Below a primary floor the writer therefore needs the logs of the registry addresses, the full blocks that hold those logs, and the start blocks. On Base Sepolia the start block is served by the protected row. The band between that start window and the primary floor has no production source (Accepted limits).
+Below a primary floor the writer therefore needs the logs of the registry addresses, the full blocks that hold those logs, and the start blocks. On Base Sepolia the start block is served by the protected row. While addresses and events stay the same, later backfill of those reads is served from `ponder_rpc_cache_1`. The band between that start window and the primary floor has no production source (Accepted limits). A writer offline longer than the primary's window cannot start: its last cached block is then below the floor (`ponder/dist/esm/runtime/index.js:50–55`).
 
 `svm-ingest` reads `getFirstAvailableBlock`, `getSignaturesForAddress`, and `getBlock` (`svm-ingest/rpc-client.ts:238–256`, `svm-ingest/ingest-loop.ts:141`, `:181`, `docs/indexer/OPERATIONS.md:114`). Startup refuses when `getFirstAvailableBlock` is above the required start slot.
 
@@ -96,7 +96,7 @@ Protected `statePollerInterval` is `5m`. `skipStatePoller` is not set. No `state
 
 eRPC caches finalized `eth_getBlockByNumber|eth_getBlockByHash` in process memory for the process lifetime: connector `memory`, `ttl: "0"`, bounded by `maxItems: 10000` and `maxTotalSize: "64MB"` (`lib/architecture/erpc-upstream-config.ts:102–127`). There is no Postgres cache and no eRPC secret.
 
-The writer's tip reads are never cached. The Base Sepolia start block is read from the protected row once per eRPC process lifetime; later writer starts in that lifetime hit the cache. An eRPC restart while the protected provider refuses fails start and preflight until that provider answers. No indexed data is lost.
+The writer's tip reads are never cached. The cache holds `eth_getBlockByNumber|eth_getBlockByHash` only, not `eth_getLogs`. The Base Sepolia start block is read from the protected row once per eRPC process lifetime; later writer starts in that lifetime hit the cache. If `erpc` is recreated while the protected provider refuses, a writer start fails until that provider answers. A deploy that changes the writer depends on that provider every time, because the preflight reads `eth_getLogs` over the start window and the cache holds blocks only. The running writer is not affected. No indexed data is lost.
 
 `ponder_rpc_cache_1` stays the indexer pipeline cache. eRPC memory is a transport edge for the process lifetime. Neither replaces the other. Never drop `ponder_rpc_cache_1`.
 
@@ -119,14 +119,15 @@ The indexing identity is the static-import closure of `ponder.config.ts`, `ponde
 ### i. Invariants and gates
 
 1. The writer starts, restarts, and rolls back on the production table. Gate: `pnpm ponder:writer-start` and deploy preflight.
-2. Every read in the census has a source: primaries near the head; the protected row for the start window; `svm-ingest` on its configured Solana RPC; metadata capture on its gateways. Gate: `pnpm erpc:adr-evidence` and preflight.
+2. Start and backfill reads from the start block are served by `ponder_rpc_cache_1` while addresses and events stay the same. Primaries serve reads near the head; the protected row serves the start window; `svm-ingest` uses its configured Solana RPC; metadata capture uses its gateways. Named exceptions: Base Sepolia between the start window and the primary floor has no production source; a writer offline longer than the primary's window cannot start, because its last cached block is then below the floor (`ponder/dist/esm/runtime/index.js:50–55`). Gate: `pnpm erpc:adr-evidence` and preflight.
 3. Tip reads stay on primaries while a primary is registered. Gate: `pnpm erpc:adr-evidence` (tip on primaries only; planted P1–P3 red).
 4. A provider that answers `null` or empty for a range it does not hold is never admitted. Gate: `pnpm erpc:upstream-probe`.
-5. The eRPC process uses in-memory cache only. Gate: `test/erpc-upstream-config-policy.test.ts` and the cache property of `pnpm erpc:adr-evidence`.
+5. The eRPC process uses in-memory cache only. Gate: `test/erpc-upstream-config-policy.test.ts` is red when the emitted production cache has any connector other than `memory`; the cache property of `pnpm erpc:adr-evidence` holds in-process reuse.
 
 ### j. Accepted limits
 
-- The Base Sepolia start block comes from one protected provider. eRPC keeps it in memory for its process lifetime. If `erpc` is recreated while that provider refuses, a writer start or a deploy preflight fails until it answers. No indexed data is lost.
+- The Base Sepolia start block comes from one protected provider. eRPC keeps it in memory for its process lifetime. If `erpc` is recreated while that provider refuses, a writer start fails until it answers. A deploy that changes the writer depends on that provider every time, because the preflight reads `eth_getLogs` over the start window and the cache holds blocks only. The running writer is not affected and no indexed data is lost.
+- A writer offline longer than the primary's window cannot start: its last cached block is then below the floor.
 - Base Sepolia between the start window and the primary's floor has no source in the production table. An empty database, or a new event or address whose history lies there, needs a reviewed source first.
 - `kargain_svm_raw` has no second copy. On 21 Dec 2026 the Devnet endpoint still served every commercial program from its start slot (ADR 0023, SVM floors).
 - Mainnet history is decided by its own ADR (#187).
@@ -141,9 +142,10 @@ The indexing identity is the static-import closure of `ponder.config.ts`, `ponde
 
 - Production Compose, the production eRPC table, and the indexing and executable identities stay as they run today.
 - Removing the unused archive changes the bytes of `erpc-upstream-config.ts`, so the next deploy recreates `erpc` once with the same emitted configuration.
+- The memory-only cache gate is red when any emitted production connector is not `memory`.
 - ADR 0022 stays superseded by ADR 0023. ADR 0023 is superseded by this ADR.
 - Follow-up work, by content: a reviewed source for the Base Sepolia band between the start window and the primary floor, when an empty database or a new event or address needs that history; mainnet history.
 
 ## Status
 
-Proposed
+Accepted. The maintainer's merge of this ADR PR is the acceptance.
