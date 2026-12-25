@@ -11,7 +11,8 @@
  * answers counts as an empty window.
  *
  * A source may scan only when repeated requests return an array for a held
- * block and a JSON-RPC error for a block past the highest latest seen. One
+ * block behind the lowest latest seen and a JSON-RPC error for a block past
+ * the highest latest seen. One
  * array for that unheld block refuses the source. A rate limit, timeout, HTTP
  * error, or network failure is not a proof and refuses the source. A window
  * then counts only when `eth_getLogs` returns an array and the same source
@@ -258,6 +259,7 @@ export async function assertLogsRefuseUnheldBlock(
   deps: SourceDeps = defaultSourceDeps,
 ): Promise<void> {
   let highest = 0;
+  let lowest = Number.POSITIVE_INFINITY;
   for (let i = 0; i < ADMISSION_REPEATS; i += 1) {
     let latest: number;
     try {
@@ -269,22 +271,27 @@ export async function assertLogsRefuseUnheldBlock(
       );
     }
     if (latest > highest) highest = latest;
+    if (latest < lowest) lowest = latest;
+  }
+  // A block behind the lowest latest stays held when another node is a block ahead.
+  const heldBlock = lowest > UNHELD_RANGE_AHEAD ? lowest - UNHELD_RANGE_AHEAD : lowest;
+  for (let i = 0; i < ADMISSION_REPEATS; i += 1) {
     let held: unknown;
     try {
       held = await rpcCall(
         source,
         "eth_getLogs",
-        [{ address: [address], fromBlock: toQuantity(latest), toBlock: toQuantity(latest) }],
+        [{ address: [address], fromBlock: toQuantity(heldBlock), toBlock: toQuantity(heldBlock) }],
         deps,
       );
     } catch (err) {
       throw new SourceRefusedError(
         source.label,
-        `eth_getLogs of held block ${latest} was not proven: ${err instanceof Error ? err.message : String(err)}`,
+        `eth_getLogs of held block ${heldBlock} was not proven: ${err instanceof Error ? err.message : String(err)}`,
       );
     }
     if (!Array.isArray(held)) {
-      throw new SourceRefusedError(source.label, `eth_getLogs of held block ${latest} did not answer an array`);
+      throw new SourceRefusedError(source.label, `eth_getLogs of held block ${heldBlock} did not answer an array`);
     }
   }
   const ahead = highest + UNHELD_RANGE_AHEAD;
