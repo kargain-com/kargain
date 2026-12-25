@@ -24,8 +24,16 @@ export function historyArchiveRegistry(): HistoryArchiveRegistryChain[] {
   return commercialEip155Ids().map((chainId) => {
     const stack = resolveCommercialStack(chainId);
     const startOf = new Map<string, number>();
+    const addresses: Partial<Record<ContractBlockKey, string>> = {
+      karPassport: stack.karPassport,
+      karProPass: stack.karProPass,
+      karProStaking: stack.karProStaking,
+      bridgeGateway: stack.bridgeGateway,
+      fixedPriceConsignment: stack.fixedPriceConsignment,
+      ascendingConsignment: stack.ascendingConsignment,
+    };
     for (const key of CONTRACT_KEYS) {
-      const address = stack[key];
+      const address = addresses[key];
       if (!address) continue;
       startOf.set(address.toLowerCase(), stack.blocks[key] ?? stack.indexFromBlock);
     }
