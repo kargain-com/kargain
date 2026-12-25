@@ -202,22 +202,24 @@ describe("commerce mode resolution policy", () => {
   });
 
   it("auction island consumes resolveCommerceMode; absent renders copy, not hex null", () => {
-    const src = fs.readFileSync(
+    const island = fs.readFileSync(
       path.join(ROOT, "components/auction/auction-detail-client-island.tsx"),
       "utf8",
     );
-    assert.match(src, /resolveCommerceMode\s*\(\s*["']ascending["']/);
-    assert.match(src, /commerceModeAbsentCopy/);
-    assert.doesNotMatch(src, /\bcommerceModeAddress\s*\(/);
+    const owner = fs.readFileSync(
+      path.join(ROOT, "hooks/use-auction-lot-state.ts"),
+      "utf8",
+    );
+    assert.match(island, /useAuctionLotState/);
+    assert.match(owner, /resolveCommerceMode\s*\(\s*["']ascending["']/);
+    assert.match(island, /auctionLotStateCopy/);
+    assert.doesNotMatch(island, /\bcommerceModeAddress\s*\(/);
     assert.doesNotMatch(
-      src,
+      island,
       /if\s*\(\s*!mode\s*\)\s*return\s+null/,
       "must not gate presence on hex mode variable",
     );
-    assert.match(
-      src,
-      /ascendingMode\.status\s*===\s*["']absent["']/,
-    );
+    assert.match(island, /auctionLotState\.status\s*===\s*["']mode_absent["']/);
   });
 
   it("listing island ascending hint uses hasCommerceMode (registry, not hex)", () => {

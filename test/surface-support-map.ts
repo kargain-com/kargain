@@ -566,8 +566,6 @@ function stateMutabilityFor(
 
 /** Known session-gate files with no write calls — reported, not invented. */
 export const KNOWN_SESSION_GATES_WITHOUT_WRITES: readonly string[] = [
-  "components/auction/auction-detail-client-island.tsx",
-  "components/marketplace/listing-detail-client-island.tsx",
   "components/marketplace/listing-make-offer-button.tsx",
   "components/marketplace/nostr-comments-section.tsx",
   "components/marketplace/seller-contact-button.tsx",
@@ -603,11 +601,33 @@ export const KNOWN_SESSION_GATES_WITHOUT_WRITES: readonly string[] = [
   "lib/storage/storage-deposit.ts",
 ];
 
-/** Payment write actions that may absorb an ERC-20 allowance read in the same file. */
+/** Payment write actions that may absorb an ERC-20 allowance read. */
 export const PAYMENT_WRITE_CAPABILITIES = [
   "fixed_price_buy",
   "ascending_bid",
 ] as const satisfies readonly SurfaceCapability[];
+
+function paymentWritesForAllowance(
+  file: string,
+  sources: ReadonlyMap<string, string> | undefined,
+  byFileWrites: ReadonlyMap<string, ReadonlySet<SurfaceCapability>>,
+): SurfaceCapability[] {
+  const paymentsOf = (target: string): SurfaceCapability[] =>
+    [...(byFileWrites.get(target) ?? [])].filter((capability) =>
+      (PAYMENT_WRITE_CAPABILITIES as readonly string[]).includes(capability),
+    );
+  const local = paymentsOf(file);
+  if (local.length > 0) return local;
+  if (!sources || !file.startsWith("hooks/")) return [];
+  const hookId = file.slice("hooks/".length).replace(/\.tsx?$/, "");
+  const needle = `@/hooks/${hookId}`;
+  const found = new Set<SurfaceCapability>();
+  for (const [consumer, text] of sources) {
+    if (!text.includes(needle)) continue;
+    for (const capability of paymentsOf(consumer)) found.add(capability);
+  }
+  return [...found];
+}
 
 export function isErc20AbiFamily(abiId: string | null): boolean {
   return abiId === "erc20Abi";
@@ -688,7 +708,8 @@ export type MappedCensusPair = SurfaceConsumerPair & {
  * expand to write actions already mapped for the file. useBalance → native_balance.
  * Migrated lib owners contribute their ForCapability literal as a write action
  * so session/txWriteAvailability pairs in those files expand correctly.
- * ERC-20 allowance reads map to same-file payment writes only.
+ * ERC-20 allowance reads map to payment writes in the same file, or in a
+ * component that imports the hook that owns the read.
  */
 export function mapSurfacePairsToCapabilities(
   derived: readonly SurfaceConsumerPair[],
@@ -806,11 +827,9 @@ export function mapSurfacePairsToCapabilities(
     }
   }
 
-  // Absorb allowance reads into same-file payment writes
+  // Absorb allowance reads into payment writes of this file or its importers
   for (const pair of allowanceReads) {
-    const payments = [...(byFileWrites.get(pair.file) ?? [])].filter((c) =>
-      (PAYMENT_WRITE_CAPABILITIES as readonly string[]).includes(c),
-    );
+    const payments = paymentWritesForAllowance(pair.file, sources, byFileWrites);
     if (payments.length === 0) {
       unmappedContractCalls.push(pair);
       continue;

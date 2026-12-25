@@ -8,6 +8,7 @@ import {
 import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 import { useUnresolvedSettlement } from "@/hooks/use-unresolved-settlement";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
+import { wrongChainFromWagmi } from "@/lib/web3/evm-wagmi-chrome";
 
 import { useEffect, useMemo, useState } from "react";
 import { parseUnits, zeroAddress } from "viem";
@@ -81,7 +82,11 @@ export function CreateAuctionPanel({
   const admission = useCommerceAdmission("ascending_open_direct", chainId);
   const packed = commerceAdmissionEvmPacked(admission);
   const wagmiChain = evmWagmiChain(chainId);
-  const wrongChain = packed != null && packed.chainId !== chainId;
+  const wrongChain = wrongChainFromWagmi(
+    packed != null,
+    packed?.chainId,
+    wagmiChain,
+  );
   const { settlementPending, releaseAt } = useUnresolvedSettlement({
     chainId,
     tokenId,

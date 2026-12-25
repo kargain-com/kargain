@@ -34,6 +34,7 @@ import {
 } from "@/lib/marketplace/tx-error-message";
 import { commercialActive, nativeUnitOf } from "@/lib/web3/commercial-active";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
+import { wrongChainFromWagmi } from "@/lib/web3/evm-wagmi-chrome";
 import { cn } from "@/lib/utils";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
 
@@ -137,7 +138,11 @@ export function AuctionBidPanel({
     Boolean(address && auction.highestBidder) &&
     address!.toLowerCase() === auction.highestBidder!.toLowerCase();
 
-  const wrongChain = packed != null && packed.chainId !== chainId;
+  const wrongChain = wrongChainFromWagmi(
+    packed != null,
+    packed?.chainId,
+    wagmiChain,
+  );
 
   const minNext = minNextBid(auction.highestBid, minIncrementBps, auction.reserve);
   const minLabel = formatAuctionAmount(minNext, assetLabel, nativeUnit);

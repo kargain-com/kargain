@@ -56,6 +56,7 @@ import {
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
 import { commercialActive, nativeUnitOf } from "@/lib/web3/commercial-active";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
+import { wrongChainFromWagmi } from "@/lib/web3/evm-wagmi-chrome";
 import { cn } from "@/lib/utils";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
 import type { CommerceAdmission } from "@/lib/web3/commerce-admission";
@@ -201,7 +202,7 @@ export function AuctionSettlementPanel({
   async function ensureChain(
     packed: NonNullable<ReturnType<typeof commerceAdmissionEvmPacked>>,
   ) {
-    if (packed.chainId === chainId) return true;
+    if (!wrongChainFromWagmi(true, packed.chainId, wagmiChain)) return true;
     if (!switchAvail.available) {
       throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
     }
