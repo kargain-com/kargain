@@ -33,7 +33,7 @@ export function useListingState(input: {
   const mode = resolveCommerceMode("fixedPrice", input.chainId);
   const state = resolveListingState({
     mode,
-    evmChainReadsPlanned: commerce.market != null,
+    evmChainReadsPlanned: commerce.evmReadsPlanned,
     chainRead: commerce.chainListingRead,
     chainRow: commerce.listing,
     ponderListing: input.ponderListing,

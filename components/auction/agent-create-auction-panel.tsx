@@ -5,15 +5,13 @@ import {
   isCommerceAdmissionAvailable,
   isCommerceAdmissionRefusal,
 } from "@/lib/web3/commerce-admission";
-import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
 import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
-import { useActiveAccount, requireEvmSession } from "@/hooks/use-active-account";
+import { useActiveAccount, connectedAddress } from "@/hooks/use-active-account";
 
 import { useMemo, useState } from "react";
 import { useReadContract } from "wagmi";
 
 import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
-import { EvmSessionRefusal } from "@/components/shell/evm-session-refusal";
 import { Button } from "@/components/ui/button";
 import { CommercePausedNotice } from "@/components/commerce/commerce-paused-notice";
 import { useAscendingAuctionRules } from "@/hooks/use-ascending-auction-rules";
@@ -45,7 +43,7 @@ import {
 import { REVERT_COPY } from "@/lib/marketplace/tx-error-message";
 import { commercialActive, nativeUnitOf } from "@/lib/web3/commercial-active";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
-import { wrongChainFromWagmi, eip155WhenWagmiOk } from "@/lib/web3/evm-wagmi-chrome";
+import { eip155WhenWagmiOk } from "@/lib/web3/evm-wagmi-chrome";
 import { karPassportAddress } from "@/lib/web3/deployment-addresses";
 import { cn } from "@/lib/utils";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
@@ -67,9 +65,7 @@ export function AgentCreateAuctionPanel({
   onSuccess,
 }: Props) {
   const { account } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const address = evm.ok ? evm.address : undefined;
-  const walletChainId = evm.ok ? evm.chainId : undefined;
+  const address = connectedAddress(account);
 
       const { writeContractAsync, isPending: isWriting } = useEvmWriteContract();
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
@@ -82,12 +78,10 @@ export function AgentCreateAuctionPanel({
 
   const admission = useCommerceAdmission("ascending_open_from_mandate", chainId);
   const packed = commerceAdmissionEvmPacked(admission);
-  const readAddress = useCommerceModeEvmReadAddress("ascending", chainId);
-  const mode = packed?.modeAddress ?? readAddress;
   const wagmiChain = evmWagmiChain(chainId);
   const eip155 = eip155WhenWagmiOk(wagmiChain);
   const passport = eip155 != null ? karPassportAddress(eip155) : undefined;
-  const wrongChain = wrongChainFromWagmi(evm.ok, walletChainId, wagmiChain);
+  const wrongChain = packed != null && packed.chainId !== chainId;
   const { paused: modePaused } = useCommerceModePaused({
     mode: "ascending",
     chainId,
@@ -198,7 +192,7 @@ export function AgentCreateAuctionPanel({
 
   async function onCreate() {
     setTxError(null);
-    if (!mode || !mandate || !usable) return;
+    if (!packed || !mandate || !usable) return;
     if (!passportVerified) {
       setTxError(AUCTION_REQUIRES_VERIFICATION_HINT);
       return;
@@ -249,7 +243,7 @@ export function AgentCreateAuctionPanel({
 
     const result = await runTx(() =>
       writeContractAsync({
-        address: mode,
+        address: packed.modeAddress,
         abi: AscendingConsignmentAbi,
         functionName: "openAscendingFromMandate",
         args: [tid, reserve, durationSec, protectionSec],

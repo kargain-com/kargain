@@ -5,9 +5,7 @@ import {
   isCommerceAdmissionAvailable,
   isCommerceAdmissionRefusal,
 } from "@/lib/web3/commerce-admission";
-import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
 import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
-import { useActiveAccount, requireEvmSession } from "@/hooks/use-active-account";
 
 import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { Button } from "@/components/ui/button";
@@ -43,16 +41,12 @@ export function AuctionFinalizePanel({
   auction,
   protectionWindowSec,
 }: Props) {
-  const { account } = useActiveAccount();
-  const evm = requireEvmSession(account);
   const { writeContractAsync, isPending } = useEvmWriteContract();
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const busy = phase !== "idle";
 
   const admission = useCommerceAdmission("ascending_settle", chainId);
   const packed = commerceAdmissionEvmPacked(admission);
-  const readAddress = useCommerceModeEvmReadAddress("ascending", chainId);
-  const mode = packed?.modeAddress ?? readAddress;
   const wagmi = evmWagmiChain(chainId);
   const writeAdmitted = evmWagmiWriteAdmitted(wagmi);
   const nativeUnit = nativeUnitOf(commercialActive(chainId)!);
@@ -63,10 +57,10 @@ export function AuctionFinalizePanel({
   const lead = finalizeProtectionCopy(protectionWindowSec);
 
   async function onFinalize() {
-    if (!mode || !wagmi.ok) return;
+    if (!packed || !wagmi.ok) return;
     await runTx(() =>
       writeContractAsync({
-        address: mode,
+        address: packed.modeAddress,
         abi: AscendingConsignmentAbi,
         functionName: "settle",
         args: [BigInt(tokenId)],

@@ -23,8 +23,6 @@ import {
   type ChainListingRead,
 } from "@/lib/marketplace/effective-listing";
 import type { OnChainListingRow } from "@/lib/marketplace/parse-on-chain-listing";
-import { surfaceSupportCauseCopy } from "@/lib/web3/surface-support";
-
 export const LISTING_NOT_CURRENTLY_LISTED = "Not currently listed";
 export const LISTING_CHECKING = "Checking listing…";
 export const LISTING_DETAILS_UNREADABLE_PREFIX = "This lot is listed.";
@@ -166,9 +164,4 @@ export function listingStateListedDetails(
   state: ListingState,
 ): ActiveEffectiveListing | undefined {
   return state.status === "listed_with_details" ? state.listing : undefined;
-}
-
-/** Support-cause sentence used when details are unread on a configured SVM mode. */
-export function listingDetailsUnreadCauseCopy(): string {
-  return surfaceSupportCauseCopy("product_owner_owed");
 }

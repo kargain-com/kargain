@@ -5,9 +5,8 @@ import {
   isCommerceAdmissionAvailable,
   isCommerceAdmissionRefusal,
 } from "@/lib/web3/commerce-admission";
-import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
 import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
-import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
+import { useActiveAccount, evmSwitchChainAvailability } from "@/hooks/use-active-account";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
 
@@ -56,23 +55,19 @@ export function AgentAuthorizationStatus({
   onChanged,
 }: Props) {
   const { account, switchChain } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const walletChain = evm.ok ? evm.chainId : undefined;
   const switchAvail = evmSwitchChainAvailability(account);
 
   const wagmi = evmWagmiChain(chainId);
   const wc = wagmiWriteUnionId(wagmi);
   const eip155 = eip155WhenWagmiOk(wagmi);
-      const { writeContractAsync, isPending } = useEvmWriteContract();
+  const { writeContractAsync, isPending } = useEvmWriteContract();
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const busy = isPending || phase !== "idle";
 
   const admission = useCommerceAdmission("fixed_price_revoke_mandate", chainId);
   const packed = commerceAdmissionEvmPacked(admission);
-  const readAddress = useCommerceModeEvmReadAddress("fixedPrice", chainId);
-  const market = packed?.modeAddress ?? readAddress;
   const tid = BigInt(tokenId);
-  const wrongChain = evm.ok && walletChain !== chainId;
+  const wrongChain = packed != null && packed.chainId !== chainId;
 
   const currencyCode: ListingCurrencyCode = "USD";
   const agentHex = isEvmHexAddress(mandate.agent) ? mandate.agent : undefined;
@@ -83,7 +78,7 @@ export function AgentAuthorizationStatus({
   const [txError, setTxError] = useState<string | null>(null);
 
   const runRevoke = useCallback(async () => {
-    if (!market || listingActive) return;
+    if (!packed || listingActive) return;
     if (wrongChain) {
         if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
         if (wc == null) throw new Error('switchChain unavailable: unresolved_namespace');
@@ -94,7 +89,7 @@ export function AgentAuthorizationStatus({
     try {
       const result = await runTx(() =>
         writeContractAsync({
-          address: market,
+          address: packed.modeAddress,
           abi: FixedPriceConsignmentAbi,
           functionName: "revoke",
           args: [tid],
@@ -106,7 +101,7 @@ export function AgentAuthorizationStatus({
       setTxError(txErrorMessage(err));
     }
   }, [
-    market,
+    packed,
     listingActive,
     wrongChain,
     switchChain,

@@ -5,9 +5,12 @@ import {
   isCommerceAdmissionAvailable,
   isCommerceAdmissionRefusal,
 } from "@/lib/web3/commerce-admission";
-import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
 import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
-import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
+import {
+  useActiveAccount,
+  connectedAddress,
+  evmSwitchChainAvailability,
+} from "@/hooks/use-active-account";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
 
@@ -15,7 +18,6 @@ import { useCallback, useMemo, useState } from "react";
 import { parseUnits, stringToHex } from "viem";
 
 import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
-import { EvmSessionRefusal } from "@/components/shell/evm-session-refusal";
 import { Button } from "@/components/ui/button";
 import { CommercePausedNotice } from "@/components/commerce/commerce-paused-notice";
 import { Label } from "@/components/ui/label";
@@ -70,25 +72,25 @@ export function AgentListOnBehalfPanel({
   onSuccess,
 }: Props) {
   const { account, switchChain } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const address = evm.ok ? evm.address : undefined;
-  const walletChain = evm.ok ? evm.chainId : undefined;
+  const address = connectedAddress(account);
   const switchAvail = evmSwitchChainAvailability(account);
 
   const wagmiChain = evmWagmiChain(chainId);
   const wc = wagmiWriteUnionId(wagmiChain);
   const eip155 = eip155WhenWagmiOk(wagmiChain);
-;
-        const { writeContractAsync, isPending } = useEvmWriteContract();
+  const { writeContractAsync, isPending } = useEvmWriteContract();
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const busy = isPending || phase !== "idle";
 
   const admission = useCommerceAdmission("fixed_price_open_from_mandate", chainId);
+  const noteAdmission = useCommerceAdmission(
+    "fixed_price_set_settlement_note",
+    chainId,
+  );
   const packed = commerceAdmissionEvmPacked(admission);
-  const readAddress = useCommerceModeEvmReadAddress("fixedPrice", chainId);
-  const market = packed?.modeAddress ?? readAddress;
+  const packedNote = commerceAdmissionEvmPacked(noteAdmission);
   const tid = BigInt(tokenId);
-  const wrongChain = evm.ok && walletChain !== chainId;
+  const wrongChain = packed != null && packed.chainId !== chainId;
   const { paused: modePaused } = useCommerceModePaused({
     mode: "fixedPrice",
     chainId,
@@ -114,15 +116,14 @@ export function AgentListOnBehalfPanel({
   const submitDisabledReason = useMemo(() => {
     if (modePaused === true) return null;
     if (!isAgentWallet) return "Connect the agent wallet to list this vehicle.";
-    if (!market) return "Fixed price sales are not available on this chain.";
     if (platformFeeBps == null) return "Loading platform fee…";
     if (price1e8 == null) return "Enter a valid asking price.";
     if (!meetsFloor) return "Mandate floor not met — raise the price.";
     return null;
-  }, [modePaused, isAgentWallet, market, platformFeeBps, price1e8, meetsFloor]);
+  }, [modePaused, isAgentWallet, platformFeeBps, price1e8, meetsFloor]);
 
   const runListOnBehalf = useCallback(async () => {
-    if (!market || !meetsFloor || price1e8 == null) return;
+    if (!packed || !meetsFloor || price1e8 == null) return;
     if (wrongChain) {
         if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
         if (eip155 == null) return;
@@ -132,7 +133,7 @@ export function AgentListOnBehalfPanel({
     try {
       const result = await runTx(() =>
         writeContractAsync({
-          address: market,
+          address: packed.modeAddress,
           abi: FixedPriceConsignmentAbi,
           functionName: "openFromMandate",
           args: [
@@ -147,10 +148,10 @@ export function AgentListOnBehalfPanel({
       );
       if (!result.ok) return;
       const note = settlementNote.trim();
-      if (note) {
+      if (note && packedNote) {
         await runTx(() =>
           writeContractAsync({
-            address: market,
+            address: packedNote.modeAddress,
             abi: FixedPriceConsignmentAbi,
             functionName: "setSettlementNote",
             args: [tid, stringToHex(note)],
@@ -162,7 +163,8 @@ export function AgentListOnBehalfPanel({
       setTxError(txErrorMessage(err));
     }
   }, [
-    market,
+    packed,
+    packedNote,
     meetsFloor,
     price1e8,
     wrongChain,
@@ -250,12 +252,7 @@ export function AgentListOnBehalfPanel({
         </p>
       )}
 
-      {!evm.ok ? (
-        <EvmSessionRefusal
-          cause={evm.cause}
-          disconnectedTitle="Connect the agent wallet to list this vehicle."
-        />
-      ) : submitDisabledReason && !busy ? (
+      {submitDisabledReason && !busy ? (
         <p className="text-xs text-text-secondary">{submitDisabledReason}</p>
       ) : null}
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useActiveAccount, requireEvmSession } from "@/hooks/use-active-account";
+import { useActiveAccount, connectedAddress } from "@/hooks/use-active-account";
 
 import { CircleCheckIcon } from "@/components/ui/icons";
 import Link from "next/link";
@@ -87,8 +87,7 @@ export function ListingDetailClientIsland({
   hadDispute,
 }: Props) {
   const { account } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const address = evm.ok ? evm.address : undefined;
+  const address = connectedAddress(account);
   const [sellerNostrState, setSellerNostrState] = useState<{
     seller: string;
     pubkey: string | null;
@@ -114,7 +113,6 @@ export function ListingDetailClientIsland({
     tokenId,
     ponderListing: listing,
   });
-  const market = commerce.market;
 
   const directPaymentNote = commerce.settlementNote;
   const hasDirectPayment = directPaymentNote.length > 0;
@@ -125,8 +123,7 @@ export function ListingDetailClientIsland({
   const refetchChainReads = useCallback(() => {
     refetchHolder();
     void commerce.refetch();
-    void listingState;
-  }, [refetchHolder, commerce, listingState]);
+  }, [refetchHolder, commerce]);
 
   const effectiveListing = listingStateListedDetails(listingState);
   const listingActive = effectiveListing != null;
@@ -187,9 +184,7 @@ export function ListingDetailClientIsland({
     listingSeller,
   });
 
-  const canManageListing = Boolean(
-    market && address && listingActive && isSeller,
-  );
+  const canManageListing = Boolean(address && listingActive && isSeller);
 
   const showRecallFlow = Boolean(isOwner && listingActive && listingHasAgent);
   const recallRequestedAt = effectiveRecallRequestedAt(

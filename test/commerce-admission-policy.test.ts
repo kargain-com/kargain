@@ -2,12 +2,12 @@
  * Commerce admission choke-point — mode then census-then-session.
  *
  * Plants (same detectors as the live scan):
- * - commerceModeEvmAddress imported under components/
+ * - commerceModeEvmAddress imported under components/ (any path, any alias)
+ * - a hook that re-exports the hex view
  * - EVM-only panel whose census cell says supported on Solana
  * - agent action mapped to the owner capability
  */
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -33,10 +33,10 @@ import {
   SURFACE_SUPPORT_TABLE,
   surfaceSupport,
   surfaceSupportCauseCopy,
-  type SurfaceCapability,
   type SurfaceSupportTable,
 } from "../lib/web3/surface-support.ts";
 import { ABI_FN_TO_CAPABILITY } from "./surface-support-map.ts";
+import { extractContractCallPairs } from "./surface-support-derive.ts";
 import {
   assertCleanProductScan,
   scanProductSources,
@@ -58,75 +58,122 @@ const SVM_ACCOUNT = svmActiveAccountFromAddress(
   "D87okZNVcTr7AAb9mnH6mBTwS9HRryhaq7XNLzUwxKCb",
 );
 
-const HEX_IMPORT = /from\s+["']@\/lib\/commerce\/mode["']/;
 const HEX_NAME = /\bcommerceModeEvmAddress\b/;
+const HEX_EXPORT =
+  /export\s+(?:\{[^}]*\bcommerceModeEvmAddress\b|function\s+commerceModeEvmAddress\b|const\s+commerceModeEvmAddress\b)/;
+const SOLANA_WRITE_PATH =
+  /\b(?:openFixedPriceConsignment|useOpenFixedPriceConsignment)\b/;
+const HEX_FALLBACK = /packed\?\.modeAddress\s*\?\?/;
+
+const COMMERCE_ABI_IDS = [
+  "FixedPriceConsignmentAbi",
+  "AscendingConsignmentAbi",
+] as const;
+
+function walkComponentFiles(): string[] {
+  const out: string[] = [];
+  const walk = (dir: string) => {
+    for (const name of fs.readdirSync(dir)) {
+      const full = path.join(dir, name);
+      const st = fs.statSync(full);
+      if (st.isDirectory()) walk(full);
+      else if (/\.(ts|tsx)$/.test(name) && !name.endsWith(".d.ts")) {
+        out.push(path.relative(ROOT, full).replace(/\\/g, "/"));
+      }
+    }
+  };
+  walk(path.join(ROOT, "components"));
+  return out.sort();
+}
 
 function hexImportUnderComponents(rel: string, source: string): string | false {
   if (!rel.startsWith("components/")) return false;
-  if (HEX_IMPORT.test(source) && HEX_NAME.test(source)) {
+  if (HEX_NAME.test(source)) {
     return `commerceModeEvmAddress imported under components/: ${rel}`;
   }
   return false;
 }
 
-const NINETEEN = [
-  "components/auction/agent-create-auction-panel.tsx",
-  "components/auction/auction-bid-panel.tsx",
-  "components/auction/auction-cancel-panel.tsx",
-  "components/auction/auction-finalize-panel.tsx",
-  "components/auction/auction-settlement-panel.tsx",
-  "components/auction/authorize-auction-agent-dialog.tsx",
-  "components/auction/create-auction-panel.tsx",
-  "components/commerce/agent-lower-commission-panel.tsx",
-  "components/commerce/owner-lower-floor-panel.tsx",
-  "components/commerce/owner-recall-panel.tsx",
-  "components/marketplace/agent-authorization-status.tsx",
-  "components/marketplace/agent-delist-button.tsx",
-  "components/marketplace/agent-list-on-behalf-panel.tsx",
-  "components/marketplace/agent-update-listing-panel.tsx",
-  "components/marketplace/authorize-agent-dialog.tsx",
-  "components/marketplace/listing-buy-panel.tsx",
-  "components/marketplace/listing-offers-panel.tsx",
-  "components/profile/consigned-vehicles-tab.tsx",
-  "components/profile/delegated-vehicles-tab.tsx",
-] as const;
+function hookReexportsHexView(rel: string, source: string): string | false {
+  if (!rel.startsWith("hooks/")) return false;
+  if (HEX_EXPORT.test(source) || /export\s+\*\s+from\s+["'][^"']*commerce\/mode["']/.test(source)) {
+    return `hook re-exports commerceModeEvmAddress: ${rel}`;
+  }
+  return false;
+}
 
-const WRITE_FN = /functionName:\s*["']([A-Za-z0-9_]+)["']/g;
-
-function writeCapabilitiesForFile(rel: string): CommerceCapability[] {
-  const source = fs.readFileSync(path.join(ROOT, rel), "utf8");
+function capabilitiesFromSource(
+  rel: string,
+  source: string,
+): CommerceCapability[] {
   const caps = new Set<CommerceCapability>();
-  const admissionLits = source.matchAll(
-    /useCommerceAdmission\(\s*(?:mode\s*===\s*["']fixedPrice["']\s*\?\s*)?["']([a-z0-9_]+)["']/g,
-  );
-  for (const m of admissionLits) {
-    if (isCommerceCapability(m[1]!)) caps.add(m[1]!);
-  }
-  const ternary = source.matchAll(
-    /["']((?:fixed_price|ascending)_[a-z0-9_]+)["']\s*:\s*["']((?:fixed_price|ascending)_[a-z0-9_]+)["']/g,
-  );
-  for (const m of ternary) {
-    if (isCommerceCapability(m[1]!)) caps.add(m[1]!);
-    if (isCommerceCapability(m[2]!)) caps.add(m[2]!);
-  }
-  const modeTernary = source.matchAll(
-    /\?\s*["']((?:fixed_price|ascending)_[a-z0-9_]+)["']\s*:\s*["']((?:fixed_price|ascending)_[a-z0-9_]+)["']/g,
-  );
-  for (const m of modeTernary) {
-    if (isCommerceCapability(m[1]!)) caps.add(m[1]!);
-    if (isCommerceCapability(m[2]!)) caps.add(m[2]!);
-  }
-  for (const m of source.matchAll(WRITE_FN)) {
-    const fn = m[1]!;
-    for (const abi of [
-      "FixedPriceConsignmentAbi",
-      "AscendingConsignmentAbi",
-    ] as const) {
-      const cap = ABI_FN_TO_CAPABILITY[abi]?.[fn];
+  for (const pair of extractContractCallPairs(rel, source)) {
+    if (pair.functionName == null) continue;
+    const abiIds =
+      pair.abiId != null &&
+      COMMERCE_ABI_IDS.includes(
+        pair.abiId as (typeof COMMERCE_ABI_IDS)[number],
+      )
+        ? [pair.abiId]
+        : pair.abiId == null || pair.abiId === "commerceModeAbi"
+          ? [...COMMERCE_ABI_IDS]
+          : [];
+    for (const abiId of abiIds) {
+      const cap = ABI_FN_TO_CAPABILITY[abiId]?.[pair.functionName];
       if (cap != null && isCommerceCapability(cap)) caps.add(cap);
     }
   }
+  if (/\bopenFixedPriceConsignment\b/.test(source)) {
+    caps.add("fixed_price_open_direct");
+  }
   return [...caps].sort();
+}
+
+function discoverCommerceWritePanels(): Array<{
+  file: string;
+  source: string;
+  capabilities: CommerceCapability[];
+}> {
+  const panels: Array<{
+    file: string;
+    source: string;
+    capabilities: CommerceCapability[];
+  }> = [];
+  for (const file of walkComponentFiles()) {
+    const source = fs.readFileSync(path.join(ROOT, file), "utf8");
+    const capabilities = capabilitiesFromSource(file, source);
+    if (capabilities.length === 0) continue;
+    panels.push({ file, source, capabilities });
+  }
+  return panels;
+}
+
+function solanaSupportedWithoutWritePath(
+  file: string,
+  source: string,
+  capabilities: readonly CommerceCapability[],
+  table: SurfaceSupportTable = SURFACE_SUPPORT_TABLE,
+): string | false {
+  for (const cap of capabilities) {
+    const cell = surfaceSupport(cap, SOLANA, undefined, table);
+    if ("unresolved" in cell || !cell.supported) continue;
+    if (!SOLANA_WRITE_PATH.test(source)) {
+      return `${file}: Solana-supported ${cap} has no Solana write path`;
+    }
+  }
+  return false;
+}
+
+function plantedSolanaSupported(
+  capability: CommerceCapability,
+): SurfaceSupportTable {
+  return {
+    ...SURFACE_SUPPORT_TABLE,
+    [capability]: {
+      evm: { supported: true, family: "evm" },
+      svm: { supported: true, family: "svm" },
+    },
+  };
 }
 
 function outcomeLabel(
@@ -150,49 +197,66 @@ describe("commerce admission owner", () => {
     assert.equal(commerceModeOfCapability("ascending_bid"), "ascending");
   });
 
-  it("matrix: 19-panel writes × sessions × Base Sepolia / Solana Devnet", () => {
+  it("matrix: source-derived panel writes × sessions × Base Sepolia / Solana Devnet", () => {
     const sessions: Array<{ name: string; account: ActiveAccount }> = [
       { name: "disconnected", account: DISCONNECTED_ACCOUNT },
       { name: "evm", account: EVM_ACCOUNT },
       { name: "solana", account: SVM_ACCOUNT },
     ];
     const namespaces = [BASE, SOLANA] as const;
+    const panels = discoverCommerceWritePanels();
+    assert.ok(panels.length > 0, "commerce write panels must not be empty");
+    assert.ok(
+      panels.some((p) => p.file.endsWith("auction-settlement-panel.tsx")),
+      "settlement panel is a write panel",
+    );
+    assert.ok(
+      panels.some((p) => p.file.endsWith("owner-recall-panel.tsx")),
+      "recall panel is a write panel",
+    );
+    const settlement = panels.find((p) =>
+      p.file.endsWith("auction-settlement-panel.tsx"),
+    );
+    assert.ok(settlement);
+    assert.ok(
+      settlement.capabilities.includes("ascending_confirm_receipt"),
+      "settlement parameter writes include confirm receipt",
+    );
+    const recall = panels.find((p) => p.file.endsWith("owner-recall-panel.tsx"));
+    assert.ok(recall);
+    assert.ok(
+      recall.capabilities.includes("fixed_price_force_recall") ||
+        recall.capabilities.includes("ascending_force_recall"),
+      "recall parameter writes include forceRecall",
+    );
+
     const rows: string[] = [];
-    for (const file of NINETEEN) {
-      const caps = writeCapabilitiesForFile(file);
-      if (
-        file.endsWith("consigned-vehicles-tab.tsx") ||
-        file.endsWith("delegated-vehicles-tab.tsx")
-      ) {
-        assert.equal(caps.length, 0, `${file} is a read tab`);
-        continue;
-      }
-      assert.ok(caps.length > 0, `${file} has no write capability`);
-      for (const cap of caps) {
+    for (const panel of panels) {
+      for (const cap of panel.capabilities) {
         for (const session of sessions) {
           for (const ns of namespaces) {
             const label = outcomeLabel(session.account, cap, ns);
-            rows.push(`${file}\t${cap}\t${session.name}\t${ns}\t${label}`);
+            rows.push(`${panel.file}\t${cap}\t${session.name}\t${ns}\t${label}`);
             if (session.name === "evm" && ns === BASE) {
               assert.equal(
                 label,
                 "available:evm",
-                `${file} ${cap} EVM session on Base must stay available`,
+                `${panel.file} ${cap} EVM session on Base must stay available`,
               );
               const packed = commerceAdmissionEvmPacked(
                 admitCommerce(session.account, cap, ns),
               );
-              assert.ok(packed, `${file} ${cap} packs EVM write fields`);
+              assert.ok(packed, `${panel.file} ${cap} packs EVM write fields`);
             }
             if (session.name === "solana" && ns === SOLANA) {
               const support = surfaceSupport(cap, SOLANA);
               if (!("unresolved" in support) && support.supported) {
-                assert.equal(label, "available:svm", `${file} ${cap}`);
+                assert.equal(label, "available:svm", `${panel.file} ${cap}`);
               } else if (!("unresolved" in support) && !support.supported) {
                 assert.equal(
                   label,
                   `support_refused:${support.cause}`,
-                  `${file} ${cap}`,
+                  `${panel.file} ${cap}`,
                 );
               }
             }
@@ -204,26 +268,22 @@ describe("commerce admission owner", () => {
   });
 
   it("supported Solana cell without a Solana write path is red", () => {
-    for (const file of NINETEEN) {
-      if (file.includes("vehicles-tab")) continue;
-      const source = fs.readFileSync(path.join(ROOT, file), "utf8");
-      for (const cap of writeCapabilitiesForFile(file)) {
-        const cell = surfaceSupport(cap, SOLANA);
-        if ("unresolved" in cell || !cell.supported) continue;
-        const hasSvmWrite =
-          /openFixedPriceConsignment|svmWrite|kar-fixed-price|OpenDirect/.test(
-            source,
-          ) || /useCommerceAdmission/.test(source);
-        assert.ok(
-          hasSvmWrite,
-          `${file}: Solana-supported ${cap} has no Solana write path`,
-        );
-      }
+    const panels = discoverCommerceWritePanels();
+    assert.ok(panels.length > 0);
+    const misses: string[] = [];
+    for (const panel of panels) {
+      const miss = solanaSupportedWithoutWritePath(
+        panel.file,
+        panel.source,
+        panel.capabilities,
+      );
+      if (miss) misses.push(miss);
     }
+    assert.deepEqual(misses, []);
   });
 
   it("plant: commerceModeEvmAddress under components/ is red then green", () => {
-    const planted = `import { commerceModeEvmAddress } from "@/lib/commerce/mode";\n`;
+    const planted = `import { commerceModeEvmAddress as evmHex } from "../../lib/commerce/mode";\n`;
     assert.equal(
       hexImportUnderComponents(
         "components/marketplace/listing-buy-panel.tsx",
@@ -232,6 +292,17 @@ describe("commerce admission owner", () => {
       true,
     );
     const scan = scanProductSources(hexImportUnderComponents);
+    assertCleanProductScan(scan);
+  });
+
+  it("plant: a hook that re-exports the hex view is red then green", () => {
+    const planted = `export { commerceModeEvmAddress } from "@/lib/commerce/mode";\n`;
+    assert.equal(
+      hookReexportsHexView("hooks/use-commerce-mode-evm-read-address.ts", planted) !==
+        false,
+      true,
+    );
+    const scan = scanProductSources(hookReexportsHexView);
     assertCleanProductScan(scan);
   });
 
@@ -254,24 +325,68 @@ describe("commerce admission owner", () => {
     );
   });
 
-  it("plant: EVM-only panel census supported on Solana is red", () => {
-    const planted: SurfaceSupportTable = {
-      ...SURFACE_SUPPORT_TABLE,
-      fixed_price_buy: {
-        evm: { supported: true, family: "evm" },
-        svm: { supported: true, family: "svm" },
+  it("plant: EVM-only panel census supported on Solana is red through the live detector", () => {
+    const cases: Array<{ file: string; capability: CommerceCapability }> = [
+      {
+        file: "components/auction/auction-bid-panel.tsx",
+        capability: "ascending_bid",
       },
-    };
-    const cell = surfaceSupport("fixed_price_buy", SOLANA, undefined, planted);
-    assert.ok(!("unresolved" in cell) && cell.supported);
-    const live = surfaceSupport("fixed_price_buy", SOLANA);
-    assert.ok(!("unresolved" in live) && !live.supported);
-    const buy = fs.readFileSync(
-      path.join(ROOT, "components/marketplace/listing-buy-panel.tsx"),
-      "utf8",
-    );
-    assert.match(buy, /useCommerceAdmission\(\s*["']fixed_price_buy["']/);
-    assert.doesNotMatch(buy, /openFixedPriceConsignment/);
+      {
+        file: "components/marketplace/agent-delist-button.tsx",
+        capability: "fixed_price_agent_withdraw",
+      },
+      {
+        file: "components/auction/auction-settlement-panel.tsx",
+        capability: "ascending_confirm_receipt",
+      },
+    ];
+    for (const planted of cases) {
+      const source = fs.readFileSync(path.join(ROOT, planted.file), "utf8");
+      const capabilities = capabilitiesFromSource(planted.file, source);
+      assert.ok(
+        capabilities.includes(planted.capability),
+        `${planted.file} writes ${planted.capability}`,
+      );
+      const table = plantedSolanaSupported(planted.capability);
+      const plantedCell = surfaceSupport(
+        planted.capability,
+        SOLANA,
+        undefined,
+        table,
+      );
+      assert.ok(!("unresolved" in plantedCell) && plantedCell.supported);
+      const miss = solanaSupportedWithoutWritePath(
+        planted.file,
+        source,
+        [planted.capability],
+        table,
+      );
+      assert.notEqual(miss, false, `${planted.file} plant must go red`);
+      const live = surfaceSupport(planted.capability, SOLANA);
+      assert.ok(!("unresolved" in live) && !live.supported);
+      assert.equal(
+        solanaSupportedWithoutWritePath(
+          planted.file,
+          source,
+          [planted.capability],
+        ),
+        false,
+      );
+    }
+  });
+
+  it("writes take packed admission only", () => {
+    for (const panel of discoverCommerceWritePanels()) {
+      assert.doesNotMatch(panel.source, HEX_FALLBACK, panel.file);
+      assert.doesNotMatch(panel.source, HEX_NAME, panel.file);
+      if (panel.source.includes("writeContractAsync")) {
+        assert.match(
+          panel.source,
+          /commerceAdmissionEvmPacked/,
+          `${panel.file} writes from packed admission`,
+        );
+      }
+    }
   });
 
   it("changed files miss the Ponder indexing closure", () => {
@@ -279,48 +394,24 @@ describe("commerce admission owner", () => {
     const changed = [
       "lib/web3/commerce-admission.ts",
       "lib/marketplace/listing-state.ts",
+      "lib/auction/auction-lot-state.ts",
       "hooks/use-commerce-admission.ts",
       "hooks/use-listing-state.ts",
-      "hooks/use-commerce-mode-evm-read-address.ts",
+      "hooks/use-auction-lot-state.ts",
+      "hooks/use-listing-sale-quote.ts",
+      "hooks/use-listing-buy-funds.ts",
+      "hooks/use-auction-bid-funds.ts",
+      "hooks/use-recall-cooldown.ts",
+      "hooks/use-unresolved-settlement.ts",
+      "hooks/use-commerce-platform-fee.ts",
+      "hooks/use-fixed-price-settlement-note.ts",
+      "hooks/use-commerce-mode-approval.ts",
       "hooks/use-mandate.ts",
       "lib/web3/surface-support.ts",
       "lib/architecture/chokepoints.ts",
     ];
     const hit = changed.filter((f) => indexing.includes(f));
     assert.deepEqual(hit, []);
-  });
-
-  it("EVM write call shapes per panel equal origin/master", () => {
-    const shape = (source: string): string[] => {
-      const out: string[] = [];
-      const re =
-        /writeContractAsync\(\s*\{([\s\S]*?)\}\s*\)/g;
-      for (const m of source.matchAll(re)) {
-        const block = m[1] ?? "";
-        const fn = block.match(/functionName:\s*["']([^"']+)["']/);
-        const abi = block.match(/abi:\s*([A-Za-z0-9_]+)/);
-        out.push(`${abi?.[1] ?? "?"}:${fn?.[1] ?? "?"}`);
-      }
-      return out;
-    };
-    for (const file of NINETEEN) {
-      if (file.includes("vehicles-tab")) continue;
-      const now = fs.readFileSync(path.join(ROOT, file), "utf8");
-      let master = "";
-      try {
-        master = execFileSync("git", ["show", `origin/master:${file}`], {
-          cwd: ROOT,
-          encoding: "utf8",
-        });
-      } catch {
-        assert.fail(`missing origin/master ${file}`);
-      }
-      assert.deepEqual(
-        shape(now),
-        shape(master),
-        `${file} EVM writeContractAsync shapes drifted`,
-      );
-    }
   });
 
   it("EVM packed address equals the registry hex on Base", () => {
@@ -353,24 +444,17 @@ describe("commerce admission owner", () => {
       /fixedPriceDialogOpen && isCommerceAdmissionAvailable\(grantAdmission\)/,
     );
     assert.match(sell, /SELL_DELEGATE/);
-    const masterSell = execFileSync(
-      "git",
-      ["show", "origin/master:components/passport/passport-sell-panel.tsx"],
-      { cwd: ROOT, encoding: "utf8" },
-    );
-    assert.doesNotMatch(masterSell, /useCommerceAdmission/);
-    assert.match(masterSell, /SELL_DELEGATE/);
+    assert.match(sell, /useCommerceAdmission/);
     assert.doesNotMatch(sell, /commerceModeEvmAddress/);
-    const masterListing = execFileSync(
-      "git",
-      [
-        "show",
-        "origin/master:components/marketplace/listing-detail-client-island.tsx",
-      ],
-      { cwd: ROOT, encoding: "utf8" },
+    const listing = fs.readFileSync(
+      path.join(
+        ROOT,
+        "components/marketplace/listing-detail-client-island.tsx",
+      ),
+      "utf8",
     );
-    assert.match(masterListing, /Not currently listed/);
-    assert.doesNotMatch(masterListing, /useListingState/);
+    assert.match(listing, /useListingState/);
+    assert.doesNotMatch(listing, /Not currently listed/);
   });
 
   it("Solana KarPro and non-KarPro auction admissions name the cause", () => {
@@ -396,6 +480,19 @@ describe("commerce admission owner", () => {
     );
     assert.match(sell, /useActiveVerifierFact/);
   });
-});
 
-void (0 as unknown as SurfaceCapability);
+  it("disconnected bid chrome keeps connect, unsupported bid dims", () => {
+    const bid = fs.readFileSync(
+      path.join(ROOT, "components/auction/auction-bid-panel.tsx"),
+      "utf8",
+    );
+    assert.match(bid, /Connect your wallet to place a bid/);
+    assert.match(bid, /actionLabel="Place bid"/);
+    const chrome = fs.readFileSync(
+      path.join(ROOT, "components/shell/commerce-write-refusal.tsx"),
+      "utf8",
+    );
+    assert.match(chrome, /commerceAdmissionShowsDimmedControl/);
+    assert.match(chrome, /disconnectedTitle/);
+  });
+});

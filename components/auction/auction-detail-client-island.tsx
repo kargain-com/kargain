@@ -1,6 +1,6 @@
 "use client";
 
-import { useActiveAccount, requireEvmSession } from "@/hooks/use-active-account";
+import { useActiveAccount, connectedAddress } from "@/hooks/use-active-account";
 
 import { useReadContract } from "wagmi";
 import { erc20Abi } from "viem";
@@ -19,6 +19,7 @@ import { StatusToast } from "@/components/ui/status-toast";
 import { useAuctionBids } from "@/hooks/use-auction-bids";
 import type { useAuctionDetail } from "@/hooks/use-auction-detail";
 import { useAuctionLiveSignals } from "@/hooks/use-auction-live-signals";
+import { useAuctionLotState } from "@/hooks/use-auction-lot-state";
 import { useMandate } from "@/hooks/use-mandate";
 import { usePassportPresence } from "@/hooks/use-passport-presence";
 import { auctionBlocksListingCommerce } from "@/lib/auction/map-ponder-auction";
@@ -26,10 +27,7 @@ import { addressesMatch, isZeroAddress } from "@/lib/commerce/consignment";
 import { DENOMINATION_KIND } from "@/lib/commerce/denomination";
 import { floorDisplayUnits } from "@/lib/commerce/floor-display";
 import { canAgentOpenFromMandate } from "@/lib/commerce/mandate";
-import {
-  commerceModeAbsentCopy,
-  resolveCommerceMode,
-} from "@/lib/commerce/mode";
+import { auctionLotStateCopy } from "@/lib/auction/auction-lot-state";
 import { presenceBlocksWrites } from "@/lib/passport/presence";
 import { commercialActive, nativeUnitOf } from "@/lib/web3/commercial-active";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
@@ -70,9 +68,12 @@ export function AuctionDetailClientIsland({
   detail,
 }: Props) {
   const { account } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const address = evm.ok ? evm.address : undefined;
-  const ascendingMode = resolveCommerceMode("ascending", chainId);
+  const address = connectedAddress(account);
+  const { state: auctionLotState } = useAuctionLotState({
+    chainId,
+    tokenId,
+    ponderHasAuction: Boolean(detail.auction),
+  });
 
   const { presence, presenceCopy } = usePassportPresence({
     chainId,
@@ -192,13 +193,13 @@ export function AuctionDetailClientIsland({
     enabled: Boolean(auction && showLiveCommerce),
   });
 
-  if (ascendingMode.status === "absent") {
+  if (auctionLotState.status === "mode_absent") {
     return (
       <p
         className="rounded-md border border-border-default bg-bg-surface p-4 text-sm text-text-secondary"
         role="status"
       >
-        {commerceModeAbsentCopy(ascendingMode.cause)}
+        {auctionLotStateCopy(auctionLotState)}
       </p>
     );
   }
@@ -206,10 +207,21 @@ export function AuctionDetailClientIsland({
   if (!showLiveCommerce && !showAgentCreate) {
     // Listed (or isListed unread): create impossible — do not flash checking UI over Manage listing.
     if (listingBlocksAuction) return null;
-    if (detail.chainPending || detail.ponderPending) {
+    if (auctionLotState.status === "pending") {
       return (
         <p className="rounded-md border border-border-default bg-bg-surface p-4 text-sm text-text-secondary">
-          Checking auction…
+          {auctionLotStateCopy(auctionLotState)}
+        </p>
+      );
+    }
+    const unreadCopy = auctionLotStateCopy(auctionLotState);
+    if (unreadCopy) {
+      return (
+        <p
+          className="rounded-md border border-border-default bg-bg-surface p-4 text-sm text-text-secondary"
+          role="status"
+        >
+          {unreadCopy}
         </p>
       );
     }

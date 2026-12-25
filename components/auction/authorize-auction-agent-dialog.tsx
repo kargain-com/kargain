@@ -5,15 +5,14 @@ import {
   isCommerceAdmissionAvailable,
   isCommerceAdmissionRefusal,
 } from "@/lib/web3/commerce-admission";
-import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
 import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
-import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
+import { useUnresolvedSettlement } from "@/hooks/use-unresolved-settlement";
+import { useActiveAccount, evmSwitchChainAvailability } from "@/hooks/use-active-account";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatUnits, parseUnits, zeroAddress } from "viem";
-import { useReadContract } from "wagmi";
 
 import { getVerifierDirectory } from "@/app/actions/verifier-directory";
 import type { VerifierDirectoryEntry } from "@/lib/verifier/parse-directory-entry";
@@ -33,7 +32,7 @@ import { VerifierDirectory } from "@/components/verifier/verifier-directory";
 import { useOpenableTerms } from "@/hooks/use-openable-terms";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { useMandate } from "@/hooks/use-mandate";
-import { usePassportApproval } from "@/hooks/use-passport-approval";
+import { useCommerceModeApproval } from "@/hooks/use-commerce-mode-approval";
 import { endsAtDateTimeAttr } from "@/lib/auction/format-auction";
 import {
   buildCompensation,
@@ -115,23 +114,29 @@ export function AuthorizeAuctionAgentDialog({
   hasActiveAuction = false,
 }: Props) {
   const { account, switchChain } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const address = evm.ok ? evm.address : undefined;
-  const walletChain = evm.ok ? evm.chainId : undefined;
   const switchAvail = evmSwitchChainAvailability(account);
 
   const wagmi = evmWagmiChain(chainId);
   const wc = wagmiWriteUnionId(wagmi);
   const eip155 = eip155WhenWagmiOk(wagmi);
-        const { writeContractAsync, isPending } = useEvmWriteContract();
+  const { writeContractAsync, isPending } = useEvmWriteContract();
   const { runTx, awaitReceipt, phase, error, syncLagged } = useTxSync(chainId);
 
   const admission = useCommerceAdmission("ascending_grant_mandate", chainId);
+  const revokeAdmission = useCommerceAdmission(
+    "ascending_revoke_mandate",
+    chainId,
+  );
   const packed = commerceAdmissionEvmPacked(admission);
-  const readAddress = useCommerceModeEvmReadAddress("ascending", chainId);
-  const mode = packed?.modeAddress ?? readAddress;
+  const revokePacked = commerceAdmissionEvmPacked(revokeAdmission);
+  const writeReady = packed != null || revokePacked != null;
   const tid = BigInt(tokenId);
-  const wrongChain = evm.ok && walletChain !== wc;
+  const wrongChain = packed != null && packed.chainId !== chainId;
+  const { settlementPending, releaseAt } = useUnresolvedSettlement({
+    chainId,
+    tokenId,
+    enabled: open,
+  });
   const busy = isPending || phase !== "idle";
 
   const { options: openOptions, pending: openOptionsPending } =
@@ -158,11 +163,11 @@ export function AuthorizeAuctionAgentDialog({
     isApproved: isModeApproved,
     approveForAll,
     approveToken,
-  } = usePassportApproval({
+  } = useCommerceModeApproval({
+    mode: "ascending",
     chainId,
     tokenId,
-    spender: mode,
-    enabled: open && Boolean(mode && address),
+    enabled: open && writeReady,
   });
 
   const { mandate: chainAuth, refetch: refetchAuth } = useMandate({
@@ -172,26 +177,6 @@ export function AuthorizeAuctionAgentDialog({
     enabled: open,
   });
 
-  const { data: unresolvedSettlement } = useReadContract({
-    address: mode,
-    abi: AscendingConsignmentAbi,
-    functionName: "hasUnresolvedSettlement",
-    args: [tid],
-    chainId: wc,
-    query: { enabled: Boolean(open && mode) },
-  });
-
-  const { data: protectionEndsAt } = useReadContract({
-    address: mode,
-    abi: AscendingConsignmentAbi,
-    functionName: "holdProtectionEndsAt",
-    args: [tid],
-    chainId: wc,
-    query: { enabled: Boolean(open && mode && unresolvedSettlement === true) },
-  });
-
-  const settlementPending = unresolvedSettlement === true;
-  const releaseAt = typeof protectionEndsAt === "bigint" ? protectionEndsAt : 0n;
   const settlementDateLabel =
     settlementPending && releaseAt > 0n
       ? new Date(Number(releaseAt) * 1000).toLocaleDateString("en-US", {
@@ -280,7 +265,7 @@ export function AuthorizeAuctionAgentDialog({
   }, [open, displayStep, verifiers.length, showRevoke]);
 
   const runSetApprovalForAll = useCallback(async () => {
-    if (!mode) return;
+    if (!packed) return;
     if (wrongChain) {
         if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
         if (wc == null) throw new Error('switchChain unavailable: unresolved_namespace');
@@ -294,10 +279,10 @@ export function AuthorizeAuctionAgentDialog({
     } catch (err) {
       setTxError(txErrorMessage(err));
     }
-  }, [mode, wrongChain, switchChain, wc, approveForAll, awaitReceipt, switchAvail, eip155]);
+  }, [packed, wrongChain, switchChain, wc, approveForAll, awaitReceipt, switchAvail, eip155]);
 
   const runApproveToken = useCallback(async () => {
-    if (!mode) return;
+    if (!packed) return;
     if (wrongChain) {
         if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
         if (wc == null) throw new Error('switchChain unavailable: unresolved_namespace');
@@ -311,14 +296,14 @@ export function AuthorizeAuctionAgentDialog({
     } catch (err) {
       setTxError(txErrorMessage(err));
     }
-  }, [mode, wrongChain, switchChain, wc, approveToken, awaitReceipt, switchAvail, eip155]);
+  }, [packed, wrongChain, switchChain, wc, approveToken, awaitReceipt, switchAvail, eip155]);
 
   const runRevoke = useCallback(async () => {
-    if (!mode || hasActiveAuction) return;
+    if (!revokePacked || hasActiveAuction) return;
     setTxError(null);
     const result = await runTx(() =>
       writeContractAsync({
-        address: mode,
+        address: revokePacked.modeAddress,
         abi: AscendingConsignmentAbi,
         functionName: "revoke",
         args: [tid],
@@ -330,7 +315,7 @@ export function AuthorizeAuctionAgentDialog({
       handleOpenChange(false);
     }
   }, [
-    mode,
+    revokePacked,
     hasActiveAuction,
     writeContractAsync,
     tid,
@@ -379,7 +364,7 @@ export function AuthorizeAuctionAgentDialog({
 
   const canSubmitTerms = useMemo(() => {
     if (settlementPending) return false;
-    if (!selectedAgent || !mode) return false;
+    if (!selectedAgent || !packed) return false;
     if (!openOptions.available || openOptionsPending) return false;
     if (!pairingGate.available) return false;
     if (floorParsed == null) return false;
@@ -389,7 +374,7 @@ export function AuthorizeAuctionAgentDialog({
   }, [
     settlementPending,
     selectedAgent,
-    mode,
+    packed,
     openOptions.available,
     openOptionsPending,
     pairingGate,
@@ -400,7 +385,7 @@ export function AuthorizeAuctionAgentDialog({
   ]);
 
   const runAuthorize = useCallback(async () => {
-    if (!mode || !selectedAgent || !canSubmitTerms || floorParsed == null) return;
+    if (!packed || !selectedAgent || !canSubmitTerms || floorParsed == null) return;
     if (settlementPending) {
       setTxError(
         "The previous sale of this vehicle is still settling. Try again after the hold ends.",
@@ -423,7 +408,7 @@ export function AuthorizeAuctionAgentDialog({
         : { form: COMPENSATION_FORM.Margin, commissionBps: 0 };
     const result = await runTx(() =>
       writeContractAsync({
-        address: mode,
+        address: packed.modeAddress,
         abi: AscendingConsignmentAbi,
         functionName: "grant",
         args: [
@@ -445,7 +430,7 @@ export function AuthorizeAuctionAgentDialog({
       handleOpenChange(false);
     }
   }, [
-    mode,
+    packed,
     selectedAgent,
     canSubmitTerms,
     floorParsed,

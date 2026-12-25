@@ -1,6 +1,6 @@
 "use client";
 
-import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
+import { useActiveAccount, evmSwitchChainAvailability } from "@/hooks/use-active-account";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
 
@@ -31,7 +31,6 @@ import {
 } from "@/lib/commerce/mode";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
 import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
-import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
 import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import {
   commerceAdmissionEvmPacked,
@@ -83,14 +82,12 @@ export function OwnerLowerFloorPanel({
   onChanged,
 }: Props) {
   const { account, switchChain } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const walletChain = evm.ok ? evm.chainId : undefined;
   const switchAvail = evmSwitchChainAvailability(account);
 
   const wagmi = evmWagmiChain(chainId);
   const wc = wagmiWriteUnionId(wagmi);
   const eip155 = eip155WhenWagmiOk(wagmi);
-      const { writeContractAsync, isPending } = useEvmWriteContract();
+  const { writeContractAsync, isPending } = useEvmWriteContract();
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const busy = isPending || phase !== "idle";
 
@@ -99,11 +96,9 @@ export function OwnerLowerFloorPanel({
     chainId,
   );
   const packed = commerceAdmissionEvmPacked(admission);
-  const readAddress = useCommerceModeEvmReadAddress(mode, chainId);
-  const market = packed?.modeAddress ?? readAddress;
   const abi = commerceModeAbi(mode);
   const tid = useMemo(() => BigInt(tokenId), [tokenId]);
-  const wrongChain = evm.ok && walletChain !== chainId;
+  const wrongChain = packed != null && packed.chainId !== chainId;
 
   const gate = deriveOwnerLowerFloorConcession({
     live,
@@ -144,7 +139,7 @@ export function OwnerLowerFloorPanel({
   );
 
   const runLower = useCallback(async () => {
-    if (!market || !canSubmit || snapshotFloor == null) return;
+    if (!packed || !canSubmit || snapshotFloor == null) return;
     if (wrongChain) {
         if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
         if (wc == null) throw new Error('switchChain unavailable: unresolved_namespace');
@@ -156,7 +151,7 @@ export function OwnerLowerFloorPanel({
       const newFloor = parseUnits(input, floorDecimals);
       const result = await runTx(() =>
         writeContractAsync({
-          address: market,
+          address: packed.modeAddress,
           abi,
           functionName: "lowerFloor",
           args: [tid, newFloor],
@@ -169,7 +164,7 @@ export function OwnerLowerFloorPanel({
       setTxError(txErrorMessage(err));
     }
   }, [
-    market,
+    packed,
     canSubmit,
     snapshotFloor,
     wrongChain,

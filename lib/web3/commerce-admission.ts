@@ -238,10 +238,18 @@ export function commerceAdmissionEvmPacked(
   return undefined;
 }
 
-export function commerceAdmissionEvmModeAddress(
+/**
+ * Dimmed control is only for an action this network does not support.
+ * Session refusals keep the surface sentence and the connect action.
+ */
+export function commerceAdmissionShowsDimmedControl(
   admission: CommerceAdmission,
-): `0x${string}` | undefined {
-  return commerceAdmissionEvmPacked(admission)?.modeAddress;
+): boolean {
+  if (admission.status === "mode_absent") return true;
+  return (
+    admission.status === "admission_refused" &&
+    admission.refusal.status === "support_refused"
+  );
 }
 
 /**

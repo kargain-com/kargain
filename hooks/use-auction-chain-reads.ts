@@ -179,6 +179,28 @@ export function useAuctionChainReads({
     openedAt: reads.asBigint("challengeOpenedAt"),
   });
 
+  const phaseEntry = reads.entry("consignmentPhase");
+  let chainAuctionRead: "pending" | "success" | "failure" = "pending";
+  if (!readsEnabled) {
+    chainAuctionRead = "pending";
+  } else if (phaseEntry != null) {
+    switch (phaseEntry.status) {
+      case "success":
+        chainAuctionRead = "success";
+        break;
+      case "refused":
+        chainAuctionRead = "failure";
+        break;
+      case "pending":
+        chainAuctionRead = "pending";
+        break;
+      default: {
+        const _exhaustive: never = phaseEntry;
+        void _exhaustive;
+      }
+    }
+  }
+
   const commerceReadResolved =
     reads.entry("consignmentPhase")?.status === "success" &&
     reads.entry("holdBuyer")?.status === "success";
@@ -199,8 +221,10 @@ export function useAuctionChainReads({
         : null;
 
   return {
-    /** Ascending mode contract; `undefined` disables every write. */
-    escrow: mode,
+    /** True when an EVM hex mode address exists and chain reads are planned. */
+    evmReadsPlanned: readsEnabled,
+    chainAuctionRead,
+    chainHasAuction: auction != null,
     auction,
     hold,
     /** Settlement hold in commerce shape — drives the settlement panel. */
@@ -237,6 +261,6 @@ export function useAuctionChainReads({
     commerceReadResolved,
     refetch: reads.refetch,
     isFetching: reads.isFetching,
-    isPending: reads.isPending,
+    isPending: readsEnabled && reads.isPending,
   };
 }

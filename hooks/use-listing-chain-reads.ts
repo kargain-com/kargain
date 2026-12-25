@@ -150,8 +150,8 @@ export function useListingChainReads(input: {
     formRaw == null ? undefined : parseCompensationForm(Number(formRaw));
 
   return {
-    /** Fixed-price mode contract; `undefined` disables every write. */
-    market,
+    /** True when an EVM hex mode address exists and chain reads are planned. */
+    evmReadsPlanned: readsEnabled,
     listing,
     chainListingRead,
     agent: typeof agentRaw === "string" ? (agentRaw as `0x${string}`) : undefined,

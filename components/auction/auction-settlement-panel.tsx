@@ -2,19 +2,23 @@
 
 import {
   commerceAdmissionEvmPacked,
+  commerceAdmissionShowsDimmedControl,
   isCommerceAdmissionAvailable,
   isCommerceAdmissionRefusal,
 } from "@/lib/web3/commerce-admission";
-import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
 import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
-import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
+import {
+  useActiveAccount,
+  connectedAddress,
+  evmSwitchChainAvailability,
+} from "@/hooks/use-active-account";
+import { useActiveVerifierFact } from "@/hooks/use-active-verifier-fact";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
-import { EvmSessionRefusal } from "@/components/shell/evm-session-refusal";
 import { Button } from "@/components/ui/button";
-import { usePassportApproval } from "@/hooks/use-passport-approval";
+import { useCommerceModeApproval } from "@/hooks/use-commerce-mode-approval";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { auctionTerminalMessage } from "@/lib/auction/auction-terminal-copy";
 import {
@@ -44,22 +48,17 @@ import {
   deriveAscendingSettlementState,
   isCompleteReversalActionable,
 } from "@/lib/commerce/settlement-state";
-import {
-  AscendingConsignmentAbi,
-  KarProStakingAbi,
-} from "@/lib/contracts/abis.generated";
+import { AscendingConsignmentAbi } from "@/lib/contracts/abis.generated";
 import {
   commerceConfirmedLabel,
   commerceConfirmedPanel,
 } from "@/lib/design/instrument-classes";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
-import { useKeyedReadContracts } from "@/lib/web3/keyed-multicall";
 import { commercialActive, nativeUnitOf } from "@/lib/web3/commercial-active";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
-import { wrongChainFromWagmi, eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
-import { karProStakingAddress } from "@/lib/web3/deployment-addresses";
 import { cn } from "@/lib/utils";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
+import type { CommerceAdmission } from "@/lib/web3/commerce-admission";
 
 type Props = {
   chainId: number;
@@ -101,48 +100,55 @@ export function AuctionSettlementPanel({
   auctionUiState,
 }: Props) {
   const { account, switchChain } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const address = evm.ok ? evm.address : undefined;
-  const walletChainId = evm.ok ? evm.chainId : undefined;
+  const address = connectedAddress(account);
   const switchAvail = evmSwitchChainAvailability(account);
 
-        const { writeContractAsync, isPending: isWriting } = useEvmWriteContract();
+  const { writeContractAsync, isPending: isWriting } = useEvmWriteContract();
   const { runTx, awaitReceipt, busy, error, syncLagged } = useTxSync(chainId);
   const [txError, setTxError] = useState<string | null>(null);
 
-  const admission = useCommerceAdmission("ascending_settle", chainId);
-  const packed = commerceAdmissionEvmPacked(admission);
-  const readAddress = useCommerceModeEvmReadAddress("ascending", chainId);
-  const mode = packed?.modeAddress ?? readAddress;
-  const wagmiChain = evmWagmiChain(chainId);
-  const wrongChain = wrongChainFromWagmi(evm.ok, walletChainId, wagmiChain);
-  const tid = BigInt(tokenId);
-  const wc = wagmiWriteUnionId(wagmiChain);
-  const eip155 = eip155WhenWagmiOk(wagmiChain);
-  const staking = eip155 != null ? karProStakingAddress(eip155) : undefined;
+  const confirmAdmission = useCommerceAdmission(
+    "ascending_confirm_receipt",
+    chainId,
+  );
+  const releaseAdmission = useCommerceAdmission(
+    "ascending_release_funds",
+    chainId,
+  );
+  const completeAdmission = useCommerceAdmission(
+    "ascending_complete_reversal",
+    chainId,
+  );
+  const abandonAdmission = useCommerceAdmission(
+    "ascending_abandon_reversal",
+    chainId,
+  );
+  const concludeAdmission = useCommerceAdmission(
+    "ascending_conclude_challenge",
+    chainId,
+  );
+  const withdrawAdmission = useCommerceAdmission(
+    "ascending_withdraw_challenge",
+    chainId,
+  );
+  const openAdmission = useCommerceAdmission("ascending_open_challenge", chainId);
+  const judgeAdmission = useCommerceAdmission(
+    "ascending_judge_challenge",
+    chainId,
+  );
 
-  const verifierReads = useKeyedReadContracts({
-    contracts:
-      address && staking && wc != null
-        ? [
-            {
-              key: "isActiveVerifier" as const,
-              address: staking,
-              abi: KarProStakingAbi,
-              functionName: "isActiveVerifier",
-              args: [address],
-              chainId: wc,
-            },
-          ]
-        : [],
-  });
-  const verifierEntry = verifierReads.entry("isActiveVerifier");
-  const isActiveVerifier: boolean | undefined =
-    verifierEntry?.status === "success"
-      ? verifierEntry.result === true
-      : address
-        ? undefined
-        : false;
+  const confirmPacked = commerceAdmissionEvmPacked(confirmAdmission);
+  const releasePacked = commerceAdmissionEvmPacked(releaseAdmission);
+  const completePacked = commerceAdmissionEvmPacked(completeAdmission);
+  const abandonPacked = commerceAdmissionEvmPacked(abandonAdmission);
+  const concludePacked = commerceAdmissionEvmPacked(concludeAdmission);
+  const withdrawPacked = commerceAdmissionEvmPacked(withdrawAdmission);
+  const openPacked = commerceAdmissionEvmPacked(openAdmission);
+  const judgePacked = commerceAdmissionEvmPacked(judgeAdmission);
+
+  const wagmiChain = evmWagmiChain(chainId);
+  const tid = BigInt(tokenId);
+  const { isActiveVerifier } = useActiveVerifierFact({ chainId });
 
   const state = deriveAscendingSettlementState({ hold, challenge, nowSec: now });
 
@@ -150,13 +156,12 @@ export function AuctionSettlementPanel({
     isApproved: modeApproved,
     step: approvalStep,
     ensureApproved,
-  } = usePassportApproval({
+  } = useCommerceModeApproval({
+    mode: "ascending",
     chainId,
     tokenId,
-    spender: mode,
     enabled: Boolean(
-      evm.ok &&
-        mode &&
+      completePacked &&
         (state === "REVERSAL_PENDING" || state === "REVERSAL_EXPIRED"),
     ),
   });
@@ -193,7 +198,20 @@ export function AuctionSettlementPanel({
       : null;
   const actionBusy = busy || isWriting;
 
+  async function ensureChain(
+    packed: NonNullable<ReturnType<typeof commerceAdmissionEvmPacked>>,
+  ) {
+    if (packed.chainId === chainId) return true;
+    if (!switchAvail.available) {
+      throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
+    }
+    if (!wagmiChain.ok) return false;
+    await switchChain(wagmiChain.eip155);
+    return true;
+  }
+
   async function run(
+    packed: ReturnType<typeof commerceAdmissionEvmPacked>,
     functionName:
       | "confirmReceipt"
       | "releaseFunds"
@@ -202,17 +220,13 @@ export function AuctionSettlementPanel({
       | "conclude"
       | "withdraw",
   ) {
-    if (!mode) return;
+    if (!packed) return;
     setTxError(null);
     try {
-      if (wrongChain) {
-        if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
-        if (!wagmiChain.ok) return;
-        await switchChain(wagmiChain.eip155);
-      }
+      if (!(await ensureChain(packed))) return;
       await runTx(() =>
         writeContractAsync({
-          address: mode,
+          address: packed.modeAddress,
           abi: AscendingConsignmentAbi,
           functionName,
           args: [tid],
@@ -225,18 +239,14 @@ export function AuctionSettlementPanel({
   }
 
   async function onCompleteReversal() {
-    if (!mode) return;
+    if (!completePacked) return;
     setTxError(null);
     try {
-      if (wrongChain) {
-        if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
-        if (!wagmiChain.ok) return;
-        await switchChain(wagmiChain.eip155);
-      }
+      if (!(await ensureChain(completePacked))) return;
       await runTx(async () => {
         await ensureApproved(awaitReceipt);
         return writeContractAsync({
-          address: mode,
+          address: completePacked.modeAddress,
           abi: AscendingConsignmentAbi,
           functionName: "completeReversal",
           args: [tid],
@@ -249,20 +259,16 @@ export function AuctionSettlementPanel({
   }
 
   async function onOpenChallenge() {
-    if (!mode || challengeBond == null) {
+    if (!openPacked || challengeBond == null) {
       setTxError("Challenge bond is still loading. Try again shortly.");
       return;
     }
     setTxError(null);
     try {
-      if (wrongChain) {
-        if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
-        if (!wagmiChain.ok) return;
-        await switchChain(wagmiChain.eip155);
-      }
+      if (!(await ensureChain(openPacked))) return;
       await runTx(() =>
         writeContractAsync({
-          address: mode,
+          address: openPacked.modeAddress,
           abi: AscendingConsignmentAbi,
           functionName: "open",
           args: [tid],
@@ -276,17 +282,13 @@ export function AuctionSettlementPanel({
   }
 
   async function onJudge(outcome: 0 | 1) {
-    if (!mode) return;
+    if (!judgePacked) return;
     setTxError(null);
     try {
-      if (wrongChain) {
-        if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
-        if (!wagmiChain.ok) return;
-        await switchChain(wagmiChain.eip155);
-      }
+      if (!(await ensureChain(judgePacked))) return;
       await runTx(() =>
         writeContractAsync({
-          address: mode,
+          address: judgePacked.modeAddress,
           abi: AscendingConsignmentAbi,
           functionName: "judge",
           args: [tid, outcome],
@@ -312,6 +314,25 @@ export function AuctionSettlementPanel({
       )}
     </>
   );
+
+  function writeSlot(
+    admission: CommerceAdmission,
+    available: boolean,
+    disconnectedTitle: string,
+    actionLabel: string,
+    button: ReactNode,
+  ) {
+    if (!available) return null;
+    if (isCommerceAdmissionAvailable(admission)) return button;
+    if (!isCommerceAdmissionRefusal(admission)) return null;
+    return (
+      <CommerceWriteRefusal
+        admission={admission}
+        disconnectedTitle={disconnectedTitle}
+        actionLabel={actionLabel}
+      />
+    );
+  }
 
   // —— S9 withdrawn / recalled ——
   if (auctionUiState === "S9") {
@@ -363,17 +384,6 @@ export function AuctionSettlementPanel({
 
   if (state === "NONE" || !hold) return null;
 
-  if (isCommerceAdmissionRefusal(admission)) {
-    return (
-      <div className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4">
-        <CommerceWriteRefusal
-          admission={admission}
-          disconnectedTitle="Connect your wallet to settle this auction."
-        />
-      </div>
-    );
-  }
-
   const protection = formatHoldDate(hold.protectionEndsAt);
   const protectionCountdown = formatAuctionCountdownSeconds(
     BigInt(hold.protectionEndsAt),
@@ -400,6 +410,27 @@ export function AuctionSettlementPanel({
     actions.completeReversal.status === "blocked" &&
     actions.completeReversal.cause === "not_holder";
   const showCompleteCta = isCompleteReversalActionable(actions.completeReversal);
+
+  const writeAdmissions = [
+    confirmAdmission,
+    releaseAdmission,
+    completeAdmission,
+    abandonAdmission,
+    openAdmission,
+    judgeAdmission,
+    concludeAdmission,
+    withdrawAdmission,
+  ];
+  const sessionRefusal =
+    writeAdmissions.find(
+      (admission) =>
+        isCommerceAdmissionRefusal(admission) &&
+        !commerceAdmissionShowsDimmedControl(admission),
+    ) ?? null;
+  const unsupportedRefusal =
+    writeAdmissions.find((admission) =>
+      commerceAdmissionShowsDimmedControl(admission),
+    ) ?? null;
 
   return (
     <div className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
@@ -504,27 +535,42 @@ export function AuctionSettlementPanel({
         </p>
       )}
 
-      {!evm.ok ? (
-        <EvmSessionRefusal
-          cause={evm.cause}
+      {sessionRefusal && isCommerceAdmissionRefusal(sessionRefusal) ? (
+        <CommerceWriteRefusal
+          admission={sessionRefusal}
+          disconnectedTitle="Connect your wallet to act on this settlement."
+        />
+      ) : unsupportedRefusal &&
+        isCommerceAdmissionRefusal(unsupportedRefusal) &&
+        !writeAdmissions.some(isCommerceAdmissionAvailable) ? (
+        <CommerceWriteRefusal
+          admission={unsupportedRefusal}
           disconnectedTitle="Connect your wallet to act on this settlement."
         />
       ) : (
         <>
           {feedback}
 
-          {actions.confirmReceipt.status === "available" && (
+          {writeSlot(
+            confirmAdmission,
+            actions.confirmReceipt.status === "available",
+            "Connect your wallet to confirm receipt.",
+            "Confirm receipt",
             <Button
               type="button"
               className="w-full"
-              disabled={actionBusy || !mode}
-              onClick={() => void run("confirmReceipt")}
+              disabled={actionBusy || confirmPacked == null}
+              onClick={() => void run(confirmPacked, "confirmReceipt")}
             >
               {actionBusy ? "Confirming…" : "Confirm receipt"}
-            </Button>
+            </Button>,
           )}
 
-          {actions.releaseFunds.status === "available" && (
+          {writeSlot(
+            releaseAdmission,
+            actions.releaseFunds.status === "available",
+            "Connect your wallet to release payment.",
+            "Release payment",
             <div className="space-y-2">
               <p className="font-sans text-xs text-text-secondary">
                 {RELEASE_FUNDS_CONSEQUENCE}
@@ -533,19 +579,23 @@ export function AuctionSettlementPanel({
                 type="button"
                 variant="secondary"
                 className="w-full"
-                disabled={actionBusy || !mode}
-                onClick={() => void run("releaseFunds")}
+                disabled={actionBusy || releasePacked == null}
+                onClick={() => void run(releasePacked, "releaseFunds")}
               >
                 {actionBusy ? "Confirming…" : "Release payment"}
               </Button>
-            </div>
+            </div>,
           )}
 
-          {showCompleteCta && (
+          {writeSlot(
+            completeAdmission,
+            showCompleteCta,
+            "Connect your wallet to return the passport.",
+            "Return passport and refund",
             <Button
               type="button"
               className="w-full"
-              disabled={actionBusy || !mode}
+              disabled={actionBusy || completePacked == null}
               onClick={() => void onCompleteReversal()}
             >
               {actionBusy
@@ -553,22 +603,30 @@ export function AuctionSettlementPanel({
                   ? "Approving passport…"
                   : "Confirming…"
                 : "Return passport and refund"}
-            </Button>
+            </Button>,
           )}
 
-          {actions.abandonReversal.status === "available" && (
+          {writeSlot(
+            abandonAdmission,
+            actions.abandonReversal.status === "available",
+            "Connect your wallet to abandon the reversal.",
+            "Abandon reversal",
             <Button
               type="button"
               variant="secondary"
               className="w-full"
-              disabled={actionBusy || !mode}
-              onClick={() => void run("abandonReversal")}
+              disabled={actionBusy || abandonPacked == null}
+              onClick={() => void run(abandonPacked, "abandonReversal")}
             >
               {actionBusy ? "Confirming…" : "Abandon reversal"}
-            </Button>
+            </Button>,
           )}
 
-          {isAvailable(challengeSurface.open) && (
+          {writeSlot(
+            openAdmission,
+            isAvailable(challengeSurface.open),
+            "Connect your wallet to open a challenge.",
+            bondLabel ? `Open challenge (${bondLabel})` : "Open challenge",
             <div className="space-y-2 border-t border-border-default pt-3">
               <p className="font-sans text-xs text-text-secondary">
                 {challengeSurface.openDisclosure}
@@ -577,7 +635,9 @@ export function AuctionSettlementPanel({
                 type="button"
                 variant="secondary"
                 className="w-full"
-                disabled={actionBusy || !mode || challengeBond == null}
+                disabled={
+                  actionBusy || openPacked == null || challengeBond == null
+                }
                 onClick={() => void onOpenChallenge()}
               >
                 {actionBusy
@@ -586,10 +646,14 @@ export function AuctionSettlementPanel({
                     ? `Open challenge (${bondLabel})`
                     : "Open challenge"}
               </Button>
-            </div>
+            </div>,
           )}
 
-          {isAvailable(challengeSurface.withdraw) && (
+          {writeSlot(
+            withdrawAdmission,
+            isAvailable(challengeSurface.withdraw),
+            "Connect your wallet to withdraw the challenge.",
+            "Withdraw challenge",
             <div className="space-y-2 border-t border-border-default pt-3">
               <p className="font-sans text-xs text-text-secondary">
                 {settlementWithdrawDisclosure(hold?.frozenRemaining)}
@@ -598,15 +662,19 @@ export function AuctionSettlementPanel({
                 type="button"
                 variant="outline"
                 className="w-full"
-                disabled={actionBusy || !mode}
-                onClick={() => void run("withdraw")}
+                disabled={actionBusy || withdrawPacked == null}
+                onClick={() => void run(withdrawPacked, "withdraw")}
               >
                 {actionBusy ? "Confirming…" : "Withdraw challenge"}
               </Button>
-            </div>
+            </div>,
           )}
 
-          {isAvailable(challengeSurface.conclude) && (
+          {writeSlot(
+            concludeAdmission,
+            isAvailable(challengeSurface.conclude),
+            "Connect your wallet to conclude the challenge.",
+            "Conclude challenge",
             <div className="space-y-2 border-t border-border-default pt-3">
               <p className="font-sans text-xs text-text-secondary">
                 {challengeSurface.terminals.expired.concludeCopy}
@@ -614,15 +682,19 @@ export function AuctionSettlementPanel({
               <Button
                 type="button"
                 className="w-full"
-                disabled={actionBusy || !mode}
-                onClick={() => void run("conclude")}
+                disabled={actionBusy || concludePacked == null}
+                onClick={() => void run(concludePacked, "conclude")}
               >
                 {actionBusy ? "Confirming…" : "Conclude challenge"}
               </Button>
-            </div>
+            </div>,
           )}
 
-          {isAvailable(challengeSurface.judge) && (
+          {writeSlot(
+            judgeAdmission,
+            isAvailable(challengeSurface.judge),
+            "Connect your wallet to judge this challenge.",
+            "Uphold challenge",
             <div className="space-y-3 border-t border-border-default pt-3">
               <p className="font-sans text-sm text-text-secondary">
                 Judge this challenge as an independent active KarPro. You are not
@@ -635,7 +707,7 @@ export function AuctionSettlementPanel({
                 <Button
                   type="button"
                   className="w-full"
-                  disabled={actionBusy || !mode}
+                  disabled={actionBusy || judgePacked == null}
                   onClick={() => void onJudge(JUDGE_OUTCOME.Upheld)}
                 >
                   {actionBusy ? "Confirming…" : "Uphold challenge"}
@@ -649,13 +721,13 @@ export function AuctionSettlementPanel({
                   type="button"
                   variant="secondary"
                   className="w-full"
-                  disabled={actionBusy || !mode}
+                  disabled={actionBusy || judgePacked == null}
                   onClick={() => void onJudge(JUDGE_OUTCOME.Rejected)}
                 >
                   {actionBusy ? "Confirming…" : "Reject challenge"}
                 </Button>
               </div>
-            </div>
+            </div>,
           )}
 
           {challengeSurface.exclusionCopy &&

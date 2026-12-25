@@ -5,15 +5,12 @@ import {
   isCommerceAdmissionAvailable,
   isCommerceAdmissionRefusal,
 } from "@/lib/web3/commerce-admission";
-import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
 import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
-import { useActiveAccount, requireEvmSession } from "@/hooks/use-active-account";
+import { useUnresolvedSettlement } from "@/hooks/use-unresolved-settlement";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
-import { wrongChainFromWagmi } from "@/lib/web3/evm-wagmi-chrome";
 
 import { useEffect, useMemo, useState } from "react";
 import { parseUnits, zeroAddress } from "viem";
-import { useReadContract } from "wagmi";
 
 import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { Button } from "@/components/ui/button";
@@ -21,7 +18,7 @@ import { CommercePausedNotice } from "@/components/commerce/commerce-paused-noti
 import { useAscendingAuctionRules } from "@/hooks/use-ascending-auction-rules";
 import { useCommerceModePaused } from "@/hooks/use-commerce-mode-paused";
 import { useOpenableTerms } from "@/hooks/use-openable-terms";
-import { usePassportApproval } from "@/hooks/use-passport-approval";
+import { useCommerceModeApproval } from "@/hooks/use-commerce-mode-approval";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { endsAtDateTimeAttr } from "@/lib/auction/format-auction";
 import {
@@ -43,6 +40,7 @@ import {
 } from "@/lib/commerce/openable-terms";
 import { commercePausedAnnouncementForMode } from "@/lib/commerce/pause-surface";
 import { AscendingConsignmentAbi } from "@/lib/contracts/abis.generated";
+
 import {
   elevatedAdvisoryPanel,
   elevatedAdvisoryText,
@@ -67,11 +65,7 @@ export function CreateAuctionPanel({
   isOwner,
   isActiveVerifier,
 }: Props) {
-  const { account } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const walletChainId = evm.ok ? evm.chainId : undefined;
-
-      const { writeContractAsync } = useEvmWriteContract();
+  const { writeContractAsync } = useEvmWriteContract();
   const { runTx, awaitReceipt, phase, error, syncLagged } = useTxSync(chainId);
 
   const { options: openOptions, pending: openOptionsPending } =
@@ -86,10 +80,12 @@ export function CreateAuctionPanel({
 
   const admission = useCommerceAdmission("ascending_open_direct", chainId);
   const packed = commerceAdmissionEvmPacked(admission);
-  const readAddress = useCommerceModeEvmReadAddress("ascending", chainId);
-  const mode = packed?.modeAddress ?? readAddress;
   const wagmiChain = evmWagmiChain(chainId);
-  const wrongChain = wrongChainFromWagmi(evm.ok, walletChainId, wagmiChain);
+  const wrongChain = packed != null && packed.chainId !== chainId;
+  const { settlementPending, releaseAt } = useUnresolvedSettlement({
+    chainId,
+    tokenId,
+  });
   const busy = phase !== "idle";
   const { paused: modePaused } = useCommerceModePaused({
     mode: "ascending",
@@ -136,34 +132,13 @@ export function CreateAuctionPanel({
     isApproved,
     step: approvalStep,
     ensureApproved,
-  } = usePassportApproval({
+  } = useCommerceModeApproval({
+    mode: "ascending",
     chainId,
     tokenId,
-    spender: mode,
-    enabled: Boolean(evm.ok && isOwner && mode),
+    enabled: Boolean(packed && isOwner),
   });
 
-  const { data: unresolvedSettlement } = useReadContract({
-    address: mode,
-    abi: AscendingConsignmentAbi,
-    functionName: "hasUnresolvedSettlement",
-    args: [BigInt(tokenId)],
-    chainId: wagmiChain.ok ? wagmiChain.chainId : undefined,
-    query: { enabled: Boolean(mode && tokenId) },
-  });
-
-  const { data: protectionEndsAt } = useReadContract({
-    address: mode,
-    abi: AscendingConsignmentAbi,
-    functionName: "holdProtectionEndsAt",
-    args: [BigInt(tokenId)],
-    chainId: wagmiChain.ok ? wagmiChain.chainId : undefined,
-    query: { enabled: Boolean(mode && unresolvedSettlement === true) },
-  });
-
-  const settlementPending = unresolvedSettlement === true;
-  const releaseAt =
-    typeof protectionEndsAt === "bigint" ? protectionEndsAt : 0n;
   const settlementDate =
     settlementPending && releaseAt > 0n
       ? {
@@ -194,7 +169,7 @@ export function CreateAuctionPanel({
 
   async function onCreate() {
     setFormError(null);
-    if (!mode) return;
+    if (!packed) return;
     if (modePaused === true) {
       setFormError(commercePausedAnnouncementForMode("ascending"));
       return;
@@ -270,7 +245,7 @@ export function CreateAuctionPanel({
     await runTx(async () => {
       await ensureApproved(awaitReceipt);
       return writeContractAsync({
-        address: mode,
+        address: packed.modeAddress,
         abi: AscendingConsignmentAbi,
         functionName: "openAscendingDirect",
         args: [

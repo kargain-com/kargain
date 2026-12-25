@@ -11,6 +11,7 @@ import { CreateAuctionPanel } from "@/components/auction/create-auction-panel";
 import { CommercePausedNotice } from "@/components/commerce/commerce-paused-notice";
 import { AgentAuthorizationStatus } from "@/components/marketplace/agent-authorization-status";
 import { AuthorizeAgentDialog } from "@/components/marketplace/authorize-agent-dialog";
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { TxWriteRefusal } from "@/components/shell/tx-write-refusal";
 import { Button } from "@/components/ui/button";
 import type { PassportCommerceFactsResult } from "@/hooks/use-passport-commerce-facts";
@@ -47,7 +48,6 @@ import {
 import { isSessionHolder } from "@/lib/passport/passport-holder";
 import { isEvmHexAddress } from "@/lib/passport/passport-owner";
 import {
-  commerceAdmissionCauseCopy,
   isCommerceAdmissionAvailable,
   isCommerceAdmissionRefusal,
 } from "@/lib/web3/commerce-admission";
@@ -283,20 +283,11 @@ export function PassportSellPanel({
             {SELL_LIST}
           </Button>
         ) : isCommerceAdmissionRefusal(listAdmission) ? (
-          <>
-            <p className="font-sans text-sm text-text-secondary" role="status">
-              {commerceAdmissionCauseCopy(listAdmission)}
-            </p>
-            <Button
-              type="button"
-              variant="secondary"
-              className="w-full"
-              disabled
-              aria-disabled="true"
-            >
-              {SELL_LIST}
-            </Button>
-          </>
+          <CommerceWriteRefusal
+            admission={listAdmission}
+            disconnectedTitle="Connect your wallet to list this vehicle."
+            actionLabel={SELL_LIST}
+          />
         ) : null
       ) : null}
 
@@ -323,20 +314,11 @@ export function PassportSellPanel({
             {SELL_DELEGATE}
           </Button>
         ) : isCommerceAdmissionRefusal(grantAdmission) ? (
-          <>
-            <p className="font-sans text-sm text-text-secondary" role="status">
-              {commerceAdmissionCauseCopy(grantAdmission)}
-            </p>
-            <Button
-              type="button"
-              variant="secondary"
-              className="w-full"
-              disabled
-              aria-disabled="true"
-            >
-              {SELL_DELEGATE}
-            </Button>
-          </>
+          <CommerceWriteRefusal
+            admission={grantAdmission}
+            disconnectedTitle="Connect your wallet to authorize a sale."
+            actionLabel={SELL_DELEGATE}
+          />
         ) : null
       ) : null}
 
@@ -348,9 +330,11 @@ export function PassportSellPanel({
       ) : null}
 
       {selfOpen != null && isCommerceAdmissionRefusal(auctionOpenAdmission) ? (
-        <p className="font-sans text-sm text-text-secondary" role="status">
-          {commerceAdmissionCauseCopy(auctionOpenAdmission)}
-        </p>
+        <CommerceWriteRefusal
+          admission={auctionOpenAdmission}
+          disconnectedTitle="Connect your wallet to start an auction."
+          actionLabel={SELL_AUCTION}
+        />
       ) : null}
 
       {selfOpen?.status === "blocked" &&
@@ -383,18 +367,6 @@ export function PassportSellPanel({
         />
       ) : null}
 
-      {selfOpen != null && isCommerceAdmissionRefusal(auctionOpenAdmission) ? (
-        <Button
-          type="button"
-          variant="secondary"
-          className="w-full"
-          disabled
-          aria-disabled="true"
-        >
-          {SELL_AUCTION}
-        </Button>
-      ) : null}
-
       {selfOpen?.status === "blocked" &&
       isCommerceAdmissionAvailable(auctionOpenAdmission) ? (
         <Button
@@ -410,20 +382,11 @@ export function PassportSellPanel({
 
       {surface.showAscendingGrant &&
       isCommerceAdmissionRefusal(auctionGrantAdmission) ? (
-        <>
-          <p className="font-sans text-sm text-text-secondary" role="status">
-            {commerceAdmissionCauseCopy(auctionGrantAdmission)}
-          </p>
-          <Button
-            type="button"
-            variant="secondary"
-            className="w-full"
-            disabled
-            aria-disabled="true"
-          >
-            {SELL_AUCTION}
-          </Button>
-        </>
+        <CommerceWriteRefusal
+          admission={auctionGrantAdmission}
+          disconnectedTitle="Connect your wallet to authorize an auction."
+          actionLabel={SELL_AUCTION}
+        />
       ) : null}
 
       {surface.showAscendingGrant &&

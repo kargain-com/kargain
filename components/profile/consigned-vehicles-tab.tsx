@@ -2,8 +2,6 @@
 
 import { useQuery } from "@tanstack/react-query";
 import type { Address } from "viem";
-import { useReadContract } from "wagmi";
-import { evmWagmiChain } from "@/lib/web3/supported-chains";
 
 import { getConsignments } from "@/app/actions/commerce-consignments";
 import { getAgentMandates } from "@/app/actions/commerce-mandates";
@@ -26,9 +24,8 @@ import {
   commerceModeAbsentCopy,
   resolveCommerceMode,
 } from "@/lib/commerce/mode";
-import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
+import { useCommercePlatformFee } from "@/hooks/use-commerce-platform-fee";
 import type { MandateRecord } from "@/lib/commerce/ponder-consignment";
-import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import { categoryLabel } from "@/lib/design/instrument-classes";
 import { resolveKarProTargetChainId } from "@/lib/kar-pro/kar-pro-target-chain";
 import { indexerQueryKey } from "@/lib/web3/indexer-query-keys";
@@ -78,15 +75,9 @@ export function ConsignedVehiclesTab({ wallet, chainId }: Props) {
     ascendingMode.status === "configured";
   const browse = admitCommerceBrowseSource(targetChain);
   const indexed = browse.status === "available";
-  const fixedPrice = useCommerceModeEvmReadAddress("fixedPrice", targetChain);
-
-  const wagmiChain = evmWagmiChain(targetChain);
-  const { data: platformFeeBps } = useReadContract({
-    address: fixedPrice,
-    abi: FixedPriceConsignmentAbi,
-    functionName: "platformFeeBps",
-    chainId: wagmiChain.ok ? wagmiChain.chainId : undefined,
-    query: { enabled: Boolean(fixedPrice) },
+  const { platformFeeBps } = useCommercePlatformFee({
+    mode: "fixedPrice",
+    chainId: targetChain,
   });
 
   const awaitingQuery = useQuery({
