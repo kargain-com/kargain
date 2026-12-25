@@ -1,5 +1,12 @@
 "use client";
 
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
@@ -39,7 +46,6 @@ import {
   type CompensationForm,
 } from "@/lib/commerce/denomination";
 import { isMandateExpired, mandateHasAgent } from "@/lib/commerce/mandate";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import { gateOpenablePairing, fiatUnavailableReasonForAsset } from "@/lib/commerce/openable-terms";
 import { resolveSettlementAssetMeta } from "@/lib/commerce/settlement-asset-meta";
 import { AscendingConsignmentAbi } from "@/lib/contracts/abis.generated";
@@ -120,7 +126,10 @@ export function AuthorizeAuctionAgentDialog({
         const { writeContractAsync, isPending } = useEvmWriteContract();
   const { runTx, awaitReceipt, phase, error, syncLagged } = useTxSync(chainId);
 
-  const mode = commerceModeEvmAddress("ascending", chainId);
+  const admission = useCommerceAdmission("ascending_grant_mandate", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
+  const readAddress = useCommerceModeEvmReadAddress("ascending", chainId);
+  const mode = packed?.modeAddress ?? readAddress;
   const tid = BigInt(tokenId);
   const wrongChain = evm.ok && walletChain !== wc;
   const busy = isPending || phase !== "idle";
@@ -474,7 +483,10 @@ export function AuthorizeAuctionAgentDialog({
       : null;
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog
+      open={open && isCommerceAdmissionAvailable(admission)}
+      onOpenChange={handleOpenChange}
+    >
       <DialogContent showClose className="max-w-lg max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>

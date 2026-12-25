@@ -1,5 +1,12 @@
 "use client";
 
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -7,6 +14,7 @@ import { parseUnits } from "viem";
 import { useReadContract } from "wagmi";
 
 import { AgentLowerCommissionPanel } from "@/components/commerce/agent-lower-commission-panel";
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { EvmSessionRefusal } from "@/components/shell/evm-session-refusal";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -23,7 +31,6 @@ import {
 } from "@/lib/commerce/denomination";
 import { ZERO_ADDRESS } from "@/lib/commerce/consignment";
 import { deriveOpenableTerms } from "@/lib/commerce/openable-terms";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import { formatFiat1e8 } from "@/lib/marketplace/fiat-format";
 import type { ListingCurrencyCode } from "@/lib/marketplace/currency-code";
@@ -100,7 +107,10 @@ export function AgentUpdateListingPanel({
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const busy = isPending || phase !== "idle";
 
-  const market = commerceModeEvmAddress("fixedPrice", chainId);
+  const admission = useCommerceAdmission("fixed_price_set_price", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
+  const readAddress = useCommerceModeEvmReadAddress("fixedPrice", chainId);
+  const market = packed?.modeAddress ?? readAddress;
   const tid = BigInt(tokenId);
   const wrongChain = evm.ok && walletChain !== chainId;
   const listingCurrency: ListingCurrencyCode = "USD";
@@ -187,6 +197,18 @@ export function AgentUpdateListingPanel({
     tid,
     onSuccess,
     runTx, switchAvail, eip155]);
+
+  if (isCommerceAdmissionRefusal(admission)) {
+    return (
+      <div className="mt-3 space-y-3 border-t border-border-default pt-3">
+        <CommerceWriteRefusal
+          admission={admission}
+          disconnectedTitle="Connect the agent wallet to update this sale."
+          actionLabel="Update sale"
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="mt-3 space-y-3 border-t border-border-default pt-3">

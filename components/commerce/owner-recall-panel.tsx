@@ -14,9 +14,17 @@ import {
 import { Button } from "@/components/ui/button";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { formatWindowDurationLabel } from "@/lib/commerce/format-window-duration";
-import { commerceModeAbi, commerceModeEvmAddress } from "@/lib/commerce/mode";
+import { commerceModeAbi } from "@/lib/commerce/mode";
 import type { CommerceMode } from "@/lib/commerce/mode";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
+import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
 
 type Props = {
@@ -68,7 +76,15 @@ export function OwnerRecallPanel({
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const [txError, setTxError] = useState<string | null>(null);
 
-  const market = commerceModeEvmAddress(mode, chainId);
+  const requestAdmission = useCommerceAdmission(
+    mode === "fixedPrice"
+      ? "fixed_price_request_recall"
+      : "ascending_request_recall",
+    chainId,
+  );
+  const packed = commerceAdmissionEvmPacked(requestAdmission);
+  const readAddress = useCommerceModeEvmReadAddress(mode, chainId);
+  const market = packed?.modeAddress ?? readAddress;
   const abi = commerceModeAbi(mode);
   const tid = useMemo(() => BigInt(tokenId), [tokenId]);
   const wrongChain = evm.ok && walletChain !== chainId;
@@ -129,7 +145,20 @@ export function OwnerRecallPanel({
       runTx, switchAvail, eip155],
   );
 
-  if (!market || !hasAgent) return null;
+  if (!hasAgent) return null;
+
+  if (!isCommerceAdmissionAvailable(requestAdmission)) {
+    if (!isCommerceAdmissionRefusal(requestAdmission)) return null;
+    return (
+      <div className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
+        <CommerceWriteRefusal
+          admission={requestAdmission}
+          disconnectedTitle="Connect your wallet to request this vehicle back."
+          actionLabel="Request recall"
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">

@@ -1,5 +1,12 @@
 "use client";
 
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
@@ -47,7 +54,6 @@ import {
   type CompensationForm,
   type DenominationKind,
 } from "@/lib/commerce/denomination";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import { ZERO_ADDRESS } from "@/lib/commerce/consignment";
 import { gateOpenablePairing } from "@/lib/commerce/openable-terms";
 import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
@@ -108,7 +114,10 @@ export function AuthorizeAgentDialog({
   const { runTx, awaitReceipt, phase, error, syncLagged } = useTxSync(chainId);
   const busy = isPending || phase !== "idle";
 
-  const market = commerceModeEvmAddress("fixedPrice", chainId);
+  const admission = useCommerceAdmission("fixed_price_grant_mandate", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
+  const readAddress = useCommerceModeEvmReadAddress("fixedPrice", chainId);
+  const market = packed?.modeAddress ?? readAddress;
   const tid = BigInt(tokenId);
   const wrongChain = evm.ok && walletChain !== chainId;
 
@@ -414,7 +423,10 @@ export function AuthorizeAgentDialog({
   const fiatReason = selectedAsset?.fiatUnavailableReason;
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog
+      open={open && isCommerceAdmissionAvailable(admission)}
+      onOpenChange={handleOpenChange}
+    >
       <DialogContent showClose className="max-w-lg max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Delegate to a pro</DialogTitle>

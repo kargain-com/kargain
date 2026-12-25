@@ -1,5 +1,12 @@
 "use client";
 
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
@@ -7,6 +14,7 @@ import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrom
 import { useCallback, useMemo, useState } from "react";
 import { parseUnits, stringToHex } from "viem";
 
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { EvmSessionRefusal } from "@/components/shell/evm-session-refusal";
 import { Button } from "@/components/ui/button";
 import { CommercePausedNotice } from "@/components/commerce/commerce-paused-notice";
@@ -21,7 +29,6 @@ import {
 } from "@/components/marketplace/seller-net-calculator";
 import { COMPENSATION_FORM } from "@/lib/commerce/denomination";
 import type { MandateSnapshot } from "@/lib/commerce/mandate";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import type { ListingCurrencyCode } from "@/lib/marketplace/currency-code";
 import { SETTLEMENT_NOTE_WRITE_DISCLOSURE } from "@/lib/marketplace/settlement-note";
@@ -76,7 +83,10 @@ export function AgentListOnBehalfPanel({
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const busy = isPending || phase !== "idle";
 
-  const market = commerceModeEvmAddress("fixedPrice", chainId);
+  const admission = useCommerceAdmission("fixed_price_open_from_mandate", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
+  const readAddress = useCommerceModeEvmReadAddress("fixedPrice", chainId);
+  const market = packed?.modeAddress ?? readAddress;
   const tid = BigInt(tokenId);
   const wrongChain = evm.ok && walletChain !== chainId;
   const { paused: modePaused } = useCommerceModePaused({
@@ -164,6 +174,18 @@ export function AgentListOnBehalfPanel({
     tid,
     onSuccess,
     runTx, switchAvail, eip155]);
+
+  if (isCommerceAdmissionRefusal(admission)) {
+    return (
+      <div className="mt-3 space-y-3 border-t border-border-default pt-3">
+        <CommerceWriteRefusal
+          admission={admission}
+          disconnectedTitle="Connect the agent wallet to list this vehicle."
+          actionLabel="List for sale"
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="mt-3 space-y-3 border-t border-border-default pt-3">

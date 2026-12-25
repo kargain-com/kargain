@@ -1,10 +1,18 @@
 "use client";
 
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 import { useActiveAccount, requireEvmSession } from "@/hooks/use-active-account";
 
 import { useMemo, useState } from "react";
 import { useReadContract } from "wagmi";
 
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { EvmSessionRefusal } from "@/components/shell/evm-session-refusal";
 import { Button } from "@/components/ui/button";
 import { CommercePausedNotice } from "@/components/commerce/commerce-paused-notice";
@@ -30,7 +38,6 @@ import {
   protectionBoundsErrorMessage,
 } from "@/lib/commerce/format-window-duration";
 import { canAgentOpenFromMandate } from "@/lib/commerce/mandate";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import {
   AscendingConsignmentAbi,
   KarPassportAbi,
@@ -73,7 +80,10 @@ export function AgentCreateAuctionPanel({
   const [txError, setTxError] = useState<string | null>(null);
   const busy = phase !== "idle";
 
-  const mode = commerceModeEvmAddress("ascending", chainId);
+  const admission = useCommerceAdmission("ascending_open_from_mandate", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
+  const readAddress = useCommerceModeEvmReadAddress("ascending", chainId);
+  const mode = packed?.modeAddress ?? readAddress;
   const wagmiChain = evmWagmiChain(chainId);
   const eip155 = eip155WhenWagmiOk(wagmiChain);
   const passport = eip155 != null ? karPassportAddress(eip155) : undefined;
@@ -157,8 +167,6 @@ export function AgentCreateAuctionPanel({
         })
       : null;
 
-  if (!mode) return null;
-
   if (mandatePending || mandate === undefined) {
     return (
       <p className="rounded-md border border-border-default bg-bg-surface p-4 text-sm text-text-secondary">
@@ -167,15 +175,18 @@ export function AgentCreateAuctionPanel({
     );
   }
 
-  if (!evm.ok) {
+  if (isCommerceAdmissionRefusal(admission)) {
     return (
-      <EvmSessionRefusal
-        cause={evm.cause}
-        disconnectedTitle="Connect your wallet to start an auction on behalf."
-        className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4"
-      />
+      <div className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4">
+        <CommerceWriteRefusal
+          admission={admission}
+          disconnectedTitle="Connect your wallet to start an auction on behalf."
+          actionLabel="Start auction"
+        />
+      </div>
     );
   }
+
 
   if (!usable || !mandate) {
     return (

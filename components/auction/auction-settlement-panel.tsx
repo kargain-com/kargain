@@ -1,9 +1,17 @@
 "use client";
 
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
 
 import { useState } from "react";
 
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { EvmSessionRefusal } from "@/components/shell/evm-session-refusal";
 import { Button } from "@/components/ui/button";
 import { usePassportApproval } from "@/hooks/use-passport-approval";
@@ -24,7 +32,6 @@ import {
   type ChallengeSnapshot,
 } from "@/lib/challenge";
 import { addressesMatch } from "@/lib/commerce/consignment";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import type { AscendingHoldSnapshot } from "@/lib/commerce/parse-ascending";
 import {
   REVERSAL_ABANDONMENT_CONSEQUENCE,
@@ -103,7 +110,10 @@ export function AuctionSettlementPanel({
   const { runTx, awaitReceipt, busy, error, syncLagged } = useTxSync(chainId);
   const [txError, setTxError] = useState<string | null>(null);
 
-  const mode = commerceModeEvmAddress("ascending", chainId);
+  const admission = useCommerceAdmission("ascending_settle", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
+  const readAddress = useCommerceModeEvmReadAddress("ascending", chainId);
+  const mode = packed?.modeAddress ?? readAddress;
   const wagmiChain = evmWagmiChain(chainId);
   const wrongChain = wrongChainFromWagmi(evm.ok, walletChainId, wagmiChain);
   const tid = BigInt(tokenId);
@@ -352,6 +362,17 @@ export function AuctionSettlementPanel({
   }
 
   if (state === "NONE" || !hold) return null;
+
+  if (isCommerceAdmissionRefusal(admission)) {
+    return (
+      <div className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4">
+        <CommerceWriteRefusal
+          admission={admission}
+          disconnectedTitle="Connect your wallet to settle this auction."
+        />
+      </div>
+    );
+  }
 
   const protection = formatHoldDate(hold.protectionEndsAt);
   const protectionCountdown = formatAuctionCountdownSeconds(

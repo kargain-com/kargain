@@ -1,10 +1,18 @@
 "use client";
 
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 import { useActiveAccount, requireEvmSession } from "@/hooks/use-active-account";
 
 import { useState } from "react";
 import { useBalance, useReadContract } from "wagmi";
 
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { Button } from "@/components/ui/button";
 import { CommercePausedNotice } from "@/components/commerce/commerce-paused-notice";
 import { EnsWalletLink } from "@/components/ui/ens-wallet-link";
@@ -21,7 +29,6 @@ import type { AuctionRow, AuctionUiState } from "@/lib/auction/map-ponder-auctio
 import { parseOwnerMinAsset } from "@/lib/auction/owner-min-asset";
 import { isZeroAddress } from "@/lib/commerce/consignment";
 import { formatWindowDurationLabel } from "@/lib/commerce/format-window-duration";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import { AscendingConsignmentAbi } from "@/lib/contracts/abis.generated";
 import {
   decodeProductionCustomError,
@@ -103,7 +110,10 @@ export function AuctionBidPanel({
   const [amountStr, setAmountStr] = useState("");
   const [txError, setTxError] = useState<string | null>(null);
 
-  const mode = commerceModeEvmAddress("ascending", chainId);
+  const admission = useCommerceAdmission("ascending_bid", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
+  const readAddress = useCommerceModeEvmReadAddress("ascending", chainId);
+  const mode = packed?.modeAddress ?? readAddress;
   const isUsdcAuction = auction.assetLabel === "USDC";
   const usdc =
     isUsdcAuction &&
@@ -270,13 +280,15 @@ export function AuctionBidPanel({
     });
   }
 
-  if (!evm.ok) {
+  if (isCommerceAdmissionRefusal(admission)) {
     return (
-      <EvmSessionRefusal
-        cause={evm.cause}
-        disconnectedTitle="Connect your wallet to place a bid."
-        className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4"
-      />
+      <div className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4">
+        <CommerceWriteRefusal
+          admission={admission}
+          disconnectedTitle="Connect your wallet to place a bid."
+          actionLabel="Place bid"
+        />
+      </div>
     );
   }
 

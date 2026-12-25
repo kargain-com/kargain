@@ -72,6 +72,8 @@ export const SURFACE_SUPPORT_SESSION_PRIMITIVES = new Set([
   "requireEvmSession",
   "requireEvmSigningBinding",
   "txWriteAvailability",
+  "admitCommerce",
+  "useCommerceAdmission",
   "useWalletClient",
   "usePublicClient",
 ]);
@@ -95,6 +97,8 @@ export const SURFACE_SUPPORT_PRIMITIVES: ReadonlyArray<{
   { name: "requireEvmSession", re: /\brequireEvmSession\s*\(/ },
   { name: "requireEvmSigningBinding", re: /\brequireEvmSigningBinding\s*\(/ },
   { name: "txWriteAvailability", re: /\btxWriteAvailability(?:ForCapability)?\s*\(/ },
+  { name: "admitCommerce", re: /\badmitCommerce\s*\(/ },
+  { name: "useCommerceAdmission", re: /\buseCommerceAdmission\s*\(/ },
   { name: "runTx(", re: /\brunTx\s*\(/ },
   { name: "awaitReceipt(", re: /\bawaitReceipt\s*\(/ },
   { name: "writeContractAsync", re: /\bwriteContractAsync\b/ },

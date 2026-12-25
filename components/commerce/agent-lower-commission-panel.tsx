@@ -18,10 +18,17 @@ import {
 import type { CompensationForm } from "@/lib/commerce/denomination";
 import {
   commerceModeAbi,
-  commerceModeEvmAddress,
   type CommerceMode,
 } from "@/lib/commerce/mode";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
+import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
 
 type Props = {
@@ -73,7 +80,15 @@ export function AgentLowerCommissionPanel({
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const busy = isPending || phase !== "idle";
 
-  const market = commerceModeEvmAddress(mode, chainId);
+  const admission = useCommerceAdmission(
+    mode === "fixedPrice"
+      ? "fixed_price_lower_commission"
+      : "ascending_lower_commission",
+    chainId,
+  );
+  const packed = commerceAdmissionEvmPacked(admission);
+  const readAddress = useCommerceModeEvmReadAddress(mode, chainId);
+  const market = packed?.modeAddress ?? readAddress;
   const abi = commerceModeAbi(mode);
   const tid = useMemo(() => BigInt(tokenId), [tokenId]);
   const wrongChain = evm.ok && walletChain !== chainId;
@@ -129,7 +144,24 @@ export function AgentLowerCommissionPanel({
     onChanged,
     runTx, switchAvail, eip155]);
 
-  if (!isConcessionAvailable(gate) || !market) return null;
+  if (!isConcessionAvailable(gate)) return null;
+
+  if (!isCommerceAdmissionAvailable(admission)) {
+    if (!isCommerceAdmissionRefusal(admission)) return null;
+    const refusal = (
+      <CommerceWriteRefusal
+        admission={admission}
+        disconnectedTitle="Connect your wallet to lower commission."
+        actionLabel="Lower commission"
+      />
+    );
+    if (embedded) return <div className="space-y-3">{refusal}</div>;
+    return (
+      <div className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4">
+        {refusal}
+      </div>
+    );
+  }
 
   const effect = lowerCommissionConcessionEffect();
   const currentPct = (currentBps / 100).toFixed(2);

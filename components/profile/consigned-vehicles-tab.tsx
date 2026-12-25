@@ -18,7 +18,15 @@ import {
   COMPENSATION_FORM,
 } from "@/lib/commerce/denomination";
 import type { MandateSnapshot } from "@/lib/commerce/mandate";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
+import {
+  admitCommerceBrowseSource,
+  commerceBrowseSourceRefusalCopy,
+} from "@/lib/commerce/browse-source";
+import {
+  commerceModeAbsentCopy,
+  resolveCommerceMode,
+} from "@/lib/commerce/mode";
+import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
 import type { MandateRecord } from "@/lib/commerce/ponder-consignment";
 import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import { categoryLabel } from "@/lib/design/instrument-classes";
@@ -63,9 +71,14 @@ function mandateRecordToSnapshot(
  */
 export function ConsignedVehiclesTab({ wallet, chainId }: Props) {
   const targetChain = resolveKarProTargetChainId(chainId) ?? chainId;
-  const fixedPrice = commerceModeEvmAddress("fixedPrice", targetChain);
-  const ascending = commerceModeEvmAddress("ascending", targetChain);
-  const modesReady = Boolean(fixedPrice || ascending);
+  const fixedPriceMode = resolveCommerceMode("fixedPrice", targetChain);
+  const ascendingMode = resolveCommerceMode("ascending", targetChain);
+  const modesReady =
+    fixedPriceMode.status === "configured" ||
+    ascendingMode.status === "configured";
+  const browse = admitCommerceBrowseSource(targetChain);
+  const indexed = browse.status === "available";
+  const fixedPrice = useCommerceModeEvmReadAddress("fixedPrice", targetChain);
 
   const wagmiChain = evmWagmiChain(targetChain);
   const { data: platformFeeBps } = useReadContract({
@@ -85,7 +98,7 @@ export function ConsignedVehiclesTab({ wallet, chainId }: Props) {
         page: 1,
         limit: 50,
       }),
-    enabled: modesReady,
+    enabled: modesReady && indexed,
   });
 
   const liveQuery = useQuery({
@@ -98,7 +111,7 @@ export function ConsignedVehiclesTab({ wallet, chainId }: Props) {
         page: 1,
         limit: 50,
       }),
-    enabled: modesReady,
+    enabled: modesReady && indexed,
   });
 
   const awaiting = awaitingQuery.data?.rows ?? [];
@@ -114,12 +127,29 @@ export function ConsignedVehiclesTab({ wallet, chainId }: Props) {
   };
 
   if (!modesReady) {
+    const cause =
+      fixedPriceMode.status === "absent"
+        ? fixedPriceMode.cause
+        : ascendingMode.status === "absent"
+          ? ascendingMode.cause
+          : "mode_not_on_namespace";
     return (
       <EmptyState
         variant="infrastructure"
         level="B"
         title="Commerce not available"
-        description="Fixed-price and ascending modes are not deployed on this network yet."
+        description={commerceModeAbsentCopy(cause)}
+      />
+    );
+  }
+
+  if (browse.status === "refused") {
+    return (
+      <EmptyState
+        variant="infrastructure"
+        level="B"
+        title="Commerce not available"
+        description={commerceBrowseSourceRefusalCopy(browse.cause)}
       />
     );
   }

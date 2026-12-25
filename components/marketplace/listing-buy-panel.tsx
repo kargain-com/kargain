@@ -1,6 +1,8 @@
 "use client";
 
-import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
+import { useActiveAccount, evmSwitchChainAvailability } from "@/hooks/use-active-account";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
+import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
 
@@ -14,7 +16,7 @@ import { CommercePausedNotice } from "@/components/commerce/commerce-paused-noti
 import { DirectPaymentNote } from "@/components/marketplace/direct-payment-note";
 import { ListingDisplayPrice } from "@/components/marketplace/listing-display-price";
 import { Button } from "@/components/ui/button";
-import { EvmSessionRefusal } from "@/components/shell/evm-session-refusal";
+import { CommerceAdmissionRefusalView } from "@/components/shell/commerce-admission-refusal";
 import { useClaimAssetMeta } from "@/hooks/use-claim-asset-meta";
 import { useCommerceModePaused } from "@/hooks/use-commerce-mode-paused";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
@@ -23,12 +25,15 @@ import {
   formatListingAssetAsking,
   toAskingDisplaySource,
 } from "@/lib/commerce/listing-price-display";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
 import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import type { ActiveEffectiveListing } from "@/lib/marketplace/effective-listing";
 import { useDisplayCurrency } from "@/lib/marketplace/display-currency-context";
 import { FIXED_PRICE_R1_DISCLOSURE } from "@/lib/marketplace/fixed-price-r1-disclosure";
-import { decodeSettlementNote } from "@/lib/marketplace/settlement-note";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
 import { needsBuyRiskAck } from "@/lib/passport/trust-signals";
 import type { PassportStatus } from "@/lib/types/ponder";
@@ -45,7 +50,7 @@ type Props = {
   passportStatus: PassportStatus;
   vinCheck: VinCheck;
   hadDispute: boolean;
-  directPaymentNote?: string;
+  directPaymentNote: string;
 };
 
 function DisclosureRow({
@@ -87,9 +92,10 @@ export function ListingBuyPanel({
   directPaymentNote: directPaymentNoteProp,
 }: Props) {
   const { account, switchChain } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const address = evm.ok ? evm.address : undefined;
-  const walletChain = evm.ok ? evm.chainId : undefined;
+  const buyAdmission = useCommerceAdmission("fixed_price_buy", chainId);
+  const packed = commerceAdmissionEvmPacked(buyAdmission);
+  const address = packed?.sessionAddress;
+  const walletChain = packed?.chainId;
   const switchAvail = evmSwitchChainAvailability(account);
 
   const router = useRouter();
@@ -98,11 +104,12 @@ export function ListingBuyPanel({
   const [txError, setTxError] = useState<string | null>(null);
   const { runTx, awaitReceipt, phase, error, syncLagged } = useTxSync(chainId);
 
-  const market = commerceModeEvmAddress("fixedPrice", chainId);
+  const readMarket = useCommerceModeEvmReadAddress("fixedPrice", chainId);
+  const market = packed?.modeAddress ?? readMarket;
   const wagmi = evmWagmiChain(chainId);
   const wc = wagmiWriteUnionId(wagmi);
   const eip155 = eip155WhenWagmiOk(wagmi);
-  const wrongChain = evm.ok && walletChain !== chainId;
+  const wrongChain = packed != null && walletChain !== chainId;
   const tid = BigInt(tokenId);
   const requiresRiskAck = needsBuyRiskAck({ passportStatus, vinCheck });
   const { paused: modePaused } = useCommerceModePaused({
@@ -110,19 +117,7 @@ export function ListingBuyPanel({
     chainId,
   });
 
-  const { data: settlementNoteRaw } = useReadContract({
-    address: market,
-    abi: FixedPriceConsignmentAbi,
-    functionName: "settlementNotes",
-    args: [tid],
-    chainId: wc,
-    query: {
-      enabled: Boolean(market && wc != null) && directPaymentNoteProp === undefined,
-    },
-  });
-
-  const directPaymentNote =
-    directPaymentNoteProp ?? decodeSettlementNote(settlementNoteRaw).trim();
+  const directPaymentNote = directPaymentNoteProp;
 
   const saleReads = useKeyedReadContracts({
     contracts:
@@ -393,16 +388,18 @@ export function ListingBuyPanel({
       />
     ) : null;
 
-  if (!evm.ok) {
+  if (!isCommerceAdmissionAvailable(buyAdmission)) {
     return (
       <div className="space-y-3">
         {priceBlock}
         {directPaymentBlock}
-        <EvmSessionRefusal
-          cause={evm.cause}
-          disconnectedTitle="Connect wallet to buy"
-          className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4"
-        />
+        {isCommerceAdmissionRefusal(buyAdmission) ? (
+          <CommerceAdmissionRefusalView
+            refusal={buyAdmission}
+            disconnectedTitle="Connect wallet to buy"
+            className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4"
+          />
+        ) : null}
       </div>
     );
   }
@@ -450,13 +447,13 @@ export function ListingBuyPanel({
     );
   }
 
-  if (!market) {
+  if (!packed) {
     return (
       <div className="space-y-3">
         {priceBlock}
-        <p className="text-sm text-status-error">
-          Fixed price sales are not available on this chain.
-        </p>
+        {isCommerceAdmissionRefusal(buyAdmission) ? (
+          <CommerceAdmissionRefusalView refusal={buyAdmission} />
+        ) : null}
       </div>
     );
   }

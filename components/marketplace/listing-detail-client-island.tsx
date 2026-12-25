@@ -4,7 +4,7 @@ import { useActiveAccount, requireEvmSession } from "@/hooks/use-active-account"
 
 import { CircleCheckIcon } from "@/components/ui/icons";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useReadContract } from "wagmi";
 import { erc20Abi } from "viem";
 
@@ -17,7 +17,7 @@ import { OwnerRecallPanel } from "@/components/commerce/owner-recall-panel";
 import { SellerContactButton } from "@/components/marketplace/seller-contact-button";
 import { SellerMessagingBanner } from "@/components/marketplace/seller-messaging-banner";
 import { Button } from "@/components/ui/button";
-import { useListingChainReads } from "@/hooks/use-listing-chain-reads";
+import { useListingState } from "@/hooks/use-listing-state";
 import { usePassportPresence } from "@/hooks/use-passport-presence";
 import {
   commerceConfirmedLabel,
@@ -29,7 +29,10 @@ import { hasCommerceMode } from "@/lib/commerce/mode";
 import { isZeroAddress } from "@/lib/commerce/consignment";
 import { effectiveRecallRequestedAt } from "@/lib/commerce/recall";
 import { resolveSettlementAssetMeta } from "@/lib/commerce/settlement-asset-meta";
-import { resolveEffectiveListing } from "@/lib/marketplace/effective-listing";
+import {
+  listingStateCopy,
+  listingStateListedDetails,
+} from "@/lib/marketplace/listing-state";
 import { hasListingAgent } from "@/lib/marketplace/listing-agent";
 import { attestedPubkeyForAddress } from "@/lib/nostr/resolve-attested-profile";
 import { getNostrPool } from "@/lib/nostr/nostr-client";
@@ -106,7 +109,11 @@ export function ListingDetailClientIsland({
   });
   const effectiveOwner = passportHolderOwnerAddress(passportHolder);
 
-  const commerce = useListingChainReads({ chainId, tokenId });
+  const { state: listingState, commerce } = useListingState({
+    chainId,
+    tokenId,
+    ponderListing: listing,
+  });
   const market = commerce.market;
 
   const directPaymentNote = commerce.settlementNote;
@@ -118,19 +125,11 @@ export function ListingDetailClientIsland({
   const refetchChainReads = useCallback(() => {
     refetchHolder();
     void commerce.refetch();
-  }, [refetchHolder, commerce]);
+    void listingState;
+  }, [refetchHolder, commerce, listingState]);
 
-  const effectiveListing = useMemo(
-    () =>
-      resolveEffectiveListing(
-        commerce.chainListingRead,
-        commerce.listing,
-        listing,
-      ),
-    [commerce.chainListingRead, commerce.listing, listing],
-  );
-
-  const listingActive = Boolean(effectiveListing?.active);
+  const effectiveListing = listingStateListedDetails(listingState);
+  const listingActive = effectiveListing != null;
   const listingSeller = effectiveListing?.seller;
   const sellerNostrPubkey =
     listingSeller == null
@@ -257,13 +256,9 @@ export function ListingDetailClientIsland({
           hadDispute={hadDispute}
           directPaymentNote={directPaymentNote}
         />
-      ) : commerce.isLoading && market ? (
-        <p className="rounded-md border border-border-default bg-bg-surface p-4 text-sm text-text-secondary">
-          Checking listing…
-        </p>
       ) : (
         <p className="rounded-md border border-border-default bg-bg-surface p-4 text-sm text-text-secondary">
-          Not currently listed
+          {listingStateCopy(listingState)}
         </p>
       )}
 

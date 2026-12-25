@@ -1,5 +1,12 @@
 "use client";
 
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
@@ -7,13 +14,13 @@ import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrom
 import Link from "next/link";
 import { useCallback, useState } from "react";
 
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useListingOffers } from "@/hooks/use-listing-offers";
 import { useKarProVerifierProfile } from "@/hooks/use-kar-pro-verifier-profile";
 import { usePeerIdentity } from "@/hooks/use-peer-identity";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
 import { commerceConfirmedLabel } from "@/lib/design/instrument-classes";
@@ -148,7 +155,10 @@ export function ListingOffersPanel({
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const busy = isPending || phase !== "idle";
 
-  const market = commerceModeEvmAddress("fixedPrice", chainId);
+  const admission = useCommerceAdmission("fixed_price_confirm_external_payment", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
+  const readAddress = useCommerceModeEvmReadAddress("fixedPrice", chainId);
+  const market = packed?.modeAddress ?? readAddress;
   const tid = BigInt(tokenId);
   const wrongChain = evm.ok && walletChain !== chainId;
 
@@ -205,6 +215,12 @@ export function ListingOffersPanel({
           payment.
         </p>
       )}
+      {isCommerceAdmissionRefusal(admission) ? (
+        <CommerceWriteRefusal
+          admission={admission}
+          disconnectedTitle="Connect the seller wallet to confirm payment."
+        />
+      ) : null}
       {(txError ?? error) && (
         <p className="text-sm text-status-error" role="alert">
           {txError ?? error}

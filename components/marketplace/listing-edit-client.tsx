@@ -16,7 +16,7 @@ import { PassportIdLabel } from "@/components/passport/passport-id-label";
 import { TxWriteRefusal } from "@/components/shell/tx-write-refusal";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { useOpenableTerms } from "@/hooks/use-openable-terms";
-import { useListingChainReads } from "@/hooks/use-listing-chain-reads";
+import { useListingState } from "@/hooks/use-listing-state";
 import { usePassportApproval } from "@/hooks/use-passport-approval";
 import { ZERO_ADDRESS } from "@/lib/commerce/consignment";
 import {
@@ -27,6 +27,11 @@ import {
 } from "@/lib/commerce/denomination";
 import { resolveCommerceMode } from "@/lib/commerce/mode";
 import { FIAT_TOKEN_FEED_REQUIRED_REASON } from "@/lib/commerce/openable-terms";
+import {
+  listingStateCopy,
+  listingStateIsNotListed,
+  listingStateListedDetails,
+} from "@/lib/marketplace/listing-state";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
 import {
   AUCTION_REQUIRES_VERIFICATION_HINT,
@@ -99,7 +104,11 @@ export function ListingEditClient({
   const modeResolved = resolveCommerceMode("fixedPrice", chainId);
   const modeConfigured = modeResolved.status === "configured";
 
-  const commerce = useListingChainReads({ chainId, tokenId });
+  const { state: listingState, commerce } = useListingState({
+    chainId,
+    tokenId,
+    ponderListing: null,
+  });
   /** EVM FixedPrice hex — absent on SVM; gates approve / delist / note. */
   const market = commerce.market;
   const evmListingPath = market != null;
@@ -168,9 +177,11 @@ export function ListingEditClient({
     ]);
   }, [refetchHolder, commerce, refetchApproval]);
 
-  const row = commerce.listing;
-  const active = row?.active ?? false;
-  const seller = row?.seller;
+  const listedDetails = listingStateListedDetails(listingState);
+  const row = listedDetails ?? commerce.listing;
+  const active = listedDetails != null;
+  const seller = listedDetails?.seller ?? commerce.listing?.seller;
+  const notListed = listingStateIsNotListed(listingState);
 
   const onChainNote = commerce.settlementNote;
 
@@ -183,7 +194,7 @@ export function ListingEditClient({
 
   const canDelist = Boolean(active && isSeller && market);
   const approvalReady = market == null || isApproved === true;
-  const canList = Boolean(!active && isOwner && address && approvalReady);
+  const canList = Boolean(notListed && isOwner && address && approvalReady);
 
   const actionsPending = isPending || openPending || busy || approvalBusy;
   const auctionHint =
@@ -510,23 +521,25 @@ export function ListingEditClient({
           variant="mono"
           className="text-sm text-text-primary"
         />
-        {active && row ? (
+        {active && listedDetails ? (
           <>
             <p className="text-xs text-text-secondary pt-2">Asking price</p>
             <ListingDisplayPrice
               facts={{
                 chainId,
-                price: row.price,
-                denominationKind: row.denominationKind,
-                asset: row.asset,
-                currencyCode: row.currencyCode,
-                fiatCurrency: row.fiatCurrency,
+                price: listedDetails.price,
+                denominationKind: listedDetails.denominationKind,
+                asset: listedDetails.asset,
+                currencyCode: listedDetails.currencyCode,
+                fiatCurrency: listedDetails.fiatCurrency,
               }}
               className="font-mono text-lg font-medium tabular-nums text-text-primary"
             />
           </>
         ) : (
-          <p className="text-sm text-text-secondary">Not currently listed</p>
+          <p className="text-sm text-text-secondary">
+            {listingStateCopy(listingState)}
+          </p>
         )}
       </section>
 
@@ -607,7 +620,7 @@ export function ListingEditClient({
         </section>
       )}
 
-      {!active && isOwner && (
+      {notListed && isOwner && (
         <section className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
           <h2 className="text-sm font-medium text-text-primary">List for sale</h2>
           {commerce.paused === true ? (

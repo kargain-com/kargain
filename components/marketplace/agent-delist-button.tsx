@@ -1,15 +1,22 @@
 "use client";
 
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
 
 import { useCallback, useState } from "react";
 
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { EvmSessionRefusal } from "@/components/shell/evm-session-refusal";
 import { Button } from "@/components/ui/button";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
@@ -37,7 +44,10 @@ export function AgentDelistButton({ chainId, tokenId, wallet, onSuccess }: Props
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const busy = isPending || phase !== "idle";
 
-  const market = commerceModeEvmAddress("fixedPrice", chainId);
+  const admission = useCommerceAdmission("fixed_price_agent_withdraw", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
+  const readAddress = useCommerceModeEvmReadAddress("fixedPrice", chainId);
+  const market = packed?.modeAddress ?? readAddress;
   const tid = BigInt(tokenId);
   const wrongChain = evm.ok && walletChain !== chainId;
 
@@ -76,6 +86,18 @@ export function AgentDelistButton({ chainId, tokenId, wallet, onSuccess }: Props
     tid,
     onSuccess,
     runTx, switchAvail, eip155]);
+
+  if (isCommerceAdmissionRefusal(admission)) {
+    return (
+      <div className="mt-3 border-t border-border-default pt-3">
+        <CommerceWriteRefusal
+          admission={admission}
+          disconnectedTitle="Connect the agent wallet to return this vehicle to the owner."
+          actionLabel="Return to owner"
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="mt-3 border-t border-border-default pt-3">

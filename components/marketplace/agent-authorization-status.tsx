@@ -1,5 +1,12 @@
 "use client";
 
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
@@ -8,11 +15,11 @@ import Link from "next/link";
 import { useCallback, useState } from "react";
 
 import { IdentityAvatar } from "@/components/identity/identity-avatar";
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { Button } from "@/components/ui/button";
 import { usePeerIdentity } from "@/hooks/use-peer-identity";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import type { MandateSnapshot } from "@/lib/commerce/mandate";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import { categoryLabel } from "@/lib/design/instrument-classes";
 import { formatFiat1e8 } from "@/lib/marketplace/fiat-format";
@@ -60,7 +67,10 @@ export function AgentAuthorizationStatus({
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const busy = isPending || phase !== "idle";
 
-  const market = commerceModeEvmAddress("fixedPrice", chainId);
+  const admission = useCommerceAdmission("fixed_price_revoke_mandate", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
+  const readAddress = useCommerceModeEvmReadAddress("fixedPrice", chainId);
+  const market = packed?.modeAddress ?? readAddress;
   const tid = BigInt(tokenId);
   const wrongChain = evm.ok && walletChain !== chainId;
 
@@ -166,6 +176,13 @@ export function AgentAuthorizationStatus({
       )}
 
       <div className="flex flex-col gap-2">
+        {isCommerceAdmissionRefusal(admission) ? (
+          <CommerceWriteRefusal
+            admission={admission}
+            disconnectedTitle="Connect your wallet to revoke this agent."
+            actionLabel="Revoke agent"
+          />
+        ) : (
         <Button
           type="button"
           variant="outline"
@@ -175,6 +192,7 @@ export function AgentAuthorizationStatus({
         >
           {busy ? "Confirming…" : "Revoke agent"}
         </Button>
+        )}
         {listingActive && (
           <p className="text-center text-xs text-text-secondary">
             Return the vehicle from the agent before revoking access

@@ -57,10 +57,12 @@ export const SURFACE_CAPABILITIES = [
   "passport_set_approval_for_all",
   "bridge_send",
   "fixed_price_open_direct",
+  "fixed_price_open_from_mandate",
   "fixed_price_set_price",
   "fixed_price_set_settlement_note",
   "fixed_price_buy",
   "fixed_price_owner_withdraw",
+  "fixed_price_agent_withdraw",
   "fixed_price_confirm_external_payment",
   "fixed_price_grant_mandate",
   "fixed_price_revoke_mandate",
@@ -72,8 +74,10 @@ export const SURFACE_CAPABILITIES = [
   "fixed_price_revoke_payment_token",
   "fixed_price_withdraw_claim",
   "ascending_open_direct",
+  "ascending_open_from_mandate",
   "ascending_bid",
   "ascending_cancel",
+  "ascending_agent_withdraw",
   "ascending_settle",
   "ascending_complete_reversal",
   "ascending_grant_mandate",
@@ -209,7 +213,7 @@ export function surfaceSupportCauseCopy(cause: SurfaceSupportCause): string {
     case "authority_only":
       return "Only the program authority can do this on this network.";
     case "product_owner_owed":
-      return "This app does not read this on this network yet.";
+      return "This app does not support this on this network yet.";
     default: {
       const _exhaustive: never = cause;
       return _exhaustive;
@@ -328,11 +332,13 @@ export const SURFACE_SUPPORT_TABLE: Readonly<
   passport_set_approval_for_all: notInProgramOnSvm(),
   bridge_send: productOwnerOwed(),
   fixed_price_open_direct: dualVmOwner(),
+  fixed_price_open_from_mandate: productOwnerOwed(),
 
   fixed_price_set_price: productOwnerOwed(),
   fixed_price_set_settlement_note: productOwnerOwed(),
   fixed_price_buy: productOwnerOwed(),
   fixed_price_owner_withdraw: productOwnerOwed(),
+  fixed_price_agent_withdraw: productOwnerOwed(),
   fixed_price_confirm_external_payment: productOwnerOwed(),
   fixed_price_grant_mandate: productOwnerOwed(),
   fixed_price_revoke_mandate: productOwnerOwed(),
@@ -344,8 +350,10 @@ export const SURFACE_SUPPORT_TABLE: Readonly<
   fixed_price_revoke_payment_token: productOwnerOwed(),
   fixed_price_withdraw_claim: productOwnerOwed(),
   ascending_open_direct: productOwnerOwed(),
+  ascending_open_from_mandate: productOwnerOwed(),
   ascending_bid: productOwnerOwed(),
   ascending_cancel: notInProgramOnSvm(),
+  ascending_agent_withdraw: notInProgramOnSvm(),
   ascending_settle: productOwnerOwed(),
   ascending_complete_reversal: productOwnerOwed(),
   ascending_grant_mandate: productOwnerOwed(),

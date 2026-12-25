@@ -43,6 +43,7 @@ export function useActiveVerifierFact(args: {
   fact: ActiveVerifierFact;
   /** Legacy `boolean | undefined` for action-surface / obligation derive. */
   isActiveVerifier: boolean | undefined;
+  refetch: () => void;
 } {
   const { account } = useActiveAccount();
   const depsKey = accountPlanKey(account, args.chainId);
@@ -104,5 +105,8 @@ export function useActiveVerifierFact(args: {
   return {
     fact,
     isActiveVerifier: activeVerifierToBooleanOrUndefined(fact),
+    refetch: () => {
+      void reads.refetch();
+    },
   };
 }
