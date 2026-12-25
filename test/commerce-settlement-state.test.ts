@@ -327,8 +327,13 @@ describe("reversal-pending copy — deadline visible contract", () => {
       "panel must read hold.abandonmentDeadline for the countdown",
     );
     assert.match(text, /Return by/);
-    assert.match(text, /usePassportApproval/);
+    assert.match(text, /useCommerceModeApproval/);
     assert.match(text, /ensureApproved/);
+    const approval = fs.readFileSync(
+      "hooks/use-commerce-mode-approval.ts",
+      "utf8",
+    );
+    assert.match(approval, /usePassportApproval/);
   });
 
   // Passport ERC-721 approval choke-point: test/passport-approval-policy.test.ts (test:verify).
