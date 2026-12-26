@@ -114,7 +114,7 @@ One maintainer operation upgrades all six programs, callee before caller:
 5. `kar-fixed-price`
 6. `kar-ascending`
 
-`kar-pro-staking` `Join` and `ClosePass` call `kar-pro-pass`. `kar-passport` reads stakes. The gateway and both sale programs call the passport.
+`kar-pro-staking` `Join` and `ClosePass` call `kar-pro-pass`. `kar-passport` reads stakes. The gateway calls the passport. Both sale programs read passport accounts and move the asset through Metaplex Core.
 
 After each step: program id unchanged, binary identity of that program matches the shipping ELF, capacity still holds the artifact. On a failed step, roll back by re-upgrading the previous ELF of that program and of every program already upgraded in this operation, in reverse order. Immediately after the sixth step, `SetGuardian` moves the guardian of both sale programs to its own key.
 
@@ -195,7 +195,7 @@ A native lot omits every token-account, mint, and token-program row. A USD lot a
 | kar-fixed-price | Revoke | the Core asset owner | `revoke` |
 | kar-fixed-price | OpenDirect | the Core asset owner | `openDirect` |
 | kar-fixed-price | OpenFromMandate | `mandate.agent` | `openFromMandate` |
-| kar-fixed-price | SetPrice | the lot seller, or the lot agent when the lot is agented | `setPrice` |
+| kar-fixed-price | SetPrice | the lot seller on a direct lot, the lot agent on an agented lot | `setPrice` |
 | kar-fixed-price | LowerFloor | the lot seller | `lowerFloor` |
 | kar-fixed-price | LowerCommission | the lot agent | `lowerCommission` |
 | kar-fixed-price | RequestRecall | the lot seller | `requestRecall` |
@@ -209,8 +209,8 @@ A native lot omits every token-account, mint, and token-program row. A USD lot a
 | kar-fixed-price | RevokePaymentToken | `config.guardian` or `config.authority` | `revokePaymentToken` |
 | kar-fixed-price | Buy | none; retired (`BuyRetired`) | `buy` |
 | kar-fixed-price | BuyWithLimit | the buyer | `buy` |
-| kar-fixed-price | SetSettlementNote | the lot seller, or the lot agent when the lot is agented | `setSettlementNote` |
-| kar-fixed-price | ConfirmExternalPayment | the lot seller, or the lot agent when the lot is agented | `confirmExternalPayment` |
+| kar-fixed-price | SetSettlementNote | the lot seller on a direct lot, the lot agent on an agented lot | `setSettlementNote` |
+| kar-fixed-price | ConfirmExternalPayment | the lot seller or the lot agent | `confirmExternalPayment` |
 | kar-fixed-price | WithdrawClaim | the claim recipient | `withdrawClaim` |
 | kar-fixed-price | ForceRecallRequestedAt | `config.authority` | none; the stand sends it |
 | kar-fixed-price | BindPassportProgram | `config.authority` | none; the stand sends it |
@@ -262,7 +262,7 @@ Each tail is written once. An instruction row that names a tail takes every acco
 |---|---|---|---|
 | answer_leave | mode prefix + token_id + LeaveChain | this mode | answer |
 | answer_open | mode prefix + token_id + OpenConsignment | this mode | answer |
-| answer_funder | recorded funder of both answers | this mode | answer |
+| answer_funder | recorded funder of both answers | — | wallet |
 
 **Settle answers (`T-settle-answers`).** Ascending creates both at settle.
 
@@ -662,7 +662,7 @@ Home unlock and foreign mint both bind `asset` to the `token_id` of the message.
 | ClosePass | core | mpl-core | — | exec |
 | ClosePass | system | System | — | system |
 
-Pass `ClosePass` closes `meta` only when that account is the holder’s pass-meta PDA, owned by this program, and non-empty. A missing meta does not refuse the burn.
+Pass `ClosePass`: nothing at the right `meta` address does not refuse the close; another address is a named refusal.
 
 #### kar-fixed-price (29, plus appended BuyWithLimit)
 
@@ -723,7 +723,7 @@ Retired ordinals 1–4, 16, and 26 load no state (`none`). Ordinal 21 refuses `B
 | OpenFromMandate | payer | any | — | signer |
 | OpenFromMandate | core | mpl-core | — | exec |
 | OpenFromMandate | T-open-answers | token_id | kar-fixed-price | create |
-| SetPrice | caller | lot seller, or lot agent when agented | — | signer |
+| SetPrice | caller | lot seller on a direct lot, lot agent on an agented lot | — | signer |
 | SetPrice | consignment | token_id | kar-fixed-price | load |
 | LowerFloor | caller | lot seller | — | signer |
 | LowerFloor | asset | token_id | mpl-core | asset |
@@ -806,12 +806,12 @@ Retired ordinals 1–4, 16, and 26 load no state (`none`). Ordinal 21 refuses `B
 | BuyWithLimit | price_acc | feed of that payment-token record; USD lots only | admitted price program | price |
 | BuyWithLimit | T-buy-pull | token lots only | mint’s token program | token / mint / exec |
 | BuyWithLimit | T-buy-payout | token lots only | this program / mint’s token program | T-leg |
-| SetSettlementNote | caller | lot seller, or lot agent when agented | — | signer |
+| SetSettlementNote | caller | lot seller on a direct lot, lot agent on an agented lot | — | signer |
 | SetSettlementNote | consignment | token_id | kar-fixed-price | load |
 | SetSettlementNote | note | token_id | kar-fixed-price | load-or-absent / create |
 | SetSettlementNote | system | System | — | system |
 | SetSettlementNote | payer | any | — | signer |
-| ConfirmExternalPayment | caller | lot seller, or lot agent when agented | — | signer |
+| ConfirmExternalPayment | caller | lot seller or lot agent | — | signer |
 | ConfirmExternalPayment | consignment | token_id | kar-fixed-price | load |
 | ConfirmExternalPayment | note | token_id | kar-fixed-price | load |
 | ConfirmExternalPayment | recall | token_id | kar-fixed-price | load-or-absent |
