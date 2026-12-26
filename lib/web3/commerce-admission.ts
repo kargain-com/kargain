@@ -12,7 +12,6 @@ import {
   commerceModeAbsentCopy,
   resolveCommerceMode,
   type CommerceMode,
-  type CommerceModeAbsentCause,
 } from "@/lib/commerce/mode";
 import { isEvmHexAddress } from "@/lib/passport/passport-owner";
 import type { ActiveAccount } from "@/lib/web3/active-account";
@@ -29,6 +28,7 @@ import {
   type SurfaceAdmissionRefusalCopy,
 } from "@/lib/web3/surface-admission";
 import type { SurfaceSupportTable } from "@/lib/web3/surface-support";
+import type { SvmWriteOwnerId } from "@/lib/web3/svm-write-owner-refusal";
 
 /** Commerce write capabilities whose mode is fixed-price. */
 export const FIXED_PRICE_COMMERCE_CAPABILITIES = [
@@ -100,6 +100,32 @@ export function commerceModeOfCapability(
   if (FIXED_PRICE_SET.has(capability)) return "fixedPrice";
   return "ascending";
 }
+
+/**
+ * Dual-VM write owner for a commerce capability. `null` means no Solana
+ * write owner is registered; a later Solana write extends this table.
+ */
+export type CommerceSvmWriteOwner = {
+  readonly id: SvmWriteOwnerId;
+  readonly names: readonly string[];
+};
+
+const NO_SVM_WRITE_OWNERS = Object.fromEntries(
+  [
+    ...FIXED_PRICE_COMMERCE_CAPABILITIES,
+    ...ASCENDING_COMMERCE_CAPABILITIES,
+  ].map((capability) => [capability, null]),
+) as { [K in CommerceCapability]: null };
+
+export const COMMERCE_SVM_WRITE_OWNERS: {
+  readonly [K in CommerceCapability]: CommerceSvmWriteOwner | null;
+} = {
+  ...NO_SVM_WRITE_OWNERS,
+  fixed_price_open_direct: {
+    id: "openFixedPriceConsignment",
+    names: ["openFixedPriceConsignment", "useOpenFixedPriceConsignment"],
+  },
+};
 
 export type CommerceAdmissionModeAbsent =
   | {

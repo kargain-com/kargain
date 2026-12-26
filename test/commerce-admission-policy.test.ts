@@ -3,8 +3,8 @@
  *
  * Plants (same detectors as the live scan):
  * - commerceModeEvmAddress imported under components/ (any path, any alias)
- * - a hook that re-exports the hex view
- * - EVM-only panel whose census cell says supported on Solana
+ * - EVM-only write whose census cell says supported on Solana
+ * - commerce write address that is not packed admission
  * - agent action mapped to the owner capability
  */
 import assert from "node:assert/strict";
@@ -12,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 import { collectPonderGraph } from "../scripts/lib/ponder-executable-fingerprint.ts";
 import {
@@ -25,6 +26,7 @@ import {
   commerceAdmissionCauseCopy,
   commerceAdmissionEvmPacked,
   commerceModeOfCapability,
+  COMMERCE_SVM_WRITE_OWNERS,
   isCommerceAdmissionAvailable,
   isCommerceCapability,
   type CommerceCapability,
@@ -36,7 +38,10 @@ import {
   type SurfaceSupportTable,
 } from "../lib/web3/surface-support.ts";
 import { ABI_FN_TO_CAPABILITY } from "./surface-support-map.ts";
-import { extractContractCallPairs } from "./surface-support-derive.ts";
+import {
+  extractContractCallPairs,
+  extractWriteCallSites,
+} from "./surface-support-derive.ts";
 import {
   assertCleanProductScan,
   scanProductSources,
@@ -59,11 +64,11 @@ const SVM_ACCOUNT = svmActiveAccountFromAddress(
 );
 
 const HEX_NAME = /\bcommerceModeEvmAddress\b/;
-const HEX_EXPORT =
-  /export\s+(?:\{[^}]*\bcommerceModeEvmAddress\b|function\s+commerceModeEvmAddress\b|const\s+commerceModeEvmAddress\b)/;
-const SOLANA_WRITE_PATH =
-  /\b(?:openFixedPriceConsignment|useOpenFixedPriceConsignment)\b/;
-const HEX_FALLBACK = /packed\?\.modeAddress\s*\?\?/;
+const COMMERCE_WRITE_ABI_IDS = new Set([
+  "FixedPriceConsignmentAbi",
+  "AscendingConsignmentAbi",
+  "commerceModeAbi",
+]);
 
 const COMMERCE_ABI_IDS = [
   "FixedPriceConsignmentAbi",
@@ -90,14 +95,6 @@ function hexImportUnderComponents(rel: string, source: string): string | false {
   if (!rel.startsWith("components/")) return false;
   if (HEX_NAME.test(source)) {
     return `commerceModeEvmAddress imported under components/: ${rel}`;
-  }
-  return false;
-}
-
-function hookReexportsHexView(rel: string, source: string): string | false {
-  if (!rel.startsWith("hooks/")) return false;
-  if (HEX_EXPORT.test(source) || /export\s+\*\s+from\s+["'][^"']*commerce\/mode["']/.test(source)) {
-    return `hook re-exports commerceModeEvmAddress: ${rel}`;
   }
   return false;
 }
@@ -148,6 +145,13 @@ function discoverCommerceWritePanels(): Array<{
   return panels;
 }
 
+function panelInvokesSvmOwner(
+  source: string,
+  names: readonly string[],
+): boolean {
+  return names.some((name) => new RegExp(`\\b${name}\\b`).test(source));
+}
+
 function solanaSupportedWithoutWritePath(
   file: string,
   source: string,
@@ -157,9 +161,180 @@ function solanaSupportedWithoutWritePath(
   for (const cap of capabilities) {
     const cell = surfaceSupport(cap, SOLANA, undefined, table);
     if ("unresolved" in cell || !cell.supported) continue;
-    if (!SOLANA_WRITE_PATH.test(source)) {
-      return `${file}: Solana-supported ${cap} has no Solana write path`;
+    const owner = COMMERCE_SVM_WRITE_OWNERS[cap];
+    if (owner == null) {
+      return `${file}: Solana-supported ${cap} has no dual-VM write owner`;
     }
+    if (!panelInvokesSvmOwner(source, owner.names)) {
+      return `${file}: Solana-supported ${cap} does not invoke ${owner.id}`;
+    }
+  }
+  return false;
+}
+
+function unwrapExpression(expr: ts.Expression): ts.Expression {
+  let current = expr;
+  while (
+    ts.isParenthesizedExpression(current) ||
+    ts.isAsExpression(current) ||
+    ts.isSatisfiesExpression(current) ||
+    ts.isNonNullExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return current;
+}
+
+function calleeName(expr: ts.Expression): string | null {
+  const current = unwrapExpression(expr);
+  if (ts.isIdentifier(current)) return current.text;
+  if (ts.isPropertyAccessExpression(current)) return current.name.text;
+  return null;
+}
+
+function isScopeNode(node: ts.Node): boolean {
+  return (
+    ts.isBlock(node) ||
+    ts.isSourceFile(node) ||
+    ts.isModuleBlock(node) ||
+    ts.isCaseBlock(node) ||
+    ts.isFunctionLike(node)
+  );
+}
+
+function declarationsInScope(
+  scope: ts.Node,
+  name: string,
+): ts.VariableDeclaration[] {
+  const found: ts.VariableDeclaration[] = [];
+  const visit = (node: ts.Node) => {
+    if (node !== scope && ts.isFunctionLike(node)) return;
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.name.text === name
+    ) {
+      found.push(node);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(scope);
+  return found;
+}
+
+function findBinding(
+  ident: ts.Identifier,
+):
+  | { kind: "var"; init: ts.Expression }
+  | { kind: "param"; param: ts.ParameterDeclaration }
+  | null {
+  let current: ts.Node | undefined = ident.parent;
+  while (current) {
+    if (ts.isFunctionLike(current)) {
+      for (const param of current.parameters) {
+        if (ts.isIdentifier(param.name) && param.name.text === ident.text) {
+          return { kind: "param", param };
+        }
+      }
+    }
+    if (isScopeNode(current) && !ts.isFunctionLike(current)) {
+      const decls = declarationsInScope(current, ident.text);
+      const prior = decls.filter((decl) => decl.pos < ident.pos);
+      const chosen = prior.at(-1) ?? decls[0];
+      if (chosen?.initializer) return { kind: "var", init: chosen.initializer };
+    }
+    current = current.parent;
+  }
+  return null;
+}
+
+function typeMentionsPackedAdmission(type: ts.TypeNode | undefined): boolean {
+  return type != null && /\bcommerceAdmissionEvmPacked\b/.test(type.getText());
+}
+
+function isPackedAdmissionExpression(
+  expr: ts.Expression,
+  seen: Set<ts.Node> = new Set(),
+): boolean {
+  const current = unwrapExpression(expr);
+  if (seen.has(current)) return false;
+  seen.add(current);
+  if (
+    ts.isCallExpression(current) &&
+    calleeName(current.expression) === "commerceAdmissionEvmPacked"
+  ) {
+    return true;
+  }
+  if (ts.isIdentifier(current)) {
+    const binding = findBinding(current);
+    if (binding?.kind === "var") {
+      return isPackedAdmissionExpression(binding.init, seen);
+    }
+    if (binding?.kind === "param") {
+      return typeMentionsPackedAdmission(binding.param.type);
+    }
+    return false;
+  }
+  if (ts.isConditionalExpression(current)) {
+    return (
+      isPackedAdmissionExpression(current.whenTrue, seen) &&
+      isPackedAdmissionExpression(current.whenFalse, seen)
+    );
+  }
+  return false;
+}
+
+function isPackedModeAddress(
+  expr: ts.Expression,
+  seen: Set<ts.Node> = new Set(),
+): boolean {
+  const current = unwrapExpression(expr);
+  if (seen.has(current)) return false;
+  seen.add(current);
+  if (
+    (ts.isPropertyAccessExpression(current) ||
+      ts.isPropertyAccessChain(current)) &&
+    current.name.text === "modeAddress"
+  ) {
+    return isPackedAdmissionExpression(current.expression, seen);
+  }
+  if (ts.isIdentifier(current)) {
+    const binding = findBinding(current);
+    if (binding?.kind === "var") {
+      return isPackedModeAddress(binding.init, seen);
+    }
+  }
+  return false;
+}
+
+function isCommerceWriteAbi(abiId: string | null): boolean {
+  return abiId != null && COMMERCE_WRITE_ABI_IDS.has(abiId);
+}
+
+function commerceWriteAddressMiss(
+  file: string,
+  source: string,
+): string | false {
+  const { sites } = extractWriteCallSites(file, source);
+  let commerceWrites = 0;
+  for (const site of sites) {
+    if (isCommerceWriteAbi(site.abiId)) {
+      commerceWrites += 1;
+      if (site.address == null || !isPackedModeAddress(site.address)) {
+        return `${file}: commerce write address is not packed admission modeAddress`;
+      }
+    }
+    if (
+      site.abiId === "erc20Abi" &&
+      site.functionNames.includes("approve")
+    ) {
+      if (site.args0 == null || !isPackedModeAddress(site.args0)) {
+        return `${file}: ERC-20 approve spender is not packed admission modeAddress`;
+      }
+    }
+  }
+  if (commerceWrites === 0 && /\bopenFixedPriceConsignment\b/.test(source)) {
+    return false;
   }
   return false;
 }
@@ -295,17 +470,6 @@ describe("commerce admission owner", () => {
     assertCleanProductScan(scan);
   });
 
-  it("plant: a hook that re-exports the hex view is red then green", () => {
-    const planted = `export { commerceModeEvmAddress } from "@/lib/commerce/mode";\n`;
-    assert.equal(
-      hookReexportsHexView("hooks/use-commerce-mode-evm-read-address.ts", planted) !==
-        false,
-      true,
-    );
-    const scan = scanProductSources(hookReexportsHexView);
-    assertCleanProductScan(scan);
-  });
-
   it("plant: agent action mapped to owner capability is red", () => {
     const live = ABI_FN_TO_CAPABILITY.FixedPriceConsignmentAbi?.openFromMandate;
     assert.equal(live, "fixed_price_open_from_mandate");
@@ -325,68 +489,79 @@ describe("commerce admission owner", () => {
     );
   });
 
-  it("plant: EVM-only panel census supported on Solana is red through the live detector", () => {
-    const cases: Array<{ file: string; capability: CommerceCapability }> = [
-      {
-        file: "components/auction/auction-bid-panel.tsx",
-        capability: "ascending_bid",
-      },
-      {
-        file: "components/marketplace/agent-delist-button.tsx",
-        capability: "fixed_price_agent_withdraw",
-      },
-      {
-        file: "components/auction/auction-settlement-panel.tsx",
-        capability: "ascending_confirm_receipt",
-      },
-    ];
-    for (const planted of cases) {
-      const source = fs.readFileSync(path.join(ROOT, planted.file), "utf8");
-      const capabilities = capabilitiesFromSource(planted.file, source);
-      assert.ok(
-        capabilities.includes(planted.capability),
-        `${planted.file} writes ${planted.capability}`,
-      );
-      const table = plantedSolanaSupported(planted.capability);
-      const plantedCell = surfaceSupport(
-        planted.capability,
-        SOLANA,
-        undefined,
-        table,
-      );
-      assert.ok(!("unresolved" in plantedCell) && plantedCell.supported);
-      const miss = solanaSupportedWithoutWritePath(
-        planted.file,
-        source,
-        [planted.capability],
-        table,
-      );
-      assert.notEqual(miss, false, `${planted.file} plant must go red`);
-      const live = surfaceSupport(planted.capability, SOLANA);
-      assert.ok(!("unresolved" in live) && !live.supported);
-      assert.equal(
-        solanaSupportedWithoutWritePath(
-          planted.file,
-          source,
-          [planted.capability],
-        ),
-        false,
-      );
-    }
-  });
-
-  it("writes take packed admission only", () => {
-    for (const panel of discoverCommerceWritePanels()) {
-      assert.doesNotMatch(panel.source, HEX_FALLBACK, panel.file);
-      assert.doesNotMatch(panel.source, HEX_NAME, panel.file);
-      if (panel.source.includes("writeContractAsync")) {
-        assert.match(
+  it("plant: every discovered EVM-only write with Solana supported is red through the live detector", () => {
+    const panels = discoverCommerceWritePanels();
+    assert.ok(panels.length > 0);
+    let planted = 0;
+    for (const panel of panels) {
+      for (const capability of panel.capabilities) {
+        const live = surfaceSupport(capability, SOLANA);
+        if (!("unresolved" in live) && live.supported) continue;
+        planted += 1;
+        const table = plantedSolanaSupported(capability);
+        const plantedCell = surfaceSupport(
+          capability,
+          SOLANA,
+          undefined,
+          table,
+        );
+        assert.ok(!("unresolved" in plantedCell) && plantedCell.supported);
+        const miss = solanaSupportedWithoutWritePath(
+          panel.file,
           panel.source,
-          /commerceAdmissionEvmPacked/,
-          `${panel.file} writes from packed admission`,
+          [capability],
+          table,
+        );
+        assert.notEqual(
+          miss,
+          false,
+          `${panel.file} ${capability} plant must go red`,
+        );
+        assert.equal(
+          solanaSupportedWithoutWritePath(panel.file, panel.source, [
+            capability,
+          ]),
+          false,
         );
       }
     }
+    assert.ok(planted > 0, "plant set must not be empty");
+  });
+
+  it("writes take packed admission only", () => {
+    const panels = discoverCommerceWritePanels();
+    assert.ok(panels.length > 0);
+    let writes = 0;
+    for (const panel of panels) {
+      assert.doesNotMatch(panel.source, HEX_NAME, panel.file);
+      const { sites } = extractWriteCallSites(panel.file, panel.source);
+      writes += sites.filter((site) => isCommerceWriteAbi(site.abiId)).length;
+      assert.equal(
+        commerceWriteAddressMiss(panel.file, panel.source),
+        false,
+        panel.file,
+      );
+    }
+    assert.ok(writes > 0, "commerce write sites must not be empty");
+  });
+
+  it("plant: restored hex hook address in agent-delist is red then green", () => {
+    const file = "components/marketplace/agent-delist-button.tsx";
+    const live = fs.readFileSync(path.join(ROOT, file), "utf8");
+    const planted = live
+      .replace(
+        'import { useCommerceAdmission } from "@/hooks/use-commerce-admission";',
+        'import { useCommerceAdmission } from "@/hooks/use-commerce-admission";\nimport { useCommerceModeEvmReadAddress } from "@/hooks/use-commerce-mode-evm-read-address";',
+      )
+      .replace(
+        "  const packed = commerceAdmissionEvmPacked(admission);",
+        '  const packed = commerceAdmissionEvmPacked(admission);\n  const readAddress = useCommerceModeEvmReadAddress("fixedPrice", chainId);',
+      )
+      .replace("if (!packed || !isAgentWallet) return;", "if (!readAddress || !isAgentWallet) return;")
+      .replace("address: packed.modeAddress,", "address: readAddress,");
+    assert.notEqual(planted, live);
+    assert.notEqual(commerceWriteAddressMiss(file, planted), false);
+    assert.equal(commerceWriteAddressMiss(file, live), false);
   });
 
   it("changed files miss the Ponder indexing closure", () => {
