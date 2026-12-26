@@ -43,15 +43,15 @@ export type SurfaceCensusCapabilityMeta = {
 export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   {
     "file": "components/auction/agent-create-auction-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
-    "capability": "ascending_open_direct"
+    "capability": "ascending_open_from_mandate"
   },
   {
     "file": "components/auction/agent-create-auction-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
-    "capability": "ascending_open_direct"
+    "capability": "ascending_open_from_mandate"
   },
   {
     "file": "components/auction/agent-create-auction-panel.tsx",
@@ -63,7 +63,7 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "file": "components/auction/agent-create-auction-panel.tsx",
     "primitive": "writeContractAsync",
     "functionName": "openAscendingFromMandate",
-    "capability": "ascending_open_direct"
+    "capability": "ascending_open_from_mandate"
   },
   {
     "file": "components/auction/auction-bid-panel.tsx",
@@ -74,18 +74,6 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   {
     "file": "components/auction/auction-bid-panel.tsx",
     "primitive": "awaitReceipt(",
-    "functionName": null,
-    "capability": "erc20_approve"
-  },
-  {
-    "file": "components/auction/auction-bid-panel.tsx",
-    "primitive": "requireEvmSession",
-    "functionName": null,
-    "capability": "ascending_bid"
-  },
-  {
-    "file": "components/auction/auction-bid-panel.tsx",
-    "primitive": "requireEvmSession",
     "functionName": null,
     "capability": "erc20_approve"
   },
@@ -103,21 +91,15 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/auction/auction-bid-panel.tsx",
-    "primitive": "useBalance",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
-    "capability": "native_balance"
-  },
-  {
-    "file": "components/auction/auction-bid-panel.tsx",
-    "primitive": "useReadContract",
-    "functionName": "allowance",
     "capability": "ascending_bid"
   },
   {
     "file": "components/auction/auction-bid-panel.tsx",
-    "primitive": "useReadContract",
-    "functionName": "balanceOf",
-    "capability": "erc20_balance"
+    "primitive": "useCommerceAdmission",
+    "functionName": null,
+    "capability": "erc20_approve"
   },
   {
     "file": "components/auction/auction-bid-panel.tsx",
@@ -133,9 +115,9 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/auction/auction-cancel-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
-    "capability": "ascending_cancel"
+    "capability": "ascending_agent_withdraw"
   },
   {
     "file": "components/auction/auction-cancel-panel.tsx",
@@ -145,9 +127,21 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/auction/auction-cancel-panel.tsx",
+    "primitive": "useCommerceAdmission",
+    "functionName": null,
+    "capability": "ascending_agent_withdraw"
+  },
+  {
+    "file": "components/auction/auction-cancel-panel.tsx",
+    "primitive": "useCommerceAdmission",
+    "functionName": null,
+    "capability": "ascending_cancel"
+  },
+  {
+    "file": "components/auction/auction-cancel-panel.tsx",
     "primitive": "writeContractAsync",
     "functionName": "agentWithdraw",
-    "capability": "ascending_cancel"
+    "capability": "ascending_agent_withdraw"
   },
   {
     "file": "components/auction/auction-cancel-panel.tsx",
@@ -163,13 +157,13 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/auction/auction-finalize-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "ascending_settle"
   },
   {
     "file": "components/auction/auction-finalize-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "ascending_settle"
   },
@@ -181,97 +175,97 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/auction/auction-settlement-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "ascending_abandon_reversal"
   },
   {
     "file": "components/auction/auction-settlement-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "ascending_complete_reversal"
   },
   {
     "file": "components/auction/auction-settlement-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "ascending_conclude_challenge"
   },
   {
     "file": "components/auction/auction-settlement-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "ascending_confirm_receipt"
   },
   {
     "file": "components/auction/auction-settlement-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "ascending_judge_challenge"
   },
   {
     "file": "components/auction/auction-settlement-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "ascending_open_challenge"
   },
   {
     "file": "components/auction/auction-settlement-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "ascending_release_funds"
   },
   {
     "file": "components/auction/auction-settlement-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "ascending_withdraw_challenge"
   },
   {
     "file": "components/auction/auction-settlement-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "ascending_abandon_reversal"
   },
   {
     "file": "components/auction/auction-settlement-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "ascending_complete_reversal"
   },
   {
     "file": "components/auction/auction-settlement-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "ascending_conclude_challenge"
   },
   {
     "file": "components/auction/auction-settlement-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "ascending_confirm_receipt"
   },
   {
     "file": "components/auction/auction-settlement-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "ascending_judge_challenge"
   },
   {
     "file": "components/auction/auction-settlement-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "ascending_open_challenge"
   },
   {
     "file": "components/auction/auction-settlement-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "ascending_release_funds"
   },
   {
     "file": "components/auction/auction-settlement-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "ascending_withdraw_challenge"
   },
@@ -325,18 +319,6 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/auction/authorize-auction-agent-dialog.tsx",
-    "primitive": "requireEvmSession",
-    "functionName": null,
-    "capability": "ascending_grant_mandate"
-  },
-  {
-    "file": "components/auction/authorize-auction-agent-dialog.tsx",
-    "primitive": "requireEvmSession",
-    "functionName": null,
-    "capability": "ascending_revoke_mandate"
-  },
-  {
-    "file": "components/auction/authorize-auction-agent-dialog.tsx",
     "primitive": "runTx(",
     "functionName": null,
     "capability": "ascending_grant_mandate"
@@ -349,15 +331,15 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/auction/authorize-auction-agent-dialog.tsx",
-    "primitive": "useReadContract",
-    "functionName": "hasUnresolvedSettlement",
-    "capability": "has_unresolved_settlement"
+    "primitive": "useCommerceAdmission",
+    "functionName": null,
+    "capability": "ascending_grant_mandate"
   },
   {
     "file": "components/auction/authorize-auction-agent-dialog.tsx",
-    "primitive": "useReadContract",
-    "functionName": "holdProtectionEndsAt",
-    "capability": "hold_protection_ends_at"
+    "primitive": "useCommerceAdmission",
+    "functionName": null,
+    "capability": "ascending_revoke_mandate"
   },
   {
     "file": "components/auction/authorize-auction-agent-dialog.tsx",
@@ -373,27 +355,15 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/auction/create-auction-panel.tsx",
-    "primitive": "requireEvmSession",
-    "functionName": null,
-    "capability": "ascending_open_direct"
-  },
-  {
-    "file": "components/auction/create-auction-panel.tsx",
     "primitive": "runTx(",
     "functionName": null,
     "capability": "ascending_open_direct"
   },
   {
     "file": "components/auction/create-auction-panel.tsx",
-    "primitive": "useReadContract",
-    "functionName": "hasUnresolvedSettlement",
-    "capability": "has_unresolved_settlement"
-  },
-  {
-    "file": "components/auction/create-auction-panel.tsx",
-    "primitive": "useReadContract",
-    "functionName": "holdProtectionEndsAt",
-    "capability": "hold_protection_ends_at"
+    "primitive": "useCommerceAdmission",
+    "functionName": null,
+    "capability": "ascending_open_direct"
   },
   {
     "file": "components/auction/create-auction-panel.tsx",
@@ -451,25 +421,25 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/commerce/agent-lower-commission-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "ascending_lower_commission"
   },
   {
     "file": "components/commerce/agent-lower-commission-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "fixed_price_lower_commission"
   },
   {
     "file": "components/commerce/agent-lower-commission-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "ascending_lower_commission"
   },
   {
     "file": "components/commerce/agent-lower-commission-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "fixed_price_lower_commission"
   },
@@ -535,25 +505,25 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/commerce/owner-lower-floor-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "ascending_lower_floor"
   },
   {
     "file": "components/commerce/owner-lower-floor-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "fixed_price_lower_floor"
   },
   {
     "file": "components/commerce/owner-lower-floor-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "ascending_lower_floor"
   },
   {
     "file": "components/commerce/owner-lower-floor-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "fixed_price_lower_floor"
   },
@@ -568,30 +538,6 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "primitive": "writeContractAsync",
     "functionName": "lowerFloor",
     "capability": "fixed_price_lower_floor"
-  },
-  {
-    "file": "components/commerce/owner-recall-panel.tsx",
-    "primitive": "requireEvmSession",
-    "functionName": null,
-    "capability": "ascending_force_recall"
-  },
-  {
-    "file": "components/commerce/owner-recall-panel.tsx",
-    "primitive": "requireEvmSession",
-    "functionName": null,
-    "capability": "ascending_request_recall"
-  },
-  {
-    "file": "components/commerce/owner-recall-panel.tsx",
-    "primitive": "requireEvmSession",
-    "functionName": null,
-    "capability": "fixed_price_force_recall"
-  },
-  {
-    "file": "components/commerce/owner-recall-panel.tsx",
-    "primitive": "requireEvmSession",
-    "functionName": null,
-    "capability": "fixed_price_request_recall"
   },
   {
     "file": "components/commerce/owner-recall-panel.tsx",
@@ -619,15 +565,27 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/commerce/owner-recall-panel.tsx",
-    "primitive": "useReadContract",
-    "functionName": "recallCooldown",
-    "capability": "ascending_recall_cooldown"
+    "primitive": "useCommerceAdmission",
+    "functionName": null,
+    "capability": "ascending_force_recall"
   },
   {
     "file": "components/commerce/owner-recall-panel.tsx",
-    "primitive": "useReadContract",
-    "functionName": "recallCooldown",
-    "capability": "fixed_price_recall_cooldown"
+    "primitive": "useCommerceAdmission",
+    "functionName": null,
+    "capability": "ascending_request_recall"
+  },
+  {
+    "file": "components/commerce/owner-recall-panel.tsx",
+    "primitive": "useCommerceAdmission",
+    "functionName": null,
+    "capability": "fixed_price_force_recall"
+  },
+  {
+    "file": "components/commerce/owner-recall-panel.tsx",
+    "primitive": "useCommerceAdmission",
+    "functionName": null,
+    "capability": "fixed_price_request_recall"
   },
   {
     "file": "components/commerce/owner-recall-panel.tsx",
@@ -655,13 +613,13 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/marketplace/agent-authorization-status.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "fixed_price_revoke_mandate"
   },
   {
     "file": "components/marketplace/agent-authorization-status.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "fixed_price_revoke_mandate"
   },
@@ -673,43 +631,43 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/marketplace/agent-delist-button.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
-    "capability": "fixed_price_owner_withdraw"
+    "capability": "fixed_price_agent_withdraw"
   },
   {
     "file": "components/marketplace/agent-delist-button.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
-    "capability": "fixed_price_owner_withdraw"
+    "capability": "fixed_price_agent_withdraw"
   },
   {
     "file": "components/marketplace/agent-delist-button.tsx",
     "primitive": "writeContractAsync",
     "functionName": "agentWithdraw",
-    "capability": "fixed_price_owner_withdraw"
+    "capability": "fixed_price_agent_withdraw"
   },
   {
     "file": "components/marketplace/agent-list-on-behalf-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
-    "capability": "fixed_price_open_direct"
+    "capability": "fixed_price_open_from_mandate"
   },
   {
     "file": "components/marketplace/agent-list-on-behalf-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "fixed_price_set_settlement_note"
   },
   {
     "file": "components/marketplace/agent-list-on-behalf-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
-    "capability": "fixed_price_open_direct"
+    "capability": "fixed_price_open_from_mandate"
   },
   {
     "file": "components/marketplace/agent-list-on-behalf-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "fixed_price_set_settlement_note"
   },
@@ -717,7 +675,7 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "file": "components/marketplace/agent-list-on-behalf-panel.tsx",
     "primitive": "writeContractAsync",
     "functionName": "openFromMandate",
-    "capability": "fixed_price_open_direct"
+    "capability": "fixed_price_open_from_mandate"
   },
   {
     "file": "components/marketplace/agent-list-on-behalf-panel.tsx",
@@ -727,21 +685,15 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/marketplace/agent-update-listing-panel.tsx",
-    "primitive": "requireEvmSession",
-    "functionName": null,
-    "capability": "fixed_price_set_price"
-  },
-  {
-    "file": "components/marketplace/agent-update-listing-panel.tsx",
     "primitive": "runTx(",
     "functionName": null,
     "capability": "fixed_price_set_price"
   },
   {
     "file": "components/marketplace/agent-update-listing-panel.tsx",
-    "primitive": "useReadContract",
-    "functionName": "settlementNotes",
-    "capability": "settlement_notes"
+    "primitive": "useCommerceAdmission",
+    "functionName": null,
+    "capability": "fixed_price_set_price"
   },
   {
     "file": "components/marketplace/agent-update-listing-panel.tsx",
@@ -751,13 +703,13 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/marketplace/authorize-agent-dialog.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "fixed_price_grant_mandate"
   },
   {
     "file": "components/marketplace/authorize-agent-dialog.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "fixed_price_grant_mandate"
   },
@@ -781,18 +733,6 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/marketplace/listing-buy-panel.tsx",
-    "primitive": "requireEvmSession",
-    "functionName": null,
-    "capability": "erc20_approve"
-  },
-  {
-    "file": "components/marketplace/listing-buy-panel.tsx",
-    "primitive": "requireEvmSession",
-    "functionName": null,
-    "capability": "fixed_price_buy"
-  },
-  {
-    "file": "components/marketplace/listing-buy-panel.tsx",
     "primitive": "runTx(",
     "functionName": null,
     "capability": "erc20_approve"
@@ -805,27 +745,15 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/marketplace/listing-buy-panel.tsx",
-    "primitive": "useBalance",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
-    "capability": "native_balance"
+    "capability": "erc20_approve"
   },
   {
     "file": "components/marketplace/listing-buy-panel.tsx",
-    "primitive": "useReadContract",
-    "functionName": "allowance",
+    "primitive": "useCommerceAdmission",
+    "functionName": null,
     "capability": "fixed_price_buy"
-  },
-  {
-    "file": "components/marketplace/listing-buy-panel.tsx",
-    "primitive": "useReadContract",
-    "functionName": "balanceOf",
-    "capability": "erc20_balance"
-  },
-  {
-    "file": "components/marketplace/listing-buy-panel.tsx",
-    "primitive": "useReadContract",
-    "functionName": "settlementNotes",
-    "capability": "settlement_notes"
   },
   {
     "file": "components/marketplace/listing-buy-panel.tsx",
@@ -865,6 +793,24 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/marketplace/listing-edit-client.tsx",
+    "primitive": "runTx(",
+    "functionName": null,
+    "capability": "fixed_price_owner_withdraw"
+  },
+  {
+    "file": "components/marketplace/listing-edit-client.tsx",
+    "primitive": "runTx(",
+    "functionName": null,
+    "capability": "fixed_price_set_price"
+  },
+  {
+    "file": "components/marketplace/listing-edit-client.tsx",
+    "primitive": "runTx(",
+    "functionName": null,
+    "capability": "fixed_price_set_settlement_note"
+  },
+  {
+    "file": "components/marketplace/listing-edit-client.tsx",
     "primitive": "txWriteAvailability",
     "functionName": null,
     "capability": "fixed_price_owner_withdraw"
@@ -883,19 +829,19 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/marketplace/listing-edit-client.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "fixed_price_owner_withdraw"
   },
   {
     "file": "components/marketplace/listing-edit-client.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "fixed_price_set_price"
   },
   {
     "file": "components/marketplace/listing-edit-client.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "fixed_price_set_settlement_note"
   },
@@ -919,13 +865,13 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/marketplace/listing-offers-panel.tsx",
-    "primitive": "requireEvmSession",
+    "primitive": "runTx(",
     "functionName": null,
     "capability": "fixed_price_confirm_external_payment"
   },
   {
     "file": "components/marketplace/listing-offers-panel.tsx",
-    "primitive": "runTx(",
+    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "fixed_price_confirm_external_payment"
   },
@@ -934,18 +880,6 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "primitive": "writeContractAsync",
     "functionName": "confirmExternalPayment",
     "capability": "fixed_price_confirm_external_payment"
-  },
-  {
-    "file": "components/passport/passport-sell-panel.tsx",
-    "primitive": "useReadContract",
-    "functionName": "isActiveVerifier",
-    "capability": "active_verifier"
-  },
-  {
-    "file": "components/profile/consigned-vehicles-tab.tsx",
-    "primitive": "useReadContract",
-    "functionName": "platformFeeBps",
-    "capability": "fixed_price_platform_fee_bps"
   },
   {
     "file": "components/profile/delegated-vehicles-tab.tsx",
@@ -1000,6 +934,24 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "primitive": "useReadContract",
     "functionName": "auctionRules",
     "capability": "auction_rules"
+  },
+  {
+    "file": "hooks/use-auction-bid-funds.ts",
+    "primitive": "useBalance",
+    "functionName": null,
+    "capability": "native_balance"
+  },
+  {
+    "file": "hooks/use-auction-bid-funds.ts",
+    "primitive": "useReadContract",
+    "functionName": "allowance",
+    "capability": "ascending_bid"
+  },
+  {
+    "file": "hooks/use-auction-bid-funds.ts",
+    "primitive": "useReadContract",
+    "functionName": "balanceOf",
+    "capability": "erc20_balance"
   },
   {
     "file": "hooks/use-auction-chain-reads.ts",
@@ -1260,10 +1212,28 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "capability": "fixed_price_paused"
   },
   {
+    "file": "hooks/use-commerce-platform-fee.ts",
+    "primitive": "useReadContract",
+    "functionName": "platformFeeBps",
+    "capability": "ascending_platform_fee_bps"
+  },
+  {
+    "file": "hooks/use-commerce-platform-fee.ts",
+    "primitive": "useReadContract",
+    "functionName": "platformFeeBps",
+    "capability": "fixed_price_platform_fee_bps"
+  },
+  {
     "file": "hooks/use-commerce-revoke-ops.ts",
     "primitive": "useKeyedReadContracts",
     "functionName": "paymentTokenEnabled",
     "capability": "ascending_payment_token_enabled"
+  },
+  {
+    "file": "hooks/use-fixed-price-settlement-note.ts",
+    "primitive": "useReadContract",
+    "functionName": "settlementNotes",
+    "capability": "settlement_notes"
   },
   {
     "file": "hooks/use-is-commerce-guardian.ts",
@@ -1276,6 +1246,24 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "primitive": "useKeyedReadContracts",
     "functionName": "guardian",
     "capability": "fixed_price_guardian"
+  },
+  {
+    "file": "hooks/use-listing-buy-funds.ts",
+    "primitive": "useBalance",
+    "functionName": null,
+    "capability": "native_balance"
+  },
+  {
+    "file": "hooks/use-listing-buy-funds.ts",
+    "primitive": "useReadContract",
+    "functionName": "allowance",
+    "capability": "fixed_price_buy"
+  },
+  {
+    "file": "hooks/use-listing-buy-funds.ts",
+    "primitive": "useReadContract",
+    "functionName": "balanceOf",
+    "capability": "erc20_balance"
   },
   {
     "file": "hooks/use-listing-chain-reads.ts",
@@ -1358,7 +1346,25 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   {
     "file": "hooks/use-mandate.ts",
     "primitive": "useKeyedReadContracts",
+    "functionName": "mandateActive",
+    "capability": "mandate_snapshot"
+  },
+  {
+    "file": "hooks/use-mandate.ts",
+    "primitive": "useKeyedReadContracts",
     "functionName": "mandateAgent",
+    "capability": "mandate_snapshot"
+  },
+  {
+    "file": "hooks/use-mandate.ts",
+    "primitive": "useKeyedReadContracts",
+    "functionName": "mandateAgent",
+    "capability": "mandate_snapshot"
+  },
+  {
+    "file": "hooks/use-mandate.ts",
+    "primitive": "useKeyedReadContracts",
+    "functionName": "mandateAsset",
     "capability": "mandate_snapshot"
   },
   {
@@ -1376,7 +1382,25 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   {
     "file": "hooks/use-mandate.ts",
     "primitive": "useKeyedReadContracts",
+    "functionName": "mandateCommissionBps",
+    "capability": "mandate_snapshot"
+  },
+  {
+    "file": "hooks/use-mandate.ts",
+    "primitive": "useKeyedReadContracts",
     "functionName": "mandateCompensationForm",
+    "capability": "mandate_snapshot"
+  },
+  {
+    "file": "hooks/use-mandate.ts",
+    "primitive": "useKeyedReadContracts",
+    "functionName": "mandateCompensationForm",
+    "capability": "mandate_snapshot"
+  },
+  {
+    "file": "hooks/use-mandate.ts",
+    "primitive": "useKeyedReadContracts",
+    "functionName": "mandateCurrencyCode",
     "capability": "mandate_snapshot"
   },
   {
@@ -1394,7 +1418,25 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   {
     "file": "hooks/use-mandate.ts",
     "primitive": "useKeyedReadContracts",
+    "functionName": "mandateDenominationKind",
+    "capability": "mandate_snapshot"
+  },
+  {
+    "file": "hooks/use-mandate.ts",
+    "primitive": "useKeyedReadContracts",
     "functionName": "mandateExpiry",
+    "capability": "mandate_snapshot"
+  },
+  {
+    "file": "hooks/use-mandate.ts",
+    "primitive": "useKeyedReadContracts",
+    "functionName": "mandateExpiry",
+    "capability": "mandate_snapshot"
+  },
+  {
+    "file": "hooks/use-mandate.ts",
+    "primitive": "useKeyedReadContracts",
+    "functionName": "mandateFloor",
     "capability": "mandate_snapshot"
   },
   {
@@ -1482,6 +1524,36 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "capability": "active_verifier"
   },
   {
+    "file": "hooks/use-recall-cooldown.ts",
+    "primitive": "useReadContract",
+    "functionName": "recallCooldown",
+    "capability": "ascending_recall_cooldown"
+  },
+  {
+    "file": "hooks/use-recall-cooldown.ts",
+    "primitive": "useReadContract",
+    "functionName": "recallCooldown",
+    "capability": "fixed_price_recall_cooldown"
+  },
+  {
+    "file": "hooks/use-unresolved-settlement.ts",
+    "primitive": "useReadContract",
+    "functionName": "hasUnresolvedSettlement",
+    "capability": "has_unresolved_settlement"
+  },
+  {
+    "file": "hooks/use-unresolved-settlement.ts",
+    "primitive": "useReadContract",
+    "functionName": "holdProtectionEndsAt",
+    "capability": "hold_protection_ends_at"
+  },
+  {
+    "file": "lib/commerce/open-fixed-price-consignment.ts",
+    "primitive": "txWriteAvailability",
+    "functionName": null,
+    "capability": "fixed_price_open_direct"
+  },
+  {
     "file": "lib/passport/append-passport-attestation.ts",
     "primitive": "txWriteAvailability",
     "functionName": null,
@@ -1504,6 +1576,12 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "primitive": "txWriteAvailability",
     "functionName": null,
     "capability": "judge_challenge"
+  },
+  {
+    "file": "lib/passport/mint-passport.ts",
+    "primitive": "txWriteAvailability",
+    "functionName": null,
+    "capability": "create_passport"
   },
   {
     "file": "lib/passport/open-challenge.ts",
@@ -1542,12 +1620,6 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "capability": "report_passport_discrepancy"
   },
   {
-    "file": "lib/passport/mint-passport.ts",
-    "primitive": "txWriteAvailability",
-    "functionName": null,
-    "capability": "create_passport"
-  },
-  {
     "file": "lib/passport/set-passport-uri.ts",
     "primitive": "txWriteAvailability",
     "functionName": null,
@@ -1564,12 +1636,6 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "primitive": "txWriteAvailability",
     "functionName": null,
     "capability": "withdraw_challenge"
-  },
-  {
-    "file": "lib/commerce/open-fixed-price-consignment.ts",
-    "primitive": "txWriteAvailability",
-    "functionName": null,
-    "capability": "fixed_price_open_direct"
   }
 ];
 
@@ -1900,6 +1966,14 @@ export const SURFACE_CENSUS_CAPABILITY_META: SurfaceCensusCapabilityMeta[] = [
     "observedSvmBehaviour": "known"
   },
   {
+    "id": "fixed_price_open_from_mandate",
+    "kind": "write_action",
+    "evmSource": "see consuming files",
+    "evidence": null,
+    "svmReader": "owed",
+    "observedSvmBehaviour": "known"
+  },
+  {
     "id": "fixed_price_set_price",
     "kind": "write_action",
     "evmSource": "see consuming files",
@@ -1925,6 +1999,14 @@ export const SURFACE_CENSUS_CAPABILITY_META: SurfaceCensusCapabilityMeta[] = [
   },
   {
     "id": "fixed_price_owner_withdraw",
+    "kind": "write_action",
+    "evmSource": "see consuming files",
+    "evidence": null,
+    "svmReader": "owed",
+    "observedSvmBehaviour": "known"
+  },
+  {
+    "id": "fixed_price_agent_withdraw",
     "kind": "write_action",
     "evmSource": "see consuming files",
     "evidence": null,
@@ -2020,6 +2102,14 @@ export const SURFACE_CENSUS_CAPABILITY_META: SurfaceCensusCapabilityMeta[] = [
     "observedSvmBehaviour": "known"
   },
   {
+    "id": "ascending_open_from_mandate",
+    "kind": "write_action",
+    "evmSource": "see consuming files",
+    "evidence": null,
+    "svmReader": "owed",
+    "observedSvmBehaviour": "known"
+  },
+  {
     "id": "ascending_bid",
     "kind": "write_action",
     "evmSource": "see consuming files",
@@ -2029,6 +2119,14 @@ export const SURFACE_CENSUS_CAPABILITY_META: SurfaceCensusCapabilityMeta[] = [
   },
   {
     "id": "ascending_cancel",
+    "kind": "write_action",
+    "evmSource": "see consuming files",
+    "evidence": null,
+    "svmReader": null,
+    "observedSvmBehaviour": "hidden"
+  },
+  {
+    "id": "ascending_agent_withdraw",
     "kind": "write_action",
     "evmSource": "see consuming files",
     "evidence": null,

@@ -1,6 +1,11 @@
 "use client";
 
-import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
+import { useActiveAccount, evmSwitchChainAvailability } from "@/hooks/use-active-account";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
 
@@ -31,7 +36,7 @@ import {
 import { VerifierDirectory } from "@/components/verifier/verifier-directory";
 import { useOpenableTerms } from "@/hooks/use-openable-terms";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
-import { usePassportApproval } from "@/hooks/use-passport-approval";
+import { useCommerceModeApproval } from "@/hooks/use-commerce-mode-approval";
 import { sansLink } from "@/lib/design/instrument-classes";
 import {
   buildCompensation,
@@ -47,7 +52,6 @@ import {
   type CompensationForm,
   type DenominationKind,
 } from "@/lib/commerce/denomination";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import { ZERO_ADDRESS } from "@/lib/commerce/consignment";
 import { gateOpenablePairing } from "@/lib/commerce/openable-terms";
 import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
@@ -96,21 +100,20 @@ export function AuthorizeAgentDialog({
   onAuthorized,
 }: Props) {
   const { account, switchChain } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const address = evm.ok ? evm.address : undefined;
-  const walletChain = evm.ok ? evm.chainId : undefined;
   const switchAvail = evmSwitchChainAvailability(account);
 
   const wagmi = evmWagmiChain(chainId);
   const wc = wagmiWriteUnionId(wagmi);
   const eip155 = eip155WhenWagmiOk(wagmi);
-        const { writeContractAsync, isPending } = useEvmWriteContract();
+  const { writeContractAsync, isPending } = useEvmWriteContract();
   const { runTx, awaitReceipt, phase, error, syncLagged } = useTxSync(chainId);
   const busy = isPending || phase !== "idle";
 
-  const market = commerceModeEvmAddress("fixedPrice", chainId);
+  const admission = useCommerceAdmission("fixed_price_grant_mandate", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
+  const approvalEnabled = open && packed != null;
   const tid = BigInt(tokenId);
-  const wrongChain = evm.ok && walletChain !== chainId;
+  const wrongChain = packed != null && packed.chainId !== chainId;
 
   const { options: openOptions, pending: openOptionsPending } =
     useOpenableTerms(chainId, "fixedPrice");
@@ -137,11 +140,11 @@ export function AuthorizeAgentDialog({
     isApproved: isMarketplaceApproved,
     approveForAll,
     approveToken,
-  } = usePassportApproval({
+  } = useCommerceModeApproval({
+    mode: "fixedPrice",
     chainId,
     tokenId,
-    spender: market,
-    enabled: open && Boolean(market && address),
+    enabled: approvalEnabled,
   });
 
   const displayStep: Step =
@@ -238,7 +241,7 @@ export function AuthorizeAgentDialog({
   }, [open, step, verifiers.length]);
 
   const runSetApprovalForAll = useCallback(async () => {
-    if (!market) return;
+    if (!packed) return;
     if (wrongChain) {
         if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
         if (wc == null) throw new Error('switchChain unavailable: unresolved_namespace');
@@ -252,10 +255,10 @@ export function AuthorizeAgentDialog({
     } catch (err) {
       setTxError(txErrorMessage(err));
     }
-  }, [market, wrongChain, switchChain, wc, approveForAll, awaitReceipt, switchAvail, eip155]);
+  }, [packed, wrongChain, switchChain, wc, approveForAll, awaitReceipt, switchAvail, eip155]);
 
   const runApproveToken = useCallback(async () => {
-    if (!market) return;
+    if (!packed) return;
     if (wrongChain) {
         if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
         if (wc == null) throw new Error('switchChain unavailable: unresolved_namespace');
@@ -269,7 +272,7 @@ export function AuthorizeAgentDialog({
     } catch (err) {
       setTxError(txErrorMessage(err));
     }
-  }, [market, wrongChain, switchChain, wc, approveToken, awaitReceipt, switchAvail, eip155]);
+  }, [packed, wrongChain, switchChain, wc, approveToken, awaitReceipt, switchAvail, eip155]);
 
   const handleSelectAgent = useCallback((entry: VerifierDirectoryEntry) => {
     setSelectedAgent(entry);
@@ -312,7 +315,7 @@ export function AuthorizeAgentDialog({
   }, [minPriceInput, floorDecimals]);
 
   const canSubmitTerms = useMemo(() => {
-    if (!selectedAgent || !market) return false;
+    if (!selectedAgent || !packed) return false;
     if (!openOptions.available || openOptionsPending) return false;
     if (!pairingGate.available) return false;
     if (floorParsed == null) return false;
@@ -321,7 +324,7 @@ export function AuthorizeAgentDialog({
     return expiryDate !== "" && isFutureDate(expiryDate);
   }, [
     selectedAgent,
-    market,
+    packed,
     openOptions.available,
     openOptionsPending,
     pairingGate,
@@ -332,7 +335,7 @@ export function AuthorizeAgentDialog({
   ]);
 
   const runAuthorize = useCallback(async () => {
-    if (!market || !selectedAgent || !canSubmitTerms || floorParsed == null)
+    if (!packed || !selectedAgent || !canSubmitTerms || floorParsed == null)
       return;
     if ("ok" in compensationBuilt && compensationBuilt.ok === false) {
       setTxError(compensationBuilt.reason);
@@ -357,7 +360,7 @@ export function AuthorizeAgentDialog({
           : { form: COMPENSATION_FORM.Margin, commissionBps: 0 };
       const result = await runTx(() =>
         writeContractAsync({
-          address: market,
+          address: packed.modeAddress,
           abi: FixedPriceConsignmentAbi,
           functionName: "grant",
           args: [
@@ -384,7 +387,7 @@ export function AuthorizeAgentDialog({
       setTxError(txErrorMessage(err));
     }
   }, [
-    market,
+    packed,
     selectedAgent,
     canSubmitTerms,
     floorParsed,
@@ -414,7 +417,10 @@ export function AuthorizeAgentDialog({
   const fiatReason = selectedAsset?.fiatUnavailableReason;
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog
+      open={open && isCommerceAdmissionAvailable(admission)}
+      onOpenChange={handleOpenChange}
+    >
       <DialogContent showClose className="max-w-lg max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Delegate to a pro</DialogTitle>

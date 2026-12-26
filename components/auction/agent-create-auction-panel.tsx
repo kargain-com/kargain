@@ -1,11 +1,16 @@
 "use client";
 
-import { useActiveAccount, requireEvmSession } from "@/hooks/use-active-account";
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
+import { useActiveAccount, connectedAddress } from "@/hooks/use-active-account";
 
 import { useMemo, useState } from "react";
 import { useReadContract } from "wagmi";
 
-import { EvmSessionRefusal } from "@/components/shell/evm-session-refusal";
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { Button } from "@/components/ui/button";
 import { CommercePausedNotice } from "@/components/commerce/commerce-paused-notice";
 import { useAscendingAuctionRules } from "@/hooks/use-ascending-auction-rules";
@@ -30,7 +35,6 @@ import {
   protectionBoundsErrorMessage,
 } from "@/lib/commerce/format-window-duration";
 import { canAgentOpenFromMandate } from "@/lib/commerce/mandate";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import {
   AscendingConsignmentAbi,
   KarPassportAbi,
@@ -38,7 +42,7 @@ import {
 import { REVERT_COPY } from "@/lib/marketplace/tx-error-message";
 import { commercialActive, nativeUnitOf } from "@/lib/web3/commercial-active";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
-import { wrongChainFromWagmi, eip155WhenWagmiOk } from "@/lib/web3/evm-wagmi-chrome";
+import { eip155WhenWagmiOk, wrongChainFromWagmi } from "@/lib/web3/evm-wagmi-chrome";
 import { karPassportAddress } from "@/lib/web3/deployment-addresses";
 import { cn } from "@/lib/utils";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
@@ -60,9 +64,7 @@ export function AgentCreateAuctionPanel({
   onSuccess,
 }: Props) {
   const { account } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const address = evm.ok ? evm.address : undefined;
-  const walletChainId = evm.ok ? evm.chainId : undefined;
+  const address = connectedAddress(account);
 
       const { writeContractAsync, isPending: isWriting } = useEvmWriteContract();
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
@@ -73,11 +75,16 @@ export function AgentCreateAuctionPanel({
   const [txError, setTxError] = useState<string | null>(null);
   const busy = phase !== "idle";
 
-  const mode = commerceModeEvmAddress("ascending", chainId);
+  const admission = useCommerceAdmission("ascending_open_from_mandate", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
   const wagmiChain = evmWagmiChain(chainId);
   const eip155 = eip155WhenWagmiOk(wagmiChain);
   const passport = eip155 != null ? karPassportAddress(eip155) : undefined;
-  const wrongChain = wrongChainFromWagmi(evm.ok, walletChainId, wagmiChain);
+  const wrongChain = wrongChainFromWagmi(
+    packed != null,
+    packed?.chainId,
+    wagmiChain,
+  );
   const { paused: modePaused } = useCommerceModePaused({
     mode: "ascending",
     chainId,
@@ -157,8 +164,6 @@ export function AgentCreateAuctionPanel({
         })
       : null;
 
-  if (!mode) return null;
-
   if (mandatePending || mandate === undefined) {
     return (
       <p className="rounded-md border border-border-default bg-bg-surface p-4 text-sm text-text-secondary">
@@ -167,15 +172,18 @@ export function AgentCreateAuctionPanel({
     );
   }
 
-  if (!evm.ok) {
+  if (isCommerceAdmissionRefusal(admission)) {
     return (
-      <EvmSessionRefusal
-        cause={evm.cause}
-        disconnectedTitle="Connect your wallet to start an auction on behalf."
-        className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4"
-      />
+      <div className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4">
+        <CommerceWriteRefusal
+          admission={admission}
+          disconnectedTitle="Connect your wallet to start an auction on behalf."
+          actionLabel="Start auction"
+        />
+      </div>
     );
   }
+
 
   if (!usable || !mandate) {
     return (
@@ -187,7 +195,7 @@ export function AgentCreateAuctionPanel({
 
   async function onCreate() {
     setTxError(null);
-    if (!mode || !mandate || !usable) return;
+    if (!packed || !mandate || !usable) return;
     if (!passportVerified) {
       setTxError(AUCTION_REQUIRES_VERIFICATION_HINT);
       return;
@@ -238,7 +246,7 @@ export function AgentCreateAuctionPanel({
 
     const result = await runTx(() =>
       writeContractAsync({
-        address: mode,
+        address: packed.modeAddress,
         abi: AscendingConsignmentAbi,
         functionName: "openAscendingFromMandate",
         args: [tid, reserve, durationSec, protectionSec],

@@ -487,8 +487,15 @@ describe("surface-support policy (S8-D0)", () => {
     assert.equal(approval.scopeEnum, "PassportIx");
 
     const cancel = deriveClassBEvidence("ascending_cancel", mapped, ix);
-    assert.deepEqual(cancel.items, ["AgentWithdraw", "OwnerWithdraw"]);
+    assert.deepEqual(cancel.items, ["OwnerWithdraw"]);
     assert.equal(cancel.scopeEnum, "AscendingIx");
+    const agentCancel = deriveClassBEvidence(
+      "ascending_agent_withdraw",
+      mapped,
+      ix,
+    );
+    assert.deepEqual(agentCancel.items, ["AgentWithdraw"]);
+    assert.equal(agentCancel.scopeEnum, "AscendingIx");
     assert.equal(
       SURFACE_CENSUS_CAPABILITY_META.find(
         (row) => row.id === "ascending_recall_cooldown",
@@ -1099,7 +1106,7 @@ describe("surfaceSupportCauseCopy sole owner", () => {
     );
     assert.equal(
       surfaceSupportCauseCopy("product_owner_owed"),
-      "This app does not read this on this network yet.",
+      "This app does not support this on this network yet.",
     );
     for (const cause of SURFACE_SUPPORT_CAUSES) {
       assert.ok(surfaceSupportCauseCopy(cause).length > 0, cause);

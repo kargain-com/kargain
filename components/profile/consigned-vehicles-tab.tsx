@@ -2,8 +2,6 @@
 
 import { useQuery } from "@tanstack/react-query";
 import type { Address } from "viem";
-import { useReadContract } from "wagmi";
-import { evmWagmiChain } from "@/lib/web3/supported-chains";
 
 import { getConsignments } from "@/app/actions/commerce-consignments";
 import { getAgentMandates } from "@/app/actions/commerce-mandates";
@@ -18,9 +16,16 @@ import {
   COMPENSATION_FORM,
 } from "@/lib/commerce/denomination";
 import type { MandateSnapshot } from "@/lib/commerce/mandate";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
+import {
+  admitCommerceBrowseSource,
+  commerceBrowseSourceRefusalCopy,
+} from "@/lib/commerce/browse-source";
+import {
+  commerceModeAbsentCopy,
+  resolveCommerceMode,
+} from "@/lib/commerce/mode";
+import { useCommercePlatformFee } from "@/hooks/use-commerce-platform-fee";
 import type { MandateRecord } from "@/lib/commerce/ponder-consignment";
-import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import { categoryLabel } from "@/lib/design/instrument-classes";
 import { resolveKarProTargetChainId } from "@/lib/kar-pro/kar-pro-target-chain";
 import { indexerQueryKey } from "@/lib/web3/indexer-query-keys";
@@ -63,17 +68,16 @@ function mandateRecordToSnapshot(
  */
 export function ConsignedVehiclesTab({ wallet, chainId }: Props) {
   const targetChain = resolveKarProTargetChainId(chainId) ?? chainId;
-  const fixedPrice = commerceModeEvmAddress("fixedPrice", targetChain);
-  const ascending = commerceModeEvmAddress("ascending", targetChain);
-  const modesReady = Boolean(fixedPrice || ascending);
-
-  const wagmiChain = evmWagmiChain(targetChain);
-  const { data: platformFeeBps } = useReadContract({
-    address: fixedPrice,
-    abi: FixedPriceConsignmentAbi,
-    functionName: "platformFeeBps",
-    chainId: wagmiChain.ok ? wagmiChain.chainId : undefined,
-    query: { enabled: Boolean(fixedPrice) },
+  const fixedPriceMode = resolveCommerceMode("fixedPrice", targetChain);
+  const ascendingMode = resolveCommerceMode("ascending", targetChain);
+  const modesReady =
+    fixedPriceMode.status === "configured" ||
+    ascendingMode.status === "configured";
+  const browse = admitCommerceBrowseSource(targetChain);
+  const indexed = browse.status === "available";
+  const { platformFeeBps } = useCommercePlatformFee({
+    mode: "fixedPrice",
+    chainId: targetChain,
   });
 
   const awaitingQuery = useQuery({
@@ -85,7 +89,7 @@ export function ConsignedVehiclesTab({ wallet, chainId }: Props) {
         page: 1,
         limit: 50,
       }),
-    enabled: modesReady,
+    enabled: modesReady && indexed,
   });
 
   const liveQuery = useQuery({
@@ -98,7 +102,7 @@ export function ConsignedVehiclesTab({ wallet, chainId }: Props) {
         page: 1,
         limit: 50,
       }),
-    enabled: modesReady,
+    enabled: modesReady && indexed,
   });
 
   const awaiting = awaitingQuery.data?.rows ?? [];
@@ -114,12 +118,29 @@ export function ConsignedVehiclesTab({ wallet, chainId }: Props) {
   };
 
   if (!modesReady) {
+    const cause =
+      fixedPriceMode.status === "absent"
+        ? fixedPriceMode.cause
+        : ascendingMode.status === "absent"
+          ? ascendingMode.cause
+          : "mode_not_on_namespace";
     return (
       <EmptyState
         variant="infrastructure"
         level="B"
         title="Commerce not available"
-        description="Fixed-price and ascending modes are not deployed on this network yet."
+        description={commerceModeAbsentCopy(cause)}
+      />
+    );
+  }
+
+  if (browse.status === "refused") {
+    return (
+      <EmptyState
+        variant="infrastructure"
+        level="B"
+        title="Commerce not available"
+        description={commerceBrowseSourceRefusalCopy(browse.cause)}
       />
     );
   }

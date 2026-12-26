@@ -347,7 +347,7 @@ describe("commerceFactCauseCopy", () => {
     );
     assert.match(
       commerceFactCauseCopy("product_owner_owed"),
-      /does not read this on this network yet/i,
+      /does not support this on this network yet/i,
     );
     assert.match(
       commerceFactCauseCopy("authority_only"),

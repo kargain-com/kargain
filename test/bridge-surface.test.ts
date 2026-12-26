@@ -283,7 +283,7 @@ describe("deriveBridgeSurface", () => {
     assert.equal(surface.blockReason, "product_owner_owed");
     assert.match(
       bridgeBlockReasonCopy(surface.blockReason!),
-      /does not read this on this network/,
+      /does not support this on this network/,
     );
     assert.notEqual(surface.blockReason, "unresolved");
     assert.deepEqual(surface.crossingRoute, CONFIGURED_ROUTE);

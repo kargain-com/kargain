@@ -236,6 +236,16 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: ["surface-admission-policy.test.ts"],
   },
   {
+    id: "commerce-admission",
+    owner: "Sole commerce adapter over mode presence then census-then-session admission",
+    ownerFiles: [
+      "lib/web3/commerce-admission.ts",
+      "hooks/use-commerce-admission.ts",
+    ],
+    rule: "Sole commerce adapter over resolveCommerceMode then admitSurface; result is mode_absent(cause) | admission_refused(SurfaceAdmissionRefusal unchanged) | available; mode follows from the capability (auction capability cannot pair with fixed-price); available EVM packs mode contract address with session address and chain; chrome consumes packed helpers and commerceAdmissionRefusalCopy — no second admission owner, no hex presence gate",
+    guardTests: ["commerce-admission-policy.test.ts"],
+  },
+  {
     id: "create-passport-surface",
     owner:
       "lib/passport/create-passport-surface.ts · components/passport/create-passport-wizard.tsx",

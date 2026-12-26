@@ -1,14 +1,19 @@
 "use client";
 
-import { useActiveAccount, requireEvmSession } from "@/hooks/use-active-account";
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
+import { useAuctionBidFunds } from "@/hooks/use-auction-bid-funds";
+import { useActiveAccount, connectedAddress } from "@/hooks/use-active-account";
 
 import { useState } from "react";
-import { useBalance, useReadContract } from "wagmi";
 
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { Button } from "@/components/ui/button";
 import { CommercePausedNotice } from "@/components/commerce/commerce-paused-notice";
 import { EnsWalletLink } from "@/components/ui/ens-wallet-link";
-import { EvmSessionRefusal } from "@/components/shell/evm-session-refusal";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { minNextBid } from "@/lib/auction/auction-bid-math";
 import { formatExtensionHelp } from "@/lib/auction/auction-live-signals";
@@ -19,9 +24,7 @@ import {
 import { formatAuctionAmount } from "@/lib/auction/format-auction";
 import type { AuctionRow, AuctionUiState } from "@/lib/auction/map-ponder-auction";
 import { parseOwnerMinAsset } from "@/lib/auction/owner-min-asset";
-import { isZeroAddress } from "@/lib/commerce/consignment";
 import { formatWindowDurationLabel } from "@/lib/commerce/format-window-duration";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import { AscendingConsignmentAbi } from "@/lib/contracts/abis.generated";
 import {
   decodeProductionCustomError,
@@ -92,9 +95,7 @@ export function AuctionBidPanel({
   protectionWindowSec = null,
 }: Props) {
   const { account } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const address = evm.ok ? evm.address : undefined;
-  const walletChainId = evm.ok ? evm.chainId : undefined;
+  const address = connectedAddress(account);
 
       const { writeContractAsync, isPending: isWriting } = useEvmWriteContract();
   const { runTx, awaitReceipt, runFlow, phase, busy, error, syncLagged } =
@@ -103,41 +104,21 @@ export function AuctionBidPanel({
   const [amountStr, setAmountStr] = useState("");
   const [txError, setTxError] = useState<string | null>(null);
 
-  const mode = commerceModeEvmAddress("ascending", chainId);
-  const isUsdcAuction = auction.assetLabel === "USDC";
-  const usdc =
-    isUsdcAuction &&
-    auction.asset.startsWith("0x") &&
-    !isZeroAddress(auction.asset)
-      ? (auction.asset as `0x${string}`)
-      : undefined;
+  const admission = useCommerceAdmission("ascending_bid", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
+  const {
+    ethBalance,
+    usdc,
+    isUsdcAuction,
+    usdcBalance,
+    usdcAllowance,
+    refetchUsdcBalance,
+    refetchUsdcAllowance,
+  } = useAuctionBidFunds({ chainId, auction });
   const assetLabel = auction.assetLabel;
   const nativeUnit = nativeUnitOf(commercialActive(chainId)!);
 
   const wagmiChain = evmWagmiChain(chainId);
-  const { data: ethBalance } = useBalance({
-    address,
-    chainId: wagmiChain.ok ? wagmiChain.chainId : undefined,
-    query: { enabled: Boolean(address && mode && !isUsdcAuction) },
-  });
-
-  const { data: usdcBalance, refetch: refetchUsdcBalance } = useReadContract({
-    address: usdc,
-    abi: ERC20_ABI,
-    functionName: "balanceOf",
-    args: address ? [address] : undefined,
-    chainId: wagmiChain.ok ? wagmiChain.chainId : undefined,
-    query: { enabled: Boolean(address && usdc && isUsdcAuction) },
-  });
-
-  const { data: usdcAllowance, refetch: refetchUsdcAllowance } = useReadContract({
-    address: usdc,
-    abi: ERC20_ABI,
-    functionName: "allowance",
-    args: address && mode ? [address, mode] : undefined,
-    chainId: wagmiChain.ok ? wagmiChain.chainId : undefined,
-    query: { enabled: Boolean(address && usdc && mode && isUsdcAuction) },
-  });
 
   const parsedAmount = parseOwnerMinAsset(amountStr, assetLabel, nativeUnit);
   const needsUsdcApproval =
@@ -156,7 +137,11 @@ export function AuctionBidPanel({
     Boolean(address && auction.highestBidder) &&
     address!.toLowerCase() === auction.highestBidder!.toLowerCase();
 
-  const wrongChain = wrongChainFromWagmi(evm.ok, walletChainId, wagmiChain);
+  const wrongChain = wrongChainFromWagmi(
+    packed != null,
+    packed?.chainId,
+    wagmiChain,
+  );
 
   const minNext = minNextBid(auction.highestBid, minIncrementBps, auction.reserve);
   const minLabel = formatAuctionAmount(minNext, assetLabel, nativeUnit);
@@ -168,7 +153,6 @@ export function AuctionBidPanel({
     uiState === "S1" || uiState === "S3" || uiState === "S4";
 
   const disabledReason = (() => {
-    if (!mode) return "Auctions are not available on this chain.";
     if (isUsdcAuction && !usdc)
       return "The settlement token for this lot is unavailable.";
     if (paused === true) return null;
@@ -203,7 +187,7 @@ export function AuctionBidPanel({
   async function onBid() {
     await runFlow(async () => {
       setTxError(null);
-      if (!mode || !address) return;
+      if (!packed || !address) return;
 
       const amount = parseOwnerMinAsset(amountStr, assetLabel, nativeUnit);
       if (amount == null) {
@@ -240,7 +224,7 @@ export function AuctionBidPanel({
               address: usdc,
               abi: ERC20_ABI,
               functionName: "approve",
-              args: [mode, amount],
+              args: [packed.modeAddress, amount],
               chainId: wagmiChain.ok ? wagmiChain.chainId : undefined,
             });
             await awaitReceipt(approveHash, { mapError: mapBidError });
@@ -252,7 +236,7 @@ export function AuctionBidPanel({
         const result = await runTx(
           () =>
             writeContractAsync({
-              address: mode,
+              address: packed.modeAddress,
               abi: AscendingConsignmentAbi,
               functionName: "bid",
               args: [BigInt(tokenId), amount],
@@ -270,13 +254,15 @@ export function AuctionBidPanel({
     });
   }
 
-  if (!evm.ok) {
+  if (isCommerceAdmissionRefusal(admission)) {
     return (
-      <EvmSessionRefusal
-        cause={evm.cause}
-        disconnectedTitle="Connect your wallet to place a bid."
-        className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4"
-      />
+      <div className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4">
+        <CommerceWriteRefusal
+          admission={admission}
+          disconnectedTitle="Connect your wallet to place a bid."
+          actionLabel="Place bid"
+        />
+      </div>
     );
   }
 
@@ -392,11 +378,11 @@ export function AuctionBidPanel({
             </p>
           ) : null}
         </div>
-        {mode && (
+        {packed && (
           <p className="font-sans text-xs text-text-secondary">
             Ascending consignment contract{" "}
             <EnsWalletLink
-              address={mode}
+              address={packed.modeAddress}
               className="font-mono text-xs text-text-secondary"
             />
           </p>

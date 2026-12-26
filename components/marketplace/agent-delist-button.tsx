@@ -1,15 +1,23 @@
 "use client";
 
-import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
+import {
+  useActiveAccount,
+  connectedAddress,
+  evmSwitchChainAvailability,
+} from "@/hooks/use-active-account";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
-import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
+import { eip155WhenWagmiOk } from "@/lib/web3/evm-wagmi-chrome";
 
 import { useCallback, useState } from "react";
 
-import { EvmSessionRefusal } from "@/components/shell/evm-session-refusal";
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { Button } from "@/components/ui/button";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
@@ -24,29 +32,26 @@ type Props = {
 
 export function AgentDelistButton({ chainId, tokenId, wallet, onSuccess }: Props) {
   const { account, switchChain } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const address = evm.ok ? evm.address : undefined;
-  const walletChain = evm.ok ? evm.chainId : undefined;
+  const address = connectedAddress(account);
   const switchAvail = evmSwitchChainAvailability(account);
 
   const wagmiChain = evmWagmiChain(chainId);
-  const wc = wagmiWriteUnionId(wagmiChain);
   const eip155 = eip155WhenWagmiOk(wagmiChain);
-;
-        const { writeContractAsync, isPending } = useEvmWriteContract();
+  const { writeContractAsync, isPending } = useEvmWriteContract();
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const busy = isPending || phase !== "idle";
 
-  const market = commerceModeEvmAddress("fixedPrice", chainId);
+  const admission = useCommerceAdmission("fixed_price_agent_withdraw", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
   const tid = BigInt(tokenId);
-  const wrongChain = evm.ok && walletChain !== chainId;
+  const wrongChain = packed != null && packed.chainId !== chainId;
 
   const [txError, setTxError] = useState<string | null>(null);
 
   const isAgentWallet = address?.toLowerCase() === wallet.toLowerCase();
 
   const runAgentDelist = useCallback(async () => {
-    if (!market || !isAgentWallet) return;
+    if (!packed || !isAgentWallet) return;
     if (wrongChain) {
         if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
         if (eip155 == null) return;
@@ -56,7 +61,7 @@ export function AgentDelistButton({ chainId, tokenId, wallet, onSuccess }: Props
     try {
       const result = await runTx(() =>
         writeContractAsync({
-          address: market,
+          address: packed.modeAddress,
           abi: FixedPriceConsignmentAbi,
           functionName: "agentWithdraw",
           args: [tid],
@@ -68,7 +73,7 @@ export function AgentDelistButton({ chainId, tokenId, wallet, onSuccess }: Props
       setTxError(txErrorMessage(err));
     }
   }, [
-    market,
+    packed,
     isAgentWallet,
     wrongChain,
     switchChain,
@@ -76,6 +81,18 @@ export function AgentDelistButton({ chainId, tokenId, wallet, onSuccess }: Props
     tid,
     onSuccess,
     runTx, switchAvail, eip155]);
+
+  if (isCommerceAdmissionRefusal(admission)) {
+    return (
+      <div className="mt-3 border-t border-border-default pt-3">
+        <CommerceWriteRefusal
+          admission={admission}
+          disconnectedTitle="Connect the agent wallet to return this vehicle to the owner."
+          actionLabel="Return to owner"
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="mt-3 border-t border-border-default pt-3">
@@ -89,13 +106,7 @@ export function AgentDelistButton({ chainId, tokenId, wallet, onSuccess }: Props
           {TX_SYNC_LAG_ADVISORY}
         </p>
       )}
-      {!evm.ok ? (
-        <EvmSessionRefusal
-          cause={evm.cause}
-          disconnectedTitle="Connect the agent wallet to return this vehicle to the owner."
-          className="mb-2 space-y-2"
-        />
-      ) : !isAgentWallet ? (
+      {!isAgentWallet ? (
         <p className="mb-2 text-xs text-text-secondary">
           Connect the agent wallet to return this vehicle to the owner.
         </p>

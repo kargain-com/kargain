@@ -1,13 +1,22 @@
 "use client";
 
-import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
+import { useFixedPriceSettlementNote } from "@/hooks/use-fixed-price-settlement-note";
+import {
+  useActiveAccount,
+  connectedAddress,
+  evmSwitchChainAvailability,
+} from "@/hooks/use-active-account";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { parseUnits } from "viem";
-import { useReadContract } from "wagmi";
 
 import { AgentLowerCommissionPanel } from "@/components/commerce/agent-lower-commission-panel";
-import { EvmSessionRefusal } from "@/components/shell/evm-session-refusal";
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -23,14 +32,12 @@ import {
 } from "@/lib/commerce/denomination";
 import { ZERO_ADDRESS } from "@/lib/commerce/consignment";
 import { deriveOpenableTerms } from "@/lib/commerce/openable-terms";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import { formatFiat1e8 } from "@/lib/marketplace/fiat-format";
 import type { ListingCurrencyCode } from "@/lib/marketplace/currency-code";
-import { decodeSettlementNote } from "@/lib/marketplace/settlement-note";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
 import { commercialActive, nativeUnitOf } from "@/lib/web3/commercial-active";
-import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
+import { eip155WhenWagmiOk } from "@/lib/web3/evm-wagmi-chrome";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
 
@@ -87,22 +94,19 @@ export function AgentUpdateListingPanel({
   onSuccess,
 }: Props) {
   const { account, switchChain } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const address = evm.ok ? evm.address : undefined;
-  const walletChain = evm.ok ? evm.chainId : undefined;
+  const address = connectedAddress(account);
   const switchAvail = evmSwitchChainAvailability(account);
 
   const wagmiChain = evmWagmiChain(chainId);
-  const wc = wagmiWriteUnionId(wagmiChain);
   const eip155 = eip155WhenWagmiOk(wagmiChain);
-;
-        const { writeContractAsync, isPending } = useEvmWriteContract();
+  const { writeContractAsync, isPending } = useEvmWriteContract();
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const busy = isPending || phase !== "idle";
 
-  const market = commerceModeEvmAddress("fixedPrice", chainId);
+  const admission = useCommerceAdmission("fixed_price_set_price", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
   const tid = BigInt(tokenId);
-  const wrongChain = evm.ok && walletChain !== chainId;
+  const wrongChain = packed != null && packed.chainId !== chainId;
   const listingCurrency: ListingCurrencyCode = "USD";
 
   const [priceInput, setPriceInput] = useState(() =>
@@ -111,16 +115,10 @@ export function AgentUpdateListingPanel({
   const [settlementNote, setSettlementNote] = useState("");
   const [txError, setTxError] = useState<string | null>(null);
 
-  const { data: settlementNoteRaw } = useReadContract({
-    address: market,
-    abi: FixedPriceConsignmentAbi,
-    functionName: "settlementNotes",
-    args: [tid],
-    chainId: wc,
-    query: { enabled: Boolean(market) },
+  const { note: onChainNote } = useFixedPriceSettlementNote({
+    chainId,
+    tokenId,
   });
-
-  const onChainNote = decodeSettlementNote(settlementNoteRaw).trim();
 
   useEffect(() => {
     if (onChainNote) setSettlementNote(onChainNote);
@@ -140,7 +138,6 @@ export function AgentUpdateListingPanel({
 
   const submitDisabledReason = useMemo(() => {
     if (!isAgentWallet) return "Connect the agent wallet to update this sale.";
-    if (!market) return "Fixed price sales are not available on this chain.";
     if (platformFeeBps == null) return "Loading platform fee…";
     if (price1e8 == null) return "Enter a valid asking price.";
     if (price1e8 === currentPrice1e8) return "Enter a new asking price.";
@@ -148,7 +145,6 @@ export function AgentUpdateListingPanel({
     return null;
   }, [
     isAgentWallet,
-    market,
     platformFeeBps,
     price1e8,
     currentPrice1e8,
@@ -156,7 +152,7 @@ export function AgentUpdateListingPanel({
   ]);
 
   const runUpdateListing = useCallback(async () => {
-    if (!market || !meetsFloor || price1e8 == null) return;
+    if (!packed || !meetsFloor || price1e8 == null) return;
     if (wrongChain) {
         if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
         if (eip155 == null) return;
@@ -166,7 +162,7 @@ export function AgentUpdateListingPanel({
     try {
       const result = await runTx(() =>
         writeContractAsync({
-          address: market,
+          address: packed.modeAddress,
           abi: FixedPriceConsignmentAbi,
           functionName: "setPrice",
           args: [tid, price1e8],
@@ -178,7 +174,7 @@ export function AgentUpdateListingPanel({
       setTxError(txErrorMessage(err));
     }
   }, [
-    market,
+    packed,
     meetsFloor,
     price1e8,
     wrongChain,
@@ -187,6 +183,18 @@ export function AgentUpdateListingPanel({
     tid,
     onSuccess,
     runTx, switchAvail, eip155]);
+
+  if (isCommerceAdmissionRefusal(admission)) {
+    return (
+      <div className="mt-3 space-y-3 border-t border-border-default pt-3">
+        <CommerceWriteRefusal
+          admission={admission}
+          disconnectedTitle="Connect the agent wallet to update this sale."
+          actionLabel="Update sale"
+        />
+      </div>
+    );
+  }
 
   return (
     <div className="mt-3 space-y-3 border-t border-border-default pt-3">
@@ -237,12 +245,7 @@ export function AgentUpdateListingPanel({
         </p>
       )}
 
-      {!evm.ok ? (
-        <EvmSessionRefusal
-          cause={evm.cause}
-          disconnectedTitle="Connect the agent wallet to update this sale."
-        />
-      ) : submitDisabledReason && !busy ? (
+      {submitDisabledReason && !busy ? (
         <p className="text-xs text-text-secondary">{submitDisabledReason}</p>
       ) : null}
 

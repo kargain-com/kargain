@@ -1,14 +1,17 @@
 "use client";
 
-import { useActiveAccount, requireEvmSession } from "@/hooks/use-active-account";
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 
-import { EvmSessionRefusal } from "@/components/shell/evm-session-refusal";
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { Button } from "@/components/ui/button";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { formatAuctionAmount } from "@/lib/auction/format-auction";
 import type { AuctionRow } from "@/lib/auction/map-ponder-auction";
 import { formatWindowDurationLabel } from "@/lib/commerce/format-window-duration";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import { AscendingConsignmentAbi } from "@/lib/contracts/abis.generated";
 import { commercialActive, nativeUnitOf } from "@/lib/web3/commercial-active";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
@@ -37,13 +40,12 @@ export function AuctionFinalizePanel({
   auction,
   protectionWindowSec,
 }: Props) {
-  const { account } = useActiveAccount();
-  const evm = requireEvmSession(account);
   const { writeContractAsync, isPending } = useEvmWriteContract();
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const busy = phase !== "idle";
 
-  const mode = commerceModeEvmAddress("ascending", chainId);
+  const admission = useCommerceAdmission("ascending_settle", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
   const wagmi = evmWagmiChain(chainId);
   const writeAdmitted = evmWagmiWriteAdmitted(wagmi);
   const nativeUnit = nativeUnitOf(commercialActive(chainId)!);
@@ -54,10 +56,10 @@ export function AuctionFinalizePanel({
   const lead = finalizeProtectionCopy(protectionWindowSec);
 
   async function onFinalize() {
-    if (!mode || !wagmi.ok) return;
+    if (!packed || !wagmi.ok) return;
     await runTx(() =>
       writeContractAsync({
-        address: mode,
+        address: packed.modeAddress,
         abi: AscendingConsignmentAbi,
         functionName: "settle",
         args: [BigInt(tokenId)],
@@ -66,13 +68,14 @@ export function AuctionFinalizePanel({
     );
   }
 
-  if (!evm.ok) {
+  if (isCommerceAdmissionRefusal(admission)) {
     return (
       <div className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4">
         <p className="font-sans text-sm text-text-secondary">{lead}</p>
-        <EvmSessionRefusal
-          cause={evm.cause}
+        <CommerceWriteRefusal
+          admission={admission}
           disconnectedTitle="Connect a wallet to finalize this auction."
+          actionLabel="Finalize auction"
         />
       </div>
     );

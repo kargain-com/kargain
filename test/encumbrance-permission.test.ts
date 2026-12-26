@@ -194,7 +194,7 @@ describe("encumbrancePermissionCopy", () => {
       "product_owner_owed" | "not_in_program" | "authority_only",
       RegExp
     > = {
-      product_owner_owed: /does not read this on this network yet/i,
+      product_owner_owed: /does not support this on this network yet/i,
       not_in_program: /does not provide this/i,
       authority_only: /Only the program authority/i,
     };

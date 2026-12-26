@@ -1,20 +1,23 @@
 "use client";
 
-import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
+import { useActiveAccount, evmSwitchChainAvailability } from "@/hooks/use-active-account";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
+import { useListingSaleQuote } from "@/hooks/use-listing-sale-quote";
+import { useListingBuyFunds } from "@/hooks/use-listing-buy-funds";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
 
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 import { erc20Abi, isAddressEqual, zeroAddress } from "viem";
-import { useBalance, useReadContract, useSimulateContract } from "wagmi";
+import { useSimulateContract } from "wagmi";
 
 import { BuyRiskModal } from "@/components/marketplace/buy-risk-modal";
 import { CommercePausedNotice } from "@/components/commerce/commerce-paused-notice";
 import { DirectPaymentNote } from "@/components/marketplace/direct-payment-note";
 import { ListingDisplayPrice } from "@/components/marketplace/listing-display-price";
 import { Button } from "@/components/ui/button";
-import { EvmSessionRefusal } from "@/components/shell/evm-session-refusal";
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { useClaimAssetMeta } from "@/hooks/use-claim-asset-meta";
 import { useCommerceModePaused } from "@/hooks/use-commerce-mode-paused";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
@@ -23,17 +26,20 @@ import {
   formatListingAssetAsking,
   toAskingDisplaySource,
 } from "@/lib/commerce/listing-price-display";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
 import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
+
 import type { ActiveEffectiveListing } from "@/lib/marketplace/effective-listing";
 import { useDisplayCurrency } from "@/lib/marketplace/display-currency-context";
 import { FIXED_PRICE_R1_DISCLOSURE } from "@/lib/marketplace/fixed-price-r1-disclosure";
-import { decodeSettlementNote } from "@/lib/marketplace/settlement-note";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
 import { needsBuyRiskAck } from "@/lib/passport/trust-signals";
 import type { PassportStatus } from "@/lib/types/ponder";
 import { commercialNetworkLabel } from "@/lib/web3/chain-selector-state";
-import { useKeyedReadContracts } from "@/lib/web3/keyed-multicall";
 import { cn } from "@/lib/utils";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
 import type { VinCheck } from "@/lib/passport/vin-check";
@@ -45,7 +51,7 @@ type Props = {
   passportStatus: PassportStatus;
   vinCheck: VinCheck;
   hadDispute: boolean;
-  directPaymentNote?: string;
+  directPaymentNote: string;
 };
 
 function DisclosureRow({
@@ -84,25 +90,25 @@ export function ListingBuyPanel({
   passportStatus,
   vinCheck,
   hadDispute,
-  directPaymentNote: directPaymentNoteProp,
+  directPaymentNote,
 }: Props) {
   const { account, switchChain } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const address = evm.ok ? evm.address : undefined;
-  const walletChain = evm.ok ? evm.chainId : undefined;
+  const buyAdmission = useCommerceAdmission("fixed_price_buy", chainId);
+  const packed = commerceAdmissionEvmPacked(buyAdmission);
+  const address = packed?.sessionAddress;
+  const walletChain = packed?.chainId;
   const switchAvail = evmSwitchChainAvailability(account);
 
   const router = useRouter();
-        const { writeContractAsync, isPending } = useEvmWriteContract();
+  const { writeContractAsync, isPending } = useEvmWriteContract();
   const [riskOpen, setRiskOpen] = useState(false);
   const [txError, setTxError] = useState<string | null>(null);
   const { runTx, awaitReceipt, phase, error, syncLagged } = useTxSync(chainId);
 
-  const market = commerceModeEvmAddress("fixedPrice", chainId);
   const wagmi = evmWagmiChain(chainId);
   const wc = wagmiWriteUnionId(wagmi);
   const eip155 = eip155WhenWagmiOk(wagmi);
-  const wrongChain = evm.ok && walletChain !== chainId;
+  const wrongChain = packed != null && walletChain !== chainId;
   const tid = BigInt(tokenId);
   const requiresRiskAck = needsBuyRiskAck({ passportStatus, vinCheck });
   const { paused: modePaused } = useCommerceModePaused({
@@ -110,99 +116,25 @@ export function ListingBuyPanel({
     chainId,
   });
 
-  const { data: settlementNoteRaw } = useReadContract({
-    address: market,
-    abi: FixedPriceConsignmentAbi,
-    functionName: "settlementNotes",
-    args: [tid],
-    chainId: wc,
-    query: {
-      enabled: Boolean(market && wc != null) && directPaymentNoteProp === undefined,
-    },
-  });
-
-  const directPaymentNote =
-    directPaymentNoteProp ?? decodeSettlementNote(settlementNoteRaw).trim();
-
-  const saleReads = useKeyedReadContracts({
-    contracts:
-      market && wc != null
-        ? [
-            {
-              key: "quoteBuy" as const,
-              address: market,
-              abi: FixedPriceConsignmentAbi,
-              functionName: "quoteBuy",
-              args: [tid],
-              chainId: wc,
-            },
-            {
-              key: "consignmentAssetOf" as const,
-              address: market,
-              abi: FixedPriceConsignmentAbi,
-              functionName: "consignmentAssetOf",
-              args: [tid],
-              chainId: wc,
-            },
-          ]
-        : [],
-  });
-  const isQuoteLoading = saleReads.isLoading;
-
-  const quoteEntry = saleReads.entry("quoteBuy");
-  const assetEntry = saleReads.entry("consignmentAssetOf");
-
-  const quote =
-    quoteEntry?.status === "success" && quoteEntry.result != null
-      ? (quoteEntry.result as bigint)
-      : undefined;
-  const asset =
-    assetEntry?.status === "success"
-      ? (assetEntry.result as `0x${string}`)
-      : undefined;
-
-  const quotePending = quoteEntry?.status === "pending";
-  const quoteUnavailable =
-    quoteEntry?.status === "refused" ||
-    (!quotePending && !isQuoteLoading && quote == null);
+  const {
+    quote,
+    asset,
+    isLoading: isQuoteLoading,
+    quoteUnavailable,
+  } = useListingSaleQuote({ chainId, tokenId });
   const isNative = asset != null && isAddressEqual(asset, zeroAddress);
   const assetMeta = useClaimAssetMeta({
     chainId,
     asset: asset ?? zeroAddress,
     isNative: asset == null || isNative,
   });
-
   const {
-    data: allowance,
-    isLoading: isAllowanceLoading,
-    refetch: refetchAllowance,
-  } = useReadContract({
-    address: asset,
-    abi: erc20Abi,
-    functionName: "allowance",
-    args: address && market ? [address, market] : undefined,
-    chainId: wc,
-    query: {
-      enabled: Boolean(asset && !isNative && address && market && wc != null),
-    },
-  });
-
-  const { data: erc20Balance } = useReadContract({
-    address: asset,
-    abi: erc20Abi,
-    functionName: "balanceOf",
-    args: address ? [address] : undefined,
-    chainId: wc,
-    query: {
-      enabled: Boolean(asset && !isNative && address && wc != null),
-    },
-  });
-
-  const { data: nativeBalance } = useBalance({
-    address,
-    chainId: wc,
-    query: { enabled: Boolean(address && isNative && wc != null) },
-  });
+    allowance,
+    isAllowanceLoading,
+    refetchAllowance,
+    erc20Balance,
+    nativeBalance,
+  } = useListingBuyFunds({ chainId, asset, isNative });
 
   const { convertPrice, ethUsd } = useDisplayCurrency();
   const asking = deriveListingAskingPrice({
@@ -247,8 +179,7 @@ export function ListingBuyPanel({
   }, [quote, isNative, nativeBalance, erc20Balance]);
 
   const canSimulate = Boolean(
-    address &&
-      market &&
+    packed &&
       quote != null &&
       !quoteUnavailable &&
       !needsApproval &&
@@ -256,7 +187,7 @@ export function ListingBuyPanel({
   );
 
   const { error: simulateError } = useSimulateContract({
-    address: market,
+    address: packed?.modeAddress,
     abi: FixedPriceConsignmentAbi,
     functionName: "buy",
     args: [tid],
@@ -267,7 +198,7 @@ export function ListingBuyPanel({
 
   const executeBuy = useCallback(async () => {
     setTxError(null);
-    if (!market || quote == null) return;
+    if (!packed || quote == null) return;
     try {
       if (wrongChain) {
         if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
@@ -281,7 +212,7 @@ export function ListingBuyPanel({
           address: asset,
           abi: erc20Abi,
           functionName: "approve",
-          args: [market, quote],
+          args: [packed.modeAddress, quote],
         });
         await awaitReceipt(hash);
         await refetchAllowance();
@@ -295,7 +226,7 @@ export function ListingBuyPanel({
 
       const result = await runTx(() =>
         writeContractAsync({
-          address: market,
+          address: packed.modeAddress,
           abi: FixedPriceConsignmentAbi,
           functionName: "buy",
           args: [tid],
@@ -309,7 +240,7 @@ export function ListingBuyPanel({
       setTxError(txErrorMessage(err));
     }
   }, [
-    market,
+    packed,
     quote,
     wrongChain,
     switchChain,
@@ -393,16 +324,19 @@ export function ListingBuyPanel({
       />
     ) : null;
 
-  if (!evm.ok) {
+  if (!isCommerceAdmissionAvailable(buyAdmission)) {
     return (
       <div className="space-y-3">
         {priceBlock}
         {directPaymentBlock}
-        <EvmSessionRefusal
-          cause={evm.cause}
-          disconnectedTitle="Connect wallet to buy"
-          className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4"
-        />
+        {isCommerceAdmissionRefusal(buyAdmission) ? (
+          <CommerceWriteRefusal
+            admission={buyAdmission}
+            disconnectedTitle="Connect wallet to buy"
+            actionLabel="Buy now"
+            className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4"
+          />
+        ) : null}
       </div>
     );
   }
@@ -446,17 +380,6 @@ export function ListingBuyPanel({
             Switch network
           </Button>
         </div>
-      </div>
-    );
-  }
-
-  if (!market) {
-    return (
-      <div className="space-y-3">
-        {priceBlock}
-        <p className="text-sm text-status-error">
-          Fixed price sales are not available on this chain.
-        </p>
       </div>
     );
   }

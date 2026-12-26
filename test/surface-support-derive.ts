@@ -72,6 +72,8 @@ export const SURFACE_SUPPORT_SESSION_PRIMITIVES = new Set([
   "requireEvmSession",
   "requireEvmSigningBinding",
   "txWriteAvailability",
+  "admitCommerce",
+  "useCommerceAdmission",
   "useWalletClient",
   "usePublicClient",
 ]);
@@ -95,6 +97,8 @@ export const SURFACE_SUPPORT_PRIMITIVES: ReadonlyArray<{
   { name: "requireEvmSession", re: /\brequireEvmSession\s*\(/ },
   { name: "requireEvmSigningBinding", re: /\brequireEvmSigningBinding\s*\(/ },
   { name: "txWriteAvailability", re: /\btxWriteAvailability(?:ForCapability)?\s*\(/ },
+  { name: "admitCommerce", re: /\badmitCommerce\s*\(/ },
+  { name: "useCommerceAdmission", re: /\buseCommerceAdmission\s*\(/ },
   { name: "runTx(", re: /\brunTx\s*\(/ },
   { name: "awaitReceipt(", re: /\bawaitReceipt\s*\(/ },
   { name: "writeContractAsync", re: /\bwriteContractAsync\b/ },
@@ -867,6 +871,94 @@ export function deriveMigratedTxWriteOwners(
     }
   }
   return [...set].sort();
+}
+
+export type SurfaceWriteCallSite = {
+  file: string;
+  primitive: string;
+  functionNames: readonly string[];
+  abiId: string | null;
+  address: ts.Expression | null;
+  args0: ts.Expression | null;
+};
+
+function objectLiteralProperty(
+  obj: ts.ObjectLiteralExpression,
+  name: string,
+  sf: ts.SourceFile,
+): ts.Expression | null {
+  for (const prop of obj.properties) {
+    if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === name) {
+      return prop.name;
+    }
+    if (ts.isPropertyAssignment(prop) && prop.name.getText(sf) === name) {
+      return prop.initializer;
+    }
+  }
+  return null;
+}
+
+function firstCallArg(argsExpr: ts.Expression | null): ts.Expression | null {
+  if (argsExpr == null) return null;
+  let expr: ts.Expression = argsExpr;
+  while (
+    ts.isParenthesizedExpression(expr) ||
+    ts.isAsExpression(expr) ||
+    ts.isSatisfiesExpression(expr)
+  ) {
+    expr = expr.expression;
+  }
+  if (!ts.isArrayLiteralExpression(expr) || expr.elements.length === 0) {
+    return null;
+  }
+  const first = expr.elements[0];
+  return first != null && ts.isExpression(first) ? first : null;
+}
+
+/**
+ * Write call sites with address and ERC-20 spender expressions.
+ * Census pair extraction stays unique; this sibling keeps every call.
+ */
+export function extractWriteCallSites(
+  file: string,
+  text: string,
+): { sf: ts.SourceFile; sites: SurfaceWriteCallSite[] } {
+  const sf = ts.createSourceFile(
+    file,
+    text,
+    ts.ScriptTarget.Latest,
+    true,
+    scriptKindFor(file),
+  );
+  const sites: SurfaceWriteCallSite[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node)) {
+      const primitive = calleePrimitiveName(node.expression, sf);
+      if (
+        primitive === "writeContractAsync" ||
+        primitive === "useEvmWriteContract"
+      ) {
+        for (const arg of node.arguments) {
+          if (!ts.isObjectLiteralExpression(arg)) continue;
+          const { functionNames, abiId } = extractAbiAndFunctionNamesFromObject(
+            arg,
+            sf,
+          );
+          sites.push({
+            file,
+            primitive,
+            functionNames,
+            abiId,
+            address: objectLiteralProperty(arg, "address", sf),
+            args0: firstCallArg(objectLiteralProperty(arg, "args", sf)),
+          });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+  return { sf, sites };
 }
 
 export function pairKey(pair: SurfaceConsumerPair): string {

@@ -16,8 +16,10 @@ import { PassportIdLabel } from "@/components/passport/passport-id-label";
 import { TxWriteRefusal } from "@/components/shell/tx-write-refusal";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { useOpenableTerms } from "@/hooks/use-openable-terms";
-import { useListingChainReads } from "@/hooks/use-listing-chain-reads";
-import { usePassportApproval } from "@/hooks/use-passport-approval";
+import { useListingState } from "@/hooks/use-listing-state";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
+import { commerceAdmissionEvmPacked } from "@/lib/web3/commerce-admission";
+import { useCommerceModeApproval } from "@/hooks/use-commerce-mode-approval";
 import { ZERO_ADDRESS } from "@/lib/commerce/consignment";
 import {
   DENOMINATION_KIND,
@@ -27,6 +29,11 @@ import {
 } from "@/lib/commerce/denomination";
 import { resolveCommerceMode } from "@/lib/commerce/mode";
 import { FIAT_TOKEN_FEED_REQUIRED_REASON } from "@/lib/commerce/openable-terms";
+import {
+  listingStateCopy,
+  listingStateIsNotListed,
+  listingStateListedDetails,
+} from "@/lib/marketplace/listing-state";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
 import {
   AUCTION_REQUIRES_VERIFICATION_HINT,
@@ -99,16 +106,32 @@ export function ListingEditClient({
   const modeResolved = resolveCommerceMode("fixedPrice", chainId);
   const modeConfigured = modeResolved.status === "configured";
 
-  const commerce = useListingChainReads({ chainId, tokenId });
-  /** EVM FixedPrice hex — absent on SVM; gates approve / delist / note. */
-  const market = commerce.market;
-  const evmListingPath = market != null;
+  const { state: listingState, commerce } = useListingState({
+    chainId,
+    tokenId,
+    ponderListing: null,
+  });
+  const openAdmission = useCommerceAdmission("fixed_price_open_direct", chainId);
+  const delistAdmission = useCommerceAdmission(
+    "fixed_price_owner_withdraw",
+    chainId,
+  );
+  const priceAdmission = useCommerceAdmission("fixed_price_set_price", chainId);
+  const noteAdmission = useCommerceAdmission(
+    "fixed_price_set_settlement_note",
+    chainId,
+  );
+  const packedOpen = commerceAdmissionEvmPacked(openAdmission);
+  const packedDelist = commerceAdmissionEvmPacked(delistAdmission);
+  const packedPrice = commerceAdmissionEvmPacked(priceAdmission);
+  const packedNote = commerceAdmissionEvmPacked(noteAdmission);
+  const evmListingPath = commerce.evmReadsPlanned;
 
   const tid = BigInt(tokenId);
   const wrongChain =
     writeAvail.available &&
     "walletChainId" in writeAvail &&
-    market != null &&
+    evmListingPath &&
     writeAvail.walletChainId !== chainId;
 
   useEffect(() => {
@@ -153,11 +176,11 @@ export function ListingEditClient({
     approveToken,
     approvalBusy,
     refetch: refetchApproval,
-  } = usePassportApproval({
+  } = useCommerceModeApproval({
+    mode: "fixedPrice",
     chainId,
     tokenId,
-    spender: market,
-    enabled: Boolean(market && address),
+    enabled: Boolean(packedOpen && address),
   });
 
   const refetchListing = useCallback(async () => {
@@ -168,9 +191,10 @@ export function ListingEditClient({
     ]);
   }, [refetchHolder, commerce, refetchApproval]);
 
-  const row = commerce.listing;
-  const active = row?.active ?? false;
-  const seller = row?.seller;
+  const listedDetails = listingStateListedDetails(listingState);
+  const active = listedDetails != null;
+  const seller = listedDetails?.seller ?? commerce.listing?.seller;
+  const notListed = listingStateIsNotListed(listingState);
 
   const onChainNote = commerce.settlementNote;
 
@@ -181,9 +205,9 @@ export function ListingEditClient({
   const isSeller = isOnChainNftOwner(address, seller as string | undefined, chainId);
   const isOwner = isOnChainNftOwner(address, effectiveOwner, chainId);
 
-  const canDelist = Boolean(active && isSeller && market);
-  const approvalReady = market == null || isApproved === true;
-  const canList = Boolean(!active && isOwner && address && approvalReady);
+  const canDelist = Boolean(active && isSeller && packedDelist);
+  const approvalReady = packedOpen == null || isApproved === true;
+  const canList = Boolean(notListed && isOwner && address && approvalReady);
 
   const actionsPending = isPending || openPending || busy || approvalBusy;
   const auctionHint =
@@ -201,10 +225,10 @@ export function ListingEditClient({
 
   const saveSettlementNote = useCallback(
     async (note: string): Promise<boolean> => {
-      if (!market || !note.trim()) return false;
+      if (!packedNote || !note.trim()) return false;
       const result = await runTx(() =>
         writeContractAsync({
-          address: market,
+          address: packedNote.modeAddress,
           abi: FixedPriceConsignmentAbi,
           functionName: "setSettlementNote",
           args: [tid, stringToHex(note.trim())],
@@ -213,15 +237,15 @@ export function ListingEditClient({
       );
       return result.ok;
     },
-    [market, runTx, tid, wc, writeContractAsync],
+    [packedNote, runTx, tid, wc, writeContractAsync],
   );
 
   const runDelist = useCallback(async () => {
-    if (!canDelist || !market) return;
+    if (!canDelist || !packedDelist) return;
     setLog("Delisting…");
     const result = await runTx(() =>
       writeContractAsync({
-        address: market,
+        address: packedDelist.modeAddress,
         abi: FixedPriceConsignmentAbi,
         functionName: "ownerWithdraw",
         args: [tid],
@@ -232,10 +256,10 @@ export function ListingEditClient({
       await refetchListing();
       setLog("Delisted.");
     }
-  }, [canDelist, market, runTx, tid, wc, writeContractAsync, refetchListing]);
+  }, [canDelist, packedDelist, runTx, tid, wc, writeContractAsync, refetchListing]);
 
   const runApprove = useCallback(async () => {
-    if (!address || !market) return;
+    if (!address || !packedOpen) return;
     if (wrongChain) {
       if (!switchAvail.available) {
         throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
@@ -253,7 +277,7 @@ export function ListingEditClient({
   }, [
     address,
     wrongChain,
-    market,
+    packedOpen,
     eip155,
     switchChain,
     approveToken,
@@ -309,7 +333,7 @@ export function ListingEditClient({
 
       setLog("Listing…");
       try {
-        if (evmListingPath && settlementNote.trim() && market) {
+        if (evmListingPath && settlementNote.trim() && packedOpen) {
           const hash = await openFixedPriceConsignment({
             chainId,
             tokenId,
@@ -350,7 +374,7 @@ export function ListingEditClient({
     askingCurrency,
     settlementNote,
     evmListingPath,
-    market,
+    packedOpen,
     chainId,
     tokenId,
     refetchListing,
@@ -366,7 +390,7 @@ export function ListingEditClient({
 
   const runUpdatePrice = useCallback(async () => {
     await runFlow(async () => {
-      if (!canDelist || !market) return;
+      if (!canDelist || !packedPrice) return;
       if (priceDecimals == null) return;
       if (wrongChain) {
         if (!switchAvail.available) {
@@ -384,7 +408,7 @@ export function ListingEditClient({
       try {
         const result = await runTx(() =>
           writeContractAsync({
-            address: market,
+            address: packedPrice.modeAddress,
             abi: FixedPriceConsignmentAbi,
             functionName: "setPrice",
             args: [tid, amount],
@@ -404,7 +428,7 @@ export function ListingEditClient({
   }, [
     canDelist,
     wrongChain,
-    market,
+    packedPrice,
     priceInput,
     priceDecimals,
     settlementNote,
@@ -420,7 +444,7 @@ export function ListingEditClient({
   ]);
 
   const runSaveSettlementNote = useCallback(async () => {
-    if (!active || !isSeller || !market) return;
+    if (!active || !isSeller || !packedNote) return;
     if (!settlementNote.trim()) {
       setLog("Enter direct payment instructions.");
       return;
@@ -429,7 +453,7 @@ export function ListingEditClient({
     if (await saveSettlementNote(settlementNote)) {
       setLog("Payment instructions saved.");
     }
-  }, [active, isSeller, market, settlementNote, saveSettlementNote]);
+  }, [active, isSeller, packedNote, settlementNote, saveSettlementNote]);
 
   if (!writeAvail.available) {
     return (
@@ -510,29 +534,31 @@ export function ListingEditClient({
           variant="mono"
           className="text-sm text-text-primary"
         />
-        {active && row ? (
+        {active && listedDetails ? (
           <>
             <p className="text-xs text-text-secondary pt-2">Asking price</p>
             <ListingDisplayPrice
               facts={{
                 chainId,
-                price: row.price,
-                denominationKind: row.denominationKind,
-                asset: row.asset,
-                currencyCode: row.currencyCode,
-                fiatCurrency: row.fiatCurrency,
+                price: listedDetails.price,
+                denominationKind: listedDetails.denominationKind,
+                asset: listedDetails.asset,
+                currencyCode: listedDetails.currencyCode,
+                fiatCurrency: listedDetails.fiatCurrency,
               }}
               className="font-mono text-lg font-medium tabular-nums text-text-primary"
             />
           </>
         ) : (
-          <p className="text-sm text-text-secondary">Not currently listed</p>
+          <p className="text-sm text-text-secondary">
+            {listingStateCopy(listingState)}
+          </p>
         )}
       </section>
 
       {active && isSeller && <SellerMessagingBanner />}
 
-      {active && isSeller && market && (
+      {active && isSeller && evmListingPath && (
         <section className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
           <h2 className="text-sm font-medium text-text-primary">Delist</h2>
           {resolveCommerceMode("ascending", chainId).status === "configured" ? (
@@ -552,7 +578,7 @@ export function ListingEditClient({
         </section>
       )}
 
-      {active && isSeller && market && (
+      {active && isSeller && evmListingPath && (
         <section className="space-y-4 rounded-md border border-accent-warm/40 bg-bg-surface p-4">
           <h2 className="text-sm font-medium text-text-primary">Update asking price</h2>
           <p className="text-xs text-text-secondary">
@@ -579,7 +605,7 @@ export function ListingEditClient({
         </section>
       )}
 
-      {active && isSeller && market && (
+      {active && isSeller && evmListingPath && (
         <section className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
           <h2 className="text-sm font-medium text-text-primary">Direct payment instructions</h2>
           <p className="text-xs text-text-secondary">
@@ -607,13 +633,13 @@ export function ListingEditClient({
         </section>
       )}
 
-      {!active && isOwner && (
+      {notListed && isOwner && (
         <section className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
           <h2 className="text-sm font-medium text-text-primary">List for sale</h2>
           {commerce.paused === true ? (
             <CommercePausedNotice mode="fixedPrice" />
           ) : null}
-          {market != null && isApproved !== true && (
+          {packedOpen != null && isApproved !== true && (
             <Button
               type="button"
               variant="outline"
@@ -623,7 +649,7 @@ export function ListingEditClient({
               {actionsPending ? "Confirming…" : "Approve fixed-price mode"}
             </Button>
           )}
-          {market != null && isApproved === true && (
+          {packedOpen != null && isApproved === true && (
             <p className="text-xs text-text-secondary">Fixed-price mode approved.</p>
           )}
           <p className="font-sans text-xs text-text-secondary">

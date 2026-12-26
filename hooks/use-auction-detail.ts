@@ -247,10 +247,10 @@ export function useAuctionDetail({
     settlementHold: chain.settlementHold,
     disputeResolutionTimeout:
       chain.disputeResolutionTimeout ?? DEFAULT_DISPUTE_RESOLUTION_TIMEOUT,
-    escrow: chain.escrow,
+    evmReadsPlanned: chain.evmReadsPlanned,
+    chainAuctionRead: chain.chainAuctionRead,
+    chainHasAuction: chain.chainHasAuction,
     commerceReadResolved: chain.commerceReadResolved,
-    chainPending: chain.isPending,
-    ponderPending: ponderQuery.isPending,
     ponderError: ponderQuery.error,
     refetch: () => {
       void chain.refetch();

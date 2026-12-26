@@ -666,9 +666,9 @@ describe("sentence sole owners (support + class-C + claims read)", () => {
 });
 
 describe("census rows pending_claims + kar_pro_min_stake", () => {
-  it("counts: total 97, A 85, B 8, C 4", () => {
+  it("counts: total 101, A 88, B 9, C 4", () => {
     const caps = Object.keys(SURFACE_SUPPORT_TABLE) as SurfaceCapability[];
-    assert.equal(caps.length, 97);
+    assert.equal(caps.length, 101);
     let a = 0;
     let b = 0;
     let c = 0;
@@ -678,8 +678,8 @@ describe("census rows pending_claims + kar_pro_min_stake", () => {
       else if (cls === "B") b += 1;
       else c += 1;
     }
-    assert.equal(a, 85);
-    assert.equal(b, 8);
+    assert.equal(a, 88);
+    assert.equal(b, 9);
     assert.equal(c, 4);
   });
 

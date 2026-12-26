@@ -58,10 +58,12 @@ export const SURFACE_CAPABILITY_KIND: Readonly<
   passport_set_approval_for_all: "write_action",
   bridge_send: "write_action",
   fixed_price_open_direct: "write_action",
+  fixed_price_open_from_mandate: "write_action",
   fixed_price_set_price: "write_action",
   fixed_price_set_settlement_note: "write_action",
   fixed_price_buy: "write_action",
   fixed_price_owner_withdraw: "write_action",
+  fixed_price_agent_withdraw: "write_action",
   fixed_price_confirm_external_payment: "write_action",
   fixed_price_grant_mandate: "write_action",
   fixed_price_revoke_mandate: "write_action",
@@ -73,8 +75,10 @@ export const SURFACE_CAPABILITY_KIND: Readonly<
   fixed_price_revoke_payment_token: "write_action",
   fixed_price_withdraw_claim: "write_action",
   ascending_open_direct: "write_action",
+  ascending_open_from_mandate: "write_action",
   ascending_bid: "write_action",
   ascending_cancel: "write_action",
+  ascending_agent_withdraw: "write_action",
   ascending_settle: "write_action",
   ascending_complete_reversal: "write_action",
   ascending_grant_mandate: "write_action",
@@ -158,12 +162,12 @@ export const ABI_FN_TO_CAPABILITY: Readonly<
   },
   FixedPriceConsignmentAbi: {
     openDirect: "fixed_price_open_direct",
-    openFromMandate: "fixed_price_open_direct",
+    openFromMandate: "fixed_price_open_from_mandate",
     setPrice: "fixed_price_set_price",
     setSettlementNote: "fixed_price_set_settlement_note",
     buy: "fixed_price_buy",
     ownerWithdraw: "fixed_price_owner_withdraw",
-    agentWithdraw: "fixed_price_owner_withdraw",
+    agentWithdraw: "fixed_price_agent_withdraw",
     confirmExternalPayment: "fixed_price_confirm_external_payment",
     grant: "fixed_price_grant_mandate",
     revoke: "fixed_price_revoke_mandate",
@@ -207,7 +211,7 @@ export const ABI_FN_TO_CAPABILITY: Readonly<
   },
   AscendingConsignmentAbi: {
     openAscendingDirect: "ascending_open_direct",
-    openAscendingFromMandate: "ascending_open_direct",
+    openAscendingFromMandate: "ascending_open_from_mandate",
     bid: "ascending_bid",
     settle: "ascending_settle",
     completeReversal: "ascending_complete_reversal",
@@ -218,7 +222,7 @@ export const ABI_FN_TO_CAPABILITY: Readonly<
     conclude: "ascending_conclude_challenge",
     withdraw: "ascending_withdraw_challenge",
     ownerWithdraw: "ascending_cancel",
-    agentWithdraw: "ascending_cancel",
+    agentWithdraw: "ascending_agent_withdraw",
     lowerFloor: "ascending_lower_floor",
     lowerCommission: "ascending_lower_commission",
     requestRecall: "ascending_request_recall",
@@ -404,10 +408,12 @@ export const CAPABILITY_BOUND_ENUM: Partial<
   passport_set_approval_for_all: "PassportIx",
   bridge_send: "GatewayIx",
   fixed_price_open_direct: "FixedPriceIx",
+  fixed_price_open_from_mandate: "FixedPriceIx",
   fixed_price_set_price: "FixedPriceIx",
   fixed_price_set_settlement_note: "FixedPriceIx",
   fixed_price_buy: "FixedPriceIx",
   fixed_price_owner_withdraw: "FixedPriceIx",
+  fixed_price_agent_withdraw: "FixedPriceIx",
   fixed_price_confirm_external_payment: "FixedPriceIx",
   fixed_price_grant_mandate: "FixedPriceIx",
   fixed_price_revoke_mandate: "FixedPriceIx",
@@ -431,8 +437,10 @@ export const CAPABILITY_BOUND_ENUM: Partial<
   fixed_price_payment_tokens: "FixedPriceIx",
   fixed_price_recall_cooldown: "FixedPriceIx",
   ascending_open_direct: "AscendingIx",
+  ascending_open_from_mandate: "AscendingIx",
   ascending_bid: "AscendingIx",
   ascending_cancel: "AscendingIx",
+  ascending_agent_withdraw: "AscendingIx",
   ascending_settle: "AscendingIx",
   ascending_complete_reversal: "AscendingIx",
   ascending_grant_mandate: "AscendingIx",
@@ -558,8 +566,6 @@ function stateMutabilityFor(
 
 /** Known session-gate files with no write calls — reported, not invented. */
 export const KNOWN_SESSION_GATES_WITHOUT_WRITES: readonly string[] = [
-  "components/auction/auction-detail-client-island.tsx",
-  "components/marketplace/listing-detail-client-island.tsx",
   "components/marketplace/listing-make-offer-button.tsx",
   "components/marketplace/nostr-comments-section.tsx",
   "components/marketplace/seller-contact-button.tsx",
@@ -595,11 +601,33 @@ export const KNOWN_SESSION_GATES_WITHOUT_WRITES: readonly string[] = [
   "lib/storage/storage-deposit.ts",
 ];
 
-/** Payment write actions that may absorb an ERC-20 allowance read in the same file. */
+/** Payment write actions that may absorb an ERC-20 allowance read. */
 export const PAYMENT_WRITE_CAPABILITIES = [
   "fixed_price_buy",
   "ascending_bid",
 ] as const satisfies readonly SurfaceCapability[];
+
+function paymentWritesForAllowance(
+  file: string,
+  sources: ReadonlyMap<string, string> | undefined,
+  byFileWrites: ReadonlyMap<string, ReadonlySet<SurfaceCapability>>,
+): SurfaceCapability[] {
+  const paymentsOf = (target: string): SurfaceCapability[] =>
+    [...(byFileWrites.get(target) ?? [])].filter((capability) =>
+      (PAYMENT_WRITE_CAPABILITIES as readonly string[]).includes(capability),
+    );
+  const local = paymentsOf(file);
+  if (local.length > 0) return local;
+  if (!sources || !file.startsWith("hooks/")) return [];
+  const hookId = file.slice("hooks/".length).replace(/\.tsx?$/, "");
+  const needle = `@/hooks/${hookId}`;
+  const found = new Set<SurfaceCapability>();
+  for (const [consumer, text] of sources) {
+    if (!text.includes(needle)) continue;
+    for (const capability of paymentsOf(consumer)) found.add(capability);
+  }
+  return [...found];
+}
 
 export function isErc20AbiFamily(abiId: string | null): boolean {
   return abiId === "erc20Abi";
@@ -680,7 +708,8 @@ export type MappedCensusPair = SurfaceConsumerPair & {
  * expand to write actions already mapped for the file. useBalance → native_balance.
  * Migrated lib owners contribute their ForCapability literal as a write action
  * so session/txWriteAvailability pairs in those files expand correctly.
- * ERC-20 allowance reads map to same-file payment writes only.
+ * ERC-20 allowance reads map to payment writes in the same file, or in a
+ * component that imports the hook that owns the read.
  */
 export function mapSurfacePairsToCapabilities(
   derived: readonly SurfaceConsumerPair[],
@@ -798,11 +827,9 @@ export function mapSurfacePairsToCapabilities(
     }
   }
 
-  // Absorb allowance reads into same-file payment writes
+  // Absorb allowance reads into payment writes of this file or its importers
   for (const pair of allowanceReads) {
-    const payments = [...(byFileWrites.get(pair.file) ?? [])].filter((c) =>
-      (PAYMENT_WRITE_CAPABILITIES as readonly string[]).includes(c),
-    );
+    const payments = paymentWritesForAllowance(pair.file, sources, byFileWrites);
     if (payments.length === 0) {
       unmappedContractCalls.push(pair);
       continue;

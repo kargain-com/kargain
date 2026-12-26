@@ -1,11 +1,13 @@
 "use client";
 
-import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
+import {
+  useActiveAccount,
+  evmSwitchChainAvailability,
+} from "@/hooks/use-active-account";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
 
 import { useCallback, useMemo, useState } from "react";
-import { useReadContract } from "wagmi";
 
 import {
   ReturnCooldownDisplay,
@@ -14,9 +16,17 @@ import {
 import { Button } from "@/components/ui/button";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { formatWindowDurationLabel } from "@/lib/commerce/format-window-duration";
-import { commerceModeAbi, commerceModeEvmAddress } from "@/lib/commerce/mode";
+import { commerceModeAbi } from "@/lib/commerce/mode";
 import type { CommerceMode } from "@/lib/commerce/mode";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
+import { useRecallCooldown } from "@/hooks/use-recall-cooldown";
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
 
 type Props = {
@@ -56,37 +66,35 @@ export function OwnerRecallPanel({
   hasAgent,
   onChanged,
 }: Props) {
-  const { account, switchChain } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const walletChain = evm.ok ? evm.chainId : undefined;
+  const { switchChain } = useActiveAccount();
+  const { account } = useActiveAccount();
   const switchAvail = evmSwitchChainAvailability(account);
 
   const wagmi = evmWagmiChain(chainId);
   const wc = wagmiWriteUnionId(wagmi);
   const eip155 = eip155WhenWagmiOk(wagmi);
-      const { writeContractAsync, isPending } = useEvmWriteContract();
+  const { writeContractAsync, isPending } = useEvmWriteContract();
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const [txError, setTxError] = useState<string | null>(null);
 
-  const market = commerceModeEvmAddress(mode, chainId);
+  const requestAdmission = useCommerceAdmission(
+    mode === "fixedPrice"
+      ? "fixed_price_request_recall"
+      : "ascending_request_recall",
+    chainId,
+  );
+  const forceAdmission = useCommerceAdmission(
+    mode === "fixedPrice"
+      ? "fixed_price_force_recall"
+      : "ascending_force_recall",
+    chainId,
+  );
+  const requestPacked = commerceAdmissionEvmPacked(requestAdmission);
+  const forcePacked = commerceAdmissionEvmPacked(forceAdmission);
   const abi = commerceModeAbi(mode);
   const tid = useMemo(() => BigInt(tokenId), [tokenId]);
-  const wrongChain = evm.ok && walletChain !== chainId;
   const busy = isPending || phase !== "idle";
-
-  const { data: cooldownRaw } = useReadContract({
-    address: market,
-    abi,
-    functionName: "recallCooldown",
-    chainId: wc,
-    query: { enabled: Boolean(market), staleTime: 300_000 },
-  });
-  const cooldownSec =
-    typeof cooldownRaw === "bigint"
-      ? Number(cooldownRaw)
-      : typeof cooldownRaw === "number"
-        ? cooldownRaw
-        : null;
+  const { cooldownSec } = useRecallCooldown({ mode, chainId });
 
   const remaining = useReturnRemainingSeconds(recallRequestedAt);
   const cooldownActive = recallRequestedAt > 0n && remaining > 0n;
@@ -95,18 +103,24 @@ export function OwnerRecallPanel({
 
   const run = useCallback(
     async (functionName: "requestRecall" | "forceRecall") => {
-      if (!market) return;
+      const packed =
+        functionName === "requestRecall" ? requestPacked : forcePacked;
+      if (!packed) return;
       setTxError(null);
       try {
-        if (wrongChain) {
-        if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
-        if (wc == null) throw new Error('switchChain unavailable: unresolved_namespace');
-        if (eip155 == null) return;
-        await switchChain(eip155);
-      }
+        if (packed.chainId !== chainId) {
+          if (!switchAvail.available) {
+            throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
+          }
+          if (wc == null) {
+            throw new Error("switchChain unavailable: unresolved_namespace");
+          }
+          if (eip155 == null) return;
+          await switchChain(eip155);
+        }
         const result = await runTx(() =>
           writeContractAsync({
-            address: market,
+            address: packed.modeAddress,
             abi,
             functionName,
             args: [tid],
@@ -118,18 +132,22 @@ export function OwnerRecallPanel({
       }
     },
     [
-      market,
+      requestPacked,
+      forcePacked,
+      chainId,
       abi,
-      wrongChain,
       switchChain,
       wc,
       writeContractAsync,
       tid,
       onChanged,
-      runTx, switchAvail, eip155],
+      runTx,
+      switchAvail,
+      eip155,
+    ],
   );
 
-  if (!market || !hasAgent) return null;
+  if (!hasAgent) return null;
 
   return (
     <div className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
@@ -142,31 +160,46 @@ export function OwnerRecallPanel({
         </p>
       </div>
 
-      {noRequestYet && (
-        <Button
-          type="button"
-          variant="secondary"
-          className="w-full"
-          disabled={busy}
-          onClick={() => void run("requestRecall")}
-        >
-          {busy ? "Confirming…" : "Request recall"}
-        </Button>
-      )}
+      {noRequestYet &&
+        (isCommerceAdmissionAvailable(requestAdmission) ? (
+          <Button
+            type="button"
+            variant="secondary"
+            className="w-full"
+            disabled={busy}
+            onClick={() => void run("requestRecall")}
+          >
+            {busy ? "Confirming…" : "Request recall"}
+          </Button>
+        ) : isCommerceAdmissionRefusal(requestAdmission) ? (
+          <CommerceWriteRefusal
+            admission={requestAdmission}
+            disconnectedTitle="Connect your wallet to request this vehicle back."
+            actionLabel="Request recall"
+          />
+        ) : null)}
 
       {(cooldownActive || cooldownElapsed) && (
         <>
           <ReturnCooldownDisplay returnRequestedAt={recallRequestedAt} />
           <div className="space-y-2">
-            <Button
-              type="button"
-              variant="outline"
-              className="w-full border-status-error text-status-error hover:bg-bg-surface"
-              disabled={busy || cooldownActive}
-              onClick={() => void run("forceRecall")}
-            >
-              {busy ? "Confirming…" : "Force recall"}
-            </Button>
+            {isCommerceAdmissionAvailable(forceAdmission) ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full border-status-error text-status-error hover:bg-bg-surface"
+                disabled={busy || cooldownActive}
+                onClick={() => void run("forceRecall")}
+              >
+                {busy ? "Confirming…" : "Force recall"}
+              </Button>
+            ) : isCommerceAdmissionRefusal(forceAdmission) ? (
+              <CommerceWriteRefusal
+                admission={forceAdmission}
+                disconnectedTitle="Connect your wallet to force this recall."
+                actionLabel="Force recall"
+              />
+            ) : null}
             {cooldownActive && (
               <p className="text-center text-xs text-text-secondary">
                 Available after countdown ends

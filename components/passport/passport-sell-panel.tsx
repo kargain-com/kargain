@@ -1,11 +1,9 @@
 "use client";
 
-import { useActiveAccount, connectedAddress } from "@/hooks/use-active-account";
-import { evmWagmiChain } from "@/lib/web3/supported-chains";
+import { useActiveAccount } from "@/hooks/use-active-account";
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { useReadContract } from "wagmi";
 
 import { AuctionAgentAuthorizationStatus } from "@/components/auction/auction-agent-authorization-status";
 import { AuthorizeAuctionAgentDialog } from "@/components/auction/authorize-auction-agent-dialog";
@@ -13,9 +11,12 @@ import { CreateAuctionPanel } from "@/components/auction/create-auction-panel";
 import { CommercePausedNotice } from "@/components/commerce/commerce-paused-notice";
 import { AgentAuthorizationStatus } from "@/components/marketplace/agent-authorization-status";
 import { AuthorizeAgentDialog } from "@/components/marketplace/authorize-agent-dialog";
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { TxWriteRefusal } from "@/components/shell/tx-write-refusal";
 import { Button } from "@/components/ui/button";
 import type { PassportCommerceFactsResult } from "@/hooks/use-passport-commerce-facts";
+import { useActiveVerifierFact } from "@/hooks/use-active-verifier-fact";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 import { useCommerceModePaused } from "@/hooks/use-commerce-mode-paused";
 import { usePassportHolder } from "@/hooks/use-passport-holder";
 import { usePassportPresence } from "@/hooks/use-passport-presence";
@@ -23,7 +24,6 @@ import {
   AUCTION_REQUIRES_VERIFICATION_HINT,
 } from "@/lib/auction/sale-form-copy";
 import type { AuctionAgentAuth } from "@/lib/auction/auction-agent";
-import { KarProStakingAbi } from "@/lib/contracts/abis.generated";
 import {
   mandateHasAgent,
   type MandateSnapshot,
@@ -47,11 +47,13 @@ import {
 } from "@/lib/passport/sell-surface";
 import { isSessionHolder } from "@/lib/passport/passport-holder";
 import { isEvmHexAddress } from "@/lib/passport/passport-owner";
+import {
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
 import type { PassportStatus } from "@/lib/types/ponder";
-import { karProStakingAddress } from "@/lib/web3/deployment-addresses";
 import type { ProtocolOwner } from "@/lib/web3/protocol-address";
 import { txWriteAvailability } from "@/lib/web3/tx-write-availability";
-import { eip155WhenWagmiOk } from "@/lib/web3/evm-wagmi-chrome";
 
 /** EVM-only AuctionAgentAuth shape — refuse to invent hex from SVM base58. */
 function ascendingMandateAsAuth(
@@ -102,15 +104,9 @@ export function PassportSellPanel({
   const router = useRouter();
   const { account } = useActiveAccount();
   const writeAvail = txWriteAvailability(account, chainId);
-  const address = connectedAddress(account);
   const [fixedPriceDialogOpen, setFixedPriceDialogOpen] = useState(false);
   const [ascendingDialogOpen, setAscendingDialogOpen] = useState(false);
 
-  const wagmi = evmWagmiChain(chainId);
-  const eip155 = eip155WhenWagmiOk(wagmi);
-  const staking = eip155 != null ? karProStakingAddress(eip155) : undefined;
-  const wc = wagmi.ok ? wagmi.chainId : undefined
-  const tid = BigInt(tokenId);
   const { paused: fixedPricePaused } = useCommerceModePaused({
     mode: "fixedPrice",
     chainId,
@@ -127,19 +123,22 @@ export function PassportSellPanel({
   });
   const isOwner = isSessionHolder(account, holder, chainId);
 
-  const { data: isActiveVerifier, refetch: refetchVerifier } = useReadContract({
-    address: staking,
-    abi: KarProStakingAbi,
-    functionName: "isActiveVerifier",
-    args:
-      address != null && isEvmHexAddress(address) ? [address] : undefined,
-    chainId: wc,
-    query: {
-      enabled: Boolean(
-        staking && address && isEvmHexAddress(address) && wc != null,
-      ),
-    },
+  const { isActiveVerifier, refetch: refetchVerifier } = useActiveVerifierFact({
+    chainId,
   });
+  const listAdmission = useCommerceAdmission("fixed_price_open_direct", chainId);
+  const grantAdmission = useCommerceAdmission(
+    "fixed_price_grant_mandate",
+    chainId,
+  );
+  const auctionOpenAdmission = useCommerceAdmission(
+    "ascending_open_direct",
+    chainId,
+  );
+  const auctionGrantAdmission = useCommerceAdmission(
+    "ascending_grant_mandate",
+    chainId,
+  );
 
   const { presence, presenceCopy } = usePassportPresence({
     chainId,
@@ -270,16 +269,24 @@ export function PassportSellPanel({
       ) : null}
 
       {surface.showFixedPriceOpen && fixedPricePaused !== true ? (
-        <Button
-          type="button"
-          variant="secondary"
-          className="w-full cursor-default"
-          onClick={() => {
-            router.push(`/marketplace/${tokenId}/edit?chain=${chainId}`);
-          }}
-        >
-          {SELL_LIST}
-        </Button>
+        isCommerceAdmissionAvailable(listAdmission) ? (
+          <Button
+            type="button"
+            variant="secondary"
+            className="w-full cursor-default"
+            onClick={() => {
+              router.push(`/marketplace/${tokenId}/edit?chain=${chainId}`);
+            }}
+          >
+            {SELL_LIST}
+          </Button>
+        ) : isCommerceAdmissionRefusal(listAdmission) ? (
+          <CommerceWriteRefusal
+            admission={listAdmission}
+            disconnectedTitle="Connect your wallet to list this vehicle."
+            actionLabel={SELL_LIST}
+          />
+        ) : null
       ) : null}
 
       {surface.showFixedPriceMandateCard &&
@@ -295,23 +302,41 @@ export function PassportSellPanel({
       ) : null}
 
       {surface.showFixedPriceGrant ? (
-        <Button
-          type="button"
-          variant="secondary"
-          className="w-full"
-          onClick={() => setFixedPriceDialogOpen(true)}
-        >
-          {SELL_DELEGATE}
-        </Button>
+        isCommerceAdmissionAvailable(grantAdmission) ? (
+          <Button
+            type="button"
+            variant="secondary"
+            className="w-full"
+            onClick={() => setFixedPriceDialogOpen(true)}
+          >
+            {SELL_DELEGATE}
+          </Button>
+        ) : isCommerceAdmissionRefusal(grantAdmission) ? (
+          <CommerceWriteRefusal
+            admission={grantAdmission}
+            disconnectedTitle="Connect your wallet to authorize a sale."
+            actionLabel={SELL_DELEGATE}
+          />
+        ) : null
       ) : null}
 
-      {surface.showAscendingRunnerNote ? (
+      {surface.showAscendingRunnerNote &&
+      isCommerceAdmissionAvailable(auctionGrantAdmission) ? (
         <p className="font-sans text-sm text-text-secondary">
           {SELL_AUCTION_RUNNER_NOTE}
         </p>
       ) : null}
 
-      {selfOpen?.status === "blocked" ? (
+      {selfOpen != null && isCommerceAdmissionRefusal(auctionOpenAdmission) ? (
+        <CommerceWriteRefusal
+          admission={auctionOpenAdmission}
+          disconnectedTitle="Connect your wallet to start an auction."
+          actionLabel={SELL_AUCTION}
+        />
+      ) : null}
+
+      {selfOpen?.status === "blocked" &&
+      isCommerceAdmissionAvailable(auctionOpenAdmission) ? (
         <p className="font-sans text-sm text-text-secondary" role="status">
           {AUCTION_REQUIRES_VERIFICATION_HINT}
         </p>
@@ -329,7 +354,8 @@ export function PassportSellPanel({
         />
       ) : null}
 
-      {selfOpen?.status === "available" ? (
+      {selfOpen?.status === "available" &&
+      isCommerceAdmissionAvailable(auctionOpenAdmission) ? (
         <CreateAuctionPanel
           chainId={chainId}
           tokenId={tokenId}
@@ -339,7 +365,8 @@ export function PassportSellPanel({
         />
       ) : null}
 
-      {selfOpen?.status === "blocked" ? (
+      {selfOpen?.status === "blocked" &&
+      isCommerceAdmissionAvailable(auctionOpenAdmission) ? (
         <Button
           type="button"
           variant="secondary"
@@ -351,7 +378,17 @@ export function PassportSellPanel({
         </Button>
       ) : null}
 
-      {surface.showAscendingGrant ? (
+      {surface.showAscendingGrant &&
+      isCommerceAdmissionRefusal(auctionGrantAdmission) ? (
+        <CommerceWriteRefusal
+          admission={auctionGrantAdmission}
+          disconnectedTitle="Connect your wallet to authorize an auction."
+          actionLabel={SELL_AUCTION}
+        />
+      ) : null}
+
+      {surface.showAscendingGrant &&
+      isCommerceAdmissionAvailable(auctionGrantAdmission) ? (
         <Button
           type="button"
           variant="secondary"
@@ -365,14 +402,19 @@ export function PassportSellPanel({
       <AuthorizeAgentDialog
         chainId={chainId}
         tokenId={tokenId}
-        open={fixedPriceDialogOpen}
+        open={
+          fixedPriceDialogOpen && isCommerceAdmissionAvailable(grantAdmission)
+        }
         onOpenChange={setFixedPriceDialogOpen}
         onAuthorized={refetch}
       />
       <AuthorizeAuctionAgentDialog
         chainId={chainId}
         tokenId={tokenId}
-        open={ascendingDialogOpen}
+        open={
+          ascendingDialogOpen &&
+          isCommerceAdmissionAvailable(auctionGrantAdmission)
+        }
         onOpenChange={setAscendingDialogOpen}
         onAuthorized={refetch}
       />

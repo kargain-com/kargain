@@ -1,6 +1,6 @@
 "use client";
 
-import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
+import { useActiveAccount, evmSwitchChainAvailability } from "@/hooks/use-active-account";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
 
@@ -18,10 +18,16 @@ import {
 import type { CompensationForm } from "@/lib/commerce/denomination";
 import {
   commerceModeAbi,
-  commerceModeEvmAddress,
   type CommerceMode,
 } from "@/lib/commerce/mode";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
 
 type Props = {
@@ -61,22 +67,25 @@ export function AgentLowerCommissionPanel({
   embedded = false,
 }: Props) {
   const { account, switchChain } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const walletChain = evm.ok ? evm.chainId : undefined;
   const switchAvail = evmSwitchChainAvailability(account);
 
   const wagmiChain = evmWagmiChain(chainId);
   const wc = wagmiWriteUnionId(wagmiChain);
   const eip155 = eip155WhenWagmiOk(wagmiChain);
-;
-      const { writeContractAsync, isPending } = useEvmWriteContract();
+  const { writeContractAsync, isPending } = useEvmWriteContract();
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const busy = isPending || phase !== "idle";
 
-  const market = commerceModeEvmAddress(mode, chainId);
+  const admission = useCommerceAdmission(
+    mode === "fixedPrice"
+      ? "fixed_price_lower_commission"
+      : "ascending_lower_commission",
+    chainId,
+  );
+  const packed = commerceAdmissionEvmPacked(admission);
   const abi = commerceModeAbi(mode);
   const tid = useMemo(() => BigInt(tokenId), [tokenId]);
-  const wrongChain = evm.ok && walletChain !== chainId;
+  const wrongChain = packed != null && packed.chainId !== chainId;
 
   const gate = deriveAgentLowerCommissionConcession({
     live,
@@ -95,7 +104,7 @@ export function AgentLowerCommissionPanel({
   const invalid = input.trim().length > 0 && !canSubmit;
 
   const runLower = useCallback(async () => {
-    if (!market || !canSubmit || nextBps == null) return;
+    if (!packed || !canSubmit || nextBps == null) return;
     if (wrongChain) {
         if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
         if (eip155 == null) return;
@@ -105,7 +114,7 @@ export function AgentLowerCommissionPanel({
     try {
       const result = await runTx(() =>
         writeContractAsync({
-          address: market,
+          address: packed.modeAddress,
           abi,
           functionName: "lowerCommission",
           args: [tid, nextBps],
@@ -118,7 +127,7 @@ export function AgentLowerCommissionPanel({
       setTxError(txErrorMessage(err));
     }
   }, [
-    market,
+    packed,
     canSubmit,
     nextBps,
     wrongChain,
@@ -129,7 +138,24 @@ export function AgentLowerCommissionPanel({
     onChanged,
     runTx, switchAvail, eip155]);
 
-  if (!isConcessionAvailable(gate) || !market) return null;
+  if (!isConcessionAvailable(gate)) return null;
+
+  if (!isCommerceAdmissionAvailable(admission)) {
+    if (!isCommerceAdmissionRefusal(admission)) return null;
+    const refusal = (
+      <CommerceWriteRefusal
+        admission={admission}
+        disconnectedTitle="Connect your wallet to lower commission."
+        actionLabel="Lower commission"
+      />
+    );
+    if (embedded) return <div className="space-y-3">{refusal}</div>;
+    return (
+      <div className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4">
+        {refusal}
+      </div>
+    );
+  }
 
   const effect = lowerCommissionConcessionEffect();
   const currentPct = (currentBps / 100).toFixed(2);

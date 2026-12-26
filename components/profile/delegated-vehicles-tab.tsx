@@ -14,7 +14,14 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { isZeroAddress } from "@/lib/commerce/consignment";
 import { DENOMINATION_KIND } from "@/lib/commerce/denomination";
 import { floorDisplayUnits } from "@/lib/commerce/floor-display";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
+import {
+  admitCommerceBrowseSource,
+  commerceBrowseSourceRefusalCopy,
+} from "@/lib/commerce/browse-source";
+import {
+  commerceModeAbsentCopy,
+  resolveCommerceMode,
+} from "@/lib/commerce/mode";
 import { deriveOwnerMandateReadout } from "@/lib/commerce/owner-mandate-readout";
 import type {
   ConsignmentRecord,
@@ -151,9 +158,13 @@ function DelegatedLiveFloor({
  */
 export function DelegatedVehiclesTab({ wallet, chainId }: Props) {
   const targetChain = resolveKarProTargetChainId(chainId) ?? chainId;
-  const fixedPrice = commerceModeEvmAddress("fixedPrice", targetChain);
-  const ascending = commerceModeEvmAddress("ascending", targetChain);
-  const modesReady = Boolean(fixedPrice || ascending);
+  const fixedPriceMode = resolveCommerceMode("fixedPrice", targetChain);
+  const ascendingMode = resolveCommerceMode("ascending", targetChain);
+  const modesReady =
+    fixedPriceMode.status === "configured" ||
+    ascendingMode.status === "configured";
+  const browse = admitCommerceBrowseSource(targetChain);
+  const indexed = browse.status === "available";
 
   const awaitingQuery = useQuery({
     queryKey: indexerQueryKey("owner-mandates", targetChain, wallet, "awaiting"),
@@ -164,7 +175,7 @@ export function DelegatedVehiclesTab({ wallet, chainId }: Props) {
         page: 1,
         limit: 50,
       }),
-    enabled: modesReady,
+    enabled: modesReady && indexed,
   });
 
   const liveQuery = useQuery({
@@ -177,7 +188,7 @@ export function DelegatedVehiclesTab({ wallet, chainId }: Props) {
         page: 1,
         limit: 50,
       }),
-    enabled: modesReady,
+    enabled: modesReady && indexed,
   });
 
   const pastQuery = useQuery({
@@ -190,7 +201,7 @@ export function DelegatedVehiclesTab({ wallet, chainId }: Props) {
         page: 1,
         limit: 50,
       }),
-    enabled: modesReady,
+    enabled: modesReady && indexed,
   });
 
   const awaiting = awaitingQuery.data?.rows ?? [];
@@ -213,12 +224,29 @@ export function DelegatedVehiclesTab({ wallet, chainId }: Props) {
   };
 
   if (!modesReady) {
+    const cause =
+      fixedPriceMode.status === "absent"
+        ? fixedPriceMode.cause
+        : ascendingMode.status === "absent"
+          ? ascendingMode.cause
+          : "mode_not_on_namespace";
     return (
       <EmptyState
         variant="infrastructure"
         level="B"
         title="Commerce not available"
-        description="Fixed-price and ascending modes are not deployed on this network yet."
+        description={commerceModeAbsentCopy(cause)}
+      />
+    );
+  }
+
+  if (browse.status === "refused") {
+    return (
+      <EmptyState
+        variant="infrastructure"
+        level="B"
+        title="Commerce not available"
+        description={commerceBrowseSourceRefusalCopy(browse.cause)}
       />
     );
   }

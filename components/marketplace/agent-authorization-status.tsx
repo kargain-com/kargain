@@ -1,6 +1,11 @@
 "use client";
 
-import { useActiveAccount, requireEvmSession, evmSwitchChainAvailability } from "@/hooks/use-active-account";
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
+import { useActiveAccount, evmSwitchChainAvailability } from "@/hooks/use-active-account";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
 
@@ -8,11 +13,11 @@ import Link from "next/link";
 import { useCallback, useState } from "react";
 
 import { IdentityAvatar } from "@/components/identity/identity-avatar";
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { Button } from "@/components/ui/button";
 import { usePeerIdentity } from "@/hooks/use-peer-identity";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import type { MandateSnapshot } from "@/lib/commerce/mandate";
-import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import { categoryLabel } from "@/lib/design/instrument-classes";
 import { formatFiat1e8 } from "@/lib/marketplace/fiat-format";
@@ -49,20 +54,19 @@ export function AgentAuthorizationStatus({
   onChanged,
 }: Props) {
   const { account, switchChain } = useActiveAccount();
-  const evm = requireEvmSession(account);
-  const walletChain = evm.ok ? evm.chainId : undefined;
   const switchAvail = evmSwitchChainAvailability(account);
 
   const wagmi = evmWagmiChain(chainId);
   const wc = wagmiWriteUnionId(wagmi);
   const eip155 = eip155WhenWagmiOk(wagmi);
-      const { writeContractAsync, isPending } = useEvmWriteContract();
+  const { writeContractAsync, isPending } = useEvmWriteContract();
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
   const busy = isPending || phase !== "idle";
 
-  const market = commerceModeEvmAddress("fixedPrice", chainId);
+  const admission = useCommerceAdmission("fixed_price_revoke_mandate", chainId);
+  const packed = commerceAdmissionEvmPacked(admission);
   const tid = BigInt(tokenId);
-  const wrongChain = evm.ok && walletChain !== chainId;
+  const wrongChain = packed != null && packed.chainId !== chainId;
 
   const currencyCode: ListingCurrencyCode = "USD";
   const agentHex = isEvmHexAddress(mandate.agent) ? mandate.agent : undefined;
@@ -73,7 +77,7 @@ export function AgentAuthorizationStatus({
   const [txError, setTxError] = useState<string | null>(null);
 
   const runRevoke = useCallback(async () => {
-    if (!market || listingActive) return;
+    if (!packed || listingActive) return;
     if (wrongChain) {
         if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
         if (wc == null) throw new Error('switchChain unavailable: unresolved_namespace');
@@ -84,7 +88,7 @@ export function AgentAuthorizationStatus({
     try {
       const result = await runTx(() =>
         writeContractAsync({
-          address: market,
+          address: packed.modeAddress,
           abi: FixedPriceConsignmentAbi,
           functionName: "revoke",
           args: [tid],
@@ -96,7 +100,7 @@ export function AgentAuthorizationStatus({
       setTxError(txErrorMessage(err));
     }
   }, [
-    market,
+    packed,
     listingActive,
     wrongChain,
     switchChain,
@@ -166,6 +170,13 @@ export function AgentAuthorizationStatus({
       )}
 
       <div className="flex flex-col gap-2">
+        {isCommerceAdmissionRefusal(admission) ? (
+          <CommerceWriteRefusal
+            admission={admission}
+            disconnectedTitle="Connect your wallet to revoke this agent."
+            actionLabel="Revoke agent"
+          />
+        ) : (
         <Button
           type="button"
           variant="outline"
@@ -175,6 +186,7 @@ export function AgentAuthorizationStatus({
         >
           {busy ? "Confirming…" : "Revoke agent"}
         </Button>
+        )}
         {listingActive && (
           <p className="text-center text-xs text-text-secondary">
             Return the vehicle from the agent before revoking access

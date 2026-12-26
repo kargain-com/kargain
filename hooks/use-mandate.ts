@@ -24,7 +24,10 @@ const MANDATE_FUNCTIONS = [
 ] as const;
 
 export type UseMandateResult = {
-  /** `null` = no mandate; `undefined` = unresolved (fail closed). */
+  /**
+   * `null` = read, and there is no mandate.
+   * `undefined` = unresolved (fail closed), including a network this hook did not read.
+   */
   mandate: MandateSnapshot | null | undefined;
   platformFeeBps: bigint | undefined;
   isPending: boolean;
@@ -82,9 +85,7 @@ export function useMandate(input: {
   const activeRead = reads.get("mandateActive");
   const mandate =
     !address || activeRead == null
-      ? address
-        ? undefined
-        : null
+      ? undefined
       : parseMandate(chainId, mode, tokenId, {
           active: activeRead === true,
           agent: reads.asString("mandateAgent"),
