@@ -476,7 +476,7 @@ describe("svm-stand live Core CPI round trip", () => {
       assert.equal(asc.settle.auctionClosed, true);
       assert.equal(asc.settle.holdActive, true);
       assert.equal(asc.settle.escrowDelta, 0n);
-      assert.equal(asc.settle.gross, 1030n);
+      assert.equal(asc.settle.gross, 1060n);
       assert.equal(asc.settleRent.holdAfter, asc.settleRent.holdRentExempt);
       assert.equal(asc.settleRent.escrowDelta, 0n);
       assert.equal(
@@ -509,8 +509,8 @@ describe("svm-stand live Core CPI round trip", () => {
         2n,
       );
       assert.equal(asc.confirmSplit.phase, 2, "Closed");
-      assert.equal(asc.confirmSplit.platformDelta, 25n);
-      assert.equal(asc.confirmSplit.sellerDelta, 1005n);
+      assert.equal(asc.confirmSplit.platformDelta, 26n);
+      assert.equal(asc.confirmSplit.sellerDelta, 1034n);
       assert.equal(
         asc.confirmSplit.platformDelta +
           asc.confirmSplit.sellerDelta +
@@ -530,7 +530,7 @@ describe("svm-stand live Core CPI round trip", () => {
       );
       assert.equal(asc.challengePath.abandonmentWindow, 30n * 24n * 60n * 60n);
       assert.equal(asc.challengePath.completePhase, 3, "Returned");
-      assert.equal(asc.challengePath.buyerGrossDelta, 1000n);
+      assert.equal(asc.challengePath.buyerGrossDelta, 1060n);
       assert.equal(asc.negatives.NotHoldBuyer, 114);
       assert.equal(asc.negatives.NotPassportHolder, 120);
       assert.equal(asc.negatives.AbandonmentNotReady, 117);

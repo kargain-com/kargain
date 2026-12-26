@@ -429,6 +429,26 @@ export async function runLiveSvmRoundTrip(): Promise<LiveRoundTripResult> {
     endpointProgram,
   );
 
+  // Heaviest commercial receive: lamports already sit at the Core asset and
+  // passport state addresses. The mock endpoint Clear still requires an empty
+  // receipt address; production endpoint creation is out of this issue.
+  await sendAndConfirmTransaction(
+    connection,
+    new Transaction().add(
+      SystemProgram.transfer({
+        fromPubkey: payer.publicKey,
+        toPubkey: foreignAsset,
+        lamports: 1_000_000,
+      }),
+      SystemProgram.transfer({
+        fromPubkey: payer.publicKey,
+        toPubkey: foreignState,
+        lamports: 1_000_000,
+      }),
+    ),
+    [payer],
+  );
+
   const foreignMint = await sendIx(
     connection,
     payer,

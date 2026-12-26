@@ -58,6 +58,9 @@ export const SVM_ONLY_ERROR_NAMES = [
   "WrongAnswerFunder",
   "BridgeGatewayUnbound",
   "InvalidReceiver",
+  "BuyRetired",
+  "WrongSettlementAsset",
+  "PurchaseLimitExceeded",
 ] as const;
 
 /**

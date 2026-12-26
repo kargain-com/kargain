@@ -39,7 +39,10 @@ The proving parts named in the binding table are:
 | `create` | creation owner (§c) at the derived address |
 | `asset` | Metaplex Core asset whose key is `asset_pda(token_id)` under the passport program, live predicate as D-17 |
 | `pass-asset` | Metaplex Core pass whose key is the pass PDA of the holder |
-| `token` | token account owned by the token program of the admitted mint, mint equal to that mint, authority equal to the named wallet or PDA |
+| `token` | signer's own token account at any address: owned by the token program of the admitted mint, mint equal to that mint, authority equal to the named wallet |
+| `escrow-token` | associated token account of the escrow PDA, the lot mint and the mint's token program; another address is refused; at that address the account must be good |
+| `payout` | associated token account of the named recipient, the lot mint and the mint's token program; another address is refused; at that address an account that cannot receive leads to a claim of the full share |
+| `unread` | the handler neither reads the account nor passes it on, and the instruction cannot derive its key; another account in this position is accepted |
 | `mint` | mint account whose owner is Token or Token-2022 (D-30) |
 | `stake` | §13.7a; decoded wallet equals the named wallet |
 | `answer` | §13.7 |
@@ -61,7 +64,7 @@ The binding table in §g is the norm the implementation is reviewed against. Eve
 
 The same owner binds a passport Core asset to its `token_id`, a pass Core asset to its holder, and a token account to the token program that owns the admitted mint, the mint, and the authority. SPEC D-30 admits Token and Token-2022, so the token program is the owner of that mint, not one constant.
 
-A payout token account is reachable only when mint, token program, initialisation, freeze state, and authority all match. An escrow token account is bound to the mode escrow authority, the lot mint, and the mint’s token program. A pull or a payout invokes that same token program. A claim token account is bound to the claim PDA as authority, the lot mint, and the mint’s token program.
+An escrow token account and a payout token account each stand at one address: the associated token account of the named wallet or PDA, the lot mint, and the token program of that mint. The program derives that address. Another address is a named refusal. "Good" is mint, token program, authority, initialised, and not frozen. At the derived address an escrow account must be good. At the derived address a payout account that is not good leads to a claim of the full share (SPEC D-01, D-35). The signer's own token accounts — the buyer or bidder who pays, and the recipient who withdraws a claim — keep the proof `token` at any address. A pull or a payout invokes the mint's token program. A claim token account is bound to the claim PDA as authority, the lot mint, and the mint’s token program.
 
 Claim-account initialisation uses the token program of the mint.
 
@@ -132,11 +135,11 @@ Instruction census from [`svm/crates/kargain-ix-wire/ix.manifest.json`](../../sv
 | kar-gateway | 8 | 8 |
 | kar-pro-staking | 7 | 7 |
 | kar-pro-pass | 3 | 3 |
-| kar-fixed-price | 29 | 29 |
+| kar-fixed-price | 30 | 30 |
 | kar-ascending | 34 | 34 |
-| Total | 104 | 104 |
+| Total | 105 | 105 |
 
-Indices are dense from 0. The new purchase variant becomes fixed-price ordinal 29 and census 105.
+Indices are dense from 0. `BuyWithLimit` is fixed-price ordinal 29.
 
 Gateway Anchor overlays `lz_receive`, `lz_receive_types_info`, and `lz_receive_types_v2` are extra rows. Production receive uses the 19-account list.
 
@@ -276,7 +279,7 @@ Each tail is written once. An instruction row that names a tail takes every acco
 | Account | Key | Owner program | Proof |
 |---|---|---|---|
 | buyer_ata | buyer + lot mint; authority = buyer | mint’s token program | token |
-| escrow_ata | escrow PDA + lot mint; authority = escrow PDA | mint’s token program | token |
+| escrow_ata | escrow PDA + lot mint; authority = escrow PDA | mint’s token program | escrow-token |
 | mint | lot mint | Token or Token-2022 | mint |
 | token_program | mint.owner | — | exec |
 
@@ -284,7 +287,7 @@ Each tail is written once. An instruction row that names a tail takes every acco
 
 | Account | Key | Owner program | Proof |
 |---|---|---|---|
-| recipient_ata | recipient + lot mint; authority = recipient | mint’s token program | token |
+| recipient_ata | recipient + lot mint; authority = recipient | mint’s token program | payout |
 | claim | `[claim, recipient, mint]` | this mode | load-or-absent / create |
 | claim_ata | `[claim-ata, recipient, mint]`; authority = claim PDA | mint’s token program | load-or-absent / create |
 
@@ -294,7 +297,7 @@ Each tail is written once. An instruction row that names a tail takes every acco
 
 | Account | Key | Owner program | Proof |
 |---|---|---|---|
-| escrow_ata | escrow PDA + lot mint; authority = escrow PDA | mint’s token program | token |
+| escrow_ata | escrow PDA + lot mint; authority = escrow PDA | mint’s token program | escrow-token |
 | mint | lot mint | Token or Token-2022 | mint |
 | token_program | mint.owner | — | exec |
 
@@ -305,7 +308,7 @@ Then platform `T-leg`, seller `T-leg`, then agent `T-leg` when the agent amount 
 | Account | Key | Owner program | Proof |
 |---|---|---|---|
 | prev_bidder | auction.highest_bidder before this bid | — | wallet |
-| prev_ata | previous bidder + lot mint; authority = previous bidder | mint’s token program | token |
+| prev_ata | previous bidder + lot mint; authority = previous bidder | mint’s token program | payout |
 | claim | `[claim, previous bidder, mint]` | kar-ascending | load-or-absent / create |
 | claim_ata | `[claim-ata, previous bidder, mint]`; authority = claim PDA | mint’s token program | load-or-absent / create |
 
@@ -313,8 +316,8 @@ Then platform `T-leg`, seller `T-leg`, then agent `T-leg` when the agent amount 
 
 | Account | Key | Owner program | Proof |
 |---|---|---|---|
-| buyer_ata | hold.buyer + lot mint; authority = hold.buyer | mint’s token program | token |
-| escrow_ata | escrow PDA + lot mint; authority = escrow PDA | mint’s token program | token |
+| buyer_ata | hold.buyer + lot mint; authority = hold.buyer | mint’s token program | payout |
+| escrow_ata | escrow PDA + lot mint; authority = escrow PDA | mint’s token program | escrow-token |
 | mint | lot mint | Token or Token-2022 | mint |
 | token_program | mint.owner | — | exec |
 | claim | `[claim, hold.buyer, mint]` | kar-ascending | load-or-absent / create |
@@ -509,7 +512,7 @@ Then platform `T-leg`, seller `T-leg`, then agent `T-leg` when the agent amount 
 | Send | system | System | — | system |
 | Send | challenge | token_id | kar-passport | load-or-absent |
 | Send | answer[i] | T-may, LeaveChain | source program | answer |
-| Send | peer_config | `[Peer, gateway config, dst_eid]` | kar-gateway | load |
+| Send | peer_config | `[Peer, gateway config, dst_eid]`; production endpoint only | kar-gateway | load |
 | Send | T-send | production endpoint only | endpoint | foreign / exec |
 | LzReceive mock | gateway_config | none | kar-gateway | load |
 | LzReceive mock | payer | any | — | signer |
@@ -726,7 +729,7 @@ Retired ordinals 1–4, 16, and 26 load no state (`none`). Ordinal 21 refuses `B
 | SetPrice | caller | lot seller on a direct lot, lot agent on an agented lot | — | signer |
 | SetPrice | consignment | token_id | kar-fixed-price | load |
 | LowerFloor | caller | lot seller | — | signer |
-| LowerFloor | asset | token_id | mpl-core | asset |
+| LowerFloor | asset | token_id | mpl-core | unread |
 | LowerFloor | consignment | token_id | kar-fixed-price | load |
 | LowerCommission | caller | lot agent | — | signer |
 | LowerCommission | consignment | token_id | kar-fixed-price | load |
@@ -921,10 +924,10 @@ Retired ordinals 1–5 and 31 load no state. Ordinals 8–10 refuse by name and 
 | Bid | system | System | — | system |
 | Bid | payer | any | — | signer |
 | Bid | bidder_ata | bidder + lot mint; authority = bidder; token lots only | mint’s token program | token |
-| Bid | escrow_ata | escrow PDA + lot mint; authority = escrow PDA; token lots only | mint’s token program | token |
+| Bid | escrow_ata | escrow PDA + lot mint; authority = escrow PDA; token lots only | mint’s token program | escrow-token |
 | Bid | mint | lot mint; token lots only | Token or Token-2022 | mint |
 | Bid | token_program | mint.owner; token lots only | — | exec |
-| Bid | T-bid-refund | outbid only | this program / mint’s token program | wallet / token / create |
+| Bid | T-bid-refund | outbid only | this program / mint’s token program | wallet / payout / create |
 | Settle | caller | any | — | wallet |
 | Settle | consignment | token_id | kar-ascending | load |
 | Settle | auction | token_id | kar-ascending | load |
@@ -939,7 +942,7 @@ Retired ordinals 1–5 and 31 load no state. Ordinals 8–10 refuse by name and 
 | Settle | payer | any | — | signer |
 | Settle | core | mpl-core | — | exec |
 | Settle | T-settle-answers | token_id | kar-ascending | create |
-| Settle | escrow_ata | escrow PDA + lot mint; authority = escrow PDA; token lots only | mint’s token program | token |
+| Settle | escrow_ata | escrow PDA + lot mint; authority = escrow PDA; token lots only | mint’s token program | escrow-token |
 | ConfirmReceipt | buyer | hold.buyer | — | signer |
 | ConfirmReceipt | config | none | kar-ascending | load |
 | ConfirmReceipt | consignment | token_id | kar-ascending | load |
@@ -954,7 +957,7 @@ Retired ordinals 1–5 and 31 load no state. Ordinals 8–10 refuse by name and 
 | ConfirmReceipt | binding | none | kar-ascending | bind |
 | ConfirmReceipt | passport_config | passport config of the bound passport | kar-passport | load |
 | ConfirmReceipt | T-close-answers | token_id | kar-ascending | answer |
-| ConfirmReceipt | T-auction-payout | token lots only | this program / mint’s token program | token / mint / exec / T-leg |
+| ConfirmReceipt | T-auction-payout | token lots only | this program / mint’s token program | escrow-token / mint / exec / T-leg |
 | ReleaseFunds | caller | any | — | wallet |
 | ReleaseFunds | config | none | kar-ascending | load |
 | ReleaseFunds | consignment | token_id | kar-ascending | load |
@@ -969,7 +972,7 @@ Retired ordinals 1–5 and 31 load no state. Ordinals 8–10 refuse by name and 
 | ReleaseFunds | binding | none | kar-ascending | bind |
 | ReleaseFunds | passport_config | passport config of the bound passport | kar-passport | load |
 | ReleaseFunds | T-close-answers | token_id | kar-ascending | answer |
-| ReleaseFunds | T-auction-payout | token lots only | this program / mint’s token program | token / mint / exec / T-leg |
+| ReleaseFunds | T-auction-payout | token lots only | this program / mint’s token program | escrow-token / mint / exec / T-leg |
 | CompleteReversal | buyer | hold.buyer | — | signer |
 | CompleteReversal | config | none | kar-ascending | load |
 | CompleteReversal | consignment | token_id | kar-ascending | load |
@@ -983,7 +986,7 @@ Retired ordinals 1–5 and 31 load no state. Ordinals 8–10 refuse by name and 
 | CompleteReversal | payer | any | — | signer |
 | CompleteReversal | core | mpl-core | — | exec |
 | CompleteReversal | T-close-answers | token_id | kar-ascending | answer |
-| CompleteReversal | T-reversal-refund | token lots only | this program / mint’s token program | token / mint / exec / create |
+| CompleteReversal | T-reversal-refund | token lots only | this program / mint’s token program | payout / escrow-token / mint / exec / create |
 | AbandonReversal | caller | any | — | wallet |
 | AbandonReversal | config | none | kar-ascending | load |
 | AbandonReversal | consignment | token_id | kar-ascending | load |
@@ -997,7 +1000,7 @@ Retired ordinals 1–5 and 31 load no state. Ordinals 8–10 refuse by name and 
 | AbandonReversal | binding | none | kar-ascending | bind |
 | AbandonReversal | passport_config | passport config of the bound passport | kar-passport | load |
 | AbandonReversal | T-close-answers | token_id | kar-ascending | answer |
-| AbandonReversal | T-auction-payout | token lots only | this program / mint’s token program | token / mint / exec / T-leg |
+| AbandonReversal | T-auction-payout | token lots only | this program / mint’s token program | escrow-token / mint / exec / T-leg |
 | OpenChallenge | challenger | hold.buyer | — | signer |
 | OpenChallenge | config | none | kar-ascending | load |
 | OpenChallenge | consignment | token_id | kar-ascending | load |
@@ -1027,7 +1030,7 @@ Retired ordinals 1–5 and 31 load no state. Ordinals 8–10 refuse by name and 
 | JudgeChallenge | binding | none | kar-ascending | bind |
 | JudgeChallenge | passport_config | passport config of the bound passport | kar-passport | load |
 | JudgeChallenge | T-close-answers | token_id | kar-ascending | answer |
-| JudgeChallenge | T-auction-payout | token lots, and only when the judgment pays | this program / mint’s token program | token / mint / exec / T-leg |
+| JudgeChallenge | T-auction-payout | token lots only; when the judgment pays | this program / mint’s token program | escrow-token / mint / exec / T-leg |
 | ConcludeChallenge | caller | any | — | wallet |
 | ConcludeChallenge | config | none | kar-ascending | load |
 | ConcludeChallenge | consignment | token_id | kar-ascending | load |
@@ -1043,7 +1046,7 @@ Retired ordinals 1–5 and 31 load no state. Ordinals 8–10 refuse by name and 
 | ConcludeChallenge | binding | none | kar-ascending | bind |
 | ConcludeChallenge | passport_config | passport config of the bound passport | kar-passport | load |
 | ConcludeChallenge | T-close-answers | token_id | kar-ascending | answer |
-| ConcludeChallenge | T-auction-payout | token lots, and only when expiry pays | this program / mint’s token program | token / mint / exec / T-leg |
+| ConcludeChallenge | T-auction-payout | token lots only; when expiry pays | this program / mint’s token program | escrow-token / mint / exec / T-leg |
 | ApprovePaymentToken | authority | config.authority | — | signer |
 | ApprovePaymentToken | config | none | kar-ascending | load |
 | ApprovePaymentToken | mint | mint key | Token or Token-2022 | mint |
@@ -1113,8 +1116,8 @@ Compute baseline, re-read at 14:58:58Z from [`svm/lab/RESULTS.md`](../../svm/lab
 ### i. SPEC changes (follow-up text, not edited here)
 
 - A loading norm next to §13.7a, generalising the §13.7 answer proof to every commercial program account.
-- D-01: payout token-account authority is part of reachability.
-- D-22: payout recipient accounts include the token-account authority of each non-zero SPL leg.
+- D-01: a payout token account stands at the associated token address; another address is refused; at that address authority, freeze and the other listed facts decide reachability.
+- D-22: payout recipient accounts include the associated token account of each non-zero SPL leg.
 - D-30: the token program invoked is the owner of the admitted mint; token accounts bind mint and authority.
 - D-44 and D-45: mode custody and settlement load lot, mandate, hold, challenge, escrow, and config through the owner named here.
 - Part I and §13.14: purchase spending limit on both VMs; native EVM `WrongValue` remains.

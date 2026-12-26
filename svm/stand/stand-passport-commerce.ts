@@ -113,7 +113,34 @@ export const FP_IX = {
   ForceRecallRequestedAt: 25,
   ForceSeedPriceAccount: 26,
   BindPassportProgram: 27,
+  SetGuardian: 28,
+  BuyWithLimit: 29,
 } as const;
+
+/** Native SOL settlement asset is the all-zero key (ADR 0026 §e). */
+export const NATIVE_SETTLEMENT_ASSET = Buffer.alloc(32);
+
+const BUY_LIMIT_OPEN = (1n << 64n) - 1n;
+
+/** Borsh `BuyWithLimit { token_id, settlement_asset, max_amount }`. */
+export function buyWithLimitData(
+  tokenId: Buffer,
+  settlementAsset: Buffer,
+  maxAmount: bigint | number = BUY_LIMIT_OPEN,
+): Buffer {
+  if (tokenId.length !== 32) {
+    throw new Error("buyWithLimitData: token_id must be 32 bytes");
+  }
+  if (settlementAsset.length !== 32) {
+    throw new Error("buyWithLimitData: settlement_asset must be 32 bytes");
+  }
+  return Buffer.concat([
+    Buffer.from([FP_IX.BuyWithLimit]),
+    tokenId,
+    settlementAsset,
+    encU64(maxAmount),
+  ]);
+}
 
 /**
  * AscendingIx Borsh order — BindPassportProgram = 32 (after ForceAssetOwner=31).
@@ -153,6 +180,7 @@ export const ASC_IX = {
   ForceHoldClock: 30,
   ForceAssetOwner: 31,
   BindPassportProgram: 32,
+  SetGuardian: 33,
 } as const;
 
 /** PassportIx::VerifyPassport / SetStakingProgram */

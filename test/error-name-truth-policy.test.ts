@@ -710,6 +710,7 @@ describe("error-name-truth-policy", () => {
         "ArithmeticOverflow",
         "AssetFrozen",
         "BridgeGatewayUnbound",
+        "BuyRetired",
         "ComposeRequired",
         "ComposeUndecodable",
         "ConfidenceTooWide",
@@ -725,11 +726,13 @@ describe("error-name-truth-policy", () => {
         "NotLiveCoreAsset",
         "NotTransferDelegate",
         "PassportProgramUnbound",
+        "PurchaseLimitExceeded",
         "TransferFeeExtensionForbidden",
         "WrongAgentRecipient",
         "WrongAnswerFunder",
         "WrongPlatformRecipient",
         "WrongSellerRecipient",
+        "WrongSettlementAsset",
       ],
     );
   });

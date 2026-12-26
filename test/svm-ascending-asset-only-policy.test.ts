@@ -2,7 +2,7 @@
  * S6 #4 Ascending — asset-only + shared delivery owner (both directions).
  *
  * - kar-ascending + live-ascending must not import Pyth / Hermes / price-account paths
- * - Bid must call require_full_delivery / spl_token_account_amount (same money crate as FixedPrice buy)
+ * - Bid must call require_full_delivery (money crate) and token_account_amount (account-load owner)
  * - Constructed dirty fixtures fail the scanners
  */
 import assert from "node:assert/strict";
@@ -48,16 +48,23 @@ describe("svm-ascending-asset-only-policy", () => {
     const bid = asc.slice(asc.indexOf("fn bid("));
     const bidBody = bid.slice(0, bid.indexOf("\nfn "));
     assert.ok(bidBody.includes("require_full_delivery"), "bid must call delivery measure");
-    assert.ok(bidBody.includes("spl_token_account_amount"), "bid must read ATA amount via money owner");
+    assert.ok(
+      bidBody.includes("token_account_amount"),
+      "bid must read ATA amount via account-load owner",
+    );
 
     const fp = fs.readFileSync(FP_IX, "utf8");
     const buy = fp.slice(fp.indexOf("fn buy("));
     const buyBody = buy.slice(0, buy.indexOf("\nfn "));
     assert.ok(buyBody.includes("require_full_delivery"), "FixedPrice buy must still call delivery");
+    assert.ok(
+      buyBody.includes("token_account_amount"),
+      "FixedPrice buy must read ATA amount via account-load owner",
+    );
 
     const money = fs.readFileSync(MONEY, "utf8");
     assert.ok(money.includes("fn require_full_delivery"));
-    assert.ok(money.includes("fn spl_token_account_amount"));
+    assert.equal(money.includes("fn spl_token_account_amount"), false);
 
     const dual = searchPaths(
       String.raw`fn require_full_delivery|SPL_TOKEN_ACCOUNT_AMOUNT_OFFSET\s*=`,

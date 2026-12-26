@@ -1934,8 +1934,8 @@ export const SURFACE_CENSUS_CAPABILITY_META: SurfaceCensusCapabilityMeta[] = [
       "source": "foreign_field",
       "item": {
         "program": "mpl_core",
-        "type": "Asset",
-        "field": "transfer_delegate"
+        "type": "PluginRegistryV1Safe",
+        "field": "registry"
       }
     },
     "svmReader": "owed",

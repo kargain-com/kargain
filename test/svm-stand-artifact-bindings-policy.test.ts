@@ -129,6 +129,7 @@ describe("svm-stand-artifact-bindings-policy", () => {
       {
         KARGAIN_SVM_STAND_DEPLOY_DIR: deploy,
         KARGAIN_SVM_STAND_FIXTURES_DIR: fixtures,
+        KARGAIN_SVM_STAND_LOAD: undefined,
       },
       () => {
         const expectedProgram = createHash("sha256").update(programPayload).digest("hex");

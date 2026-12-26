@@ -1,0 +1,32 @@
+[package]
+name = "kargain-binding-table"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "ADR 0026 binding-table cargo tests for the six commercial SVM programs"
+
+[dependencies]
+borsh = { workspace = true }
+solana-program = { workspace = true }
+solana-account = "=2.2.1"
+solana-keypair = "=2.2.3"
+solana-program-test = "=2.3.7"
+solana-sdk-ids = "=2.2.1"
+solana-signer = "=2.2.1"
+solana-transaction = "=2.2.3"
+mpl-core = { workspace = true }
+kargain-errors = { workspace = true }
+kargain-encumbrance = { workspace = true }
+kargain-onft-codec = { workspace = true }
+kar-passport = { path = "../../programs/kar-passport", features = ["no-entrypoint"] }
+kar-gateway = { path = "../../programs/kar-gateway", features = ["no-entrypoint"] }
+kar-pro-staking = { path = "../../programs/kar-pro-staking", features = ["no-entrypoint"] }
+kar-pro-pass = { path = "../../programs/kar-pro-pass", features = ["no-entrypoint"] }
+kar-fixed-price = { path = "../../programs/kar-fixed-price", features = ["no-entrypoint"] }
+kar-ascending = { path = "../../programs/kar-ascending", features = ["no-entrypoint"] }
+mock-endpoint = { path = "../../programs/mock-endpoint", features = ["no-entrypoint"] }
+kargain-consignment-base = { workspace = true }
+kargain-account-load = { workspace = true }
+kargain-claimable-payouts = { workspace = true }
+kargain-bonded-challenge = { workspace = true }

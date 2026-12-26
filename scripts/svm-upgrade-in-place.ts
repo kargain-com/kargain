@@ -9,6 +9,15 @@
  *     --evidence deployments/svm-40168.json \
  *     [--dry-run]
  *
+ *   pnpm svm:upgrade -- --six \
+ *     --rpc <url> \
+ *     --deployer-keypair <path> \
+ *     --guardian <public-key> \
+ *     --mode-authority-keypair <path> \
+ *     --previous-dir <durable-dir> \
+ *     [--rollback] \
+ *     [--dry-run]
+ *
  * Artifacts from svm-deploy-artifact shipping dir (deploy-v3) only — no --so-dir.
  * sourceGitHead in evidence = manifest gitHead from resolveDeployArtifact.
  *
@@ -17,6 +26,8 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 
 import {
   requireSvmCommercialActive,
@@ -63,6 +74,14 @@ import {
   type UpgradePlannedChangeRow,
   type UpgradeProgramStatusRow,
 } from "./lib/svm-upgrade-in-place-preflight.js";
+import {
+  SIX_PROGRAM_ORDER,
+  rollbackSixProgramUpgrade,
+  runSixProgramUpgrade,
+  type SixProgramKey,
+} from "./lib/svm-six-program-upgrade.js";
+import { createDirectoryPreviousStore } from "./lib/svm-six-program-upgrade-store.js";
+import { createLiveUpgradeChain } from "./lib/svm-six-program-upgrade-live.js";
 
 /**
  * Per-request bound for upgrade-in-place retention probes (getFirstAvailableBlock,
@@ -260,7 +279,170 @@ function payerBalanceLamports(deployerKp: string, rpc: string): number {
   return parseBalanceLamports(`${r.stdout}\n${r.stderr}`);
 }
 
+async function mainSix(): Promise<void> {
+  const dryRun = hasFlag("--dry-run");
+  const rollback = hasFlag("--rollback");
+  if (hasFlag("--stand")) {
+    throw new Error(`${CALLER}: --stand removed — the stand uses its own upgrade tooling`);
+  }
+  const rpc = arg("--rpc");
+  const deployerKp = arg("--deployer-keypair");
+  const modeAuthorityKp = arg("--mode-authority-keypair");
+  const guardian = optionalArg("--guardian") ?? "";
+  const previousDir = arg("--previous-dir");
+  const evidencePath = optionalArg("--evidence") ?? "deployments/svm-40168.json";
+  const eid = Number(optionalArg("--eid") ?? "40168");
+
+  const showDeployer = runSolana(["address", "-k", deployerKp]);
+  if (showDeployer.status !== 0) {
+    throw new Error(`${CALLER}: cannot read deployer address from keypair path`);
+  }
+  const deployerPub = showDeployer.stdout.trim();
+  assertSolanaUpgradeAuthorityMatchesDeployer(deployerPub);
+
+  const namespace = namespaceFromLayerZeroEid(eid);
+  const stack = requireSvmCommercialActive(namespace);
+  const ids: Record<SixProgramKey, string> = {
+    kar_pro_pass: registryProgramId(stack, "kar_pro_pass"),
+    kar_pro_staking: registryProgramId(stack, "kar_pro_staking"),
+    kar_passport: registryProgramId(stack, "kar_passport"),
+    kar_gateway: registryProgramId(stack, "kar_gateway"),
+    kar_fixed_price: registryProgramId(stack, "kar_fixed_price"),
+    kar_ascending: registryProgramId(stack, "kar_ascending"),
+  };
+
+  const programs = SIX_PROGRAM_ORDER.map((key) => {
+    const resolved = requireDeployArtifact({ purpose: "upgradeable_ship", stem: key });
+    return { key, programId: ids[key], soPath: resolved.path };
+  });
+
+  console.log(`==> six-program upgrade order ${SIX_PROGRAM_ORDER.join(" → ")}`);
+  for (const row of programs) {
+    const digest = artifactDigestFromSo(row.soPath);
+    console.log(
+      `==> ${row.key} id=${maskBase58Id(row.programId)} sha256=${digest.soSha256} bytes=${digest.soBytes}`,
+    );
+  }
+  if (!rollback) {
+    console.log(`==> guardian ${maskBase58Id(guardian)}`);
+  }
+
+  if (dryRun) {
+    console.log("==> DRY-RUN complete — no transactions, no evidence write");
+    return;
+  }
+
+  mkdirSync(previousDir, { recursive: true });
+  const evidenceBefore = join(previousDir, "evidence-before.json");
+  if (!existsSync(evidenceBefore) && existsSync(evidencePath)) {
+    copyFileSync(evidencePath, evidenceBefore);
+  }
+
+  const chain = createLiveUpgradeChain({
+    rpc,
+    deployerKp,
+    modeAuthorityKp,
+    programs,
+    workDir: join(previousDir, "work"),
+  });
+  const store = createDirectoryPreviousStore(previousDir);
+
+  const writeEvidenceFromShipping = async (key: SixProgramKey) => {
+    const row = programs.find((p) => p.key === key)!;
+    const resolved = requireDeployArtifact({
+      purpose: "upgradeable_ship",
+      stem: key,
+    });
+    if (resolved.gitHead === undefined) {
+      throw new Error(`${CALLER}: resolveDeployArtifact missing gitHead for ${key}`);
+    }
+    const digest = artifactDigestFromSo(row.soPath);
+    mergeAndWriteSvmDevnetEvidence(evidencePath, {
+      caller: CALLER,
+      prior: loadSvmDevnetEvidence(eid),
+      programs: {
+        [key]: {
+          programId: row.programId,
+          soSha256: digest.soSha256,
+          soBytes: digest.soBytes,
+          sourceGitHead: resolved.gitHead,
+          upgradeAuthority: deployerPub,
+        },
+      },
+    });
+    console.log(`==> evidence updated ${evidencePath} ${key}`);
+  };
+
+  const writeEvidenceFromSaved = async (key: SixProgramKey) => {
+    if (!existsSync(evidenceBefore)) {
+      throw new Error(`${CALLER}: evidence-before.json missing; cannot correct evidence after rollback`);
+    }
+    const priorDoc = JSON.parse(readFileSync(evidenceBefore, "utf8")) as {
+      programs?: Record<
+        string,
+        {
+          programId: string;
+          soSha256?: string;
+          soBytes?: number;
+          sourceGitHead?: string;
+          upgradeAuthority?: string;
+        }
+      >;
+    };
+    const saved = priorDoc.programs?.[key];
+    if (
+      saved?.soSha256 == null ||
+      saved.soBytes == null ||
+      saved.sourceGitHead == null
+    ) {
+      throw new Error(`${CALLER}: evidence-before missing digest for ${key}`);
+    }
+    mergeAndWriteSvmDevnetEvidence(evidencePath, {
+      caller: CALLER,
+      prior: loadSvmDevnetEvidence(eid),
+      programs: {
+        [key]: {
+          programId: saved.programId,
+          soSha256: saved.soSha256,
+          soBytes: saved.soBytes,
+          sourceGitHead: saved.sourceGitHead,
+          upgradeAuthority: saved.upgradeAuthority ?? deployerPub,
+        },
+      },
+    });
+    console.log(`==> evidence restored ${evidencePath} ${key}`);
+  };
+
+  if (rollback) {
+    const log = await rollbackSixProgramUpgrade({
+      chain,
+      store,
+      afterRollback: writeEvidenceFromSaved,
+    });
+    for (const step of log) {
+      console.log(`==> ${step.action} ${step.key}`);
+    }
+    console.log("==> six-program rollback complete");
+    return;
+  }
+
+  const result = await runSixProgramUpgrade({
+    chain,
+    store,
+    guardian,
+    afterCheck: writeEvidenceFromShipping,
+  });
+  for (const step of result.log) {
+    console.log(`==> ${step.action} ${step.key}`);
+  }
+  console.log("==> six-program upgrade complete");
+}
+
 async function main(): Promise<void> {
+  if (hasFlag("--six")) {
+    await mainSix();
+    return;
+  }
   const dryRun = hasFlag("--dry-run");
   const programsCsv = arg("--programs");
   const rpc = arg("--rpc");

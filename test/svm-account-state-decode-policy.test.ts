@@ -69,7 +69,8 @@ import {
 } from "./policy-scan-helpers.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const MANIFEST_REL = "svm/crates/kargain-ix-wire/state.manifest.json";
+const MANIFEST_REL = "svm/crates/kargain-ix-wire/state.product.manifest.json";
+const FULL_MANIFEST_REL = "svm/crates/kargain-ix-wire/state.manifest.json";
 const DECODER_REL = "lib/svm/decode-account-state.ts";
 
 /** Running count of product decode calls in this suite. */
@@ -152,6 +153,14 @@ describe("svm account-state decode policy", () => {
   it("manifest has thirteen layouts including five mode commerce records", () => {
     const committed = loadManifest();
     assert.equal(committed.layouts.length, 13);
+    const full = JSON.parse(
+      readFileSync(path.join(ROOT, FULL_MANIFEST_REL), "utf8"),
+    ) as StateManifest;
+    assert.equal(full.layouts.length, 24);
+    assert.deepEqual(
+      full.layouts.slice(0, 13).map((l) => l.id),
+      committed.layouts.map((l) => l.id),
+    );
     assert.equal(committed.layouts[0]!.id, "kar-passport/PassportState");
     assert.equal(committed.layouts[0]!.goldenByteLength, 256);
     assert.ok(committed.layouts[0]!.modelledByteLength < 256);

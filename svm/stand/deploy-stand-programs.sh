@@ -58,12 +58,24 @@ deploy_one() {
   local pid
   pid="$(solana-keygen pubkey "$kp")"
   echo "  deploy $name → $pid"
+  MAX_ARGS=()
+  if [[ -n "${KARGAIN_SVM_STAND_MAX_LEN_DIR:-}" && -f "${KARGAIN_SVM_STAND_MAX_LEN_DIR}/${name}.so" ]]; then
+    base_len="$(wc -c < "$so" | tr -d ' ')"
+    up_len="$(wc -c < "${KARGAIN_SVM_STAND_MAX_LEN_DIR}/${name}.so" | tr -d ' ')"
+    max_len="$base_len"
+    if [[ "$up_len" -gt "$max_len" ]]; then
+      max_len="$up_len"
+    fi
+    MAX_ARGS=(--max-len "$max_len")
+    echo "  max-len $name $max_len"
+  fi
   set +e
   OUT="$(solana program deploy "$so" \
     -u "$RPC" \
     --program-id "$kp" \
     --upgrade-authority "$WORK/upgrade-authority.json" \
-    --keypair "$PAYER" 2>&1)"
+    --keypair "$PAYER" \
+    "${MAX_ARGS[@]}" 2>&1)"
   RC=$?
   set -e
   echo "$OUT" | filter_cli
