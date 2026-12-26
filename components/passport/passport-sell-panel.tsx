@@ -107,7 +107,6 @@ export function PassportSellPanel({
   const [fixedPriceDialogOpen, setFixedPriceDialogOpen] = useState(false);
   const [ascendingDialogOpen, setAscendingDialogOpen] = useState(false);
 
-  const tid = BigInt(tokenId);
   const { paused: fixedPricePaused } = useCommerceModePaused({
     mode: "fixedPrice",
     chainId,

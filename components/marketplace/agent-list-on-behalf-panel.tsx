@@ -11,7 +11,7 @@ import {
   evmSwitchChainAvailability,
 } from "@/hooks/use-active-account";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
-import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
+import { eip155WhenWagmiOk } from "@/lib/web3/evm-wagmi-chrome";
 
 import { useCallback, useMemo, useState } from "react";
 import { parseUnits, stringToHex } from "viem";
@@ -75,7 +75,6 @@ export function AgentListOnBehalfPanel({
   const switchAvail = evmSwitchChainAvailability(account);
 
   const wagmiChain = evmWagmiChain(chainId);
-  const wc = wagmiWriteUnionId(wagmiChain);
   const eip155 = eip155WhenWagmiOk(wagmiChain);
   const { writeContractAsync, isPending } = useEvmWriteContract();
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);

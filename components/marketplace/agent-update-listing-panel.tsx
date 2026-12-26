@@ -37,7 +37,7 @@ import { formatFiat1e8 } from "@/lib/marketplace/fiat-format";
 import type { ListingCurrencyCode } from "@/lib/marketplace/currency-code";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
 import { commercialActive, nativeUnitOf } from "@/lib/web3/commercial-active";
-import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
+import { eip155WhenWagmiOk } from "@/lib/web3/evm-wagmi-chrome";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
 
@@ -98,7 +98,6 @@ export function AgentUpdateListingPanel({
   const switchAvail = evmSwitchChainAvailability(account);
 
   const wagmiChain = evmWagmiChain(chainId);
-  const wc = wagmiWriteUnionId(wagmiChain);
   const eip155 = eip155WhenWagmiOk(wagmiChain);
   const { writeContractAsync, isPending } = useEvmWriteContract();
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
