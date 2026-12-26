@@ -343,6 +343,15 @@ pub enum KargainError {
     /// SVM — MintPassport owner is the bound gateway config PDA (EVM: gateway is not an ERC-721 receiver).
     #[error("InvalidReceiver")]
     InvalidReceiver = 144,
+    /// SVM — FixedPriceIx::Buy ordinal 21 is retired; purchase uses BuyWithLimit.
+    #[error("BuyRetired")]
+    BuyRetired = 145,
+    /// Purchase named a settlement asset that is not the lot's asset.
+    #[error("WrongSettlementAsset")]
+    WrongSettlementAsset = 146,
+    /// Purchase charge exceeds the buyer's named spending limit.
+    #[error("PurchaseLimitExceeded")]
+    PurchaseLimitExceeded = 147,
 }
 
 impl KargainError {
@@ -494,6 +503,9 @@ impl KargainError {
             Self::WrongAnswerFunder => "WrongAnswerFunder",
             Self::BridgeGatewayUnbound => "BridgeGatewayUnbound",
             Self::InvalidReceiver => "InvalidReceiver",
+            Self::BuyRetired => "BuyRetired",
+            Self::WrongSettlementAsset => "WrongSettlementAsset",
+            Self::PurchaseLimitExceeded => "PurchaseLimitExceeded",
         }
     }
 
@@ -645,6 +657,9 @@ impl KargainError {
             WrongAnswerFunder,
             BridgeGatewayUnbound,
             InvalidReceiver,
+            BuyRetired,
+            WrongSettlementAsset,
+            PurchaseLimitExceeded,
         ]
     }
 }

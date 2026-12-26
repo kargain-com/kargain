@@ -150,6 +150,9 @@ export const SVM_PROGRAM_ERROR_BY_ORDINAL = [
   "WrongAnswerFunder", // 142
   "BridgeGatewayUnbound", // 143
   "InvalidReceiver", // 144
+  "BuyRetired", // 145
+  "WrongSettlementAsset", // 146
+  "PurchaseLimitExceeded", // 147
 ] as const;
 
 export type SvmProgramErrorName = (typeof SVM_PROGRAM_ERROR_BY_ORDINAL)[number];

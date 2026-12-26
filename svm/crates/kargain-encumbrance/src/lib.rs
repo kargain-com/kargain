@@ -127,11 +127,23 @@ pub fn derive_encumbrance_answer_pda(
     ))
 }
 
-fn require_answer_slot_free(answer_info: &AccountInfo) -> ProgramResult {
-    if !answer_info.data_is_empty() || answer_info.lamports() != 0 {
-        return Err(ProgramError::AccountAlreadyInitialized);
+fn require_answer_slot_free(answer_info: &AccountInfo, derived: &Pubkey) -> ProgramResult {
+    if answer_info.key != derived {
+        return Err(ProgramError::InvalidSeeds);
     }
-    Ok(())
+    if kargain_account_load::is_nothing_at(answer_info, derived) {
+        return Ok(());
+    }
+    if answer_info.owner != &solana_program::system_program::ID
+        && answer_info.key == derived
+        && answer_info.data_is_empty()
+    {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    if answer_info.owner != &solana_program::system_program::ID {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    Err(ProgramError::AccountAlreadyInitialized)
 }
 
 fn create_answer_pda<'a>(
@@ -149,26 +161,18 @@ fn create_answer_pda<'a>(
     if answer_info.key != &expected {
         return Err(ProgramError::InvalidSeeds);
     }
-    require_answer_slot_free(answer_info)?;
+    require_answer_slot_free(answer_info, &expected)?;
     let intent_seed = [intent];
     let bump_seed = [bump];
-    let rent = Rent::get()?;
-    let lamports = rent.minimum_balance(EncumbranceAnswer::SPACE);
-    invoke_signed(
-        &system_instruction::create_account(
-            payer.key,
-            answer_info.key,
-            lamports,
-            EncumbranceAnswer::SPACE as u64,
-            program_id,
-        ),
-        &[payer.clone(), answer_info.clone(), system.clone()],
-        &[&encumbrance_answer_signer_seeds(
-            seed_prefix,
-            token_id,
-            &intent_seed,
-            &bump_seed,
-        )],
+    let seeds = encumbrance_answer_signer_seeds(seed_prefix, token_id, &intent_seed, &bump_seed);
+    kargain_account_load::create_pda(
+        program_id,
+        payer,
+        answer_info,
+        system,
+        EncumbranceAnswer::SPACE,
+        &expected,
+        &seeds,
     )?;
     let rec = EncumbranceAnswer {
         discriminator: ENCUMBRANCE_ANSWER_DISCRIMINATOR,
@@ -202,8 +206,14 @@ pub fn open_obligation<'a>(
 ) -> ProgramResult {
     require_valid_seed_prefix(seed_prefix).map_err(into_pe)?;
     // Fail closed before any create: either occupied slot refuses the whole open.
-    require_answer_slot_free(leave_info)?;
-    require_answer_slot_free(open_info)?;
+    let (leave_key, _) =
+        derive_encumbrance_answer_pda(program_id, seed_prefix, token_id, INTENT_LEAVE_CHAIN)
+            .map_err(into_pe)?;
+    let (open_key, _) =
+        derive_encumbrance_answer_pda(program_id, seed_prefix, token_id, INTENT_OPEN_CONSIGNMENT)
+            .map_err(into_pe)?;
+    require_answer_slot_free(leave_info, &leave_key)?;
+    require_answer_slot_free(open_info, &open_key)?;
     let funder = payer.key.to_bytes();
     create_answer_pda(
         program_id,
@@ -237,27 +247,14 @@ fn verify_answer_for_close(
 ) -> Result<[u8; 32], ProgramError> {
     let (expected, _) =
         derive_encumbrance_answer_pda(program_id, seed_prefix, token_id, intent).map_err(into_pe)?;
-    if answer_info.key != &expected {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if answer_info.data_is_empty() {
-        return Err(ProgramError::UninitializedAccount);
-    }
-    if answer_info.owner != program_id {
-        return Err(ProgramError::IncorrectProgramId);
-    }
-    let data = answer_info.try_borrow_data()?;
-    if data.len() < EncumbranceAnswer::SPACE {
-        return Err(ProgramError::InvalidAccountData);
-    }
-    let rec = EncumbranceAnswer::try_from_slice(&data[..EncumbranceAnswer::SPACE])
-        .map_err(|_| ProgramError::InvalidAccountData)?;
-    if rec.discriminator != ENCUMBRANCE_ANSWER_DISCRIMINATOR {
-        return Err(ProgramError::InvalidAccountData);
-    }
-    if &rec.token_id != token_id || rec.intent != intent {
-        return Err(ProgramError::InvalidAccountData);
-    }
+    let rec = kargain_account_load::load_space::<EncumbranceAnswer>(
+        answer_info,
+        program_id,
+        &expected,
+        &ENCUMBRANCE_ANSWER_DISCRIMINATOR,
+        EncumbranceAnswer::SPACE,
+        |r| &r.token_id == token_id && r.intent == intent,
+    )?;
     Ok(rec.funder)
 }
 
@@ -523,8 +520,31 @@ mod tests {
             0,
         );
         assert_eq!(
-            require_answer_slot_free(&info),
-            Err(ProgramError::AccountAlreadyInitialized)
+            require_answer_slot_free(&info, &key),
+            Err(ProgramError::IncorrectProgramId)
+        );
+    }
+
+    #[test]
+    fn wrong_answer_key_is_invalid_seeds() {
+        let key = Pubkey::new_unique();
+        let derived = Pubkey::new_unique();
+        let owner = system_program::ID;
+        let mut lamports = 0u64;
+        let mut data = vec![];
+        let info = AccountInfo::new(
+            &key,
+            false,
+            true,
+            &mut lamports,
+            &mut data,
+            &owner,
+            false,
+            0,
+        );
+        assert_eq!(
+            require_answer_slot_free(&info, &derived),
+            Err(ProgramError::InvalidSeeds)
         );
     }
 
@@ -544,7 +564,7 @@ mod tests {
             false,
             0,
         );
-        assert!(require_answer_slot_free(&info).is_ok());
+        assert!(require_answer_slot_free(&info, &key).is_ok());
     }
 
     /// Plant: fill+assign without realloc leaves non-empty zeros under system —

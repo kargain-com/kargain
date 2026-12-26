@@ -1468,6 +1468,34 @@
       "goldenHex": "1cc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
     },
     {
+      "program": "kar-fixed-price",
+      "enum": "FixedPriceIx",
+      "index": 29,
+      "name": "BuyWithLimit",
+      "fields": [
+        {
+          "name": "token_id",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "settlement_asset",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "max_amount",
+          "type": "u64"
+        }
+      ],
+      "sample": {
+        "max_amount": "1000000",
+        "settlement_asset": "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+        "token_id": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"
+      },
+      "goldenHex": "1dc1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c240420f0000000000"
+    },
+    {
       "program": "kar-ascending",
       "enum": "AscendingIx",
       "index": 0,

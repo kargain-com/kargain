@@ -2,11 +2,11 @@
 
 use kargain_errors::KargainError;
 use kar_pro_staking::prove_active_verifier;
-use solana_program::pubkey::Pubkey;
+use solana_program::{account_info::AccountInfo, pubkey::Pubkey};
 
 use crate::state::Status;
 
-/// Pure verify gate (host + on-chain). Stake proof supplied by caller.
+/// On-chain verify gate after the stake account has been loaded.
 pub fn check_verify_passport(
     asset_exists: bool,
     custody_locked: bool,
@@ -14,9 +14,31 @@ pub fn check_verify_passport(
     status: Status,
     asset_owner: &Pubkey,
     verifier: &Pubkey,
-    stake_data: Option<&[u8]>,
-    stake_owned_by_staking: bool,
-    stake_key: Option<&Pubkey>,
+) -> Result<(), KargainError> {
+    if !asset_exists || burned {
+        return Err(KargainError::NonexistentToken);
+    }
+    if custody_locked {
+        return Err(KargainError::PassportBridgedAway);
+    }
+    if asset_owner == verifier {
+        return Err(KargainError::CannotSelfVerify);
+    }
+    if status != Status::Unverified {
+        return Err(KargainError::InvalidStatus);
+    }
+    Ok(())
+}
+
+/// Host verify gate: stake proof from the owner, then the same status checks.
+pub fn check_verify_passport_with_stake(
+    asset_exists: bool,
+    custody_locked: bool,
+    burned: bool,
+    status: Status,
+    asset_owner: &Pubkey,
+    verifier: &Pubkey,
+    stake: &AccountInfo,
     staking_program: &Pubkey,
 ) -> Result<(), KargainError> {
     if !asset_exists || burned {
@@ -26,20 +48,15 @@ pub fn check_verify_passport(
         return Err(KargainError::PassportBridgedAway);
     }
     let verifier_bytes = verifier.to_bytes();
-    prove_active_verifier(
-        stake_data,
-        &verifier_bytes,
-        stake_owned_by_staking,
-        stake_key,
-        staking_program,
-    )?;
-    if asset_owner == verifier {
-        return Err(KargainError::CannotSelfVerify);
-    }
-    if status != Status::Unverified {
-        return Err(KargainError::InvalidStatus);
-    }
-    Ok(())
+    prove_active_verifier(stake, &verifier_bytes, staking_program)?;
+    check_verify_passport(
+        asset_exists,
+        custody_locked,
+        burned,
+        status,
+        asset_owner,
+        verifier,
+    )
 }
 
 #[cfg(test)]
@@ -61,6 +78,35 @@ mod tests {
         .unwrap()
     }
 
+    struct StakeSlot {
+        key: Pubkey,
+        owner: Pubkey,
+        lamports: u64,
+        data: Vec<u8>,
+    }
+
+    fn stake_info<'a>(slot: &'a mut StakeSlot) -> AccountInfo<'a> {
+        AccountInfo::new(
+            &slot.key,
+            false,
+            false,
+            &mut slot.lamports,
+            slot.data.as_mut_slice(),
+            &slot.owner,
+            false,
+            0,
+        )
+    }
+
+    fn owned_stake(staking: Pubkey, key: Pubkey, data: Vec<u8>) -> StakeSlot {
+        StakeSlot {
+            key,
+            owner: staking,
+            lamports: 1,
+            data,
+        }
+    }
+
     #[test]
     fn happy_path() {
         let staking = Pubkey::new_unique();
@@ -69,16 +115,15 @@ mod tests {
         let w = verifier.to_bytes();
         let data = active_stake(w);
         let (key, _) = stake_pda(&staking, &w);
-        assert!(check_verify_passport(
+        let mut slot = owned_stake(staking, key, data);
+        assert!(check_verify_passport_with_stake(
             true,
             false,
             false,
             Status::Unverified,
             &owner,
             &verifier,
-            Some(&data),
-            true,
-            Some(&key),
+            &stake_info(&mut slot),
             &staking,
         )
         .is_ok());
@@ -91,17 +136,16 @@ mod tests {
         let w = verifier.to_bytes();
         let data = active_stake(w);
         let (key, _) = stake_pda(&staking, &w);
+        let mut slot = owned_stake(staking, key, data);
         assert_eq!(
-            check_verify_passport(
+            check_verify_passport_with_stake(
                 true,
                 false,
                 false,
                 Status::Unverified,
                 &verifier,
                 &verifier,
-                Some(&data),
-                true,
-                Some(&key),
+                &stake_info(&mut slot),
                 &staking,
             ),
             Err(KargainError::CannotSelfVerify)
@@ -116,17 +160,21 @@ mod tests {
         let w = verifier.to_bytes();
         let data = active_stake(w);
         let (key, _) = stake_pda(&staking, &w);
+        let mut slot = StakeSlot {
+            key,
+            owner: Pubkey::new_unique(),
+            lamports: 1,
+            data,
+        };
         assert_eq!(
-            check_verify_passport(
+            check_verify_passport_with_stake(
                 true,
                 false,
                 false,
                 Status::Unverified,
                 &owner,
                 &verifier,
-                Some(&data),
-                false,
-                Some(&key),
+                &stake_info(&mut slot),
                 &staking,
             ),
             Err(KargainError::SourceUnanswerable)
@@ -141,17 +189,16 @@ mod tests {
         let w = verifier.to_bytes();
         let data = active_stake(w);
         let wrong = Pubkey::new_unique();
+        let mut slot = owned_stake(staking, wrong, data);
         assert_eq!(
-            check_verify_passport(
+            check_verify_passport_with_stake(
                 true,
                 false,
                 false,
                 Status::Unverified,
                 &owner,
                 &verifier,
-                Some(&data),
-                true,
-                Some(&wrong),
+                &stake_info(&mut slot),
                 &staking,
             ),
             Err(KargainError::SourceUnanswerable)
@@ -176,17 +223,16 @@ mod tests {
         })
         .unwrap();
         let (key, _) = stake_pda(&staking, &w);
+        let mut slot = owned_stake(staking, key, data);
         assert_eq!(
-            check_verify_passport(
+            check_verify_passport_with_stake(
                 true,
                 false,
                 false,
                 Status::Unverified,
                 &owner,
                 &verifier,
-                Some(&data),
-                true,
-                Some(&key),
+                &stake_info(&mut slot),
                 &staking,
             ),
             Err(KargainError::NotActiveVerifier)
@@ -201,17 +247,16 @@ mod tests {
         let w = verifier.to_bytes();
         let data = active_stake(w);
         let (key, _) = stake_pda(&staking, &w);
+        let mut slot = owned_stake(staking, key, data);
         assert_eq!(
-            check_verify_passport(
+            check_verify_passport_with_stake(
                 true,
                 false,
                 false,
                 Status::Verified,
                 &owner,
                 &verifier,
-                Some(&data),
-                true,
-                Some(&key),
+                &stake_info(&mut slot),
                 &staking,
             ),
             Err(KargainError::InvalidStatus)
@@ -236,32 +281,30 @@ mod tests {
         })
         .unwrap();
         let (key, _) = stake_pda(&staking, &w);
+        let mut slot = owned_stake(staking, key, inactive);
         assert_eq!(
-            check_verify_passport(
+            check_verify_passport_with_stake(
                 true,
                 false,
                 false,
                 Status::Unverified,
                 &owner,
                 &verifier,
-                Some(&inactive),
-                true,
-                Some(&key),
+                &stake_info(&mut slot),
                 &staking,
             ),
             Err(KargainError::NotActiveVerifier)
         );
         let active = active_stake(w);
-        assert!(check_verify_passport(
+        let mut slot = owned_stake(staking, key, active);
+        assert!(check_verify_passport_with_stake(
             true,
             false,
             false,
             Status::Unverified,
             &owner,
             &verifier,
-            Some(&active),
-            true,
-            Some(&key),
+            &stake_info(&mut slot),
             &staking,
         )
         .is_ok());

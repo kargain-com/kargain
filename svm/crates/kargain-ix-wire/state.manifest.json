@@ -800,6 +800,500 @@
       },
       "goldenHex": "6b705f686f6c6400f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f280841e0000000000800e80690000000060e31600000000000000a5186a00000000803a090000000000ff",
       "modelledByteLength": 114
+    },
+    {
+      "id": "kar-fixed-price/PaymentTokenRecord",
+      "program": "kar-fixed-price",
+      "goldenByteLength": 115,
+      "discriminatorHex": "6b705f6670746b00",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "mint",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "enabled",
+          "type": "bool"
+        },
+        {
+          "name": "decimals",
+          "type": "u8"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        },
+        {
+          "name": "price_program",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "feed_id",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "staleness_tolerance",
+          "type": "u32"
+        },
+        {
+          "name": "max_confidence_bps",
+          "type": "u32"
+        }
+      ],
+      "sample": {
+        "bump": 254,
+        "decimals": 6,
+        "discriminator": "6b705f6670746b00",
+        "enabled": true,
+        "feed_id": "0000000000000000000000000000000000000000000000000000000000000000",
+        "max_confidence_bps": 0,
+        "mint": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "price_program": "0000000000000000000000000000000000000000000000000000000000000000",
+        "staleness_tolerance": 0
+      },
+      "goldenHex": "6b705f6670746b00b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b10106fe000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "modelledByteLength": 115
+    },
+    {
+      "id": "kar-ascending/PaymentTokenRecord",
+      "program": "kar-ascending",
+      "goldenByteLength": 43,
+      "discriminatorHex": "6b705f6170746b00",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "mint",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "enabled",
+          "type": "bool"
+        },
+        {
+          "name": "decimals",
+          "type": "u8"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "bump": 253,
+        "decimals": 6,
+        "discriminator": "6b705f6170746b00",
+        "enabled": true,
+        "mint": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+      },
+      "goldenHex": "6b705f6170746b00b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b20106fd",
+      "modelledByteLength": 43
+    },
+    {
+      "id": "kar-fixed-price/SettlementNoteRecord",
+      "program": "kar-fixed-price",
+      "goldenByteLength": 301,
+      "discriminatorHex": "6b705f66706e7400",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "token_id",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "note_len",
+          "type": "u32"
+        },
+        {
+          "name": "note",
+          "type": "fixed_bytes",
+          "len": 256
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "bump": 252,
+        "discriminator": "6b705f66706e7400",
+        "note": "6e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+        "note_len": 1,
+        "token_id": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3"
+      },
+      "goldenHex": "6b705f66706e7400b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3010000006e000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fc",
+      "modelledByteLength": 301
+    },
+    {
+      "id": "kargain-claimable-payouts/ClaimAccount",
+      "program": "kargain-claimable-payouts",
+      "goldenByteLength": 81,
+      "discriminatorHex": "6b705f636c6d0000",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "recipient",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "mint",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "amount",
+          "type": "u64"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "amount": "1000",
+        "bump": 251,
+        "discriminator": "6b705f636c6d0000",
+        "mint": "b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5",
+        "recipient": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4"
+      },
+      "goldenHex": "6b705f636c6d0000b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5e803000000000000fb",
+      "modelledByteLength": 81
+    },
+    {
+      "id": "kar-passport/PassportRecord",
+      "program": "kar-passport",
+      "goldenByteLength": 114,
+      "discriminatorHex": "6b705f7265630000",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "token_id",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "index",
+          "type": "u32"
+        },
+        {
+          "name": "timestamp",
+          "type": "u64"
+        },
+        {
+          "name": "author",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "record_type",
+          "type": "string"
+        },
+        {
+          "name": "description",
+          "type": "string"
+        },
+        {
+          "name": "evidence_cid",
+          "type": "string"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "author": "b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7",
+        "bump": 250,
+        "description": "ok",
+        "discriminator": "6b705f7265630000",
+        "evidence_cid": "bafy",
+        "index": 0,
+        "record_type": "attestation",
+        "timestamp": "1700000000",
+        "token_id": "b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6"
+      },
+      "goldenHex": "6b705f7265630000b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b6b60000000000f1536500000000b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b7b70b0000006174746573746174696f6e020000006f6b0400000062616679fa",
+      "modelledByteLength": 114
+    },
+    {
+      "id": "kar-gateway/GatewayConfig",
+      "program": "kar-gateway",
+      "goldenByteLength": 126,
+      "discriminatorHex": "67775f6366670000",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "authority",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "local_eid",
+          "type": "u32"
+        },
+        {
+          "name": "endpoint_program",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "passport_program",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "namespace",
+          "type": "u128"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        },
+        {
+          "name": "freeze_bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "authority": "b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8",
+        "bump": 249,
+        "discriminator": "67775f6366670000",
+        "endpoint_program": "b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9",
+        "freeze_bump": 248,
+        "local_eid": 40168,
+        "namespace": "2000040168",
+        "passport_program": "babababababababababababababababababababababababababababababababa"
+      },
+      "goldenHex": "67775f6366670000b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8b8e89c0000b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9b9babababababababababababababababababababababababababababababababae8303677000000000000000000000000f9f8",
+      "modelledByteLength": 126
+    },
+    {
+      "id": "kar-gateway/PeerConfig",
+      "program": "kar-gateway",
+      "goldenByteLength": 41,
+      "discriminatorHex": "706565725f636667",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "peer_address",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "bump": 247,
+        "discriminator": "706565725f636667",
+        "peer_address": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "goldenHex": "706565725f636667bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbf7",
+      "modelledByteLength": 41
+    },
+    {
+      "id": "kar-gateway/LzReceiveTypes",
+      "program": "kar-gateway",
+      "goldenByteLength": 73,
+      "discriminatorHex": "6c7a726376747970",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "store",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "alt",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "alt": "0000000000000000000000000000000000000000000000000000000000000000",
+        "bump": 246,
+        "discriminator": "6c7a726376747970",
+        "store": "bcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc"
+      },
+      "goldenHex": "6c7a726376747970bcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbcbc0000000000000000000000000000000000000000000000000000000000000000f6",
+      "modelledByteLength": 73
+    },
+    {
+      "id": "kar-pro-staking/StakingConfig",
+      "program": "kar-pro-staking",
+      "goldenByteLength": 97,
+      "discriminatorHex": "6b70735f63666700",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "authority",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "pass_program",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "min_stake_lamports",
+          "type": "u64"
+        },
+        {
+          "name": "min_stake_floor_lamports",
+          "type": "u64"
+        },
+        {
+          "name": "unbonding_period_secs",
+          "type": "u64"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "authority": "bdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbd",
+        "bump": 245,
+        "discriminator": "6b70735f63666700",
+        "min_stake_floor_lamports": "50000000",
+        "min_stake_lamports": "50000000",
+        "pass_program": "bebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebe",
+        "unbonding_period_secs": "1209600"
+      },
+      "goldenHex": "6b70735f63666700bdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbdbebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebebe80f0fa020000000080f0fa02000000000075120000000000f5",
+      "modelledByteLength": 97
+    },
+    {
+      "id": "kar-pro-pass/PassConfig",
+      "program": "kar-pro-pass",
+      "goldenByteLength": 73,
+      "discriminatorHex": "6b70705f63666700",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "authority",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "staking_program",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "authority": "bfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbf",
+        "bump": 244,
+        "discriminator": "6b70705f63666700",
+        "staking_program": "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0"
+      },
+      "goldenHex": "6b70705f63666700bfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfbfc0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0f4",
+      "modelledByteLength": 73
+    },
+    {
+      "id": "kar-pro-pass/PassMeta",
+      "program": "kar-pro-pass",
+      "goldenByteLength": 60,
+      "discriminatorHex": "6b70705f6d657461",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "holder",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "category",
+          "type": "u8"
+        },
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "metadata_uri",
+          "type": "string"
+        },
+        {
+          "name": "issued_at",
+          "type": "u64"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "bump": 243,
+        "category": 1,
+        "discriminator": "6b70705f6d657461",
+        "holder": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1",
+        "issued_at": "1700000000",
+        "metadata_uri": "u",
+        "name": "n"
+      },
+      "goldenHex": "6b70705f6d657461c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c101010000006e010000007500f1536500000000f3",
+      "modelledByteLength": 60
     }
   ]
 }

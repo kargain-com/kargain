@@ -1,0 +1,805 @@
+{
+  "version": 1,
+  "layouts": [
+    {
+      "id": "kar-passport/PassportState",
+      "program": "kar-passport",
+      "goldenByteLength": 256,
+      "discriminatorHex": "6b705f7374000000",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "token_id",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "status",
+          "type": "u8"
+        },
+        {
+          "name": "verifier",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "verified_at",
+          "type": "u64"
+        },
+        {
+          "name": "custody_locked",
+          "type": "bool"
+        },
+        {
+          "name": "burned",
+          "type": "bool"
+        },
+        {
+          "name": "record_count",
+          "type": "u32"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "bump": 255,
+        "burned": false,
+        "custody_locked": false,
+        "discriminator": "6b705f7374000000",
+        "record_count": 7,
+        "status": 1,
+        "token_id": "2222222222222222222222222222222222222222222222222222222222222222",
+        "verified_at": "1700000000",
+        "verifier": "3333333333333333333333333333333333333333333333333333333333333333"
+      },
+      "goldenHex": "6b705f7374000000222222222222222222222222222222222222222222222222222222222222222201333333333333333333333333333333333333333333333333333333333333333300f1536500000000000007000000ff000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "modelledByteLength": 88
+    },
+    {
+      "id": "kar-pro-staking/StakeAccount",
+      "program": "kar-pro-staking",
+      "goldenByteLength": 128,
+      "discriminatorHex": "6b70735f73746b00",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "wallet",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "amount",
+          "type": "u64"
+        },
+        {
+          "name": "staked_at",
+          "type": "u64"
+        },
+        {
+          "name": "active",
+          "type": "bool"
+        },
+        {
+          "name": "unlock_at",
+          "type": "u64"
+        },
+        {
+          "name": "verification_fee",
+          "type": "u64"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "active": true,
+        "amount": "500000000",
+        "bump": 254,
+        "discriminator": "6b70735f73746b00",
+        "staked_at": "1700000000",
+        "unlock_at": "0",
+        "verification_fee": "1000000",
+        "wallet": "4444444444444444444444444444444444444444444444444444444444444444"
+      },
+      "goldenHex": "6b70735f73746b0044444444444444444444444444444444444444444444444444444444444444440065cd1d0000000000f153650000000001000000000000000040420f0000000000fe000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "modelledByteLength": 74
+    },
+    {
+      "id": "kargain-bonded-challenge/ChallengeAccount",
+      "program": "kar-passport",
+      "goldenByteLength": 97,
+      "discriminatorHex": "6b705f63686c0000",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "subject_id",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "opened_at",
+          "type": "u64"
+        },
+        {
+          "name": "window_duration",
+          "type": "u64"
+        },
+        {
+          "name": "challenger",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "bond_amount",
+          "type": "u64"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "bond_amount": "10000000",
+        "bump": 253,
+        "challenger": "6666666666666666666666666666666666666666666666666666666666666666",
+        "discriminator": "6b705f63686c0000",
+        "opened_at": "1700000000",
+        "subject_id": "5555555555555555555555555555555555555555555555555555555555555555",
+        "window_duration": "1209600"
+      },
+      "goldenHex": "6b705f63686c0000555555555555555555555555555555555555555555555555555555555555555500f1536500000000007512000000000066666666666666666666666666666666666666666666666666666666666666668096980000000000fd",
+      "modelledByteLength": 97
+    },
+    {
+      "id": "kar-passport/PassportConfig",
+      "program": "kar-passport",
+      "goldenByteLength": 272,
+      "discriminatorHex": "6b705f6366670000",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "authority",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "namespace",
+          "type": "u128"
+        },
+        {
+          "name": "local_eid",
+          "type": "u32"
+        },
+        {
+          "name": "endpoint_program",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "dispute_deposit",
+          "type": "u64"
+        },
+        {
+          "name": "staking_program",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "bridge_gateway",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "forfeit_recipient",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "next_token_id",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "encumbrance_sources",
+          "type": "vec_encumbrance_source"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "authority": "1111111111111111111111111111111111111111111111111111111111111111",
+        "bridge_gateway": "4444444444444444444444444444444444444444444444444444444444444444",
+        "bump": 252,
+        "discriminator": "6b705f6366670000",
+        "dispute_deposit": "10000000",
+        "encumbrance_sources": [
+          {
+            "program_id": "7777777777777777777777777777777777777777777777777777777777777777",
+            "seed_prefix": "ans"
+          }
+        ],
+        "endpoint_program": "2222222222222222222222222222222222222222222222222222222222222222",
+        "forfeit_recipient": "5555555555555555555555555555555555555555555555555555555555555555",
+        "local_eid": 40168,
+        "namespace": "2000040168",
+        "next_token_id": "6666666666666666666666666666666666666666666666666666666666666666",
+        "staking_program": "3333333333333333333333333333333333333333333333333333333333333333"
+      },
+      "goldenHex": "6b705f63666700001111111111111111111111111111111111111111111111111111111111111111e8303677000000000000000000000000e89c000022222222222222222222222222222222222222222222222222222222222222228096980000000000333333333333333333333333333333333333333333333333333333333333333344444444444444444444444444444444444444444444444444444444444444445555555555555555555555555555555555555555555555555555555555555555666666666666666666666666666666666666666666666666666666666666666601000000777777777777777777777777777777777777777777777777777777777777777703000000616e73fc",
+      "modelledByteLength": 272
+    },
+    {
+      "id": "kargain-encumbrance/EncumbranceAnswer",
+      "program": "kargain-encumbrance",
+      "goldenByteLength": 74,
+      "discriminatorHex": "656e635f616e7300",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "token_id",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "intent",
+          "type": "u8"
+        },
+        {
+          "name": "allowed",
+          "type": "bool"
+        },
+        {
+          "name": "funder",
+          "type": "fixed_bytes",
+          "len": 32
+        }
+      ],
+      "sample": {
+        "allowed": false,
+        "discriminator": "656e635f616e7300",
+        "funder": "8888888888888888888888888888888888888888888888888888888888888888",
+        "intent": 0,
+        "token_id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "goldenHex": "656e635f616e7300aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa00008888888888888888888888888888888888888888888888888888888888888888",
+      "modelledByteLength": 74
+    },
+    {
+      "id": "kargain-consignment-base/PassportBinding",
+      "program": "kargain-consignment-base",
+      "goldenByteLength": 41,
+      "discriminatorHex": "6b705f7062696e64",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "passport_program",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "bump": 255,
+        "discriminator": "6b705f7062696e64",
+        "passport_program": "9999999999999999999999999999999999999999999999999999999999999999"
+      },
+      "goldenHex": "6b705f7062696e649999999999999999999999999999999999999999999999999999999999999999ff",
+      "modelledByteLength": 41
+    },
+    {
+      "id": "kargain-consignment-base/CommerceConfig",
+      "program": "kargain-consignment-base",
+      "goldenByteLength": 109,
+      "discriminatorHex": "6b705f6366670000",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "authority",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "platform_recipient",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "platform_fee_bps",
+          "type": "u16"
+        },
+        {
+          "name": "guardian",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "paused",
+          "type": "bool"
+        },
+        {
+          "name": "self_encumbrance_registered_retired",
+          "type": "bool"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "authority": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+        "bump": 250,
+        "discriminator": "6b705f6366670000",
+        "guardian": "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3",
+        "paused": false,
+        "platform_fee_bps": 10,
+        "platform_recipient": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+        "self_encumbrance_registered_retired": true
+      },
+      "goldenHex": "6b705f6366670000a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a20a00a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a30001fa",
+      "modelledByteLength": 109
+    },
+    {
+      "id": "kar-ascending/AscendingConfig",
+      "program": "kar-ascending",
+      "goldenByteLength": 190,
+      "discriminatorHex": "6b705f6173636667",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "authority",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "platform_recipient",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "platform_fee_bps",
+          "type": "u16"
+        },
+        {
+          "name": "guardian",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "paused",
+          "type": "bool"
+        },
+        {
+          "name": "self_encumbrance_registered_retired",
+          "type": "bool"
+        },
+        {
+          "name": "staking_program",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "forfeit_recipient",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "challenge_bond",
+          "type": "u64"
+        },
+        {
+          "name": "challenge_window",
+          "type": "u64"
+        },
+        {
+          "name": "challenge_configured",
+          "type": "bool"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "authority": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1",
+        "bump": 249,
+        "challenge_bond": "1000000",
+        "challenge_configured": true,
+        "challenge_window": "1209600",
+        "discriminator": "6b705f6173636667",
+        "forfeit_recipient": "b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5",
+        "guardian": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+        "paused": false,
+        "platform_fee_bps": 10,
+        "platform_recipient": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "self_encumbrance_registered_retired": true,
+        "staking_program": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4"
+      },
+      "goldenHex": "6b705f6173636667b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b20a00b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b30001b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b540420f0000000000007512000000000001f9",
+      "modelledByteLength": 190
+    },
+    {
+      "id": "kargain-consignment-base/ConsignmentRecord",
+      "program": "kargain-consignment-base",
+      "goldenByteLength": 201,
+      "discriminatorHex": "6b705f6373670000",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "token_id",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "seller",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "agent",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "asset",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "kind",
+          "type": "u8"
+        },
+        {
+          "name": "currency_code",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "floor",
+          "type": "u64"
+        },
+        {
+          "name": "form",
+          "type": "u8"
+        },
+        {
+          "name": "commission_bps",
+          "type": "u16"
+        },
+        {
+          "name": "platform_fee_bps",
+          "type": "u16"
+        },
+        {
+          "name": "price",
+          "type": "u64"
+        },
+        {
+          "name": "opened_at",
+          "type": "u64"
+        },
+        {
+          "name": "phase",
+          "type": "u8"
+        },
+        {
+          "name": "committed_not_offered",
+          "type": "bool"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "agent": "b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3",
+        "asset": "b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4",
+        "bump": 251,
+        "commission_bps": 0,
+        "committed_not_offered": false,
+        "currency_code": "b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5",
+        "discriminator": "6b705f6373670000",
+        "floor": 1000000,
+        "form": 0,
+        "kind": 0,
+        "opened_at": 1700000000,
+        "phase": 1,
+        "platform_fee_bps": 10,
+        "price": 1000000,
+        "seller": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "token_id": "b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1"
+      },
+      "goldenHex": "6b705f6373670000b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b3b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b4b400b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b540420f00000000000000000a0040420f000000000000f15365000000000100fb",
+      "modelledByteLength": 201
+    },
+    {
+      "id": "kargain-consignment-base/MandateRecord",
+      "program": "kargain-consignment-base",
+      "goldenByteLength": 158,
+      "discriminatorHex": "6b705f6d64740000",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "token_id",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "agent",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "expiry",
+          "type": "u64"
+        },
+        {
+          "name": "asset",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "kind",
+          "type": "u8"
+        },
+        {
+          "name": "currency_code",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "floor",
+          "type": "u64"
+        },
+        {
+          "name": "form",
+          "type": "u8"
+        },
+        {
+          "name": "commission_bps",
+          "type": "u16"
+        },
+        {
+          "name": "active",
+          "type": "bool"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "active": true,
+        "agent": "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2",
+        "asset": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+        "bump": 252,
+        "commission_bps": 250,
+        "currency_code": "c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4",
+        "discriminator": "6b705f6d64740000",
+        "expiry": 1800000000,
+        "floor": 500000,
+        "form": 1,
+        "kind": 1,
+        "token_id": "c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1"
+      },
+      "goldenHex": "6b705f6d64740000c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c1c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c200d2496b00000000c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c301c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c4c420a107000000000001fa0001fc",
+      "modelledByteLength": 158
+    },
+    {
+      "id": "kargain-consignment-base/RecallRecord",
+      "program": "kargain-consignment-base",
+      "goldenByteLength": 49,
+      "discriminatorHex": "6b705f72636c0000",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "token_id",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "requested_at",
+          "type": "u64"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "bump": 253,
+        "discriminator": "6b705f72636c0000",
+        "requested_at": 1750000000,
+        "token_id": "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1"
+      },
+      "goldenHex": "6b705f72636c0000d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d180e14e6800000000fd",
+      "modelledByteLength": 49
+    },
+    {
+      "id": "kar-ascending/AuctionTermsRecord",
+      "program": "kar-ascending",
+      "goldenByteLength": 123,
+      "discriminatorHex": "6b705f6175637400",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "token_id",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "duration",
+          "type": "u64"
+        },
+        {
+          "name": "ends_at",
+          "type": "u64"
+        },
+        {
+          "name": "extension_window",
+          "type": "u64"
+        },
+        {
+          "name": "protection_window",
+          "type": "u64"
+        },
+        {
+          "name": "abandonment_window",
+          "type": "u64"
+        },
+        {
+          "name": "min_increment_bps",
+          "type": "u16"
+        },
+        {
+          "name": "highest_bidder",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "highest_bid",
+          "type": "u64"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "abandonment_window": 604800,
+        "bump": 254,
+        "discriminator": "6b705f6175637400",
+        "duration": 86400,
+        "ends_at": 1760000000,
+        "extension_window": 600,
+        "highest_bid": 2000000,
+        "highest_bidder": "e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2",
+        "min_increment_bps": 100,
+        "protection_window": 1209600,
+        "token_id": "e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1"
+      },
+      "goldenHex": "6b705f6175637400e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e180510100000000000078e7680000000058020000000000000075120000000000803a0900000000006400e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e2e280841e0000000000fe",
+      "modelledByteLength": 123
+    },
+    {
+      "id": "kar-ascending/HoldRecord",
+      "program": "kar-ascending",
+      "goldenByteLength": 114,
+      "discriminatorHex": "6b705f686f6c6400",
+      "fields": [
+        {
+          "name": "discriminator",
+          "type": "fixed_bytes",
+          "len": 8
+        },
+        {
+          "name": "token_id",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "buyer",
+          "type": "fixed_bytes",
+          "len": 32
+        },
+        {
+          "name": "gross",
+          "type": "u64"
+        },
+        {
+          "name": "protection_ends_at",
+          "type": "u64"
+        },
+        {
+          "name": "frozen_remaining",
+          "type": "u64"
+        },
+        {
+          "name": "reversal_pending",
+          "type": "bool"
+        },
+        {
+          "name": "abandonment_deadline",
+          "type": "u64"
+        },
+        {
+          "name": "abandonment_window",
+          "type": "u64"
+        },
+        {
+          "name": "bump",
+          "type": "u8"
+        }
+      ],
+      "sample": {
+        "abandonment_deadline": 1780000000,
+        "abandonment_window": 604800,
+        "bump": 255,
+        "buyer": "f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2",
+        "discriminator": "6b705f686f6c6400",
+        "frozen_remaining": 1500000,
+        "gross": 2000000,
+        "protection_ends_at": 1770000000,
+        "reversal_pending": false,
+        "token_id": "f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1"
+      },
+      "goldenHex": "6b705f686f6c6400f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f2f280841e0000000000800e80690000000060e31600000000000000a5186a00000000803a090000000000ff",
+      "modelledByteLength": 114
+    }
+  ]
+}

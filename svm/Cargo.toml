@@ -16,6 +16,8 @@ members = [
   "crates/kargain-core-liveness",
   "crates/kargain-passport-asset",
   "crates/kargain-ix-wire",
+  "crates/kargain-account-load",
+  "crates/kargain-binding-table",
     "programs/kar-passport",
   "programs/kar-gateway",
   "programs/mock-staking",
@@ -58,3 +60,4 @@ kargain-config-pda = { path = "crates/kargain-config-pda" }
 kargain-freeze-pda = { path = "crates/kargain-freeze-pda" }
 kargain-core-liveness = { path = "crates/kargain-core-liveness" }
 kargain-passport-asset = { path = "crates/kargain-passport-asset" }
+kargain-account-load = { path = "crates/kargain-account-load" }

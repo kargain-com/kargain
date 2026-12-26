@@ -236,12 +236,12 @@ mod tests {
     }
 
     #[test]
-    fn census_is_one_hundred_four() {
+    fn census_is_one_hundred_five() {
         let m = build_manifest();
         assert_eq!(
             m.entries.len(),
-            104,
-            "ix census floor: 23+8+7+3+29+34 = 104"
+            105,
+            "ix census floor: 23+8+7+3+30+34 = 105"
         );
     }
 }

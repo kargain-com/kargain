@@ -22,8 +22,6 @@ use crate::seeds::{record_pda, RECORD_SEED};
 use crate::state::{
     PassportRecord, PassportState, PASSPORT_RECORD_DISCRIMINATOR,
 };
-use kar_pro_staking::prove_active_verifier;
-
 pub const RECORD_TYPE_DISCREPANCY: &str = "discrepancy";
 pub const RECORD_TYPE_ATTESTATION: &str = "attestation";
 pub const RECORD_TYPE_DISPUTE_WITHDRAWN: &str = "dispute_withdrawn";
@@ -69,24 +67,13 @@ pub fn check_append_attestation(
     burned: bool,
     custody_locked: bool,
     description: &str,
-    stake_data: Option<&[u8]>,
-    stake_owned_by_staking: bool,
-    stake_key: Option<&Pubkey>,
-    attester: &Pubkey,
-    staking_program: &Pubkey,
+    _attester: &Pubkey,
 ) -> Result<(), KargainError> {
     require_exists(asset_exists, burned)?;
     require_not_bridged_away(custody_locked)?;
     if description.is_empty() {
         return Err(KargainError::EmptyField);
     }
-    prove_active_verifier(
-        stake_data,
-        &attester.to_bytes(),
-        stake_owned_by_staking,
-        stake_key,
-        staking_program,
-    )?;
     Ok(())
 }
 
@@ -157,22 +144,15 @@ pub fn create_record_account<'info>(
     if record.key != &expected {
         return Err(ProgramError::InvalidSeeds);
     }
-    if record.lamports() != 0 {
-        return Err(ProgramError::AccountAlreadyInitialized);
-    }
-    let lamports = Rent::get()?.minimum_balance(encoded_len);
-    invoke_signed(
-        &system_instruction::create_account(
-            payer.key,
-            record.key,
-            lamports,
-            encoded_len as u64,
-            program_id,
-        ),
-        &[payer.clone(), record.clone(), system.clone()],
-        &[&[RECORD_SEED, token_id, &index.to_le_bytes(), &[record_bump]]],
-    )?;
-    Ok(())
+    kargain_account_load::create_pda(
+        program_id,
+        payer,
+        record,
+        system,
+        encoded_len,
+        &expected,
+        &[RECORD_SEED, token_id, &index.to_le_bytes(), &[record_bump]],
+    )
 }
 
 pub fn save_record(record_ai: &AccountInfo, encoded: &[u8]) -> ProgramResult {
@@ -239,7 +219,18 @@ pub fn append_record_checked<'info>(
     Ok(())
 }
 
-pub fn gate_and_read_owner(asset: &AccountInfo) -> Result<(bool, Pubkey), ProgramError> {
+pub fn gate_and_read_owner(
+    program_id: &Pubkey,
+    token_id: &[u8; 32],
+    asset: &AccountInfo,
+) -> Result<(bool, Pubkey), ProgramError> {
+    let (expected, _) = crate::seeds::asset_pda(program_id, token_id);
+    if asset.key != &expected {
+        return Err(ProgramError::InvalidSeeds);
+    }
+    if asset.owner != &mpl_core::ID {
+        return Err(ProgramError::IncorrectProgramId);
+    }
     let live = is_live_core_asset(asset);
     if !live {
         return Ok((false, Pubkey::default()));

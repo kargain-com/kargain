@@ -16,9 +16,9 @@ use kargain_bonded_challenge::{
     emit::{emit_challenge, ChallengeEmitter},
 };
 use kargain_claimable_payouts::{
-    claim_ata_pda, claim_pda, classify_spl_receive_reachability, escrow_pda, pay_spl,
+    claim_ata_pda, claim_pda, escrow_pda, pay_spl,
     require_admitted_spl_mint_account, require_full_delivery, spl_close_account_ix,
-    spl_token_account_amount, withdraw_claim, ClaimAccount, CLAIM_ATA_SEED, CLAIM_SEED, ESCROW_SEED,
+    withdraw_claim, ClaimAccount, CLAIM_ATA_SEED, CLAIM_SEED, ESCROW_SEED,
     SPL_TOKEN_ACCOUNT_LEN, PayoutAuthorities, PayoutLeg, SplReceiveReachability,
     verify_payout_recipient,
     emit::{emit_payout, PayoutEmitter},
@@ -29,7 +29,7 @@ use kargain_consignment_base::{
     passport_binding_pda, pause, refuse_set_price_terms_fixed, refuse_shared_open_path,
     require_agented_price_meets_floor, require_binding_uninitialised, require_bound_passport_program,
     require_config_authority, require_mandate_allows_open, require_not_paused,
-    require_passport_core_asset, has_transfer_delegate, require_transfer_delegate, revoke_mandate,
+    require_passport_core_asset, require_transfer_delegate, revoke_mandate,
     set_guardian, terminate_to_owner,
     transfer_custody_to_recipient, transfer_delegate_to_custody, transfer_owner_to_custody,
     transfer_owner_to_recipient, unpause, write_open, CloseReason, CommerceConfig, Compensation,
@@ -50,7 +50,6 @@ use kargain_events::generated;
 use kar_passport::may::{
     encumbrance_seed_prefix_for_source, require_verified_passport_status, resolve_may_accounts,
 };
-use kar_pro_staking::prove_active_verifier;
 use solana_program::{
     account_info::{next_account_info, AccountInfo},
     clock::Clock,
@@ -445,9 +444,15 @@ fn into_pe(e: KargainError) -> ProgramError {
     ProgramError::Custom(u32::from(e))
 }
 
-fn load_asc_config(info: &AccountInfo) -> Result<AscendingConfig, ProgramError> {
-    AscendingConfig::try_from_slice(&info.try_borrow_data()?)
-        .map_err(|_| ProgramError::InvalidAccountData)
+fn load_asc_config(program_id: &Pubkey, info: &AccountInfo) -> Result<AscendingConfig, ProgramError> {
+    let (expected, _) = config_pda(program_id);
+    kargain_account_load::load(
+        info,
+        program_id,
+        &expected,
+        &ASC_CONFIG_DISC,
+        |_| true,
+    )
 }
 
 fn save_asc_config(info: &AccountInfo, cfg: &AscendingConfig) -> ProgramResult {
@@ -457,9 +462,19 @@ fn save_asc_config(info: &AccountInfo, cfg: &AscendingConfig) -> ProgramResult {
     Ok(())
 }
 
-fn load_consignment(info: &AccountInfo) -> Result<ConsignmentRecord, ProgramError> {
-    ConsignmentRecord::try_from_slice(&info.try_borrow_data()?)
-        .map_err(|_| ProgramError::InvalidAccountData)
+fn load_consignment(
+    program_id: &Pubkey,
+    info: &AccountInfo,
+    token_id: &[u8; 32],
+) -> Result<ConsignmentRecord, ProgramError> {
+    let (expected, _) = consignment_pda(program_id, token_id);
+    kargain_account_load::load(
+        info,
+        program_id,
+        &expected,
+        &kargain_consignment_base::CONSIGNMENT_DISCRIMINATOR,
+        |c: &ConsignmentRecord| &c.token_id == token_id,
+    )
 }
 
 fn save_consignment(info: &AccountInfo, c: &ConsignmentRecord) -> ProgramResult {
@@ -469,9 +484,19 @@ fn save_consignment(info: &AccountInfo, c: &ConsignmentRecord) -> ProgramResult 
     Ok(())
 }
 
-fn load_auction(info: &AccountInfo) -> Result<AuctionTermsRecord, ProgramError> {
-    AuctionTermsRecord::try_from_slice(&info.try_borrow_data()?)
-        .map_err(|_| ProgramError::InvalidAccountData)
+fn load_auction(
+    program_id: &Pubkey,
+    info: &AccountInfo,
+    token_id: &[u8; 32],
+) -> Result<AuctionTermsRecord, ProgramError> {
+    let (expected, _) = auction_pda(program_id, token_id);
+    kargain_account_load::load(
+        info,
+        program_id,
+        &expected,
+        &AUCTION_DISC,
+        |a: &AuctionTermsRecord| &a.token_id == token_id,
+    )
 }
 
 fn save_auction(info: &AccountInfo, a: &AuctionTermsRecord) -> ProgramResult {
@@ -481,9 +506,80 @@ fn save_auction(info: &AccountInfo, a: &AuctionTermsRecord) -> ProgramResult {
     Ok(())
 }
 
-fn load_hold(info: &AccountInfo) -> Result<HoldRecord, ProgramError> {
-    HoldRecord::try_from_slice(&info.try_borrow_data()?)
-        .map_err(|_| ProgramError::InvalidAccountData)
+fn load_hold(
+    program_id: &Pubkey,
+    info: &AccountInfo,
+    token_id: &[u8; 32],
+) -> Result<HoldRecord, ProgramError> {
+    let (expected, _) = hold_pda(program_id, token_id);
+    kargain_account_load::load(
+        info,
+        program_id,
+        &expected,
+        &HOLD_DISC,
+        |h: &HoldRecord| &h.token_id == token_id,
+    )
+}
+
+fn load_mandate(
+    program_id: &Pubkey,
+    info: &AccountInfo,
+    token_id: &[u8; 32],
+) -> Result<MandateRecord, ProgramError> {
+    let (expected, _) = mandate_pda(program_id, token_id);
+    kargain_account_load::load(
+        info,
+        program_id,
+        &expected,
+        &kargain_consignment_base::MANDATE_DISCRIMINATOR,
+        |m: &MandateRecord| &m.token_id == token_id,
+    )
+}
+
+fn load_payment_token(
+    program_id: &Pubkey,
+    info: &AccountInfo,
+    mint: &[u8; 32],
+) -> Result<PaymentTokenRecord, ProgramError> {
+    let (expected, _) = payment_token_pda(program_id, mint);
+    kargain_account_load::load(
+        info,
+        program_id,
+        &expected,
+        &PAYMENT_TOKEN_DISC,
+        |r: &PaymentTokenRecord| &r.mint == mint,
+    )
+}
+
+fn load_challenge(
+    program_id: &Pubkey,
+    info: &AccountInfo,
+    token_id: &[u8; 32],
+) -> Result<ChallengeAccount, ProgramError> {
+    let (expected, _) = challenge_pda(program_id, token_id);
+    kargain_account_load::load(
+        info,
+        program_id,
+        &expected,
+        &kargain_bonded_challenge::CHALLENGE_ACCOUNT_DISCRIMINATOR,
+        |c: &ChallengeAccount| &c.subject_id == token_id,
+    )
+}
+
+fn load_claim(
+    program_id: &Pubkey,
+    info: &AccountInfo,
+    recipient: &Pubkey,
+    mint: &Pubkey,
+) -> Result<ClaimAccount, ProgramError> {
+    let (expected, _) = claim_pda(program_id, recipient, mint);
+    kargain_account_load::load(
+        info,
+        program_id,
+        &expected,
+        &kargain_claimable_payouts::CLAIM_ACCOUNT_DISCRIMINATOR,
+        |c: &ClaimAccount| c.recipient == recipient.to_bytes() && c.mint == mint.to_bytes(),
+    )
 }
 
 fn save_hold(info: &AccountInfo, h: &HoldRecord) -> ProgramResult {
@@ -523,10 +619,11 @@ fn bind_passport_program(program_id: &Pubkey, accounts: &[AccountInfo]) -> Progr
     let passport_program = next_account_info(iter)?;
     let system = next_account_info(iter)?;
     let payer = next_account_info(iter)?;
+    kargain_account_load::require_system(system)?;
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    let cfg = load_asc_config(config)?;
+    let cfg = load_asc_config(program_id, config)?;
     require_config_authority(authority, config, program_id, &cfg.authority)?;
     if !passport_program.executable {
         return Err(ProgramError::InvalidAccountData);
@@ -535,10 +632,7 @@ fn bind_passport_program(program_id: &Pubkey, accounts: &[AccountInfo]) -> Progr
     if binding.key != &key {
         return Err(ProgramError::InvalidSeeds);
     }
-    require_binding_uninitialised(binding)?;
-    if !binding.data_is_empty() {
-        return Err(ProgramError::AccountAlreadyInitialized);
-    }
+    require_binding_uninitialised(program_id, binding)?;
     create_pda(
         program_id,
         payer,
@@ -562,19 +656,9 @@ fn create_pda<'a>(
     space: usize,
     seeds: &[&[u8]],
 ) -> ProgramResult {
-    let rent = Rent::get()?;
-    let lamports = rent.minimum_balance(space);
-    invoke_signed(
-        &system_instruction::create_account(
-            payer.key,
-            account.key,
-            lamports,
-            space as u64,
-            program_id,
-        ),
-        &[payer.clone(), account.clone(), system.clone()],
-        &[seeds],
-    )
+    let derived = Pubkey::create_program_address(seeds, program_id)
+        .map_err(|_| ProgramError::InvalidSeeds)?;
+    kargain_account_load::create_pda(program_id, payer, account, system, space, &derived, seeds)
 }
 
 fn close_pda(account: &AccountInfo, recipient: &AccountInfo) -> ProgramResult {
@@ -631,13 +715,21 @@ fn require_payment_token_enabled(
     if info.key != &key {
         return Err(ProgramError::InvalidSeeds);
     }
-    if info.data_is_empty() {
-        return Err(into_pe(KargainError::PaymentTokenNotSupported));
-    }
-    let rec = PaymentTokenRecord::try_from_slice(&info.try_borrow_data()?)
-        .map_err(|_| ProgramError::InvalidAccountData)?;
-    if !rec.enabled || rec.mint != *asset_mint {
-        return Err(into_pe(KargainError::PaymentTokenNotSupported));
+    match kargain_account_load::load_or_absent::<PaymentTokenRecord>(
+        info,
+        program_id,
+        &key,
+        &PAYMENT_TOKEN_DISC,
+        |r| r.mint == *asset_mint,
+    )? {
+        kargain_account_load::Loaded::Nothing => {
+            return Err(into_pe(KargainError::PaymentTokenNotSupported));
+        }
+        kargain_account_load::Loaded::Record(rec) => {
+            if !rec.enabled || rec.mint != *asset_mint {
+                return Err(into_pe(KargainError::PaymentTokenNotSupported));
+            }
+        }
     }
     Ok(())
 }
@@ -647,20 +739,7 @@ fn require_active_verifier_account(
     runner: &[u8; 32],
     staking_program: &Pubkey,
 ) -> Result<(), ProgramError> {
-    let owned = stake_info.owner == staking_program;
-    if stake_info.data_is_empty() {
-        return prove_active_verifier(None, runner, owned, Some(stake_info.key), staking_program)
-            .map_err(into_pe);
-    }
-    let data = stake_info.try_borrow_data()?;
-    prove_active_verifier(
-        Some(data.as_ref()),
-        runner,
-        owned,
-        Some(stake_info.key),
-        staking_program,
-    )
-    .map_err(into_pe)
+    kar_pro_staking::prove_active_verifier_account(stake_info, runner, staking_program)
 }
 
 fn require_auction_open_params(
@@ -703,11 +782,22 @@ fn is_binding(c: &ConsignmentRecord, hold_active: bool) -> bool {
     c.phase == Phase::Offered as u8 && c.committed_not_offered && !hold_active
 }
 
-fn hold_is_active(hold_info: &AccountInfo) -> Result<bool, ProgramError> {
-    if hold_info.data_is_empty() {
-        return Ok(false);
+fn hold_is_active(
+    program_id: &Pubkey,
+    hold_info: &AccountInfo,
+    token_id: &[u8; 32],
+) -> Result<bool, ProgramError> {
+    let (expected, _) = hold_pda(program_id, token_id);
+    match kargain_account_load::load_or_absent::<HoldRecord>(
+        hold_info,
+        program_id,
+        &expected,
+        &HOLD_DISC,
+        |h| &h.token_id == token_id,
+    )? {
+        kargain_account_load::Loaded::Nothing => Ok(false),
+        kargain_account_load::Loaded::Record(hold) => Ok(hold.is_active()),
     }
-    Ok(load_hold(hold_info)?.is_active())
 }
 
 fn ensure_consignment_account<'a>(
@@ -718,18 +808,24 @@ fn ensure_consignment_account<'a>(
     token_id: &[u8; 32],
 ) -> Result<u8, ProgramError> {
     let (key, bump) = consignment_pda(program_id, token_id);
-    if consignment.key != &key {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if consignment.data_is_empty() {
-        create_pda(
-            program_id,
-            payer,
-            consignment,
-            system,
-            ConsignmentRecord::SPACE,
-            &[CONSIGNMENT_SEED, token_id, &[bump]],
-        )?;
+    match kargain_account_load::load_or_absent::<ConsignmentRecord>(
+        consignment,
+        program_id,
+        &key,
+        &kargain_consignment_base::CONSIGNMENT_DISCRIMINATOR,
+        |c| &c.token_id == token_id,
+    )? {
+        kargain_account_load::Loaded::Nothing => {
+            create_pda(
+                program_id,
+                payer,
+                consignment,
+                system,
+                ConsignmentRecord::SPACE,
+                &[CONSIGNMENT_SEED, token_id, &[bump]],
+            )?;
+        }
+        kargain_account_load::Loaded::Record(_) => {}
     }
     Ok(bump)
 }
@@ -742,18 +838,18 @@ fn ensure_escrow<'a>(
     token_id: &[u8; 32],
 ) -> Result<u8, ProgramError> {
     let (key, bump) = escrow_pda(program_id, token_id);
-    if escrow.key != &key {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if escrow.data_is_empty() {
-        create_pda(
-            program_id,
-            payer,
-            escrow,
-            system,
-            1,
-            &[ESCROW_SEED, token_id, &[bump]],
-        )?;
+    match kargain_account_load::load_pda_owned_or_absent(escrow, program_id, &key)? {
+        kargain_account_load::Loaded::Nothing => {
+            create_pda(
+                program_id,
+                payer,
+                escrow,
+                system,
+                1,
+                &[ESCROW_SEED, token_id, &[bump]],
+            )?;
+        }
+        kargain_account_load::Loaded::Record(()) => {}
     }
     Ok(bump)
 }
@@ -770,14 +866,22 @@ fn apply_extension(auction: &mut AuctionTermsRecord, now: u64) {
     }
 }
 
-fn is_challenge_active(challenge_info: &AccountInfo) -> Result<bool, ProgramError> {
-    if challenge_info.data_is_empty() {
-        return Ok(false);
+fn is_challenge_active(
+    program_id: &Pubkey,
+    challenge_info: &AccountInfo,
+    token_id: &[u8; 32],
+) -> Result<bool, ProgramError> {
+    let (expected, _) = challenge_pda(program_id, token_id);
+    match kargain_account_load::load_or_absent::<ChallengeAccount>(
+        challenge_info,
+        program_id,
+        &expected,
+        &kargain_bonded_challenge::CHALLENGE_ACCOUNT_DISCRIMINATOR,
+        |c| &c.subject_id == token_id,
+    )? {
+        kargain_account_load::Loaded::Nothing => Ok(false),
+        kargain_account_load::Loaded::Record(account) => Ok(account.is_active()),
     }
-    let data = challenge_info.try_borrow_data()?;
-    Ok(ChallengeAccount::try_from_slice(&data)
-        .map_err(|_| ProgramError::InvalidAccountData)?
-        .is_active())
 }
 
 // ---- Challenge hooks ----
@@ -862,6 +966,7 @@ fn init_config(
     let guardian = next_account_info(iter)?;
     let forfeit = next_account_info(iter)?;
     let system = next_account_info(iter)?;
+    kargain_account_load::require_system(system)?;
     if !payer.is_signer || !authority.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
@@ -881,9 +986,6 @@ fn init_config(
     let (key, bump) = config_pda(program_id);
     if config.key != &key {
         return Err(ProgramError::InvalidSeeds);
-    }
-    if !config.data_is_empty() {
-        return Err(ProgramError::AccountAlreadyInitialized);
     }
     create_pda(
         program_id,
@@ -978,6 +1080,7 @@ fn grant(
     let custody = next_account_info(iter)?;
     let system = next_account_info(iter)?;
     let payer = next_account_info(iter)?;
+    kargain_account_load::require_system(system)?;
     if !owner.is_signer || !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
@@ -988,16 +1091,12 @@ fn grant(
     if custody.key != &cust_key {
         return Err(ProgramError::InvalidSeeds);
     }
-    let asset_data = asset_info.try_borrow_data()?;
-    let transfer_delegate_ok = has_transfer_delegate(&asset_data, &cust_key)?;
-    drop(asset_data);
-    let is_live = consignment_account_is_live(consignment_info)?;
+    let transfer_delegate_ok =
+        kargain_account_load::core_has_transfer_delegate(asset_info, &cust_key)?;
+    let is_live = consignment_account_is_live(program_id, consignment_info, &token_id)?;
     let denom = parse_denom(denom_kind, currency_code)?;
     let comp = parse_comp(form, commission_bps)?;
     let (mkey, mbump) = mandate_pda(program_id, &token_id);
-    if mandate_info.key != &mkey {
-        return Err(ProgramError::InvalidSeeds);
-    }
     let record = grant_mandate(
         token_id,
         &owner_pk.to_bytes(),
@@ -1013,15 +1112,24 @@ fn grant(
         mbump,
     )
     .map_err(into_pe)?;
-    if mandate_info.data_is_empty() {
-        create_pda(
-            program_id,
-            payer,
-            mandate_info,
-            system,
-            MandateRecord::SPACE,
-            &[MANDATE_SEED, &token_id, &[mbump]],
-        )?;
+    match kargain_account_load::load_or_absent::<MandateRecord>(
+        mandate_info,
+        program_id,
+        &mkey,
+        &kargain_consignment_base::MANDATE_DISCRIMINATOR,
+        |m| m.token_id == token_id,
+    )? {
+        kargain_account_load::Loaded::Nothing => {
+            create_pda(
+                program_id,
+                payer,
+                mandate_info,
+                system,
+                MandateRecord::SPACE,
+                &[MANDATE_SEED, &token_id, &[mbump]],
+            )?;
+        }
+        kargain_account_load::Loaded::Record(_) => {}
     }
     let mut data = mandate_info.try_borrow_mut_data()?;
     record
@@ -1056,11 +1164,8 @@ fn revoke(program_id: &Pubkey, accounts: &[AccountInfo], token_id: [u8; 32]) -> 
     let passport_program = require_bound_passport_program(program_id, binding)?;
     require_passport_core_asset(&passport_program, &token_id, asset_info)?;
     let owner_pk = core_asset_owner(asset_info)?;
-    let m = {
-        let data = mandate_info.try_borrow_data()?;
-        MandateRecord::try_from_slice(&data).map_err(|_| ProgramError::InvalidAccountData)?
-    };
-    let is_live = consignment_account_is_live(consignment_info)?;
+    let m = load_mandate(program_id, mandate_info, &token_id)?;
+    let is_live = consignment_account_is_live(program_id, consignment_info, &token_id)?;
     revoke_mandate(&m, &owner_pk.to_bytes(), &owner.key.to_bytes(), is_live).map_err(into_pe)?;
     let prior_agent = m.agent;
     let mut cleared = m;
@@ -1092,18 +1197,24 @@ fn write_auction_terms<'a>(
     protection_window: u64,
 ) -> ProgramResult {
     let (akey, abump) = auction_pda(program_id, &token_id);
-    if auction_info.key != &akey {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if auction_info.data_is_empty() {
-        create_pda(
-            program_id,
-            payer,
-            auction_info,
-            system,
-            AuctionTermsRecord::SPACE,
-            &[AUCTION_SEED, &token_id, &[abump]],
-        )?;
+    match kargain_account_load::load_or_absent::<AuctionTermsRecord>(
+        auction_info,
+        program_id,
+        &akey,
+        &AUCTION_DISC,
+        |a| a.token_id == token_id,
+    )? {
+        kargain_account_load::Loaded::Nothing => {
+            create_pda(
+                program_id,
+                payer,
+                auction_info,
+                system,
+                AuctionTermsRecord::SPACE,
+                &[AUCTION_SEED, &token_id, &[abump]],
+            )?;
+        }
+        kargain_account_load::Loaded::Record(_) => {}
     }
     let rec = AuctionTermsRecord {
         discriminator: AUCTION_DISC,
@@ -1136,7 +1247,7 @@ fn open_ascending_direct(
     if !seller.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    let cfg = load_asc_config(config)?;
+    let cfg = load_asc_config(program_id, config)?;
     require_not_paused(&cfg.as_commerce_config()).map_err(into_pe)?;
 
     let payment_tok = if asset_mint != [0u8; 32] {
@@ -1181,19 +1292,23 @@ fn open_ascending_direct(
     let stake_answer = next_account_info(iter)?;
     let staking_program = next_account_info(iter)?;
     let auction_info = next_account_info(iter)?;
+    kargain_account_load::require_system(system)?;
+    kargain_account_load::require_exec(core_program, &kargain_account_load::CORE_PROGRAM_ID)?;
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    if staking_program.key.to_bytes() != cfg.staking_program {
-        return Err(ProgramError::InvalidAccountData);
-    }
+    kargain_account_load::require_exec(
+        staking_program,
+        &Pubkey::new_from_array(cfg.staking_program),
+    )?;
     require_active_verifier_account(stake_answer, &seller.key.to_bytes(), staking_program.key)?;
 
-    let is_live = consignment_account_is_live(consignment)?;
+    let is_live = consignment_account_is_live(program_id, consignment, &token_id)?;
     if is_live {
         return Err(into_pe(KargainError::LiveConsignment));
     }
 
+    require_passport_core_asset(&passport_program, &token_id, asset_info)?;
     let owner_pk = core_asset_owner(asset_info)?;
     if owner_pk != *seller.key {
         return Err(into_pe(KargainError::NotPassportOwner));
@@ -1267,12 +1382,9 @@ fn open_ascending_from_mandate(
     if !agent.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    let cfg = load_asc_config(config)?;
+    let cfg = load_asc_config(program_id, config)?;
     require_not_paused(&cfg.as_commerce_config()).map_err(into_pe)?;
-    let m = {
-        let data = mandate_info.try_borrow_data()?;
-        MandateRecord::try_from_slice(&data).map_err(|_| ProgramError::InvalidAccountData)?
-    };
+    let m = load_mandate(program_id, mandate_info, &token_id)?;
     let now = Clock::get()?.unix_timestamp as u64;
     require_mandate_allows_open(&m, &asset_denom(), now).map_err(into_pe)?;
     if m.denomination.kind != DenominationKind::Asset as u8 {
@@ -1324,15 +1436,18 @@ fn open_ascending_from_mandate(
     let stake_answer = next_account_info(iter)?;
     let staking_program = next_account_info(iter)?;
     let auction_info = next_account_info(iter)?;
+    kargain_account_load::require_system(system)?;
+    kargain_account_load::require_exec(core_program, &kargain_account_load::CORE_PROGRAM_ID)?;
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    if staking_program.key.to_bytes() != cfg.staking_program {
-        return Err(ProgramError::InvalidAccountData);
-    }
+    kargain_account_load::require_exec(
+        staking_program,
+        &Pubkey::new_from_array(cfg.staking_program),
+    )?;
     require_active_verifier_account(stake_answer, &agent.key.to_bytes(), staking_program.key)?;
 
-    let is_live = consignment_account_is_live(consignment)?;
+    let is_live = consignment_account_is_live(program_id, consignment, &token_id)?;
     if is_live {
         return Err(into_pe(KargainError::LiveConsignment));
     }
@@ -1340,6 +1455,7 @@ fn open_ascending_from_mandate(
     if custody.key != &cust_key {
         return Err(ProgramError::InvalidSeeds);
     }
+    require_passport_core_asset(&passport_program, &token_id, asset_info)?;
     require_transfer_delegate(asset_info, &cust_key)?;
     require_verified_passport_status(&passport_program, &token_id, passport_state)?;
     require_auction_open_params(reserve, duration, protection_window)?;
@@ -1413,19 +1529,20 @@ fn bid(
     let escrow = next_account_info(iter)?;
     let system = next_account_info(iter)?;
     let payer = next_account_info(iter)?;
+    kargain_account_load::require_system(system)?;
     if !bidder.is_signer || !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    let cfg = load_asc_config(config)?;
+    let cfg = load_asc_config(program_id, config)?;
     require_not_paused(&cfg.as_commerce_config()).map_err(into_pe)?;
-    if hold_is_active(hold_info)? {
+    if hold_is_active(program_id, hold_info, &token_id)? {
         return Err(into_pe(KargainError::SettlementPending));
     }
     let (ckey, _) = consignment_pda(program_id, &token_id);
     if consignment.key != &ckey {
         return Err(ProgramError::InvalidSeeds);
     }
-    let mut c = load_consignment(consignment)?;
+    let mut c = load_consignment(program_id, consignment, &token_id)?;
     let binding = is_binding(&c, false);
     if !c.is_offered_actionable() && !binding {
         return Err(into_pe(KargainError::NotOffered));
@@ -1440,7 +1557,7 @@ fn bid(
     if auction_info.key != &akey {
         return Err(ProgramError::InvalidSeeds);
     }
-    let mut auction = load_auction(auction_info)?;
+    let mut auction = load_auction(program_id, auction_info, &token_id)?;
     let now = Clock::get()?.unix_timestamp as u64;
     if auction.ends_at != 0 && now >= auction.ends_at {
         return Err(into_pe(KargainError::AuctionEnded));
@@ -1474,7 +1591,16 @@ fn bid(
         if mint.key.to_bytes() != c.asset {
             return Err(ProgramError::InvalidAccountData);
         }
-        let before = spl_token_account_amount(&escrow_ata.try_borrow_data()?).map_err(into_pe)?;
+        let token_program_id = kargain_account_load::bind_mint(mint, mint.key)?;
+        kargain_account_load::require_exec(token_program, &token_program_id)?;
+        kargain_account_load::bind_token_account(bidder_ata, &token_program_id, mint.key, bidder.key)?;
+        kargain_account_load::bind_escrow_token_account(
+            escrow_ata,
+            &token_program_id,
+            mint.key,
+            escrow.key,
+        )?;
+        let before = kargain_account_load::token_account_amount(escrow_ata)?;
         invoke(
             &spl_transfer(
                 token_program.key,
@@ -1490,7 +1616,7 @@ fn bid(
                 token_program.clone(),
             ],
         )?;
-        let after = spl_token_account_amount(&escrow_ata.try_borrow_data()?).map_err(into_pe)?;
+        let after = kargain_account_load::token_account_amount(escrow_ata)?;
         require_full_delivery(before, after, amount).map_err(into_pe)?;
         spl_ctx = Some((escrow_ata, mint, token_program));
     }
@@ -1576,6 +1702,8 @@ fn settle(program_id: &Pubkey, accounts: &[AccountInfo], token_id: [u8; 32]) -> 
     let core_program = next_account_info(iter)?;
     let answer_leave = next_account_info(iter)?;
     let answer_open = next_account_info(iter)?;
+    kargain_account_load::require_system(system)?;
+    kargain_account_load::require_exec(core_program, &kargain_account_load::CORE_PROGRAM_ID)?;
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
@@ -1583,8 +1711,8 @@ fn settle(program_id: &Pubkey, accounts: &[AccountInfo], token_id: [u8; 32]) -> 
     if consignment.key != &ckey {
         return Err(ProgramError::InvalidSeeds);
     }
-    let c = load_consignment(consignment)?;
-    if hold_is_active(hold_info)? {
+    let c = load_consignment(program_id, consignment, &token_id)?;
+    if hold_is_active(program_id, hold_info, &token_id)? {
         return Err(into_pe(KargainError::SettlementPending));
     }
     if !is_binding(&c, false) {
@@ -1594,7 +1722,7 @@ fn settle(program_id: &Pubkey, accounts: &[AccountInfo], token_id: [u8; 32]) -> 
     if auction_info.key != &akey {
         return Err(ProgramError::InvalidSeeds);
     }
-    let auction = load_auction(auction_info)?;
+    let auction = load_auction(program_id, auction_info, &token_id)?;
     if auction.ends_at == 0 {
         return Err(into_pe(KargainError::NotBinding));
     }
@@ -1603,6 +1731,8 @@ fn settle(program_id: &Pubkey, accounts: &[AccountInfo], token_id: [u8; 32]) -> 
         return Err(into_pe(KargainError::AuctionNotEnded));
     }
 
+    let (escrow_key, _) = escrow_pda(program_id, &token_id);
+    kargain_account_load::load_pda_owned(escrow, program_id, &escrow_key)?;
     let escrow_lamports_before = escrow.lamports();
     let escrow_ata = if c.asset != [0u8; 32] {
         Some(next_account_info(iter)?)
@@ -1610,7 +1740,9 @@ fn settle(program_id: &Pubkey, accounts: &[AccountInfo], token_id: [u8; 32]) -> 
         None
     };
     let escrow_spl_before = if let Some(ata) = escrow_ata {
-        Some(spl_token_account_amount(&ata.try_borrow_data()?).map_err(into_pe)?)
+        let mint_key = Pubkey::new_from_array(c.asset);
+        kargain_account_load::bind_escrow_token_account_unlisted_mint(ata, &mint_key, escrow.key)?;
+        Some(kargain_account_load::token_account_amount(ata)?)
     } else {
         None
     };
@@ -1624,20 +1756,26 @@ fn settle(program_id: &Pubkey, accounts: &[AccountInfo], token_id: [u8; 32]) -> 
     let abandon_win = auction.abandonment_window;
 
     let (hkey, hbump) = hold_pda(program_id, &token_id);
-    if hold_info.key != &hkey {
-        return Err(ProgramError::InvalidSeeds);
-    }
     // Create hold first (SystemProgram CPI), then close auction → payer.
     // Ordering avoids mixing drained-auction state with create_account CPI.
-    if hold_info.data_is_empty() {
-        create_pda(
-            program_id,
-            payer,
-            hold_info,
-            system,
-            HoldRecord::SPACE,
-            &[HOLD_SEED, &token_id, &[hbump]],
-        )?;
+    match kargain_account_load::load_or_absent::<HoldRecord>(
+        hold_info,
+        program_id,
+        &hkey,
+        &HOLD_DISC,
+        |h| h.token_id == token_id,
+    )? {
+        kargain_account_load::Loaded::Nothing => {
+            create_pda(
+                program_id,
+                payer,
+                hold_info,
+                system,
+                HoldRecord::SPACE,
+                &[HOLD_SEED, &token_id, &[hbump]],
+            )?;
+        }
+        kargain_account_load::Loaded::Record(_) => {}
     }
     let hold = HoldRecord {
         discriminator: HOLD_DISC,
@@ -1685,7 +1823,7 @@ fn settle(program_id: &Pubkey, accounts: &[AccountInfo], token_id: [u8; 32]) -> 
         return Err(ProgramError::InvalidAccountData);
     }
     if let (Some(expected), Some(ata)) = (escrow_spl_before, escrow_ata) {
-        let after = spl_token_account_amount(&ata.try_borrow_data()?).map_err(into_pe)?;
+        let after = kargain_account_load::token_account_amount(ata)?;
         if after != expected {
             return Err(ProgramError::InvalidAccountData);
         }
@@ -1718,6 +1856,7 @@ fn confirm_receipt(
     let _agent_acc = next_account_info(iter)?;
     let _system = next_account_info(iter)?;
     let payer = next_account_info(iter)?;
+    kargain_account_load::require_system(_system)?;
     let binding = next_account_info(iter)?;
     let passport_config = next_account_info(iter)?;
     let answer_leave = next_account_info(iter)?;
@@ -1726,15 +1865,15 @@ fn confirm_receipt(
     if !buyer.is_signer || !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    let cfg = load_asc_config(config)?;
-    let mut hold = load_hold(hold_info)?;
+    let cfg = load_asc_config(program_id, config)?;
+    let mut hold = load_hold(program_id, hold_info, &token_id)?;
     if !hold.is_active() {
         return Err(into_pe(KargainError::NoHold));
     }
     if buyer.key.to_bytes() != hold.buyer {
         return Err(into_pe(KargainError::NotHoldBuyer));
     }
-    if is_challenge_active(challenge_info)? {
+    if is_challenge_active(program_id, challenge_info, &token_id)? {
         return Err(into_pe(KargainError::DisputeActive));
     }
     if hold.reversal_pending {
@@ -1744,16 +1883,9 @@ fn confirm_receipt(
     let hold_buyer = hold.buyer;
     hold.clear();
     save_hold(hold_info, &hold)?;
-    close_answers_from_binding(
-        program_id,
-        binding,
-        passport_config,
-        answer_funder,
-        answer_leave,
-        answer_open,
-        &token_id,
-    )?;
     generated::emit_ascending_consignment_receipt_confirmed(token_id, hold_buyer);
+    // Create a claim before closing answers: realloc and SystemProgram::create_account
+    // in the same instruction fails Agave balance conservation.
     pay_split_and_close(
         program_id,
         accounts,
@@ -1765,12 +1897,21 @@ fn confirm_receipt(
             agent: 8,
             system: 9,
             payer: 10,
-            spl_start: 15,
+            spl_start: 16,
         },
         &cfg,
         token_id,
         gross,
         CloseReason::HoldReleased,
+    )?;
+    close_answers_from_binding(
+        program_id,
+        binding,
+        passport_config,
+        answer_funder,
+        answer_leave,
+        answer_open,
+        &token_id,
     )
 }
 
@@ -1791,6 +1932,7 @@ fn release_funds(
     let _agent_acc = next_account_info(iter)?;
     let _system = next_account_info(iter)?;
     let payer = next_account_info(iter)?;
+    kargain_account_load::require_system(_system)?;
     let binding = next_account_info(iter)?;
     let passport_config = next_account_info(iter)?;
     let answer_leave = next_account_info(iter)?;
@@ -1799,12 +1941,12 @@ fn release_funds(
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    let cfg = load_asc_config(config)?;
-    let mut hold = load_hold(hold_info)?;
+    let cfg = load_asc_config(program_id, config)?;
+    let mut hold = load_hold(program_id, hold_info, &token_id)?;
     if !hold.is_active() {
         return Err(into_pe(KargainError::NoHold));
     }
-    if is_challenge_active(challenge_info)? {
+    if is_challenge_active(program_id, challenge_info, &token_id)? {
         return Err(into_pe(KargainError::DisputeActive));
     }
     if hold.reversal_pending {
@@ -1818,15 +1960,6 @@ fn release_funds(
     let hold_buyer = hold.buyer;
     hold.clear();
     save_hold(hold_info, &hold)?;
-    close_answers_from_binding(
-        program_id,
-        binding,
-        passport_config,
-        answer_funder,
-        answer_leave,
-        answer_open,
-        &token_id,
-    )?;
     generated::emit_ascending_consignment_funds_released(token_id, hold_buyer);
     pay_split_and_close(
         program_id,
@@ -1839,12 +1972,21 @@ fn release_funds(
             agent: 8,
             system: 9,
             payer: 10,
-            spl_start: 15,
+            spl_start: 16,
         },
         &cfg,
         token_id,
         gross,
         CloseReason::HoldReleased,
+    )?;
+    close_answers_from_binding(
+        program_id,
+        binding,
+        passport_config,
+        answer_funder,
+        answer_leave,
+        answer_open,
+        &token_id,
     )
 }
 
@@ -1869,11 +2011,13 @@ fn complete_reversal(
     let answer_leave = next_account_info(iter)?;
     let answer_open = next_account_info(iter)?;
     let answer_funder = next_account_info(iter)?;
+    kargain_account_load::require_system(system)?;
+    kargain_account_load::require_exec(core_program, &kargain_account_load::CORE_PROGRAM_ID)?;
     if !buyer.is_signer || !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    let cfg = load_asc_config(config)?;
-    let mut hold = load_hold(hold_info)?;
+    let cfg = load_asc_config(program_id, config)?;
+    let mut hold = load_hold(program_id, hold_info, &token_id)?;
     if !hold.is_active() {
         return Err(into_pe(KargainError::NoHold));
     }
@@ -1883,11 +2027,13 @@ fn complete_reversal(
     if buyer.key.to_bytes() != hold.buyer {
         return Err(into_pe(KargainError::NotHoldBuyer));
     }
+    let passport_program = require_bound_passport_program(program_id, binding)?;
+    require_passport_core_asset(&passport_program, &token_id, asset_info)?;
     let owner_pk = core_asset_owner(asset_info)?;
     if owner_pk.to_bytes() != hold.buyer {
         return Err(into_pe(KargainError::NotPassportHolder));
     }
-    let mut c = load_consignment(consignment)?;
+    let mut c = load_consignment(program_id, consignment, &token_id)?;
     let seller = c.seller;
     if seller_acc.key.to_bytes() != seller {
         return Err(ProgramError::InvalidAccountData);
@@ -1896,7 +2042,6 @@ fn complete_reversal(
     hold.clear();
     save_hold(hold_info, &hold)?;
 
-    let passport_program = require_bound_passport_program(program_id, binding)?;
     let (seed_prefix, _) =
         encumbrance_seed_prefix_for_source(passport_config, &passport_program, program_id)?;
     transfer_owner_to_recipient(
@@ -1909,20 +2054,8 @@ fn complete_reversal(
         core_program,
         system,
     )?;
-    close_obligation(
-        program_id,
-        answer_funder,
-        answer_leave,
-        answer_open,
-        &seed_prefix,
-        &token_id,
-    )?;
-    terminate_to_owner(&mut c, CloseReason::ReversalCompleted);
-    c.price = 0;
-    c.floor = 0;
-    save_consignment(consignment, &c)?;
-
-    let (_, escrow_bump) = escrow_pda(program_id, &token_id);
+    let (escrow_key, escrow_bump) = escrow_pda(program_id, &token_id);
+    kargain_account_load::load_pda_owned(escrow, program_id, &escrow_key)?;
     if c.asset == [0u8; 32] {
         pay_native_from_pda(escrow, buyer, gross)?;
     } else {
@@ -1932,6 +2065,17 @@ fn complete_reversal(
         let token_program = next_account_info(iter)?;
         let claim_info = next_account_info(iter)?;
         let claim_ata = next_account_info(iter)?;
+        if mint.key.to_bytes() != c.asset {
+            return Err(ProgramError::InvalidAccountData);
+        }
+        let token_program_id = kargain_account_load::bind_mint(mint, mint.key)?;
+        kargain_account_load::require_exec(token_program, &token_program_id)?;
+        kargain_account_load::bind_escrow_token_account(
+            escrow_ata,
+            &token_program_id,
+            mint.key,
+            escrow.key,
+        )?;
         let escrow_seeds: &[&[u8]] = &[ESCROW_SEED, token_id.as_ref(), &[escrow_bump]];
         pay_spl_leg_signed(
             program_id,
@@ -1949,6 +2093,18 @@ fn complete_reversal(
             gross,
         )?;
     }
+    close_obligation(
+        program_id,
+        answer_funder,
+        answer_leave,
+        answer_open,
+        &seed_prefix,
+        &token_id,
+    )?;
+    terminate_to_owner(&mut c, CloseReason::ReversalCompleted);
+    c.price = 0;
+    c.floor = 0;
+    save_consignment(consignment, &c)?;
     generated::emit_ascending_consignment_reversal_completed(token_id, buyer.key.to_bytes());
     let _ = cfg;
     Ok(())
@@ -1970,6 +2126,7 @@ fn abandon_reversal(
     let _agent_acc = next_account_info(iter)?;
     let _system = next_account_info(iter)?;
     let payer = next_account_info(iter)?;
+    kargain_account_load::require_system(_system)?;
     let binding = next_account_info(iter)?;
     let passport_config = next_account_info(iter)?;
     let answer_leave = next_account_info(iter)?;
@@ -1978,8 +2135,8 @@ fn abandon_reversal(
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    let cfg = load_asc_config(config)?;
-    let mut hold = load_hold(hold_info)?;
+    let cfg = load_asc_config(program_id, config)?;
+    let mut hold = load_hold(program_id, hold_info, &token_id)?;
     if !hold.is_active() {
         return Err(into_pe(KargainError::NoHold));
     }
@@ -1994,15 +2151,6 @@ fn abandon_reversal(
     let hold_buyer = hold.buyer;
     hold.clear();
     save_hold(hold_info, &hold)?;
-    close_answers_from_binding(
-        program_id,
-        binding,
-        passport_config,
-        answer_funder,
-        answer_leave,
-        answer_open,
-        &token_id,
-    )?;
     generated::emit_ascending_consignment_reversal_abandoned(token_id, hold_buyer);
     pay_split_and_close(
         program_id,
@@ -2015,12 +2163,21 @@ fn abandon_reversal(
             agent: 7,
             system: 8,
             payer: 9,
-            spl_start: 14,
+            spl_start: 15,
         },
         &cfg,
         token_id,
         gross,
         CloseReason::ReversalAbandoned,
+    )?;
+    close_answers_from_binding(
+        program_id,
+        binding,
+        passport_config,
+        answer_funder,
+        answer_leave,
+        answer_open,
+        &token_id,
     )
 }
 
@@ -2066,7 +2223,7 @@ fn pay_split_and_close(
         .get(idx.payer)
         .ok_or(ProgramError::NotEnoughAccountKeys)?;
 
-    let mut c = load_consignment(consignment)?;
+    let mut c = load_consignment(program_id, consignment, &token_id)?;
     let split = compute_split_for_lot(gross, &c).map_err(into_pe)?;
     let authorities = PayoutAuthorities {
         platform_recipient: cfg.platform_recipient,
@@ -2088,6 +2245,9 @@ fn pay_split_and_close(
     )
     .map_err(into_pe)?;
     let agent_bytes = agent_acc.key.to_bytes();
+    if agent_bytes != c.agent {
+        return Err(into_pe(KargainError::WrongAgentRecipient));
+    }
     verify_payout_recipient(
         PayoutLeg::Agent,
         split.agent_amount,
@@ -2100,7 +2260,8 @@ fn pay_split_and_close(
     )
     .map_err(into_pe)?;
 
-    let (_, escrow_bump) = escrow_pda(program_id, &token_id);
+    let (escrow_key, escrow_bump) = escrow_pda(program_id, &token_id);
+    kargain_account_load::load_pda_owned(escrow, program_id, &escrow_key)?;
     if c.asset == [0u8; 32] {
         pay_native_from_pda(escrow, platform, split.platform)?;
         pay_native_from_pda(escrow, seller_acc, split.owner_amount)?;
@@ -2115,6 +2276,17 @@ fn pay_split_and_close(
         let escrow_ata = next_account_info(iter)?;
         let mint = next_account_info(iter)?;
         let token_program = next_account_info(iter)?;
+        if mint.key.to_bytes() != c.asset {
+            return Err(ProgramError::InvalidAccountData);
+        }
+        let token_program_id = kargain_account_load::bind_mint(mint, mint.key)?;
+        kargain_account_load::require_exec(token_program, &token_program_id)?;
+        kargain_account_load::bind_escrow_token_account(
+            escrow_ata,
+            &token_program_id,
+            mint.key,
+            escrow.key,
+        )?;
         let escrow_seeds: &[&[u8]] = &[ESCROW_SEED, token_id.as_ref(), &[escrow_bump]];
         pay_spl_leg_signed(
             program_id,
@@ -2218,12 +2390,13 @@ fn open_challenge_ix(
     let challenge_info = next_account_info(iter)?;
     let system = next_account_info(iter)?;
     let payer = next_account_info(iter)?;
+    kargain_account_load::require_system(system)?;
     if !challenger.is_signer || !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    let cfg = load_asc_config(config)?;
-    let c = load_consignment(consignment)?;
-    let mut hold = load_hold(hold_info)?;
+    let cfg = load_asc_config(program_id, config)?;
+    let c = load_consignment(program_id, consignment, &token_id)?;
+    let mut hold = load_hold(program_id, hold_info, &token_id)?;
     let now = Clock::get()?.unix_timestamp as u64;
     freeze_for_challenge(&mut hold, now)?;
 
@@ -2231,21 +2404,28 @@ fn open_challenge_ix(
     if challenge_info.key != &chkey {
         return Err(ProgramError::InvalidSeeds);
     }
-    if !challenge_info.data_is_empty() {
-        let existing = ChallengeAccount::try_from_slice(&challenge_info.try_borrow_data()?)
-            .map_err(|_| ProgramError::InvalidAccountData)?;
-        if existing.is_active() {
-            return Err(into_pe(KargainError::DisputeActive));
+    match kargain_account_load::load_or_absent::<ChallengeAccount>(
+        challenge_info,
+        program_id,
+        &chkey,
+        &kargain_bonded_challenge::CHALLENGE_ACCOUNT_DISCRIMINATOR,
+        |c| &c.subject_id == &token_id,
+    )? {
+        kargain_account_load::Loaded::Record(existing) => {
+            if existing.is_active() {
+                return Err(into_pe(KargainError::DisputeActive));
+            }
         }
-    } else {
-        create_pda(
-            program_id,
-            payer,
-            challenge_info,
-            system,
-            ChallengeAccount::SPACE,
-            &[CHALLENGE_SEED, &token_id, &[chbump]],
-        )?;
+        kargain_account_load::Loaded::Nothing => {
+            create_pda(
+                program_id,
+                payer,
+                challenge_info,
+                system,
+                ChallengeAccount::SPACE,
+                &[CHALLENGE_SEED, &token_id, &[chbump]],
+            )?;
+        }
     }
 
     let hooks = AscHooks {
@@ -2293,11 +2473,10 @@ fn withdraw_challenge_ix(
     if !challenger.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    let cfg = load_asc_config(config)?;
-    let c = load_consignment(consignment)?;
-    let mut hold = load_hold(hold_info)?;
-    let mut account = ChallengeAccount::try_from_slice(&challenge_info.try_borrow_data()?)
-        .map_err(|_| ProgramError::InvalidAccountData)?;
+    let cfg = load_asc_config(program_id, config)?;
+    let c = load_consignment(program_id, consignment, &token_id)?;
+    let mut hold = load_hold(program_id, hold_info, &token_id)?;
+    let mut account = load_challenge(program_id, challenge_info, &token_id)?;
     let now = Clock::get()?.unix_timestamp as u64;
     let mut hooks = AscHooks {
         hold: &mut hold,
@@ -2352,6 +2531,7 @@ fn judge_challenge_ix(
     let _agent_acc = next_account_info(iter)?;
     let _system = next_account_info(iter)?;
     let payer = next_account_info(iter)?;
+    kargain_account_load::require_system(_system)?;
     let binding = next_account_info(iter)?;
     let passport_config = next_account_info(iter)?;
     let answer_leave = next_account_info(iter)?;
@@ -2365,18 +2545,18 @@ fn judge_challenge_ix(
         1 => JudgeOutcome::Rejected,
         _ => return Err(ProgramError::InvalidInstructionData),
     };
-    let cfg = load_asc_config(config)?;
-    if staking_program.key.to_bytes() != cfg.staking_program {
-        return Err(ProgramError::InvalidAccountData);
-    }
+    let cfg = load_asc_config(program_id, config)?;
+    kargain_account_load::require_exec(
+        staking_program,
+        &Pubkey::new_from_array(cfg.staking_program),
+    )?;
     let judge_qualified = {
         require_active_verifier_account(stake_answer, &judge.key.to_bytes(), staking_program.key)?;
         true
     };
-    let c = load_consignment(consignment)?;
-    let mut hold = load_hold(hold_info)?;
-    let mut account = ChallengeAccount::try_from_slice(&challenge_info.try_borrow_data()?)
-        .map_err(|_| ProgramError::InvalidAccountData)?;
+    let c = load_consignment(program_id, consignment, &token_id)?;
+    let mut hold = load_hold(program_id, hold_info, &token_id)?;
+    let mut account = load_challenge(program_id, challenge_info, &token_id)?;
     let now = Clock::get()?.unix_timestamp as u64;
     let mut hooks = AscHooks {
         hold: &mut hold,
@@ -2420,17 +2600,6 @@ fn judge_challenge_ix(
     let pending = hooks.pending_split_gross;
     save_hold(hold_info, hooks.hold)?;
     // on_rejected clears hold → write answers true; on_upheld does not flip answers.
-    if pending.is_some() {
-        close_answers_from_binding(
-            program_id,
-            binding,
-            passport_config,
-            answer_funder,
-            answer_leave,
-            answer_open,
-            &token_id,
-        )?;
-    }
     if let Some(gross) = pending {
         pay_split_and_close(
             program_id,
@@ -2443,12 +2612,21 @@ fn judge_challenge_ix(
                 agent: 11,
                 system: 12,
                 payer: 13,
-                spl_start: 18,
+                spl_start: 19,
             },
             &cfg,
             token_id,
             gross,
             CloseReason::HoldReleased,
+        )?;
+        close_answers_from_binding(
+            program_id,
+            binding,
+            passport_config,
+            answer_funder,
+            answer_leave,
+            answer_open,
+            &token_id,
         )?;
     }
     Ok(())
@@ -2472,6 +2650,7 @@ fn conclude_challenge_ix(
     let _agent_acc = next_account_info(iter)?;
     let _system = next_account_info(iter)?;
     let payer = next_account_info(iter)?;
+    kargain_account_load::require_system(_system)?;
     let binding = next_account_info(iter)?;
     let passport_config = next_account_info(iter)?;
     let answer_leave = next_account_info(iter)?;
@@ -2480,11 +2659,10 @@ fn conclude_challenge_ix(
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    let cfg = load_asc_config(config)?;
-    let c = load_consignment(consignment)?;
-    let mut hold = load_hold(hold_info)?;
-    let mut account = ChallengeAccount::try_from_slice(&challenge_info.try_borrow_data()?)
-        .map_err(|_| ProgramError::InvalidAccountData)?;
+    let cfg = load_asc_config(program_id, config)?;
+    let c = load_consignment(program_id, consignment, &token_id)?;
+    let mut hold = load_hold(program_id, hold_info, &token_id)?;
+    let mut account = load_challenge(program_id, challenge_info, &token_id)?;
     let now = Clock::get()?.unix_timestamp as u64;
     let mut hooks = AscHooks {
         hold: &mut hold,
@@ -2519,17 +2697,6 @@ fn conclude_challenge_ix(
     let pending = hooks.pending_split_gross;
     save_hold(hold_info, hooks.hold)?;
     // on_expired clears hold → write answers true.
-    if pending.is_some() {
-        close_answers_from_binding(
-            program_id,
-            binding,
-            passport_config,
-            answer_funder,
-            answer_leave,
-            answer_open,
-            &token_id,
-        )?;
-    }
     if let Some(gross) = pending {
         pay_split_and_close(
             program_id,
@@ -2542,12 +2709,21 @@ fn conclude_challenge_ix(
                 agent: 9,
                 system: 10,
                 payer: 11,
-                spl_start: 16,
+                spl_start: 17,
             },
             &cfg,
             token_id,
             gross,
             CloseReason::HoldReleased,
+        )?;
+        close_answers_from_binding(
+            program_id,
+            binding,
+            passport_config,
+            answer_funder,
+            answer_leave,
+            answer_open,
+            &token_id,
         )?;
     }
     Ok(())
@@ -2566,7 +2742,7 @@ fn pause_ix(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
     if config.key != &key {
         return Err(ProgramError::InvalidSeeds);
     }
-    let mut asc = load_asc_config(config)?;
+    let mut asc = load_asc_config(program_id, config)?;
     let mut commerce = asc.as_commerce_config();
     pause(&mut commerce, &guardian.key.to_bytes()).map_err(into_pe)?;
     asc.paused = commerce.paused;
@@ -2584,7 +2760,7 @@ fn unpause_ix(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
     let iter = &mut accounts.iter();
     let authority = next_account_info(iter)?;
     let config = next_account_info(iter)?;
-    let mut asc = load_asc_config(config)?;
+    let mut asc = load_asc_config(program_id, config)?;
     require_config_authority(authority, config, program_id, &asc.authority)?;
     let mut commerce = asc.as_commerce_config();
     unpause(&mut commerce);
@@ -2608,7 +2784,7 @@ fn set_challenge_bond(
     let authority = next_account_info(iter)?;
     let config = next_account_info(iter)?;
     require_auction_rules_bond(challenge_bond)?;
-    let mut cfg = load_asc_config(config)?;
+    let mut cfg = load_asc_config(program_id, config)?;
     require_config_authority(authority, config, program_id, &cfg.authority)?;
     cfg.challenge_bond = challenge_bond;
     save_asc_config(config, &cfg)
@@ -2623,7 +2799,7 @@ fn set_guardian_ix(
     let iter = &mut accounts.iter();
     let authority = next_account_info(iter)?;
     let config = next_account_info(iter)?;
-    let mut asc = load_asc_config(config)?;
+    let mut asc = load_asc_config(program_id, config)?;
     require_config_authority(authority, config, program_id, &asc.authority)?;
     let mut commerce = asc.as_commerce_config();
     let previous =
@@ -2648,6 +2824,7 @@ fn approve_payment_token(program_id: &Pubkey, accounts: &[AccountInfo]) -> Progr
     let payment_token = next_account_info(iter)?;
     let system = next_account_info(iter)?;
     let payer = next_account_info(iter)?;
+    kargain_account_load::require_system(system)?;
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
@@ -2655,23 +2832,30 @@ fn approve_payment_token(program_id: &Pubkey, accounts: &[AccountInfo]) -> Progr
     if mint_key == [0u8; 32] {
         return Err(into_pe(KargainError::ZeroAddress));
     }
-    let cfg = load_asc_config(config)?;
+    let cfg = load_asc_config(program_id, config)?;
     require_config_authority(authority, config, program_id, &cfg.authority)?;
+    let _token_program = kargain_account_load::bind_mint(mint, mint.key)?;
     let decimals =
         require_admitted_spl_mint_account(mint.owner, &mint.try_borrow_data()?).map_err(into_pe)?;
     let (key, bump) = payment_token_pda(program_id, &mint_key);
-    if payment_token.key != &key {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if payment_token.data_is_empty() {
-        create_pda(
-            program_id,
-            payer,
-            payment_token,
-            system,
-            PaymentTokenRecord::SPACE,
-            &[PAYMENT_TOKEN_SEED, &mint_key, &[bump]],
-        )?;
+    match kargain_account_load::load_or_absent::<PaymentTokenRecord>(
+        payment_token,
+        program_id,
+        &key,
+        &PAYMENT_TOKEN_DISC,
+        |r| r.mint == mint_key,
+    )? {
+        kargain_account_load::Loaded::Nothing => {
+            create_pda(
+                program_id,
+                payer,
+                payment_token,
+                system,
+                PaymentTokenRecord::SPACE,
+                &[PAYMENT_TOKEN_SEED, &mint_key, &[bump]],
+            )?;
+        }
+        kargain_account_load::Loaded::Record(_) => {}
     }
     let rec = PaymentTokenRecord {
         discriminator: PAYMENT_TOKEN_DISC,
@@ -2699,7 +2883,7 @@ fn revoke_payment_token(
     if !caller.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    let cfg = load_asc_config(config)?;
+    let cfg = load_asc_config(program_id, config)?;
     if caller.key.to_bytes() != cfg.guardian && caller.key.to_bytes() != cfg.authority {
         return Err(into_pe(KargainError::NotGuardianOrOwner));
     }
@@ -2707,8 +2891,7 @@ fn revoke_payment_token(
     if payment_token.key != &key {
         return Err(ProgramError::InvalidSeeds);
     }
-    let mut rec = PaymentTokenRecord::try_from_slice(&payment_token.try_borrow_data()?)
-        .map_err(|_| ProgramError::InvalidAccountData)?;
+    let mut rec = load_payment_token(program_id, payment_token, &mint)?;
     rec.enabled = false;
     let mut data = payment_token.try_borrow_mut_data()?;
     rec.serialize(&mut &mut data[..])
@@ -2737,14 +2920,22 @@ fn withdraw_claim_ix(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramRe
         return Err(ProgramError::InvalidSeeds);
     }
     let mut claim = {
-        let data = claim_info.try_borrow_data()?;
-        ClaimAccount::try_from_slice(&data).map_err(|_| ProgramError::InvalidAccountData)?
+        load_claim(program_id, claim_info, recipient.key, mint.key)?
     };
-    let reachability =
-        classify_spl_receive_reachability(Some(dest_ata), mint.key, token_program.key);
-    if !matches!(reachability, SplReceiveReachability::Reachable) {
-        return Err(into_pe(KargainError::TransferFailed));
-    }
+    let token_program_id = kargain_account_load::bind_mint(mint, mint.key)?;
+    kargain_account_load::require_exec(token_program, &token_program_id)?;
+    kargain_account_load::bind_token_account(
+        claim_ata,
+        &token_program_id,
+        mint.key,
+        claim_info.key,
+    )?;
+    kargain_account_load::bind_token_account_receive(
+        dest_ata,
+        &token_program_id,
+        mint.key,
+        recipient.key,
+    )?;
     let seeds: &[&[u8]] = &[
         CLAIM_SEED,
         recipient.key.as_ref(),
@@ -2803,13 +2994,13 @@ fn force_auction_ends_at(
     let authority = next_account_info(iter)?;
     let config = next_account_info(iter)?;
     let auction_info = next_account_info(iter)?;
-    let cfg = load_asc_config(config)?;
+    let cfg = load_asc_config(program_id, config)?;
     require_config_authority(authority, config, program_id, &cfg.authority)?;
     let (akey, _) = auction_pda(program_id, &token_id);
     if auction_info.key != &akey {
         return Err(ProgramError::InvalidSeeds);
     }
-    let mut a = load_auction(auction_info)?;
+    let mut a = load_auction(program_id, auction_info, &token_id)?;
     a.ends_at = ends_at;
     save_auction(auction_info, &a)
 }
@@ -2826,13 +3017,13 @@ fn force_hold_clock(
     let authority = next_account_info(iter)?;
     let config = next_account_info(iter)?;
     let hold_info = next_account_info(iter)?;
-    let cfg = load_asc_config(config)?;
+    let cfg = load_asc_config(program_id, config)?;
     require_config_authority(authority, config, program_id, &cfg.authority)?;
     let (hkey, _) = hold_pda(program_id, &token_id);
     if hold_info.key != &hkey {
         return Err(ProgramError::InvalidSeeds);
     }
-    let mut h = load_hold(hold_info)?;
+    let mut h = load_hold(program_id, hold_info, &token_id)?;
     h.protection_ends_at = protection_ends_at;
     h.frozen_remaining = frozen_remaining;
     h.abandonment_deadline = abandonment_deadline;
@@ -2922,14 +3113,33 @@ fn pay_spl_leg_signed<'a>(
     if claim_ata.key != &ata_key {
         return Err(ProgramError::InvalidSeeds);
     }
-    let recipient_opt =
-        if recipient_ata.data_is_empty() || recipient_ata.owner != token_program.key {
-            None
-        } else {
-            Some(recipient_ata)
-        };
-    let reachability =
-        classify_spl_receive_reachability(recipient_opt, mint.key, token_program.key);
+    let reachable = kargain_account_load::prove_payout_token_account(
+        recipient_ata,
+        token_program.key,
+        mint.key,
+        recipient_wallet.key,
+    )?;
+    let reachability = if reachable {
+        SplReceiveReachability::Reachable
+    } else {
+        SplReceiveReachability::Unreachable(kargain_claimable_payouts::SplUnreachable::BadLayout)
+    };
+    let (claim_key, _) = claim_pda(program_id, recipient_wallet.key, mint.key);
+    kargain_account_load::load_or_absent::<ClaimAccount>(
+        claim_info,
+        program_id,
+        &claim_key,
+        &kargain_claimable_payouts::CLAIM_ACCOUNT_DISCRIMINATOR,
+        |c| c.recipient == recipient_wallet.key.to_bytes() && c.mint == mint.key.to_bytes(),
+    )?;
+    if !kargain_account_load::is_nothing_at(claim_ata, &ata_key) {
+        kargain_account_load::bind_token_account(
+            claim_ata,
+            token_program.key,
+            mint.key,
+            claim_info.key,
+        )?;
+    }
     if matches!(reachability, SplReceiveReachability::Unreachable(_)) {
         ensure_claim(
             program_id,
@@ -2944,16 +3154,26 @@ fn pay_spl_leg_signed<'a>(
             ata_bump,
         )?;
     }
-    let mut claim = if claim_info.data_is_empty() {
-        ClaimAccount::new(
-            recipient_wallet.key.to_bytes(),
-            mint.key.to_bytes(),
-            claim_bump,
-        )
-    } else {
-        ClaimAccount::try_from_slice(&claim_info.try_borrow_data()?)
-            .map_err(|_| ProgramError::InvalidAccountData)?
-    };
+    if matches!(reachability, SplReceiveReachability::Reachable) {
+        invoke_signed(
+            &spl_transfer(
+                token_program.key,
+                escrow_ata.key,
+                recipient_ata.key,
+                escrow_auth.key,
+                amount,
+            ),
+            &[
+                escrow_ata.clone(),
+                recipient_ata.clone(),
+                escrow_auth.clone(),
+                token_program.clone(),
+            ],
+            &[escrow_seeds],
+        )?;
+        return Ok(());
+    }
+    let mut claim = load_claim(program_id, claim_info, recipient_wallet.key, mint.key)?;
     let escrow_key = *escrow_ata.key;
     let claim_ata_key = *claim_ata.key;
     let auth_key = *escrow_auth.key;
@@ -2962,12 +3182,17 @@ fn pay_spl_leg_signed<'a>(
         amount,
         reachability,
         || {
-            let dest = recipient_opt.ok_or(ProgramError::InvalidAccountData)?;
             invoke_signed(
-                &spl_transfer(token_program.key, &escrow_key, dest.key, &auth_key, amount),
+                &spl_transfer(
+                    token_program.key,
+                    &escrow_key,
+                    recipient_ata.key,
+                    &auth_key,
+                    amount,
+                ),
                 &[
                     escrow_ata.clone(),
-                    dest.clone(),
+                    recipient_ata.clone(),
                     escrow_auth.clone(),
                     token_program.clone(),
                 ],
@@ -3015,60 +3240,73 @@ fn ensure_claim<'a>(
     claim_bump: u8,
     ata_bump: u8,
 ) -> ProgramResult {
-    let rent = Rent::get()?;
-    if claim_info.data_is_empty() {
-        invoke_signed(
-            &system_instruction::create_account(
-                payer.key,
-                claim_info.key,
-                rent.minimum_balance(ClaimAccount::SPACE),
-                ClaimAccount::SPACE as u64,
+    let (claim_key, _) = claim_pda(program_id, recipient, mint.key);
+    match kargain_account_load::load_or_absent::<ClaimAccount>(
+        claim_info,
+        program_id,
+        &claim_key,
+        &kargain_claimable_payouts::CLAIM_ACCOUNT_DISCRIMINATOR,
+        |c| c.recipient == recipient.to_bytes() && c.mint == mint.key.to_bytes(),
+    )? {
+        kargain_account_load::Loaded::Record(_) => {}
+        kargain_account_load::Loaded::Nothing => {
+            kargain_account_load::create_pda(
                 program_id,
-            ),
-            &[payer.clone(), claim_info.clone(), system.clone()],
-            &[&[
-                CLAIM_SEED,
-                recipient.as_ref(),
-                mint.key.as_ref(),
-                &[claim_bump],
-            ]],
-        )?;
-        let claim = ClaimAccount::new(recipient.to_bytes(), mint.key.to_bytes(), claim_bump);
-        let mut data = claim_info.try_borrow_mut_data()?;
-        claim
-            .serialize(&mut &mut data[..])
-            .map_err(|_| ProgramError::AccountDataTooSmall)?;
+                payer,
+                claim_info,
+                system,
+                ClaimAccount::SPACE,
+                &claim_key,
+                &[
+                    CLAIM_SEED,
+                    recipient.as_ref(),
+                    mint.key.as_ref(),
+                    &[claim_bump],
+                ],
+            )?;
+            let claim = ClaimAccount::new(recipient.to_bytes(), mint.key.to_bytes(), claim_bump);
+            let mut data = claim_info.try_borrow_mut_data()?;
+            claim
+                .serialize(&mut &mut data[..])
+                .map_err(|_| ProgramError::AccountDataTooSmall)?;
+        }
     }
-    if claim_ata.data_is_empty() {
-        invoke_signed(
-            &system_instruction::create_account(
-                payer.key,
-                claim_ata.key,
-                rent.minimum_balance(SPL_TOKEN_ACCOUNT_LEN),
-                SPL_TOKEN_ACCOUNT_LEN as u64,
-                token_program.key,
-            ),
-            &[payer.clone(), claim_ata.clone(), system.clone()],
-            &[&[
+    let (ata_key, _) = claim_ata_pda(program_id, recipient, mint.key);
+    if kargain_account_load::is_nothing_at(claim_ata, &ata_key) {
+        let rent = Rent::get()?;
+        let mut data = vec![18u8];
+        data.extend_from_slice(claim_info.key.as_ref());
+        let initialize = solana_program::instruction::Instruction {
+            program_id: *token_program.key,
+            accounts: vec![
+                solana_program::instruction::AccountMeta::new(*claim_ata.key, false),
+                solana_program::instruction::AccountMeta::new_readonly(*mint.key, false),
+            ],
+            data,
+        };
+        kargain_account_load::create_token_account(
+            payer,
+            claim_ata,
+            mint,
+            claim_info,
+            system,
+            token_program,
+            &ata_key,
+            &[
                 CLAIM_ATA_SEED,
                 recipient.as_ref(),
                 mint.key.as_ref(),
                 &[ata_bump],
-            ]],
+            ],
+            rent.minimum_balance(SPL_TOKEN_ACCOUNT_LEN),
+            initialize,
         )?;
-        // InitializeAccount3 — owner = claim PDA (same as FixedPrice / money-harness).
-        let mut data = vec![18u8];
-        data.extend_from_slice(claim_info.key.as_ref());
-        invoke(
-            &solana_program::instruction::Instruction {
-                program_id: *token_program.key,
-                accounts: vec![
-                    solana_program::instruction::AccountMeta::new(*claim_ata.key, false),
-                    solana_program::instruction::AccountMeta::new_readonly(*mint.key, false),
-                ],
-                data,
-            },
-            &[claim_ata.clone(), mint.clone(), token_program.clone()],
+    } else {
+        kargain_account_load::bind_token_account(
+            claim_ata,
+            token_program.key,
+            mint.key,
+            claim_info.key,
         )?;
     }
     Ok(())

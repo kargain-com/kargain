@@ -21,3 +21,4 @@ kargain-events = { workspace = true }
 kargain-claimable-payouts = { workspace = true }
 kargain-config-authority = { workspace = true }
 kargain-config-pda = { workspace = true }
+kargain-account-load = { workspace = true }

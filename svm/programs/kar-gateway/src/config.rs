@@ -29,14 +29,13 @@ pub fn load_config(
     config: &AccountInfo,
 ) -> Result<GatewayConfig, ProgramError> {
     let (expected, _) = config_pda(program_id);
-    if config.key != &expected {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if config.owner != program_id {
-        return Err(ProgramError::IncorrectProgramId);
-    }
-    GatewayConfig::try_from_slice(&config.try_borrow_data()?)
-        .map_err(|_| ProgramError::InvalidAccountData)
+    kargain_account_load::load(
+        config,
+        program_id,
+        &expected,
+        &GATEWAY_CONFIG_DISCRIMINATOR,
+        |_| true,
+    )
 }
 
 /// Load config PDA then sole admit (`kargain-config-authority`).

@@ -21,7 +21,8 @@ use crate::config::{
 };
 use crate::endpoint_v2::{
     cpi_clear_production, cpi_register_oapp, cpi_send_production, is_production_endpoint,
-    ClearParams as EndpointClearParams, SendParams as EndpointSendParams, EVENT_SEED, OAPP_SEED,
+    production_clear_accounts, production_send_accounts, ClearParams as EndpointClearParams,
+    SendParams as EndpointSendParams, EVENT_SEED, OAPP_SEED,
 };
 use crate::instruction::GatewayIx;
 use crate::lz_receive_types::{
@@ -169,17 +170,14 @@ fn initialize(
         freeze_bump,
     };
     let encoded = borsh::to_vec(&record).map_err(|_| ProgramError::InvalidAccountData)?;
-    let lamports = Rent::get()?.minimum_balance(encoded.len());
-    invoke_signed(
-        &system_instruction::create_account(
-            authority.key,
-            config.key,
-            lamports,
-            encoded.len() as u64,
-            program_id,
-        ),
-        &[authority.clone(), config.clone(), system.clone()],
-        &[&[CONFIG_SEED, &[bump]]],
+    kargain_account_load::create_pda(
+        program_id,
+        authority,
+        config,
+        system,
+        encoded.len(),
+        &expected,
+        &[CONFIG_SEED, &[bump]],
     )?;
     config.try_borrow_mut_data()?[..encoded.len()].copy_from_slice(&encoded);
     msg!("kar-gateway Initialize ok");
@@ -278,7 +276,7 @@ fn lz_receive(
     let gateway_config = accounts
         .iter()
         .find(|a| a.key == &expected_config)
-        .ok_or(ProgramError::NotEnoughAccountKeys)?;
+        .ok_or(ProgramError::InvalidSeeds)?;
     let cfg = load_config(program_id, gateway_config)?;
     let endpoint_key = Pubkey::new_from_array(cfg.endpoint_program);
     let production = is_production_endpoint(&endpoint_key);
@@ -323,12 +321,15 @@ fn lz_receive(
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
+    kargain_account_load::require_system(system)?;
     if endpoint_program.key.to_bytes() != cfg.endpoint_program {
         return Err(ProgramError::IncorrectProgramId);
     }
-    if passport_program.key.to_bytes() != cfg.passport_program {
-        return Err(ProgramError::IncorrectProgramId);
-    }
+    kargain_account_load::require_exec(
+        passport_program,
+        &Pubkey::new_from_array(cfg.passport_program),
+    )?;
+    kargain_account_load::require_exec(core, &mpl_core::ID)?;
     let (freeze_key, freeze_bump) = freeze_pda(program_id);
     if freeze.key != &freeze_key {
         return Err(ProgramError::InvalidSeeds);
@@ -342,20 +343,14 @@ fn lz_receive(
         let a = PRODUCTION_LZ_RECEIVE_ACCOUNTS;
         let (expected_peer, _) = peer_pda(program_id, gateway_config.key, src_eid);
         let peer_ai = &accounts[a.peer_config];
-        if peer_ai.key != &expected_peer {
-            return Err(ProgramError::InvalidSeeds);
-        }
-        if peer_ai.owner != program_id {
-            return Err(ProgramError::IncorrectProgramId);
-        }
-        let peer = PeerConfig::try_from_slice(&peer_ai.try_borrow_data()?)
-            .map_err(|_| ProgramError::InvalidAccountData)?;
-        if peer.discriminator != PEER_CONFIG_DISCRIMINATOR {
-            return Err(ProgramError::InvalidAccountData);
-        }
-        if peer.peer_address != sender {
-            return Err(ProgramError::InvalidArgument);
-        }
+        let peer = kargain_account_load::load::<PeerConfig>(
+            peer_ai,
+            program_id,
+            &expected_peer,
+            &PEER_CONFIG_DISCRIMINATOR,
+            |p| p.peer_address == sender,
+        )?;
+        let _ = peer;
     }
 
     // 1) Clear FIRST — before decode side-effects / any passport CPI.
@@ -363,11 +358,16 @@ fn lz_receive(
     if production {
         let a = PRODUCTION_LZ_RECEIVE_ACCOUNTS;
         if accounts[a.gateway_config].key != gateway_config.key {
-            return Err(ProgramError::InvalidArgument);
+            return Err(ProgramError::InvalidSeeds);
         }
-        if accounts[a.clear_receiver].key != gateway_config.key {
-            return Err(ProgramError::InvalidArgument);
-        }
+        require_production_clear_list(
+            accounts,
+            &endpoint_key,
+            gateway_config.key,
+            src_eid,
+            &sender,
+            nonce,
+        )?;
         cpi_clear_production(
             endpoint_program,
             gateway_config,
@@ -388,6 +388,21 @@ fn lz_receive(
         )?;
     } else {
         let a = MOCK_LZ_RECEIVE_ACCOUNTS;
+        kargain_account_load::require_system(system)?;
+        kargain_account_load::require_exec(passport_program, &Pubkey::new_from_array(cfg.passport_program))?;
+        kargain_account_load::require_exec(core, &mpl_core::ID)?;
+        let (expected_ep, _) = mock_endpoint::config_pda(endpoint_program.key);
+        require_foreign_owned(&accounts[a.endpoint_config], &expected_ep, endpoint_program.key)?;
+        let (expected_receipt, _) =
+            mock_endpoint::clear_pda(endpoint_program.key, src_eid, &sender, nonce);
+        if accounts[a.clear_receipt].key != &expected_receipt {
+            return Err(ProgramError::InvalidSeeds);
+        }
+        if !kargain_account_load::is_nothing_at(&accounts[a.clear_receipt], &expected_receipt)
+            && accounts[a.clear_receipt].owner != endpoint_program.key
+        {
+            return Err(ProgramError::IncorrectProgramId);
+        }
         cpi_clear_mock(
             endpoint_program,
             &accounts[a.endpoint_config],
@@ -415,6 +430,8 @@ fn lz_receive(
                 return Err(ProgramError::InvalidArgument);
             }
             let token_id = _decoded.token_id;
+            let (expected_asset, _) = kar_passport::seeds::asset_pda(passport_program.key, &token_id);
+            kargain_account_load::require_wallet(asset, &expected_asset)?;
             cpi_passport(
                 passport_program,
                 &[
@@ -442,6 +459,7 @@ fn lz_receive(
                 return Err(ProgramError::InvalidArgument);
             }
             let token_id = _decoded.token_id;
+            kargain_account_load::bind_passport_asset(passport_program.key, &token_id, asset)?;
             cpi_passport(
                 passport_program,
                 &[
@@ -480,6 +498,69 @@ fn lz_receive(
     Ok(())
 }
 
+fn require_foreign_owned(
+    account: &AccountInfo,
+    named: &Pubkey,
+    owner: &Pubkey,
+) -> ProgramResult {
+    kargain_account_load::require_foreign_key(account, named)?;
+    if account.owner != owner {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    Ok(())
+}
+
+fn require_production_send_list(
+    endpoint_accounts: &[AccountInfo],
+    endpoint: &Pubkey,
+    oapp: &Pubkey,
+    dst_eid: u32,
+    peer: &[u8; 32],
+) -> ProgramResult {
+    let send_library = &endpoint_accounts[0];
+    if !send_library.executable {
+        return Err(ProgramError::IncorrectProgramId);
+    }
+    let pdas = production_send_accounts(endpoint, oapp, dst_eid, peer, send_library.key);
+    require_foreign_owned(&endpoint_accounts[1], &pdas.send_library_config, endpoint)?;
+    require_foreign_owned(&endpoint_accounts[2], &pdas.default_send_library_config, endpoint)?;
+    require_foreign_owned(&endpoint_accounts[3], &pdas.message_lib_info, endpoint)?;
+    require_foreign_owned(&endpoint_accounts[4], &pdas.endpoint_settings, endpoint)?;
+    require_foreign_owned(&endpoint_accounts[5], &pdas.send_nonce, endpoint)?;
+    require_foreign_owned(&endpoint_accounts[6], &pdas.event_authority, endpoint)?;
+    kargain_account_load::require_exec(&endpoint_accounts[7], endpoint)?;
+    Ok(())
+}
+
+fn require_production_clear_list(
+    accounts: &[AccountInfo],
+    endpoint: &Pubkey,
+    oapp: &Pubkey,
+    src_eid: u32,
+    sender: &[u8; 32],
+    nonce: u64,
+) -> ProgramResult {
+    let a = PRODUCTION_LZ_RECEIVE_ACCOUNTS;
+    let clear = production_clear_accounts(endpoint, oapp, src_eid, sender, nonce);
+    kargain_account_load::require_exec(&accounts[a.clear_endpoint_program], endpoint)?;
+    kargain_account_load::require_wallet(&accounts[a.clear_receiver], oapp)?;
+    require_foreign_owned(&accounts[a.clear_oapp_registry], &clear.oapp_registry, endpoint)?;
+    require_foreign_owned(&accounts[a.clear_nonce], &clear.nonce, endpoint)?;
+    require_foreign_owned(&accounts[a.clear_payload_hash], &clear.payload_hash, endpoint)?;
+    require_foreign_owned(
+        &accounts[a.clear_endpoint_settings],
+        &clear.endpoint_settings,
+        endpoint,
+    )?;
+    require_foreign_owned(
+        &accounts[a.clear_event_authority],
+        &clear.event_authority,
+        endpoint,
+    )?;
+    kargain_account_load::require_exec(&accounts[a.clear_endpoint_program_event], endpoint)?;
+    Ok(())
+}
+
 /// Send accounts (mock):
 /// 0 gateway_config, 1 owner(signer), 2 payer(signer), 3 passport_program,
 /// 4 passport_config, 5 asset, 6 state, 7 freeze, 8 core, 9 system,
@@ -512,26 +593,36 @@ fn send(
         return Err(ProgramError::MissingRequiredSignature);
     }
     let cfg = load_config(program_id, gateway_config)?;
-    if passport_program.key.to_bytes() != cfg.passport_program {
-        return Err(ProgramError::IncorrectProgramId);
-    }
+    kargain_account_load::require_exec(
+        passport_program,
+        &Pubkey::new_from_array(cfg.passport_program),
+    )?;
     let (freeze_key, freeze_bump) = freeze_pda(program_id);
     if freeze.key != &freeze_key {
         return Err(ProgramError::InvalidSeeds);
     }
+    kargain_account_load::require_exec(core, &mpl_core::ID)?;
+    kargain_account_load::require_system(system)?;
 
     let endpoint_key = Pubkey::new_from_array(cfg.endpoint_program);
     let production = is_production_endpoint(&endpoint_key);
 
     // URI **before** debit (SPEC §13.3a).
+    kargain_account_load::bind_passport_asset(passport_program.key, &token_id, asset)?;
     let uri = read_uri(asset).map_err(|_| {
         into_program_error(kargain_errors::KargainError::NonexistentToken)
     })?;
 
     let is_home = is_home_token(&token_id, cfg.namespace);
     // Real may(LeaveChain): challenge + answer tail after system (index 10+).
-    let passport_cfg = PassportConfig::try_from_slice(&passport_config.try_borrow_data()?)
-        .map_err(|_| ProgramError::InvalidAccountData)?;
+    let (passport_cfg_key, _) = kar_passport::seeds::config_pda(passport_program.key);
+    let passport_cfg = kargain_account_load::load::<PassportConfig>(
+        passport_config,
+        passport_program.key,
+        &passport_cfg_key,
+        &kar_passport::state::PASSPORT_CONFIG_DISCRIMINATOR,
+        |_| true,
+    )?;
     let n = passport_cfg.encumbrance_sources.len();
     let may_tail_len = 1 + n;
     if accounts.len() < 10 + may_tail_len {
@@ -624,19 +715,25 @@ fn send(
         }
         let peer_ai = &accounts[production_start];
         let (expected_peer, _) = peer_pda(program_id, gateway_config.key, dst_eid);
-        if peer_ai.key != &expected_peer {
-            return Err(ProgramError::InvalidSeeds);
-        }
-        if peer_ai.owner != program_id {
-            return Err(ProgramError::IncorrectProgramId);
-        }
-        let peer = PeerConfig::try_from_slice(&peer_ai.try_borrow_data()?)
-            .map_err(|_| ProgramError::InvalidAccountData)?;
-        if peer.discriminator != PEER_CONFIG_DISCRIMINATOR {
-            return Err(ProgramError::InvalidAccountData);
-        }
+        let peer = kargain_account_load::load::<PeerConfig>(
+            peer_ai,
+            program_id,
+            &expected_peer,
+            &PEER_CONFIG_DISCRIMINATOR,
+            |_| true,
+        )?;
         // Remaining = Endpoint send metas after sender (no leading program, no sender).
         let endpoint_accounts: Vec<AccountInfo> = accounts[production_start + 1..].to_vec();
+        if endpoint_accounts.len() < 8 {
+            return Err(ProgramError::NotEnoughAccountKeys);
+        }
+        require_production_send_list(
+            &endpoint_accounts,
+            &endpoint_key,
+            gateway_config.key,
+            dst_eid,
+            &peer.peer_address,
+        )?;
         let endpoint_program_ai = endpoint_accounts
             .iter()
             .find(|a| a.key == &endpoint_key)
@@ -699,6 +796,10 @@ fn recover_locked_home(
         return Err(ProgramError::MissingRequiredSignature);
     }
     let cfg = require_config_authority(program_id, gateway_config, authority)?;
+    kargain_account_load::require_exec(
+        passport_program,
+        &Pubkey::new_from_array(cfg.passport_program),
+    )?;
     if to_ai.key.to_bytes() != to {
         return Err(ProgramError::InvalidArgument);
     }
@@ -706,12 +807,21 @@ fn recover_locked_home(
     if freeze.key != &freeze_key {
         return Err(ProgramError::InvalidSeeds);
     }
+    kargain_account_load::require_exec(core, &mpl_core::ID)?;
+    kargain_account_load::require_system(system)?;
 
     let is_home = is_home_token(&token_id, cfg.namespace);
-    let gateway_holds = is_live_core_asset(asset)
-        && read_owner(asset)
+    let gateway_holds = match kargain_account_load::bind_passport_asset(
+        passport_program.key,
+        &token_id,
+        asset,
+    ) {
+        Ok(()) => read_owner(asset)
             .map(|o| o == *gateway_config.key)
-            .unwrap_or(false);
+            .unwrap_or(false),
+        Err(e) if e == into_program_error(kargain_errors::KargainError::NotLiveCoreAsset) => false,
+        Err(e) => return Err(e),
+    };
     check_recover_locked_home(&to, is_home, gateway_holds, token_id).map_err(into_program_error)?;
 
     let config_seeds: &[&[u8]] = &[CONFIG_SEED, &[cfg.bump]];
@@ -769,6 +879,7 @@ fn register_oapp(
     let event_authority = next_account_info(iter)?;
 
     let cfg = require_config_authority(program_id, gateway_config, authority_payer)?;
+    kargain_account_load::require_system(system)?;
     if endpoint_program.key.to_bytes() != cfg.endpoint_program {
         return Err(ProgramError::IncorrectProgramId);
     }
@@ -777,14 +888,19 @@ fn register_oapp(
     }
     let (expected_registry, _) =
         Pubkey::find_program_address(&[OAPP_SEED, gateway_config.key.as_ref()], endpoint_program.key);
-    if oapp_registry.key != &expected_registry {
-        return Err(ProgramError::InvalidSeeds);
+    match kargain_account_load::load_pda_owned_or_absent(
+        oapp_registry,
+        endpoint_program.key,
+        &expected_registry,
+    )? {
+        kargain_account_load::Loaded::Nothing => {}
+        kargain_account_load::Loaded::Record(()) => {
+            return Err(ProgramError::AccountAlreadyInitialized);
+        }
     }
     let (expected_event, _) =
         Pubkey::find_program_address(&[EVENT_SEED], endpoint_program.key);
-    if event_authority.key != &expected_event {
-        return Err(ProgramError::InvalidSeeds);
-    }
+    kargain_account_load::load_pda_owned(event_authority, endpoint_program.key, &expected_event)?;
 
     let config_seeds: &[&[u8]] = &[CONFIG_SEED, &[cfg.bump]];
     cpi_register_oapp(
@@ -834,26 +950,30 @@ fn set_peer(
     let record = PeerConfig::new(peer, bump);
     let encoded = borsh::to_vec(&record).map_err(|_| ProgramError::InvalidInstructionData)?;
 
-    if peer_config_ai.data_is_empty() {
-        let lamports = Rent::get()?.minimum_balance(encoded.len());
-        invoke_signed(
-            &system_instruction::create_account(
-                payer.key,
-                peer_config_ai.key,
-                lamports,
-                encoded.len() as u64,
+    match kargain_account_load::load_or_absent::<PeerConfig>(
+        peer_config_ai,
+        program_id,
+        &expected_peer,
+        &PEER_CONFIG_DISCRIMINATOR,
+        |_| true,
+    )? {
+        kargain_account_load::Loaded::Nothing => {
+            kargain_account_load::create_pda(
                 program_id,
-            ),
-            &[payer.clone(), peer_config_ai.clone(), system.clone()],
-            &[&[
-                PEER_SEED,
-                gateway_config.key.as_ref(),
-                &remote_eid.to_be_bytes(),
-                &[bump],
-            ]],
-        )?;
-    } else if peer_config_ai.owner != program_id {
-        return Err(ProgramError::IncorrectProgramId);
+                payer,
+                peer_config_ai,
+                system,
+                encoded.len(),
+                &expected_peer,
+                &[
+                    PEER_SEED,
+                    gateway_config.key.as_ref(),
+                    &remote_eid.to_be_bytes(),
+                    &[bump],
+                ],
+            )?;
+        }
+        kargain_account_load::Loaded::Record(_) => {}
     }
 
     let mut data = peer_config_ai.try_borrow_mut_data()?;
@@ -1002,7 +1122,7 @@ mod admin_admit_tests {
             ];
             assert_eq!(
                 recover_locked_home(&program_id, &accs, [1u8; 32], to).unwrap_err(),
-                ProgramError::InvalidArgument,
+                ProgramError::IncorrectProgramId,
             );
         }
     }

@@ -10,5 +10,6 @@ description = "Encumbrance answer layouts + sole answer-PDA derivation (SPEC §1
 borsh = { workspace = true }
 solana-program = { workspace = true }
 kargain-errors = { workspace = true }
+kargain-account-load = { workspace = true }
 
 [dev-dependencies]

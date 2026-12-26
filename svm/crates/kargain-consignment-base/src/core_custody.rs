@@ -14,10 +14,7 @@
 
 use kargain_errors::KargainError;
 use kargain_passport_asset::asset_pda;
-use mpl_core::{
-    instructions::TransferV1CpiBuilder,
-    Asset, AuthorityType,
-};
+use mpl_core::instructions::TransferV1CpiBuilder;
 use solana_program::{
     account_info::AccountInfo,
     entrypoint::ProgramResult,
@@ -49,38 +46,22 @@ pub fn require_passport_core_asset(
     token_id: &[u8; 32],
     asset: &AccountInfo,
 ) -> Result<(), ProgramError> {
-    let (expected, _) = passport_asset_pda(passport_program, token_id);
-    if asset.key != &expected {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if !is_live_core_asset(asset) {
-        return Err(into_pe(KargainError::NotLiveCoreAsset));
-    }
-    Ok(())
+    kargain_account_load::bind_passport_asset(passport_program, token_id, asset)
 }
 
 /// Read the Core asset owner pubkey from account data.
 pub fn core_asset_owner(asset: &AccountInfo) -> Result<Pubkey, ProgramError> {
-    let data = asset.try_borrow_data()?;
-    let parsed = Asset::from_bytes(&data).map_err(|_| ProgramError::InvalidAccountData)?;
-    Ok(parsed.base.owner)
+    kargain_account_load::core_asset_owner(asset)
 }
 
 /// Pure freeze read from account data (host-testable).
 pub fn is_permanently_frozen(data: &[u8]) -> Result<bool, ProgramError> {
-    let asset = Asset::from_bytes(data).map_err(|_| ProgramError::InvalidAccountData)?;
-    Ok(asset
-        .plugin_list
-        .permanent_freeze_delegate
-        .as_ref()
-        .map(|p| p.permanent_freeze_delegate.frozen)
-        .unwrap_or(false))
+    kargain_account_load::is_permanently_frozen_bytes(data)
 }
 
 /// Refuse when PermanentFreezeDelegate is frozen — named gate before TransferV1.
 pub fn require_not_frozen(asset: &AccountInfo) -> Result<(), ProgramError> {
-    let data = asset.try_borrow_data()?;
-    if is_permanently_frozen(&data)? {
+    if kargain_account_load::core_asset_frozen(asset)? {
         return Err(into_pe(KargainError::AssetFrozen));
     }
     Ok(())
@@ -88,15 +69,7 @@ pub fn require_not_frozen(asset: &AccountInfo) -> Result<(), ProgramError> {
 
 /// Whether a TransferDelegate plugin exists with authority equal to `expected`.
 pub fn has_transfer_delegate(data: &[u8], expected: &Pubkey) -> Result<bool, ProgramError> {
-    let asset = Asset::from_bytes(data).map_err(|_| ProgramError::InvalidAccountData)?;
-    let Some(td) = asset.plugin_list.transfer_delegate.as_ref() else {
-        return Ok(false);
-    };
-    Ok(match td.base.authority.authority_type {
-        AuthorityType::Address => td.base.authority.address.as_ref() == Some(expected),
-        AuthorityType::Owner => false,
-        AuthorityType::UpdateAuthority | AuthorityType::None => false,
-    })
+    kargain_account_load::has_transfer_delegate_bytes(data, expected)
 }
 
 /// Require TransferDelegate with authority == `expected`.
@@ -104,8 +77,7 @@ pub fn require_transfer_delegate(
     asset: &AccountInfo,
     expected: &Pubkey,
 ) -> Result<(), ProgramError> {
-    let data = asset.try_borrow_data()?;
-    if !has_transfer_delegate(&data, expected)? {
+    if !kargain_account_load::core_has_transfer_delegate(asset, expected)? {
         return Err(into_pe(KargainError::NotTransferDelegate));
     }
     Ok(())
@@ -120,9 +92,8 @@ fn transfer_v1<'info>(
     system: &AccountInfo<'info>,
     authority_seeds: Option<&[&[u8]]>,
 ) -> ProgramResult {
-    if core_program.key != &mpl_core::ID {
-        return Err(ProgramError::IncorrectProgramId);
-    }
+    kargain_account_load::require_exec(core_program, &mpl_core::ID)?;
+    kargain_account_load::require_system(system)?;
     let mut builder = TransferV1CpiBuilder::new(core_program);
     builder
         .asset(asset)
@@ -249,11 +220,7 @@ pub fn transfer_owner_to_recipient<'info>(
 
 /// Read TransferDelegate authority type after a move (stand fact-a pin).
 pub fn transfer_delegate_authority_is_owner(data: &[u8]) -> Result<bool, ProgramError> {
-    let asset = Asset::from_bytes(data).map_err(|_| ProgramError::InvalidAccountData)?;
-    let Some(td) = asset.plugin_list.transfer_delegate.as_ref() else {
-        return Ok(true); // no plugin ≡ no standing delegate
-    };
-    Ok(td.base.authority.authority_type == AuthorityType::Owner)
+    kargain_account_load::transfer_delegate_authority_is_owner_bytes(data)
 }
 
 #[cfg(test)]
@@ -394,10 +361,7 @@ mod tests {
             0,
         );
         let err = require_passport_core_asset(&passport, &token, &asset).unwrap_err();
-        assert_eq!(
-            err,
-            ProgramError::Custom(u32::from(KargainError::NotLiveCoreAsset))
-        );
+        assert_eq!(err, ProgramError::IncorrectProgramId);
     }
 
     #[test]

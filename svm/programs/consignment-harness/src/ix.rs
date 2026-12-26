@@ -1259,7 +1259,12 @@ fn pay_spl_leg<'a>(
             Some(recipient_ata)
         };
     let reachability =
-        classify_spl_receive_reachability(recipient_opt, mint.key, token_program.key);
+        classify_spl_receive_reachability(
+            recipient_opt,
+            mint.key,
+            token_program.key,
+            recipient_wallet.key,
+        );
     if amount > 0 && matches!(reachability, SplReceiveReachability::Unreachable(_)) {
         ensure_claim(
             program_id,
