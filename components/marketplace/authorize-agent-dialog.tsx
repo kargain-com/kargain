@@ -3,7 +3,6 @@
 import {
   commerceAdmissionEvmPacked,
   isCommerceAdmissionAvailable,
-  isCommerceAdmissionRefusal,
 } from "@/lib/web3/commerce-admission";
 import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 import { useActiveAccount, evmSwitchChainAvailability } from "@/hooks/use-active-account";

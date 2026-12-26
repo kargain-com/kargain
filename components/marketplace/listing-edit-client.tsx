@@ -192,7 +192,6 @@ export function ListingEditClient({
   }, [refetchHolder, commerce, refetchApproval]);
 
   const listedDetails = listingStateListedDetails(listingState);
-  const row = listedDetails ?? commerce.listing;
   const active = listedDetails != null;
   const seller = listedDetails?.seller ?? commerce.listing?.seller;
   const notListed = listingStateIsNotListed(listingState);

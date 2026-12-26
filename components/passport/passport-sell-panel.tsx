@@ -1,6 +1,6 @@
 "use client";
 
-import { useActiveAccount, connectedAddress } from "@/hooks/use-active-account";
+import { useActiveAccount } from "@/hooks/use-active-account";
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -104,7 +104,6 @@ export function PassportSellPanel({
   const router = useRouter();
   const { account } = useActiveAccount();
   const writeAvail = txWriteAvailability(account, chainId);
-  const address = connectedAddress(account);
   const [fixedPriceDialogOpen, setFixedPriceDialogOpen] = useState(false);
   const [ascendingDialogOpen, setAscendingDialogOpen] = useState(false);
 

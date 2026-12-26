@@ -2,7 +2,6 @@
 
 import {
   commerceAdmissionEvmPacked,
-  isCommerceAdmissionAvailable,
   isCommerceAdmissionRefusal,
 } from "@/lib/web3/commerce-admission";
 import { useCommerceAdmission } from "@/hooks/use-commerce-admission";

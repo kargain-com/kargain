@@ -3,7 +3,6 @@
 import {
   commerceAdmissionEvmPacked,
   isCommerceAdmissionAvailable,
-  isCommerceAdmissionRefusal,
 } from "@/lib/web3/commerce-admission";
 import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 import { useUnresolvedSettlement } from "@/hooks/use-unresolved-settlement";

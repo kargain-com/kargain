@@ -251,8 +251,6 @@ export function useAuctionDetail({
     chainAuctionRead: chain.chainAuctionRead,
     chainHasAuction: chain.chainHasAuction,
     commerceReadResolved: chain.commerceReadResolved,
-    chainPending: chain.isPending,
-    ponderPending: ponderQuery.isPending,
     ponderError: ponderQuery.error,
     refetch: () => {
       void chain.refetch();

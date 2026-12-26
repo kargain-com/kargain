@@ -1,7 +1,6 @@
 "use client";
 
 import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
-import { useActiveAccount } from "@/hooks/use-active-account";
 
 import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { Button } from "@/components/ui/button";
@@ -35,7 +34,6 @@ export function AuctionCancelPanel({
   tokenId,
   auction,
 }: Props) {
-  const { account } = useActiveAccount();
   const { writeContractAsync, isPending } = useEvmWriteContract();
   const { runTx, phase, error, syncLagged } = useTxSync(chainId);
 

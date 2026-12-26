@@ -90,7 +90,7 @@ export function ListingBuyPanel({
   passportStatus,
   vinCheck,
   hadDispute,
-  directPaymentNote: directPaymentNoteProp,
+  directPaymentNote,
 }: Props) {
   const { account, switchChain } = useActiveAccount();
   const buyAdmission = useCommerceAdmission("fixed_price_buy", chainId);
@@ -115,8 +115,6 @@ export function ListingBuyPanel({
     mode: "fixedPrice",
     chainId,
   });
-
-  const directPaymentNote = directPaymentNoteProp;
 
   const {
     quote,
