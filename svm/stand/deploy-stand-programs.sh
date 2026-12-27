@@ -9,7 +9,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEPLOY="${KARGAIN_SVM_STAND_DEPLOY_DIR:-$ROOT/target/stand-v3}"
-export PATH="${HOME}/.local/share/solana/install/active_release/bin:${PATH}"
+export PATH="${HOME}/.local/share/solana/install/active_release/bin:${HOME}/.cargo/bin:${PATH}"
 
 RPC="${SVM_STAND_RPC:-http://127.0.0.1:8899}"
 WORK="${SVM_STAND_DEPLOY_WORK:-/tmp/kargain-svm-stand-deploy}"

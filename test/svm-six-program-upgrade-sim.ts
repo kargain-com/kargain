@@ -21,7 +21,6 @@ type SimProgram = {
   digest: string;
   capacityBytes: number;
   previousElf: number[];
-  guardian: string;
 };
 
 type SimChainFile = {
@@ -113,14 +112,6 @@ function fileChain(dir: string, opts: { failOn?: string; skipCheck?: string }): 
       row.previousElf = [...previousElf];
       writeChain(dir, chain);
     },
-    async setGuardian(saleKey, guardian) {
-      const chain = readChain(dir);
-      chain.programs[saleKey]!.guardian = guardian;
-      writeChain(dir, chain);
-    },
-    async guardianOf(saleKey) {
-      return readChain(dir).programs[saleKey]!.guardian;
-    },
   };
 }
 
@@ -135,7 +126,7 @@ async function main(): Promise<void> {
   });
   const store = createDirectoryPreviousStore(savedDir);
   const crashBeforeEvidence = hasFlag("--crash-before-evidence");
-  const stopAfter = optionalArg("--stop-after") as SixProgramKey | "set_guardian" | undefined;
+  const stopAfter = optionalArg("--stop-after") as SixProgramKey | undefined;
   const afterRollback = async (key: SixProgramKey) => {
     writeEvidenceKey(evidencePath, chainDir, key);
   };
@@ -152,7 +143,6 @@ async function main(): Promise<void> {
   await runSixProgramUpgrade({
     chain,
     store,
-    guardian: arg("--guardian"),
     stopAfter,
     afterCheck: async (key) => {
       if (crashBeforeEvidence && stopAfter === key) {

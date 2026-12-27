@@ -1,6 +1,6 @@
-# Six-program in-place upgrade (ADR 0026)
+# Commercial program in-place upgrade
 
-Maintainer operation. This page does not send a transaction. The command below
+Maintainer operation. This page does not send a transaction. The command
 prints its plan on `--dry-run` and writes on a live run.
 
 Callee before caller, same program ids:
@@ -12,30 +12,39 @@ Callee before caller, same program ids:
 5. `kar_fixed_price`
 6. `kar_ascending`
 
+A run may name any subset with `--programs`. Selected programs still follow
+that order. The default is all six.
+
 After each program the operation checks that the program id is unchanged, the
 on-chain digest matches the shipping ELF, and capacity still holds the artifact.
 A failed step re-upgrades the previous ELF of that program and of every program
-already upgraded in this operation, in reverse order. Immediately after the
-sixth program, `SetGuardian` moves the guardian of both sale programs to the
-public key named on the command line.
+already upgraded in this operation, in reverse order.
 
 `--no-auto-extend` stays. If a new artifact does not fit, extension is a
 separate maintainer-approved step at 125 % of that artifact.
 
 The operation learns already-upgraded programs from chain digests. Before the
-first change it saves the six binaries that are on chain, once, in
+first change it saves the binaries that are on chain, once, in
 `--previous-dir`. A later run never replaces those files. A rerun after an
 interruption skips a program whose digest already matches the shipping ELF and
 writes the evidence for that program. `--rollback` re-upgrades the saved
 binaries, checks the chain, and restores the evidence.
 
-The command has one mode. It reads program ids from the commercial registry and
-accepts only the registered deployer.
+The command reads program ids from the commercial registry. It materializes
+the deployer key from `SOLANA_DEPLOYER_PRIVATE_KEY` and deletes that folder on
+every exit. `SOLANA_UPGRADE_AUTHORITY` is required and must equal the deployer
+pubkey. The command never needs a default key of the Solana CLI. A finished
+run and a rerun close leftover upgrade buffers.
 
-Before the upgrade, count the payment-token records of both sale programs on
-Devnet through the keyless public endpoint. The expected number is zero. A
-non-zero count stops the upgrade: a token lot opened before this change could
-hold its escrow at an address other than the associated token account.
+`--dry-run` reads the chain and refuses what the live run would refuse: another
+authority, too little capacity, too little SOL for the largest buffer, an
+unclean tree, or stale artifacts.
+
+Changing a sale-program guardian is not part of this operation.
+
+Before an upgrade that changes sale-program bytecode, count the payment-token
+records of both sale programs through the keyless public endpoint. A non-zero
+count stops the upgrade.
 
 ```bash
 # kar-fixed-price discriminator kp_fptk\0, program id from the commercial registry
@@ -49,42 +58,36 @@ curl -sS https://api.devnet.solana.com \
   -d '{"jsonrpc":"2.0","id":1,"method":"getProgramAccounts","params":["HMGnyNMFNi9Rjakrch3iAfmoNWRFK7DEBzsEyLiQNt74",{"encoding":"base64","dataSlice":{"offset":0,"length":0},"filters":[{"memcmp":{"offset":0,"bytes":"JyHxofTwfNP"}}]}]}'
 ```
 
-## Dry run (Devnet, registered upgrade authority)
+## Dry run
 
 ```bash
-pnpm svm:upgrade -- --six --dry-run \
-  --rpc https://api.devnet.solana.com \
-  --deployer-keypair <upgrade-authority-keypair-path> \
-  --mode-authority-keypair <sale-config-authority-keypair-path> \
-  --guardian <guardian-public-key> \
-  --previous-dir <durable-previous-binaries-dir> \
-  --evidence deployments/svm-40168.json
+pnpm svm:upgrade -- --dry-run \
+  --rpc https://api.devnet.solana.com
 ```
 
 ## Live upgrade
 
 ```bash
-pnpm svm:upgrade -- --six \
+pnpm svm:upgrade -- \
   --rpc https://api.devnet.solana.com \
-  --deployer-keypair <upgrade-authority-keypair-path> \
-  --mode-authority-keypair <sale-config-authority-keypair-path> \
-  --guardian <guardian-public-key> \
+  --previous-dir <durable-previous-binaries-dir>
+```
+
+A subset:
+
+```bash
+pnpm svm:upgrade -- \
+  --rpc https://api.devnet.solana.com \
   --previous-dir <durable-previous-binaries-dir> \
-  --evidence deployments/svm-40168.json
+  --programs kar_passport,kar_gateway
 ```
 
 ## Rollback
 
 ```bash
-pnpm svm:upgrade -- --six --rollback \
+pnpm svm:upgrade -- --rollback \
   --rpc https://api.devnet.solana.com \
-  --deployer-keypair <upgrade-authority-keypair-path> \
-  --mode-authority-keypair <sale-config-authority-keypair-path> \
-  --previous-dir <durable-previous-binaries-dir> \
-  --evidence deployments/svm-40168.json
+  --previous-dir <durable-previous-binaries-dir>
 ```
-
-The guardian argument is a public key. The command never takes a guardian
-keypair. `SetGuardian` is signed by the sale-program config authority.
 
 Commercial shipping artifacts come from `svm/target/deploy-v3`.

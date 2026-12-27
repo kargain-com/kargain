@@ -564,12 +564,6 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     ],
   },
   {
-    id: "svm-s5-passport-owner",
-    owner: "scripts/svm-s5-init-and-prove.ts",
-    rule: "S5 Devnet prove mints only to required --passport-owner durable pubkey; never Keypair.generate for mint owner (verifier may stay ephemeral)",
-    guardTests: ["svm-s5-passport-owner-policy.test.ts"],
-  },
-  {
     id: "svm-binary-identity",
     owner: "scripts/lib/assert-svm-binary-identity.ts",
     rule: "Sole evidence soSha256 ↔ ProgramData leading ELF + empty padding; verify:svm-binary-identity; modes/source absence refuses by name; sibling of svm-upgrade-authority-evidence",
@@ -1068,12 +1062,6 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: ["svm-devnet-evidence-write-policy.test.ts"],
   },
   {
-    id: "svm-devnet-product-send",
-    owner: "scripts/svm-devnet-product-send.ts",
-    rule: "Sole Devnet product-owner send door: executeSetPassportUri only; node SvmSignAndSendPort with named wrong_wallet_standard_chain; no encode/derive/send/TransactionInstruction in the harness",
-    guardTests: ["svm-devnet-product-send-policy.test.ts"],
-  },
-  {
     id: "svm-devnet-bind-modes",
     owner: "scripts/svm-devnet-bind-modes.ts",
     rule: "Sole Devnet mode↔passport bind+register door: BindPassportProgram ×2 + AddEncumbranceSource ×2 via encodeSvmInstruction+deriveSvmPda; state-first skip; foreign binding refuses by name; prefixes fp-ans/asc-ans; dry-run default prints measured readback via decodeCommerceConfig/decodeAscendingConfig/decodePassportConfig/decodePassportBinding (no script hand-parse of config bytes); unsettable fields named (guardian settable via SetGuardian; platform InitConfig-only)",
@@ -1090,6 +1078,18 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     owner: "lib/svm/startup-retention.ts",
     rule: "RPC retention of required ingest start slot is one predicate; ingest loop and upgrade dry-run consume it",
     guardTests: ["svm-startup-retention-policy.test.ts"],
+  },
+  {
+    id: "svm-agave-cli",
+    owner: "scripts/lib/svm-agave-cli.ts",
+    rule: "Build and upgrade find Agave and cargo the same way as the stand; missing or unstartable tools refuse with the cause; versions come from agave-pin.ts",
+    guardTests: ["svm-agave-cli-policy.test.ts"],
+  },
+  {
+    id: "svm-upgrade-command",
+    owner: "scripts/svm-upgrade-in-place.ts",
+    rule: "One upgrade command for any subset of the six commercial programs in ADR 0026 §f order; dry-run reads the chain; deployer key is materialized and shredded; no default Solana CLI key; leftover buffers close; SetGuardian is not part of the operation",
+    guardTests: ["svm-upgrade-command-policy.test.ts"],
   },
   {
     id: "svm-deploy-artifact",

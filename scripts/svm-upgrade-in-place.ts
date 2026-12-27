@@ -1,32 +1,22 @@
 /**
  * Upgrade commercial BPF programs in place — program ids from COMMERCIAL_ACTIVE only.
+ * One operation for any subset of the six programs, always in ADR 0026 §f order.
  * Does not create program keypairs. Writes evidence via svm-devnet-evidence-write owner.
  *
  * Usage:
- *   pnpm svm:upgrade -- --programs kar_passport \
- *     --rpc <url> \
- *     --deployer-keypair <path> \
- *     --evidence deployments/svm-40168.json \
- *     [--dry-run]
+ *   pnpm svm:upgrade -- --rpc <url> --previous-dir <durable-dir> [--programs a,b] [--dry-run] [--rollback]
  *
- *   pnpm svm:upgrade -- --six \
- *     --rpc <url> \
- *     --deployer-keypair <path> \
- *     --guardian <public-key> \
- *     --mode-authority-keypair <path> \
- *     --previous-dir <durable-dir> \
- *     [--rollback] \
- *     [--dry-run]
- *
- * Artifacts from svm-deploy-artifact shipping dir (deploy-v3) only — no --so-dir.
- * sourceGitHead in evidence = manifest gitHead from resolveDeployArtifact.
- *
- * --dry-run: show + UA + capacity + digests + retention + payer cost; no deploy, no evidence write.
- * Live upgrades pass --no-auto-extend (capacity must already fit; extend is maintainer-approved).
+ * The command materializes the deployer key through svm-materialize-deployer and
+ * deletes the folder on every exit. Artifacts come from deploy-v3 only.
+ * Dry-run reads authority, capacity, SOL for the largest buffer, tree, and artifacts.
+ * Live upgrades pass --no-auto-extend. SOLANA_UPGRADE_AUTHORITY is required and
+ * must equal the deployer pubkey.
  */
 
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import type { SvmDevnetEvidence } from "../lib/svm/devnet-evidence.js";
 import { join } from "node:path";
 
 import {
@@ -46,20 +36,20 @@ import {
   postSolanaJsonRpc,
 } from "../lib/svm/solana-json-rpc.js";
 import { namespaceFromLayerZeroEid } from "../lib/web3/kargain-namespace.js";
-import { requireDeployArtifact } from "./lib/svm-deploy-artifact.js";
+import {
+  requireCleanGitForShippingBuild,
+  requireDeployArtifact,
+} from "./lib/svm-deploy-artifact.js";
 import { assertSolanaUpgradeAuthorityMatchesDeployer } from "./lib/svm-deploy-plan.js";
-import { loadSvmDevnetEvidence } from "./lib/load-deployment.js";
 import {
   artifactDigestFromSo,
   mergeAndWriteSvmDevnetEvidence,
-  type SvmProgramEvidencePatch,
 } from "./lib/svm-devnet-evidence-write.js";
 import {
-  assertArtifactFitsProgramCapacity,
-  assertPayerCoversUpgradeCost,
   assertProgramShowAllowsUpgrade,
   evaluateArtifactCapacityFit,
   parseProgramDataCapacityBytes,
+  assertPayerCoversUpgradeCost,
 } from "./lib/svm-upgrade-in-place-assert.js";
 import {
   formatUpgradePlannedChangeTable,
@@ -75,13 +65,25 @@ import {
   type UpgradeProgramStatusRow,
 } from "./lib/svm-upgrade-in-place-preflight.js";
 import {
-  SIX_PROGRAM_ORDER,
+  resolveUpgradeProgramList,
   rollbackSixProgramUpgrade,
   runSixProgramUpgrade,
   type SixProgramKey,
 } from "./lib/svm-six-program-upgrade.js";
 import { createDirectoryPreviousStore } from "./lib/svm-six-program-upgrade-store.js";
-import { createLiveUpgradeChain } from "./lib/svm-six-program-upgrade-live.js";
+import {
+  closeUpgradeBuffers,
+  createLiveUpgradeChain,
+} from "./lib/svm-six-program-upgrade-live.js";
+import { withMaterializedSolanaDeployer } from "./lib/svm-materialize-deployer.js";
+import { assertAgaveCliReady } from "./lib/svm-agave-cli.js";
+
+const require = createRequire(import.meta.url);
+try {
+  require("dotenv").config({ path: ".env.local" });
+} catch {
+  /* optional */
+}
 
 /**
  * Per-request bound for upgrade-in-place retention probes (getFirstAvailableBlock,
@@ -117,10 +119,6 @@ async function upgradeInPlaceRpc<T>(
   }
 }
 
-const UPGRADABLE_EVIDENCE_KEYS = new Set(
-  SVM_COMMERCIAL_PROGRAM_CENSUS.map((r) => r.evidenceKey),
-);
-
 function arg(name: string): string {
   const i = process.argv.indexOf(name);
   if (i < 0 || i + 1 >= process.argv.length) {
@@ -137,6 +135,15 @@ function optionalArg(name: string): string | undefined {
 
 function hasFlag(name: string): boolean {
   return process.argv.includes(name);
+}
+
+function loadEvidenceAt(path: string): SvmDevnetEvidence | null {
+  if (!existsSync(path)) return null;
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as SvmDevnetEvidence;
+  } catch {
+    return null;
+  }
 }
 
 function registryProgramId(
@@ -161,6 +168,9 @@ function runSolana(args: string[]): { status: number; stdout: string; stderr: st
     encoding: "utf8",
     env: process.env,
   });
+  if (r.error) {
+    throw new Error(`${CALLER}: solana cannot start (${r.error.message})`);
+  }
   return {
     status: r.status ?? 1,
     stdout: r.stdout ?? "",
@@ -243,15 +253,8 @@ function programShow(args: {
   );
 }
 
-/** Rent-exempt minimum for a temporary upgrade buffer of `dataLength` bytes. */
 function rentExemptLamportsForDataLength(dataLength: number, rpc: string): number {
-  const r = runSolana([
-    "rent",
-    String(dataLength),
-    "--lamports",
-    "-u",
-    rpc,
-  ]);
+  const r = runSolana(["rent", String(dataLength), "--lamports", "-u", rpc]);
   if (r.status !== 0) {
     throw new Error(
       `${CALLER}: solana rent failed for dataLength=${dataLength}: ` +
@@ -279,420 +282,309 @@ function payerBalanceLamports(deployerKp: string, rpc: string): number {
   return parseBalanceLamports(`${r.stdout}\n${r.stderr}`);
 }
 
-async function mainSix(): Promise<void> {
-  const dryRun = hasFlag("--dry-run");
-  const rollback = hasFlag("--rollback");
-  const rpc = arg("--rpc");
-  const deployerKp = arg("--deployer-keypair");
-  const modeAuthorityKp = arg("--mode-authority-keypair");
-  const guardian = optionalArg("--guardian") ?? "";
-  const previousDir = arg("--previous-dir");
-  const evidencePath = optionalArg("--evidence") ?? "deployments/svm-40168.json";
-  const eid = Number(optionalArg("--eid") ?? "40168");
-
-  const showDeployer = runSolana(["address", "-k", deployerKp]);
-  if (showDeployer.status !== 0) {
-    throw new Error(`${CALLER}: cannot read deployer address from keypair path`);
-  }
-  const deployerPub = showDeployer.stdout.trim();
-  assertSolanaUpgradeAuthorityMatchesDeployer(deployerPub);
-
-  const namespace = namespaceFromLayerZeroEid(eid);
-  const stack = requireSvmCommercialActive(namespace);
-  const ids: Record<SixProgramKey, string> = {
-    kar_pro_pass: registryProgramId(stack, "kar_pro_pass"),
-    kar_pro_staking: registryProgramId(stack, "kar_pro_staking"),
-    kar_passport: registryProgramId(stack, "kar_passport"),
-    kar_gateway: registryProgramId(stack, "kar_gateway"),
-    kar_fixed_price: registryProgramId(stack, "kar_fixed_price"),
-    kar_ascending: registryProgramId(stack, "kar_ascending"),
-  };
-
-  const programs = SIX_PROGRAM_ORDER.map((key) => {
-    const resolved = requireDeployArtifact({ purpose: "upgradeable_ship", stem: key });
-    return { key, programId: ids[key], soPath: resolved.path };
-  });
-
-  console.log(`==> six-program upgrade order ${SIX_PROGRAM_ORDER.join(" → ")}`);
-  for (const row of programs) {
-    const digest = artifactDigestFromSo(row.soPath);
-    console.log(
-      `==> ${row.key} id=${maskBase58Id(row.programId)} sha256=${digest.soSha256} bytes=${digest.soBytes}`,
-    );
-  }
-  if (!rollback) {
-    console.log(`==> guardian ${maskBase58Id(guardian)}`);
-  }
-
-  if (dryRun) {
-    console.log("==> DRY-RUN complete — no transactions, no evidence write");
-    return;
-  }
-
-  mkdirSync(previousDir, { recursive: true });
-  const evidenceBefore = join(previousDir, "evidence-before.json");
-  if (!existsSync(evidenceBefore) && existsSync(evidencePath)) {
-    copyFileSync(evidencePath, evidenceBefore);
-  }
-
-  const chain = createLiveUpgradeChain({
-    rpc,
-    deployerKp,
-    modeAuthorityKp,
-    programs,
-    workDir: join(previousDir, "work"),
-  });
-  const store = createDirectoryPreviousStore(previousDir);
-
-  const writeEvidenceFromShipping = async (key: SixProgramKey) => {
-    const row = programs.find((p) => p.key === key)!;
-    const resolved = requireDeployArtifact({
-      purpose: "upgradeable_ship",
-      stem: key,
-    });
-    if (resolved.gitHead === undefined) {
-      throw new Error(`${CALLER}: resolveDeployArtifact missing gitHead for ${key}`);
-    }
-    const digest = artifactDigestFromSo(row.soPath);
-    mergeAndWriteSvmDevnetEvidence(evidencePath, {
-      caller: CALLER,
-      prior: loadSvmDevnetEvidence(eid),
-      programs: {
-        [key]: {
-          programId: row.programId,
-          soSha256: digest.soSha256,
-          soBytes: digest.soBytes,
-          sourceGitHead: resolved.gitHead,
-          upgradeAuthority: deployerPub,
-        },
-      },
-    });
-    console.log(`==> evidence updated ${evidencePath} ${key}`);
-  };
-
-  const writeEvidenceFromSaved = async (key: SixProgramKey) => {
-    if (!existsSync(evidenceBefore)) {
-      throw new Error(`${CALLER}: evidence-before.json missing; cannot correct evidence after rollback`);
-    }
-    const priorDoc = JSON.parse(readFileSync(evidenceBefore, "utf8")) as {
-      programs?: Record<
-        string,
-        {
-          programId: string;
-          soSha256?: string;
-          soBytes?: number;
-          sourceGitHead?: string;
-          upgradeAuthority?: string;
-        }
-      >;
-    };
-    const saved = priorDoc.programs?.[key];
-    if (
-      saved?.soSha256 == null ||
-      saved.soBytes == null ||
-      saved.sourceGitHead == null
-    ) {
-      throw new Error(`${CALLER}: evidence-before missing digest for ${key}`);
-    }
-    mergeAndWriteSvmDevnetEvidence(evidencePath, {
-      caller: CALLER,
-      prior: loadSvmDevnetEvidence(eid),
-      programs: {
-        [key]: {
-          programId: saved.programId,
-          soSha256: saved.soSha256,
-          soBytes: saved.soBytes,
-          sourceGitHead: saved.sourceGitHead,
-          upgradeAuthority: saved.upgradeAuthority ?? deployerPub,
-        },
-      },
-    });
-    console.log(`==> evidence restored ${evidencePath} ${key}`);
-  };
-
-  if (rollback) {
-    const log = await rollbackSixProgramUpgrade({
-      chain,
-      store,
-      afterRollback: writeEvidenceFromSaved,
-    });
-    for (const step of log) {
-      console.log(`==> ${step.action} ${step.key}`);
-    }
-    console.log("==> six-program rollback complete");
-    return;
-  }
-
-  const result = await runSixProgramUpgrade({
-    chain,
-    store,
-    guardian,
-    afterCheck: writeEvidenceFromShipping,
-    afterRollback: writeEvidenceFromSaved,
-  });
-  for (const step of result.log) {
-    console.log(`==> ${step.action} ${step.key}`);
-  }
-  console.log("==> six-program upgrade complete");
-}
-
 async function main(): Promise<void> {
-  if (hasFlag("--six")) {
-    await mainSix();
-    return;
-  }
-  const dryRun = hasFlag("--dry-run");
-  const programsCsv = arg("--programs");
-  const rpc = arg("--rpc");
-  const deployerKp = arg("--deployer-keypair");
-  const evidencePath =
-    optionalArg("--evidence") ?? "deployments/svm-40168.json";
-  const eid = Number(optionalArg("--eid") ?? "40168");
-
   if (process.argv.includes("--so-dir")) {
     throw new Error(
       `${CALLER}: --so-dir removed — shipping artifacts come only from svm-deploy-artifact deploy-v3`,
     );
   }
-
-  const keys = programsCsv
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (keys.length === 0) {
-    throw new Error(`${CALLER}: --programs empty`);
-  }
-  for (const k of keys) {
-    if (!UPGRADABLE_EVIDENCE_KEYS.has(k as never)) {
-      throw new Error(
-        `${CALLER}: ${k} is not a commercial evidence key — refuse (no new program ids here)`,
-      );
-    }
+  if (
+    hasFlag("--six") ||
+    hasFlag("--guardian") ||
+    hasFlag("--deployer-keypair") ||
+    hasFlag("--mode-authority-keypair")
+  ) {
+    throw new Error(
+      `${CALLER}: --six / --guardian / --deployer-keypair / --mode-authority-keypair removed; ` +
+        `the command materializes the deployer and SetGuardian is not part of the upgrade`,
+    );
   }
 
-  const namespace = namespaceFromLayerZeroEid(eid);
-  const stack = requireSvmCommercialActive(namespace);
+  assertAgaveCliReady({ needBuild: false });
+  requireCleanGitForShippingBuild();
 
-  const showDeployer = runSolana(["address", "-k", deployerKp]);
-  if (showDeployer.status !== 0) {
-    throw new Error(`${CALLER}: cannot read deployer address from keypair path`);
-  }
-  const deployerPub = showDeployer.stdout.trim();
-  assertSolanaUpgradeAuthorityMatchesDeployer(deployerPub);
+  const dryRun = hasFlag("--dry-run");
+  const rollback = hasFlag("--rollback");
+  const rpc = arg("--rpc");
+  const previousDir = dryRun ? optionalArg("--previous-dir") : arg("--previous-dir");
+  const evidencePath = optionalArg("--evidence") ?? "deployments/svm-40168.json";
+  const eid = Number(optionalArg("--eid") ?? "40168");
+  const programs = resolveUpgradeProgramList(optionalArg("--programs"));
 
-  const retention = await assertConfiguredRpcRetention(rpc, stack);
-  console.log(
-    `==> retention ok requiredSlot=${retention.requiredSlot} ` +
-      `firstAvailableBlock=${retention.firstAvailableBlock} headSlot=${retention.headSlot}`,
-  );
+  await withMaterializedSolanaDeployer(async (mat) => {
+    const deployerKp = mat.keypairPath;
+    const deployerPub = mat.pubkey;
+    assertSolanaUpgradeAuthorityMatchesDeployer(deployerPub);
 
-  const prior = loadSvmDevnetEvidence(eid);
-  const patches: Record<string, SvmProgramEvidencePatch> = {};
-  const planned: UpgradePlannedChangeRow[] = [];
-  const capacityFailures: string[] = [];
-  const bufferRents: number[] = [];
-  const statusRows: UpgradeProgramStatusRow[] = [];
-  /** Per-key resolved shipping artifact (path + manifest gitHead). */
-  const resolvedByKey = new Map<
-    string,
-    { path: string; gitHead: string; digest: ReturnType<typeof artifactDigestFromSo> }
-  >();
-
-  for (const evidenceKey of keys) {
-    const programId = registryProgramId(stack, evidenceKey);
-    const show = programShow({
-      programId,
-      rpc,
-      deployerKp,
-      evidenceKey,
-    });
-    const showText = `${show.stdout}\n${show.stderr}`;
-    assertProgramShowAllowsUpgrade({
-      showText,
-      programId,
-      deployerPubkey: deployerPub,
-      evidenceKey,
-      caller: CALLER,
-    });
-    const deployedCapacityBytes = parseProgramDataCapacityBytes(showText);
-    const parsedShow = parseProgramShowAuthority(showText);
+    const namespace = namespaceFromLayerZeroEid(eid);
+    const stack = requireSvmCommercialActive(namespace);
+    const retention = await assertConfiguredRpcRetention(rpc, stack);
     console.log(
-      `==> on-chain ${evidenceKey} id=${maskBase58Id(programId)} ` +
-        `owner=${parsedShow.ownerLine ?? "absent"} ` +
-        `authority=${parsedShow.authority ? maskBase58Id(parsedShow.authority) : "absent"} ` +
-        `dataLength=${deployedCapacityBytes}`,
+      `==> retention ok requiredSlot=${retention.requiredSlot} ` +
+        `firstAvailableBlock=${retention.firstAvailableBlock} headSlot=${retention.headSlot}`,
     );
 
-    const resolved = requireDeployArtifact({
-      purpose: "upgradeable_ship",
-      stem: evidenceKey,
+    const resolvedByKey = new Map<
+      SixProgramKey,
+      { path: string; gitHead: string }
+    >();
+    const livePrograms = programs.map((key) => {
+      const resolved = requireDeployArtifact({
+        purpose: "upgradeable_ship",
+        stem: key,
+      });
+      if (resolved.gitHead === undefined) {
+        throw new Error(`${CALLER}: resolveDeployArtifact missing gitHead for ${key}`);
+      }
+      resolvedByKey.set(key, { path: resolved.path, gitHead: resolved.gitHead });
+      return {
+        key,
+        programId: registryProgramId(stack, key),
+        soPath: resolved.path,
+        gitHead: resolved.gitHead,
+      };
     });
-    if (resolved.gitHead === undefined) {
-      throw new Error(
-        `${CALLER}: resolveDeployArtifact missing gitHead for ${evidenceKey}`,
-      );
-    }
-    const digest = artifactDigestFromSo(resolved.path);
-    resolvedByKey.set(evidenceKey, {
-      path: resolved.path,
-      gitHead: resolved.gitHead,
-      digest,
-    });
-    console.log(
-      `==> artifact ${evidenceKey} path=${resolved.path} sha256=${digest.soSha256} ` +
-        `bytes=${digest.soBytes} manifestGitHead=${resolved.gitHead}`,
-    );
 
-    const fit = evaluateArtifactCapacityFit({
-      evidenceKey,
-      programId,
-      deployedCapacityBytes,
-      artifactBytes: digest.soBytes,
+    const prior = loadEvidenceAt(evidencePath);
+    const planned: UpgradePlannedChangeRow[] = [];
+    const capacityFailures: string[] = [];
+    const statusRows: UpgradeProgramStatusRow[] = [];
+    let largestBufferRent = 0;
+
+    console.log(`==> upgrade order ${programs.join(" → ")}`);
+    for (const row of livePrograms) {
+      const show = programShow({
+        programId: row.programId,
+        rpc,
+        deployerKp,
+        evidenceKey: row.key,
+      });
+      const showText = `${show.stdout}\n${show.stderr}`;
+      assertProgramShowAllowsUpgrade({
+        showText,
+        programId: row.programId,
+        deployerPubkey: deployerPub,
+        evidenceKey: row.key,
+        caller: CALLER,
+      });
+      const deployedCapacityBytes = parseProgramDataCapacityBytes(showText);
+      const parsedShow = parseProgramShowAuthority(showText);
+      const resolved = resolvedByKey.get(row.key)!;
+      const digest = artifactDigestFromSo(resolved.path);
+      console.log(
+        `==> on-chain ${row.key} id=${maskBase58Id(row.programId)} ` +
+          `owner=${parsedShow.ownerLine ?? "absent"} ` +
+          `authority=${parsedShow.authority ? maskBase58Id(parsedShow.authority) : "absent"} ` +
+          `dataLength=${deployedCapacityBytes}`,
+      );
+      console.log(
+        `==> artifact ${row.key} path=${resolved.path} sha256=${digest.soSha256} ` +
+          `bytes=${digest.soBytes} manifestGitHead=${resolved.gitHead}`,
+      );
+      const fit = evaluateArtifactCapacityFit({
+        evidenceKey: row.key,
+        programId: row.programId,
+        deployedCapacityBytes,
+        artifactBytes: digest.soBytes,
+        caller: CALLER,
+      });
+      const priorProg = prior?.programs?.[row.key as keyof typeof prior.programs];
+      planned.push({
+        evidenceKey: row.key,
+        maskedProgramId: maskBase58Id(row.programId),
+        priorDigest: priorProg?.soSha256 ?? "absent",
+        newDigest: digest.soSha256,
+        priorDeploySlot:
+          priorProg?.deploySlot != null ? String(priorProg.deploySlot) : "absent",
+        soBytes: digest.soBytes,
+        deployedCapacityBytes,
+        fits: fit.ok ? "yes" : "no",
+        deficitBytes: fit.ok ? 0 : fit.deficitBytes,
+      });
+      if (!fit.ok) {
+        capacityFailures.push(fit.message);
+        statusRows.push({
+          evidenceKey: row.key,
+          maskedProgramId: maskBase58Id(row.programId),
+          outcome: "skipped",
+          detail: "capacity_insufficient",
+        });
+      } else {
+        largestBufferRent = Math.max(
+          largestBufferRent,
+          rentExemptLamportsForDataLength(digest.soBytes, rpc),
+        );
+        if (dryRun) {
+          statusRows.push({
+            evidenceKey: row.key,
+            maskedProgramId: maskBase58Id(row.programId),
+            outcome: "skipped",
+            detail: "dry-run",
+          });
+        }
+      }
+    }
+
+    const payerLamports = payerBalanceLamports(deployerKp, rpc);
+    console.log(
+      `==> payerLamports=${payerLamports} largestBufferRentLamports=${largestBufferRent} ` +
+        `(solana rent <soBytes> --lamports of the largest artifact that fits)`,
+    );
+    const uniqueHeads = [
+      ...new Set([...resolvedByKey.values()].map((r) => r.gitHead)),
+    ];
+    console.log(`==> sourceGitHead(from manifest)=${uniqueHeads.join(",")}`);
+    console.log(formatUpgradePlannedChangeTable(planned));
+    if (capacityFailures.length > 0) {
+      console.log(formatUpgradeProgramStatusTable(statusRows));
+      throw new Error(capacityFailures.join("\n"));
+    }
+    assertPayerCoversUpgradeCost({
+      payerLamports,
+      estimatedCostLamports: largestBufferRent,
       caller: CALLER,
     });
-    const priorProg = prior?.programs?.[evidenceKey as keyof typeof prior.programs];
-    planned.push({
-      evidenceKey,
-      maskedProgramId: maskBase58Id(programId),
-      priorDigest: priorProg?.soSha256 ?? "absent",
-      newDigest: digest.soSha256,
-      priorDeploySlot:
-        priorProg?.deploySlot != null ? String(priorProg.deploySlot) : "absent",
-      soBytes: digest.soBytes,
-      deployedCapacityBytes,
-      fits: fit.ok ? "yes" : "no",
-      deficitBytes: fit.ok ? 0 : fit.deficitBytes,
-    });
-    if (!fit.ok) {
-      capacityFailures.push(fit.message);
-    } else {
-      bufferRents.push(rentExemptLamportsForDataLength(digest.soBytes, rpc));
-    }
 
     if (dryRun) {
-      statusRows.push({
-        evidenceKey,
-        maskedProgramId: maskBase58Id(programId),
-        outcome: "skipped",
-        detail: fit.ok ? "dry-run" : "capacity_insufficient",
-      });
-      continue;
-    }
-
-    if (!fit.ok) {
-      statusRows.push({
-        evidenceKey,
-        maskedProgramId: maskBase58Id(programId),
-        outcome: "skipped",
-        detail: "capacity_insufficient",
-      });
-      continue;
-    }
-  }
-
-  const payerLamports = payerBalanceLamports(deployerKp, rpc);
-  const estimatedCostLamports = bufferRents.reduce((a, b) => a + b, 0);
-  console.log(
-    `==> payerLamports=${payerLamports} estimatedCostLamports=${estimatedCostLamports} ` +
-      `(sum of solana rent <soBytes> --lamports for programs that fit)`,
-  );
-
-  const uniqueHeads = [
-    ...new Set([...resolvedByKey.values()].map((r) => r.gitHead)),
-  ];
-  console.log(`==> sourceGitHead(from manifest)=${uniqueHeads.join(",")}`);
-  console.log(formatUpgradePlannedChangeTable(planned));
-
-  if (capacityFailures.length > 0) {
-    console.log(formatUpgradeProgramStatusTable(statusRows));
-    throw new Error(capacityFailures.join("\n"));
-  }
-  assertPayerCoversUpgradeCost({
-    payerLamports,
-    estimatedCostLamports,
-    caller: CALLER,
-  });
-
-  if (dryRun) {
-    console.log(formatUpgradeProgramStatusTable(statusRows));
-    console.log(
-      "==> DRY-RUN complete — no transactions, no evidence write; deploySlot unchanged",
-    );
-    for (const evidenceKey of keys) {
-      const r = resolvedByKey.get(evidenceKey)!;
-      console.log(
-        `==> would-write evidence ${evidenceKey}: soSha256=${r.digest.soSha256} ` +
-          `soBytes=${r.digest.soBytes} sourceGitHead=${r.gitHead}`,
-      );
-    }
-    return;
-  }
-
-  for (const evidenceKey of keys) {
-    const programId = registryProgramId(stack, evidenceKey);
-    const resolved = resolvedByKey.get(evidenceKey)!;
-    const { path: soPath, gitHead: sourceGitHead, digest } = resolved;
-    assertArtifactFitsProgramCapacity({
-      evidenceKey,
-      programId,
-      deployedCapacityBytes: planned.find((r) => r.evidenceKey === evidenceKey)!
-        .deployedCapacityBytes,
-      artifactBytes: digest.soBytes,
-      caller: CALLER,
-    });
-
-    console.log(
-      `==> upgrade ${evidenceKey} → ${maskBase58Id(programId)} (--no-auto-extend)`,
-    );
-    const deploy = runSolana([
-      "program",
-      "deploy",
-      soPath,
-      "--program-id",
-      programId,
-      "--upgrade-authority",
-      deployerKp,
-      "--keypair",
-      deployerKp,
-      "--no-auto-extend",
-      "-u",
-      rpc,
-    ]);
-    if (deploy.status !== 0) {
-      console.error(sanitizeCliDetail(deploy.stdout));
-      console.error(sanitizeCliDetail(deploy.stderr));
-      statusRows.push({
-        evidenceKey,
-        maskedProgramId: maskBase58Id(programId),
-        outcome: "failed",
-        detail: `deploy_exit_${deploy.status}`,
-      });
       console.log(formatUpgradeProgramStatusTable(statusRows));
-      throw new Error(`${CALLER}: solana program deploy failed for ${evidenceKey}`);
+      console.log(
+        "==> DRY-RUN complete — no transactions, no evidence write; deploySlot unchanged",
+      );
+      for (const row of livePrograms) {
+        const resolved = resolvedByKey.get(row.key)!;
+        const digest = artifactDigestFromSo(resolved.path);
+        console.log(
+          `==> would-write evidence ${row.key}: soSha256=${digest.soSha256} ` +
+            `soBytes=${digest.soBytes} sourceGitHead=${resolved.gitHead}`,
+        );
+      }
+      return;
     }
 
-    patches[evidenceKey] = {
-      programId,
-      soSha256: digest.soSha256,
-      soBytes: digest.soBytes,
-      sourceGitHead,
-      upgradeAuthority: deployerPub,
-    };
-    statusRows.push({
-      evidenceKey,
-      maskedProgramId: maskBase58Id(programId),
-      outcome: "upgraded",
-      detail: "ok",
-    });
-  }
+    if (previousDir == null) {
+      throw new Error(`missing --previous-dir`);
+    }
+    mkdirSync(previousDir, { recursive: true });
+    const evidenceBefore = join(previousDir, "evidence-before.json");
+    if (!existsSync(evidenceBefore) && existsSync(evidencePath)) {
+      copyFileSync(evidencePath, evidenceBefore);
+    }
 
-  console.log(formatUpgradeProgramStatusTable(statusRows));
-  mergeAndWriteSvmDevnetEvidence(evidencePath, {
-    caller: CALLER,
-    prior,
-    programs: patches,
+    closeUpgradeBuffers({ rpc, deployerKp, recipient: deployerPub });
+
+    const chain = createLiveUpgradeChain({
+      rpc,
+      deployerKp,
+      programs: livePrograms,
+      workDir: join(previousDir, "work"),
+    });
+    const store = createDirectoryPreviousStore(previousDir);
+
+    const writeEvidenceFromShipping = async (key: SixProgramKey) => {
+      const row = livePrograms.find((p) => p.key === key)!;
+      const resolved = resolvedByKey.get(key)!;
+      const digest = artifactDigestFromSo(resolved.path);
+      mergeAndWriteSvmDevnetEvidence(evidencePath, {
+        caller: CALLER,
+        prior: loadEvidenceAt(evidencePath),
+        programs: {
+          [key]: {
+            programId: row.programId,
+            soSha256: digest.soSha256,
+            soBytes: digest.soBytes,
+            sourceGitHead: resolved.gitHead,
+            upgradeAuthority: deployerPub,
+          },
+        },
+      });
+      console.log(`==> evidence updated ${evidencePath} ${key}`);
+    };
+
+    const writeEvidenceFromSaved = async (key: SixProgramKey) => {
+      if (!existsSync(evidenceBefore)) {
+        throw new Error(
+          `${CALLER}: evidence-before.json missing; cannot correct evidence after rollback`,
+        );
+      }
+      const priorDoc = JSON.parse(readFileSync(evidenceBefore, "utf8")) as {
+        programs?: Record<
+          string,
+          {
+            programId: string;
+            soSha256?: string;
+            soBytes?: number;
+            sourceGitHead?: string;
+            upgradeAuthority?: string;
+          }
+        >;
+      };
+      const saved = priorDoc.programs?.[key];
+      if (
+        saved?.soSha256 == null ||
+        saved.soBytes == null ||
+        saved.sourceGitHead == null
+      ) {
+        throw new Error(`${CALLER}: evidence-before missing digest for ${key}`);
+      }
+      mergeAndWriteSvmDevnetEvidence(evidencePath, {
+        caller: CALLER,
+        prior: loadEvidenceAt(evidencePath),
+        programs: {
+          [key]: {
+            programId: saved.programId,
+            soSha256: saved.soSha256,
+            soBytes: saved.soBytes,
+            sourceGitHead: saved.sourceGitHead,
+            upgradeAuthority: saved.upgradeAuthority ?? deployerPub,
+          },
+        },
+      });
+      console.log(`==> evidence restored ${evidencePath} ${key}`);
+    };
+
+    if (rollback) {
+      const log = await rollbackSixProgramUpgrade({
+        chain,
+        store,
+        programs,
+        afterRollback: writeEvidenceFromSaved,
+      });
+      for (const step of log) {
+        console.log(`==> ${step.action} ${step.key}`);
+      }
+      closeUpgradeBuffers({ rpc, deployerKp, recipient: deployerPub });
+      console.log(formatUpgradeProgramStatusTable(
+        programs.map((key) => ({
+          evidenceKey: key,
+          maskedProgramId: maskBase58Id(registryProgramId(stack, key)),
+          outcome: "upgraded" as const,
+          detail: "rollback",
+        })),
+      ));
+      console.log("==> rollback complete");
+      return;
+    }
+
+    const result = await runSixProgramUpgrade({
+      chain,
+      store,
+      programs,
+      afterCheck: writeEvidenceFromShipping,
+      afterRollback: writeEvidenceFromSaved,
+    });
+    for (const step of result.log) {
+      console.log(`==> ${step.action} ${step.key}`);
+      statusRows.push({
+        evidenceKey: step.key,
+        maskedProgramId: maskBase58Id(registryProgramId(stack, step.key)),
+        outcome: step.action === "skip_already" ? "skipped" : "upgraded",
+        detail: step.action,
+      });
+    }
+    closeUpgradeBuffers({ rpc, deployerKp, recipient: deployerPub });
+    console.log(formatUpgradeProgramStatusTable(statusRows));
+    console.log("==> upgrade complete (--no-auto-extend)");
   });
-  console.log(`==> evidence updated ${evidencePath}`);
 }
 
 function isExecutedAsCli(): boolean {

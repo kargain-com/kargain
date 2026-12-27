@@ -13,7 +13,6 @@
 
 # Deploy and upgrade entry points, evidence helpers, records, and images.
 /scripts/deploy.ts @digirayc
-/scripts/svm-deploy.ts @digirayc
 /scripts/svm-build-deploy-artifacts.ts @digirayc
 /scripts/svm-upgrade-in-place.ts @digirayc
 /scripts/svm-program-extend.ts @digirayc

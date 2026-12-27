@@ -4,7 +4,7 @@
  */
 
 import { createRequire } from "node:module";
-import { mkdirSync, writeFileSync, readdirSync } from "node:fs";
+import { mkdirSync, writeFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -117,4 +117,21 @@ export function materializeSolanaDeployer(
     mode: 0o600,
   });
   return { pubkey: kp.publicKey.toBase58(), keypairPath, workDir };
+}
+
+/** Materialize, run `fn`, and delete the work dir on every exit. */
+export async function withMaterializedSolanaDeployer<T>(
+  fn: (mat: MaterializedDeployer) => Promise<T>,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<T> {
+  const mat = materializeSolanaDeployer(env);
+  const shred = () => {
+    rmSync(mat.workDir, { recursive: true, force: true });
+  };
+  process.on("exit", shred);
+  try {
+    return await fn(mat);
+  } finally {
+    shred();
+  }
 }

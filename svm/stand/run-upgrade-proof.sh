@@ -1,0 +1,312 @@
+#!/usr/bin/env bash
+# Stand proof of the real upgrade command against a local validator.
+# Registry program ids, throwaway deployer, shipping artifacts. No Devnet writes.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$ROOT"
+export PATH="${HOME}/.local/share/solana/install/active_release/bin:${HOME}/.cargo/bin:${PATH}"
+
+RPC="${SVM_STAND_RPC:-http://127.0.0.1:8899}"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/kargain-svm-upgrade-proof.XXXXXX")"
+LEDGER="$WORK/ledger"
+EVIDENCE_DIR="$WORK/evidence"
+PREV_GENESIS="$WORK/genesis-prev"
+SHIP_BAK="$WORK/ship-bak"
+DUMP="$WORK/dump"
+mkdir -p "$EVIDENCE_DIR" "$PREV_GENESIS" "$SHIP_BAK" "$DUMP"
+EVIDENCE="$EVIDENCE_DIR/svm-40168.json"
+VAL_PID=""
+
+filter_cli() {
+  grep -E -v -i \
+    'seed phrase|Recover the intermediate|12-word|ephemeral keypair|To resume a deploy|solana-keygen recover|solana program close|=====|^[a-z]+( [a-z]+){11}$' \
+    || true
+}
+
+cleanup() {
+  if [[ -n "${VAL_PID}" ]]; then
+    kill "$VAL_PID" 2>/dev/null || true
+    wait "$VAL_PID" 2>/dev/null || true
+  fi
+  rm -rf "$WORK"
+}
+trap cleanup EXIT INT TERM
+
+echo "==> upgrade proof: shipping artifacts"
+pnpm svm:build-artifacts -- --purpose upgradeable_ship
+
+for stem in kar_pro_pass kar_pro_staking kar_passport kar_gateway kar_fixed_price kar_ascending; do
+  cp "svm/target/deploy-v3/${stem}.so" "$SHIP_BAK/${stem}.so"
+done
+
+echo "==> RED: no Agave folder on PATH"
+set +e
+HOME_ISO="$(mktemp -d "${TMPDIR:-/tmp}/kargain-agave-iso.XXXXXX")"
+NODE_BIN="$(dirname "$(command -v node)")"
+PNPM_BIN="$(dirname "$(command -v pnpm)")"
+RED_AGAVE="$(
+  HOME="$HOME_ISO" PATH="${NODE_BIN}:${PNPM_BIN}:/usr/bin:/bin" \
+    pnpm svm:upgrade -- --rpc "$RPC" --dry-run 2>&1
+)"
+RED_AGAVE_RC=$?
+set -e
+rm -rf "$HOME_ISO"
+if [[ "$RED_AGAVE_RC" -eq 0 ]]; then
+  echo "ERROR: upgrade succeeded without Agave" >&2
+  exit 1
+fi
+echo "$RED_AGAVE" | grep -q "svm-agave-cli: solana cannot start" || {
+  echo "ERROR: missing Agave did not refuse by name:" >&2
+  echo "$RED_AGAVE" >&2
+  exit 1
+}
+echo "    red ok: solana cannot start"
+
+solana-keygen new --no-bip39-passphrase -o "$WORK/deployer.json" --force >/dev/null
+AUTH="$(solana-keygen pubkey "$WORK/deployer.json")"
+export SOLANA_UPGRADE_AUTHORITY="$AUTH"
+export SOLANA_DEPLOYER_PRIVATE_KEY
+SOLANA_DEPLOYER_PRIVATE_KEY="$(pnpm exec tsx svm/stand/upgrade-proof-record.ts secret-base58 --keypair "$WORK/deployer.json")"
+
+python3 - <<'PY' "$SHIP_BAK" "$PREV_GENESIS"
+import pathlib, sys
+src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+for p in src.glob("*.so"):
+    b = bytearray(p.read_bytes())
+    b[-1] ^= 0xFF
+    (dst / p.name).write_bytes(b)
+PY
+
+IDS_JSON="$(pnpm exec tsx svm/stand/upgrade-proof-record.ts ids)"
+id_of() {
+  python3 -c 'import json,sys; print(json.loads(sys.argv[1])[sys.argv[2]])' "$IDS_JSON" "$1"
+}
+
+start_validator() {
+  if [[ -n "${VAL_PID}" ]]; then
+    kill "$VAL_PID" 2>/dev/null || true
+    wait "$VAL_PID" 2>/dev/null || true
+    VAL_PID=""
+  fi
+  rm -rf "$LEDGER"
+  mkdir -p "$LEDGER"
+  local args=(--ledger "$LEDGER" --reset --quiet)
+  local stem
+  for stem in kar_pro_pass kar_pro_staking kar_passport kar_gateway kar_fixed_price kar_ascending; do
+    args+=(--upgradeable-program "$(id_of "$stem")" "$PREV_GENESIS/${stem}.so" "$AUTH")
+  done
+  solana-test-validator "${args[@]}" >"$WORK/validator.log" 2>&1 &
+  VAL_PID=$!
+  local i
+  for i in $(seq 1 90); do
+    if solana cluster-version -u "$RPC" >/dev/null 2>&1; then
+      return 0
+    fi
+    if ! kill -0 "$VAL_PID" 2>/dev/null; then
+      echo "validator exited early" >&2
+      cat "$WORK/validator.log" >&2
+      exit 1
+    fi
+    sleep 1
+  done
+  echo "validator not ready" >&2
+  exit 1
+}
+
+dump_chain() {
+  local stem id
+  for stem in kar_pro_pass kar_pro_staking kar_passport kar_gateway kar_fixed_price kar_ascending; do
+    id="$(id_of "$stem")"
+    solana program dump "$id" "$DUMP/${stem}.so" -u "$RPC" --keypair "$WORK/deployer.json" >/dev/null
+  done
+}
+
+buffers_text() {
+  solana program show --buffers --buffer-authority "$AUTH" -u "$RPC" --keypair "$WORK/deployer.json" || true
+}
+
+assert_record() {
+  dump_chain
+  pnpm exec tsx svm/stand/upgrade-proof-record.ts equals-chain --evidence "$EVIDENCE" --dump-dir "$DUMP"
+}
+
+seed_evidence() {
+  rm -f "$EVIDENCE"
+  local head
+  head="$(git rev-parse HEAD)"
+  pnpm exec tsx svm/stand/upgrade-proof-record.ts seed \
+    --evidence "$EVIDENCE" \
+    --previous-dir "$PREV_GENESIS" \
+    --authority "$AUTH" \
+    --git-head "$head"
+}
+
+run_upgrade() {
+  pnpm svm:upgrade -- --rpc "$RPC" --previous-dir "$1" --evidence "$EVIDENCE" "${@:2}"
+}
+
+echo "==> RED: no default CLI key (isolated HOME)"
+HOME_ISO="$(mktemp -d "${TMPDIR:-/tmp}/kargain-cli-iso.XXXXXX")"
+start_validator
+set +e
+SHOW_NO_KEY="$(HOME="$HOME_ISO" solana program show "$(id_of kar_pro_pass)" -u "$RPC" 2>&1)"
+SHOW_NO_KEY_RC=$?
+set -e
+rm -rf "$HOME_ISO"
+if [[ "$SHOW_NO_KEY_RC" -eq 0 ]]; then
+  echo "ERROR: program show succeeded without a default CLI key" >&2
+  exit 1
+fi
+echo "$SHOW_NO_KEY" | grep -qi "No default signer" || {
+  echo "ERROR: expected No default signer, got:" >&2
+  echo "$SHOW_NO_KEY" >&2
+  exit 1
+}
+echo "    red ok: No default signer"
+
+echo "==> RED: dry-run with too little SOL"
+seed_evidence
+set +e
+RED_SOL="$(run_upgrade "$WORK/prev-sol" --dry-run 2>&1)"
+RED_SOL_RC=$?
+set -e
+if [[ "$RED_SOL_RC" -eq 0 ]]; then
+  echo "ERROR: dry-run succeeded with too little SOL" >&2
+  exit 1
+fi
+echo "$RED_SOL" | grep -q "payer balance insufficient" || {
+  echo "ERROR: dry-run did not refuse too little SOL:" >&2
+  echo "$RED_SOL" >&2
+  exit 1
+}
+echo "    red ok: payer balance insufficient"
+
+echo "==> airdrop throwaway deployer"
+solana airdrop 100 "$AUTH" -u "$RPC" --keypair "$WORK/deployer.json" >/dev/null
+
+echo "==> GREEN: dry-run without a default CLI key"
+HOME_ISO="$(mktemp -d "${TMPDIR:-/tmp}/kargain-cli-iso.XXXXXX")"
+HOME="$HOME_ISO" run_upgrade "$WORK/prev-dry" --dry-run | filter_cli
+rm -rf "$HOME_ISO"
+echo "    green ok: dry-run without a default CLI key"
+
+echo "==> subset kar_pro_pass,kar_passport"
+seed_evidence
+run_upgrade "$WORK/prev-subset" --programs kar_pro_pass,kar_passport | filter_cli
+assert_record
+echo "    subset ok"
+
+echo "==> all six"
+start_validator
+solana airdrop 100 "$AUTH" -u "$RPC" --keypair "$WORK/deployer.json" >/dev/null
+seed_evidence
+run_upgrade "$WORK/prev-six" | filter_cli
+assert_record
+buffers_text | grep -q "Buffer Address" && {
+  leftover="$(buffers_text | awk 'NR>1 && NF>0 {print}' )"
+  if [[ -n "$leftover" ]]; then
+    echo "ERROR: finished run left buffers:" >&2
+    buffers_text >&2
+    exit 1
+  fi
+}
+echo "    all six ok"
+
+echo "==> killed run, leftover buffer, rerun"
+start_validator
+solana airdrop 100 "$AUTH" -u "$RPC" --keypair "$WORK/deployer.json" >/dev/null
+seed_evidence
+run_upgrade "$WORK/prev-kill" >"$WORK/kill.log" 2>&1 &
+UP_PID=$!
+saw_buffer=0
+for i in $(seq 1 120); do
+  if buffers_text | grep -qE '^[1-9A-HJ-NP-Za-km-z]{32,}'; then
+    saw_buffer=1
+    break
+  fi
+  if ! kill -0 "$UP_PID" 2>/dev/null; then
+    break
+  fi
+  sleep 0.2
+done
+if [[ "$saw_buffer" -eq 1 ]]; then
+  echo "    red ok: buffer left by in-flight run"
+  kill -9 "$UP_PID" 2>/dev/null || true
+  wait "$UP_PID" 2>/dev/null || true
+  rm -rf "${TMPDIR:-/tmp}"/kargain-svm-deploy-*
+else
+  wait "$UP_PID" 2>/dev/null || true
+  echo "ERROR: killed-run proof never observed an upload buffer" >&2
+  cat "$WORK/kill.log" >&2
+  exit 1
+fi
+if ! buffers_text | grep -qE '^[1-9A-HJ-NP-Za-km-z]{32,}'; then
+  echo "ERROR: kill did not leave a buffer" >&2
+  buffers_text >&2
+  exit 1
+fi
+run_upgrade "$WORK/prev-kill" | filter_cli
+assert_record
+if buffers_text | grep -qE '^[1-9A-HJ-NP-Za-km-z]{32,}'; then
+  echo "ERROR: rerun left a buffer" >&2
+  buffers_text >&2
+  exit 1
+fi
+echo "    green ok: rerun closed buffers and record equals chain"
+
+echo "==> failure with automatic rollback"
+start_validator
+solana airdrop 100 "$AUTH" -u "$RPC" --keypair "$WORK/deployer.json" >/dev/null
+seed_evidence
+run_upgrade "$WORK/prev-fail" >"$WORK/fail.log" 2>&1 &
+UP_PID=$!
+saw_first=0
+for i in $(seq 1 180); do
+  digest="$(pnpm exec tsx svm/stand/upgrade-proof-record.ts sha256 --file "$SHIP_BAK/kar_pro_pass.so")"
+  solana program dump "$(id_of kar_pro_pass)" "$DUMP/kar_pro_pass.so" -u "$RPC" --keypair "$WORK/deployer.json" >/dev/null || true
+  if [[ -f "$DUMP/kar_pro_pass.so" ]]; then
+    measured="$(python3 - <<'PY' "$DUMP/kar_pro_pass.so" "$SHIP_BAK/kar_pro_pass.so"
+import hashlib,sys
+dump=open(sys.argv[1],'rb').read(); ship=open(sys.argv[2],'rb').read()
+print(hashlib.sha256(dump[:len(ship)]).hexdigest())
+PY
+)"
+    if [[ "$measured" == "$digest" ]]; then
+      saw_first=1
+      break
+    fi
+  fi
+  if ! kill -0 "$UP_PID" 2>/dev/null; then
+    break
+  fi
+  sleep 0.2
+done
+if [[ "$saw_first" -ne 1 ]]; then
+  echo "ERROR: first program never upgraded before planted failure" >&2
+  cat "$WORK/fail.log" >&2
+  exit 1
+fi
+printf 'x' > svm/target/deploy-v3/kar_ascending.so
+set +e
+wait "$UP_PID"
+FAIL_RC=$?
+set -e
+cp "$SHIP_BAK/kar_ascending.so" svm/target/deploy-v3/kar_ascending.so
+if [[ "$FAIL_RC" -eq 0 ]]; then
+  echo "ERROR: planted failure did not fail the upgrade" >&2
+  cat "$WORK/fail.log" >&2
+  exit 1
+fi
+assert_record
+echo "    automatic rollback ok"
+
+echo "==> rollback command"
+start_validator
+solana airdrop 100 "$AUTH" -u "$RPC" --keypair "$WORK/deployer.json" >/dev/null
+seed_evidence
+run_upgrade "$WORK/prev-rb" | filter_cli
+run_upgrade "$WORK/prev-rb" --rollback | filter_cli
+assert_record
+echo "    rollback command ok"
+
+echo "==> stand upgrade proof complete"

@@ -1,6 +1,6 @@
 # Nuclear #2 — full-stack deploy rehearsal runbook (84532 + 11155111)
 
-> **HISTORICAL — July 2026.** Nuclear #2 was superseded by Nuclear #3 then **Nuclear #4**. Do **not** use this runbook for production ops. Live stack: [nuclear-4.md](../nuclear-4.md) · SPEC I.9. Kept as construction/admission rehearsal history; local proof: `pnpm hardhat test test/nuclear-rehearsal.test.ts`.
+> **HISTORICAL — July 2026.** Nuclear #2 was superseded by Nuclear #3 then **Nuclear #4**. Do **not** use this runbook for production ops. Live stack: [nuclear-4.md](./nuclear-4.md) · SPEC I.9. Kept as construction/admission rehearsal history; local proof: `pnpm hardhat test test/nuclear-rehearsal.test.ts`.
 
 Operator steps for the July 2026 commercial Nuclear wave (archived). Historical runbook only — do not use for live transactions.
 

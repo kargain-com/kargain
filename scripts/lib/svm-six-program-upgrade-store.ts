@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
-  SIX_PROGRAM_ORDER,
+  isSixProgramKey,
   type PreviousBinaryStore,
   type SixProgramKey,
   type UpgradeProgramSnapshot,
@@ -36,16 +36,15 @@ export function createDirectoryPreviousStore(dir: string): PreviousBinaryStore {
       if (!existsSync(indexPath)) return null;
       const index = JSON.parse(readFileSync(indexPath, "utf8")) as IndexFile;
       const out = new Map<SixProgramKey, UpgradeProgramSnapshot>();
-      for (const key of SIX_PROGRAM_ORDER) {
-        const row = index.programs[key];
-        if (row == null) {
-          throw new Error(`svm-six-program-upgrade-store: index missing ${key}`);
+      for (const [rawKey, row] of Object.entries(index.programs)) {
+        if (!isSixProgramKey(rawKey)) {
+          throw new Error(`svm-six-program-upgrade-store: unknown key ${rawKey}`);
         }
-        const elf = readFileSync(elfPath(key));
+        const elf = readFileSync(elfPath(rawKey));
         if (elf.byteLength !== row.soBytes) {
-          throw new Error(`svm-six-program-upgrade-store: ${key} saved length changed`);
+          throw new Error(`svm-six-program-upgrade-store: ${rawKey} saved length changed`);
         }
-        out.set(key, {
+        out.set(rawKey, {
           programId: row.programId,
           digest: row.digest,
           capacityBytes: row.capacityBytes,
@@ -60,11 +59,7 @@ export function createDirectoryPreviousStore(dir: string): PreviousBinaryStore {
       }
       mkdirSync(dir, { recursive: true });
       const programs: Record<string, IndexRow> = {};
-      for (const key of SIX_PROGRAM_ORDER) {
-        const row = previous.get(key);
-        if (row == null) {
-          throw new Error(`svm-six-program-upgrade-store: missing ${key}`);
-        }
+      for (const [key, row] of previous.entries()) {
         writeFileSync(elfPath(key), row.previousElf);
         programs[key] = {
           programId: row.programId,

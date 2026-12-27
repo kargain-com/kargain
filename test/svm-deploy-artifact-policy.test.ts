@@ -423,26 +423,15 @@ describe("svm-deploy-artifact-policy", () => {
     assert.match(pkg.scripts["svm:extend"] ?? "", /svm-program-extend/);
   });
 
-  it("live deploy shells build via owner into deploy-v3 — no raw cargo into target/deploy", () => {
+  it("upgrade and extend resolve shipping artifacts from deploy-v3", () => {
     for (const rel of [
-      "svm/scripts/deploy-devnet.sh",
-      "svm/scripts/deploy-s5-staking.sh",
-      "svm/scripts/deploy-s9-0-modes.sh",
+      "scripts/svm-upgrade-in-place.ts",
+      "scripts/svm-program-extend.ts",
     ]) {
       const src = readFileSync(join(ROOT, rel), "utf8");
-      assert.match(src, /svm:build-artifacts/);
+      assert.match(src, /requireDeployArtifact/);
       assert.match(src, /upgradeable_ship/);
-      assert.match(src, /deploy-v3/);
-      assert.doesNotMatch(
-        src,
-        /cargo-build-sbf --arch v3\)/,
-        `${rel} must not invoke cargo-build-sbf --arch v3 directly`,
-      );
-      assert.doesNotMatch(
-        src,
-        /--so-dir/,
-        `${rel} must not pass --so-dir to upgrade/extend`,
-      );
+      assert.match(src, /--so-dir removed/);
     }
   });
 

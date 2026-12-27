@@ -145,20 +145,20 @@ describe("svm upgrade-authority policy", () => {
 
     const consumers: { file: string; needle: string }[] = [
       {
-        file: path.join(ROOT, "scripts/svm-deploy.ts"),
+        file: path.join(ROOT, "scripts/svm-upgrade-in-place.ts"),
         needle: OWNER_SYMBOL,
       },
       {
-        file: path.join(ROOT, "scripts/svm-s5-init-and-prove.ts"),
+        file: path.join(ROOT, "scripts/svm-s5-init.ts"),
         needle: OWNER_SYMBOL,
       },
       {
-        file: path.join(ROOT, "svm/scripts/deploy-devnet.sh"),
-        needle: OWNER_CLI_INVOKE,
+        file: path.join(ROOT, "scripts/svm-devnet-init.ts"),
+        needle: OWNER_SYMBOL,
       },
       {
-        file: path.join(ROOT, "svm/scripts/deploy-s5-staking.sh"),
-        needle: OWNER_CLI_INVOKE,
+        file: path.join(ROOT, "scripts/svm-program-extend.ts"),
+        needle: OWNER_SYMBOL,
       },
     ];
     for (const { file, needle } of consumers) {

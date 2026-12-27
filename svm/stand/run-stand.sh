@@ -24,7 +24,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
-export PATH="${HOME}/.local/share/solana/install/active_release/bin:${PATH}"
+export PATH="${HOME}/.local/share/solana/install/active_release/bin:${HOME}/.cargo/bin:${PATH}"
 export NODE_PATH="${ROOT}/svm/lab/node_modules${NODE_PATH:+:$NODE_PATH}"
 
 # Ephemeral fee-payer owned by this harness (removed on exit). Live suites
@@ -205,6 +205,8 @@ if [[ "$MODE" == "host" ]]; then
 elif [[ "$MODE" == "both" ]]; then
   run_live preload
   run_live upgradeable
+  echo "==> stand upgrade proof (real svm:upgrade against local validator)"
+  ./svm/stand/run-upgrade-proof.sh
 else
   run_live "$MODE"
 fi

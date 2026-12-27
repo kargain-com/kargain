@@ -1,6 +1,6 @@
 # Nuclear #4 — sell UNVERIFIED + ascending-only VERIFIED (84532 + 11155111)
 
-**Status: HISTORICAL / DENYLISTED** (was LIVE August 2, 2026; superseded by Nuclear #7 / S9-A). Do not treat as current `COMMERCIAL_ACTIVE`. See [nuclear-7.md](./nuclear-7.md).
+**Status: HISTORICAL / DENYLISTED** (was LIVE August 2, 2026; superseded by Nuclear #7 / S9-A). Do not treat as current `COMMERCIAL_ACTIVE`. See [nuclear-7.md](../nuclear-7.md).
 
 **Local only.** Empty-testnet full redeploy of the commercial stack. KarPassport is immutable → not UUPS-in-place. No 48h wait for mode upgrades on this path.
 

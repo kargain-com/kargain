@@ -577,5 +577,5 @@ Local agent auction lifecycle (chain + Ponder phase polls) is covered by `./scri
 | [contracts/SPEC.md Part II.4](../contracts/SPEC.md#ii4-historical-deployment-base-sepolia-84532) | **Historical** v1.x Sepolia addresses |
 | [MIGRATION-V2.md](./MIGRATION-V2.md) | v2 handler reference + FX extension |
 | [ops/deploys/nuclear-7.md](../ops/deploys/nuclear-7.md) | Nuclear #7 deploy / S9-A wire-before-Merge + reindex |
-| [ops/deploys/nuclear-4.md](../ops/deploys/nuclear-4.md) | Historical Nuclear #4 (denylisted; superseded by N7) |
+| [ops/deploys/archive/nuclear-4.md](../ops/deploys/archive/nuclear-4.md) | Historical Nuclear #4 (denylisted; superseded by N7) |
 | [ops/deploys/archive/84532-v2.md](../ops/deploys/archive/84532-v2.md) | Historical June 2026 generation v2 |

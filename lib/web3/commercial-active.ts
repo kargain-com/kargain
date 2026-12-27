@@ -294,7 +294,7 @@ export const BASE_SEPOLIA_STACK = {
     "0xABd47E54595b814625B1B911BC3A078397Abb973",
     "0xcdfEe11B2F2eA6501E06576e1a50baa7B8Bd8750",
     "0xb1aEEA9466b8C67Ba9D8931987E26A2Bef59B7Dc",
-    // Nuclear #5 hub (deployed, never app-served — ops/deploys/nuclear-5.md)
+    // Nuclear #5 hub (deployed, never app-served — ops/deploys/archive/nuclear-5.md)
     "0x4e75F7d0D5847e6730da328F92890f1FcE3628F4",
     "0x3C2E19AdE259453D43a20E94D4Bf979250BC32c3",
     "0x408c0DB8cDf1bC31aa69aD73bf260e70803a2379",
@@ -390,7 +390,7 @@ export const ETHEREUM_SEPOLIA_STACK = {
     "0xbFdA994743feF37b268aA70ffF8a91eF3d10936E",
     "0x689D4A780a0d65A3f6dd02BD1013b1d3a5f60660",
     "0xec44167ab1e2619C9aCaA87F5B06DcAFe1BF7269",
-    // Nuclear #5 Eth (deployed, never app-served — ops/deploys/nuclear-5.md)
+    // Nuclear #5 Eth (deployed, never app-served — ops/deploys/archive/nuclear-5.md)
     "0x8A3529d2B4CC482476Bd40f81a1E2F9E335867F7",
     "0xcAa270392eEa2AD4471C12267Ed9Bf7567ECa498",
     "0xfe9b6477C32dB849E7C5520BF1e055b2e5ABA6C9",

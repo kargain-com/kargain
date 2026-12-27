@@ -1,8 +1,8 @@
 # S9-B-2 — Devnet in-place upgrade of the four pre-S7a programs
 
-**Status: DONE on chain (2026-09-07).** Standing UA: [svm-devnet.md](./svm-devnet.md) — the deployer retains upgrade authority through S9.
+**Status: DONE on chain (2026-09-07).** Standing UA: [svm-devnet.md](../svm-devnet.md) — the deployer retains upgrade authority through S9.
 
-Related records: [s4b-devnet.md](./s4b-devnet.md) · [s5-devnet.md](./s5-devnet.md) · [s9-0-devnet-modes.md](./s9-0-devnet-modes.md) · [s9-b-solana-cutover.md](./s9-b-solana-cutover.md)
+Related records: [s4b-devnet.md](./s4b-devnet.md) · [s5-devnet.md](./s5-devnet.md) · [s9-0-devnet-modes.md](./s9-0-devnet-modes.md) · [s9-b-solana-cutover.md](../s9-b-solana-cutover.md)
 
 ## Why this operation existed
 

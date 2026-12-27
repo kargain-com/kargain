@@ -2,7 +2,7 @@
 
 **Status: DONE on chain (2026-09-27).** Ops record completed 2026-09-28 from on-chain recovery + public indexer proof (CLI paste of the live upgrade command was never filed; the chain holds the same facts).
 
-Related: [svm-devnet.md](./svm-devnet.md) · [s8-e-devnet-upgrade.md](./s8-e-devnet-upgrade.md) · [s9-b2-devnet-upgrade.md](./s9-b2-devnet-upgrade.md)
+Related: [svm-devnet.md](../svm-devnet.md) · [s8-e-devnet-upgrade.md](./s8-e-devnet-upgrade.md) · [s9-b2-devnet-upgrade.md](./s9-b2-devnet-upgrade.md)
 
 ## Why
 

@@ -20,6 +20,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { SVM_COMMERCIAL_PROGRAM_CENSUS } from "../../lib/svm/ingest-config.js";
+import { prependAgaveCliPath } from "./svm-agave-cli.js";
 
 const MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(MODULE_DIR, "../..");
@@ -571,16 +572,18 @@ function defaultRunBuild(args: {
   repoRoot: string;
 }): { status: number; stdout: string; stderr: string } {
   mkdirSync(args.outDirAbs, { recursive: true });
+  prependAgaveCliPath();
   const cwd = join(args.repoRoot, "svm/programs", args.programDir);
   const r = spawnSync(
     "cargo-build-sbf",
     ["--arch", args.arch, "--sbf-out-dir", args.outDirAbs],
     { cwd, encoding: "utf8", env: process.env },
   );
+  const spawnCause = r.error?.message ?? "";
   return {
     status: r.status ?? 1,
     stdout: r.stdout ?? "",
-    stderr: r.stderr ?? "",
+    stderr: [r.stderr ?? "", spawnCause].filter(Boolean).join("\n"),
   };
 }
 

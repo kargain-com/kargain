@@ -1,16 +1,15 @@
 /**
- * ADR 0026 §f — six-program upgrade planner.
+ * ADR 0026 §f — commercial program upgrade planner.
  *
  * Order: pass → staking → passport → gateway → fixed-price → ascending.
+ * A run may name any subset; selected programs still follow that order.
  * After each program: id unchanged, binary digest matches the shipping ELF,
  * capacity still holds. Failure rolls back that program and every program
- * already upgraded in this operation, reverse order. After the sixth program,
- * SetGuardian on both sale programs. Restart reads already-upgraded programs
- * from chain digests. Previous binaries are saved once before the first change
- * and a later run never replaces them. Guardian argument is a public key.
+ * already upgraded in this operation, reverse order. Restart reads
+ * already-upgraded programs from chain digests. Previous binaries are saved
+ * once before the first change and a later run never replaces them.
+ * SetGuardian is not part of this operation.
  */
-
-import { encodeSvmInstruction } from "../../lib/svm/encode-instruction.ts";
 
 export const SIX_PROGRAM_ORDER = [
   "kar_pro_pass",
@@ -20,6 +19,37 @@ export const SIX_PROGRAM_ORDER = [
   "kar_fixed_price",
   "kar_ascending",
 ] as const;
+
+export type SixProgramKey = (typeof SIX_PROGRAM_ORDER)[number];
+
+export function isSixProgramKey(value: string): value is SixProgramKey {
+  return (SIX_PROGRAM_ORDER as readonly string[]).includes(value);
+}
+
+export function resolveUpgradeProgramList(
+  csv: string | undefined,
+): SixProgramKey[] {
+  if (csv == null || csv.trim() === "") {
+    return [...SIX_PROGRAM_ORDER];
+  }
+  const wanted = new Set(
+    csv
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+  if (wanted.size === 0) {
+    throw new Error("svm-six-program-upgrade: --programs empty");
+  }
+  for (const key of wanted) {
+    if (!isSixProgramKey(key)) {
+      throw new Error(
+        `svm-six-program-upgrade: ${key} is not a commercial evidence key`,
+      );
+    }
+  }
+  return SIX_PROGRAM_ORDER.filter((key) => wanted.has(key));
+}
 
 export function assertSixProgramOrder(order: readonly string[]): void {
   if (order.length !== SIX_PROGRAM_ORDER.length) {
@@ -32,7 +62,17 @@ export function assertSixProgramOrder(order: readonly string[]): void {
   }
 }
 
-export type SixProgramKey = (typeof SIX_PROGRAM_ORDER)[number];
+export function assertUpgradeProgramOrder(order: readonly string[]): void {
+  const expected = SIX_PROGRAM_ORDER.filter((key) => order.includes(key));
+  if (order.length !== expected.length) {
+    throw new Error("svm-six-program-upgrade: wrong order");
+  }
+  for (let i = 0; i < order.length; i++) {
+    if (order[i] !== expected[i]) {
+      throw new Error("svm-six-program-upgrade: wrong order");
+    }
+  }
+}
 
 export type UpgradeProgramSnapshot = {
   programId: string;
@@ -47,8 +87,6 @@ export type UpgradeChain = {
   shippingBytes(key: SixProgramKey): Promise<number>;
   upgrade(key: SixProgramKey): Promise<void>;
   rollback(key: SixProgramKey, previousElf: Uint8Array): Promise<void>;
-  setGuardian(saleKey: "kar_fixed_price" | "kar_ascending", guardian: string): Promise<void>;
-  guardianOf(saleKey: "kar_fixed_price" | "kar_ascending"): Promise<string>;
 };
 
 export type PreviousBinaryStore = {
@@ -58,16 +96,17 @@ export type PreviousBinaryStore = {
 
 export type UpgradeStepLog = {
   key: string;
-  action: "skip_already" | "upgrade" | "check" | "rollback" | "set_guardian";
+  action: "skip_already" | "upgrade" | "check" | "rollback";
 };
 
 export async function loadOrSavePreviousBinaries(args: {
   chain: UpgradeChain;
   store: PreviousBinaryStore;
+  programs: readonly SixProgramKey[];
 }): Promise<Map<SixProgramKey, UpgradeProgramSnapshot>> {
   const saved = await args.store.load();
   if (saved != null) {
-    for (const key of SIX_PROGRAM_ORDER) {
+    for (const key of args.programs) {
       if (!saved.has(key)) {
         throw new Error(`svm-six-program-upgrade: saved previous binary missing for ${key}`);
       }
@@ -75,7 +114,7 @@ export async function loadOrSavePreviousBinaries(args: {
     return saved;
   }
   const previous = new Map<SixProgramKey, UpgradeProgramSnapshot>();
-  for (const key of SIX_PROGRAM_ORDER) {
+  for (const key of args.programs) {
     const snap = await args.chain.snapshot(key);
     const shipping = await args.chain.shippingDigest(key);
     if (snap.digest === shipping) {
@@ -96,23 +135,22 @@ export async function loadOrSavePreviousBinaries(args: {
 export async function runSixProgramUpgrade(args: {
   chain: UpgradeChain;
   store: PreviousBinaryStore;
-  guardian: string;
-  stopAfter?: SixProgramKey | "set_guardian";
+  programs?: readonly SixProgramKey[];
+  stopAfter?: SixProgramKey;
   afterCheck?: (key: SixProgramKey) => Promise<void>;
   afterRollback?: (key: SixProgramKey) => Promise<void>;
 }): Promise<{ log: UpgradeStepLog[]; completed: boolean }> {
-  if (!isPublicKey(args.guardian)) {
-    throw new Error("svm-six-program-upgrade: guardian must be a public key");
-  }
-  assertSixProgramOrder(SIX_PROGRAM_ORDER);
+  const programs = args.programs ?? SIX_PROGRAM_ORDER;
+  assertUpgradeProgramOrder(programs);
   const log: UpgradeStepLog[] = [];
   const previous = await loadOrSavePreviousBinaries({
     chain: args.chain,
     store: args.store,
+    programs,
   });
-  const upgraded: SixProgramKey[] = [];
+  void previous;
 
-  for (const key of SIX_PROGRAM_ORDER) {
+  for (const key of programs) {
     const before = await args.chain.snapshot(key);
     const shipping = await args.chain.shippingDigest(key);
     const bytes = await args.chain.shippingBytes(key);
@@ -123,7 +161,6 @@ export async function runSixProgramUpgrade(args: {
     }
     if (before.digest === shipping) {
       log.push({ key, action: "skip_already" });
-      upgraded.push(key);
       if (args.afterCheck != null) {
         await args.afterCheck(key);
       }
@@ -147,12 +184,12 @@ export async function runSixProgramUpgrade(args: {
         );
       }
       log.push({ key, action: "check" });
-      upgraded.push(key);
     } catch (err) {
       try {
         const rolled = await rollbackSixProgramUpgrade({
           chain: args.chain,
           store: args.store,
+          programs,
           afterRollback: args.afterRollback,
         });
         log.push(...rolled);
@@ -171,30 +208,23 @@ export async function runSixProgramUpgrade(args: {
     }
   }
 
-  for (const sale of ["kar_fixed_price", "kar_ascending"] as const) {
-    const current = await args.chain.guardianOf(sale);
-    if (current !== args.guardian) {
-      await args.chain.setGuardian(sale, args.guardian);
-    }
-    log.push({ key: sale, action: "set_guardian" });
-  }
-  if (args.stopAfter === "set_guardian") {
-    return { log, completed: false };
-  }
   return { log, completed: true };
 }
 
 export async function rollbackSixProgramUpgrade(args: {
   chain: UpgradeChain;
   store: PreviousBinaryStore;
+  programs?: readonly SixProgramKey[];
   afterRollback?: (key: SixProgramKey) => Promise<void>;
 }): Promise<UpgradeStepLog[]> {
+  const programs = args.programs ?? SIX_PROGRAM_ORDER;
+  assertUpgradeProgramOrder(programs);
   const previous = await args.store.load();
   if (previous == null) {
     throw new Error("svm-six-program-upgrade: no saved previous binaries to roll back");
   }
   const log: UpgradeStepLog[] = [];
-  for (const key of [...SIX_PROGRAM_ORDER].reverse()) {
+  for (const key of [...programs].reverse()) {
     const prior = previous.get(key);
     if (prior == null) {
       throw new Error(`svm-six-program-upgrade: saved previous binary missing for ${key}`);
@@ -213,26 +243,4 @@ export async function rollbackSixProgramUpgrade(args: {
     }
   }
   return log;
-}
-
-function isPublicKey(value: string): boolean {
-  return /^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value);
-}
-
-export function encodeSetGuardianData(
-  program: "kar-fixed-price" | "kar-ascending",
-  guardianBytes: Uint8Array,
-): Uint8Array {
-  if (guardianBytes.length !== 32) {
-    throw new Error("svm-six-program-upgrade: guardian bytes must be 32");
-  }
-  const encoded = encodeSvmInstruction({
-    program,
-    variant: "SetGuardian",
-    fields: { new_guardian: guardianBytes },
-  });
-  if (!encoded.ok) {
-    throw new Error(`svm-six-program-upgrade: ${encoded.detail}`);
-  }
-  return encoded.data;
 }

@@ -473,7 +473,7 @@ export function writeSvmY4ProveEvidence(args: {
   y4: Record<string, unknown>;
 }): SvmDevnetEvidence {
   return mergeAndWriteSvmDevnetEvidence(args.path, {
-    caller: "svm-devnet-y4-prove.ts",
+    caller: "svm-y4-annotation",
     prior: args.prior,
     annotations: {
       y4: args.y4,

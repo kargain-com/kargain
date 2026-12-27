@@ -19,6 +19,7 @@ import {
   programDirForStem,
   type DeployArtifactPurpose,
 } from "./lib/svm-deploy-artifact.js";
+import { assertAgaveCliReady } from "./lib/svm-agave-cli.js";
 
 const CALLER = "svm-build-deploy-artifacts.ts";
 
@@ -37,6 +38,7 @@ function optionalArg(name: string): string | undefined {
 }
 
 function main(): void {
+  assertAgaveCliReady({ needBuild: true });
   const purposeRaw = arg("--purpose");
   if (!(purposeRaw in DEPLOY_ARTIFACT_PURPOSES)) {
     throw new Error(

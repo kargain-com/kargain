@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url";
 import { createDirectoryPreviousStore } from "../scripts/lib/svm-six-program-upgrade-store.ts";
 import {
   assertSixProgramOrder,
-  encodeSetGuardianData,
+  assertUpgradeProgramOrder,
+  resolveUpgradeProgramList,
   rollbackSixProgramUpgrade,
   runSixProgramUpgrade,
   SIX_PROGRAM_ORDER,
@@ -19,11 +20,8 @@ import {
   type UpgradeProgramSnapshot,
 } from "../scripts/lib/svm-six-program-upgrade.ts";
 
-const GUARDIAN = "11111111111111111111111111111112";
 const ROOT = join(fileURLToPath(import.meta.url), "../..");
 const SIM = join(ROOT, "test/svm-six-program-upgrade-sim.ts");
-
-type SimProgram = UpgradeProgramSnapshot & { guardian: string };
 
 function memoryStore(): PreviousBinaryStore & {
   saved: Map<SixProgramKey, UpgradeProgramSnapshot> | null;
@@ -54,15 +52,14 @@ function memoryStore(): PreviousBinaryStore & {
 function simulatedChain(opts?: {
   failOn?: SixProgramKey;
   skipCheck?: SixProgramKey;
-}): UpgradeChain & { programs: Map<SixProgramKey, SimProgram>; upgrades: string[] } {
-  const programs = new Map<SixProgramKey, SimProgram>();
+}): UpgradeChain & { programs: Map<SixProgramKey, UpgradeProgramSnapshot>; upgrades: string[] } {
+  const programs = new Map<SixProgramKey, UpgradeProgramSnapshot>();
   for (const key of SIX_PROGRAM_ORDER) {
     programs.set(key, {
       programId: `id-${key}`,
       digest: `old-${key}`,
       capacityBytes: 1000,
       previousElf: Uint8Array.from([1, 2, 3]),
-      guardian: "old-guardian",
     });
   }
   const upgrades: string[] = [];
@@ -96,12 +93,6 @@ function simulatedChain(opts?: {
       row.digest = `old-${key}`;
       row.previousElf = Uint8Array.from(previousElf);
     },
-    async setGuardian(saleKey, guardian) {
-      programs.get(saleKey)!.guardian = guardian;
-    },
-    async guardianOf(saleKey) {
-      return programs.get(saleKey)!.guardian;
-    },
   };
 }
 
@@ -113,7 +104,6 @@ function seedSim(dir: string): void {
       digest: `old-${key}`,
       capacityBytes: 1000,
       previousElf: [1, 2, 3],
-      guardian: "old-guardian",
     };
   }
   writeFileSync(join(dir, "chain.json"), `${JSON.stringify({ programs }, null, 2)}\n`);
@@ -136,18 +126,27 @@ function readJson(path: string): {
 }
 
 describe("svm-six-program-upgrade", () => {
-  it("upgrades in §f order, checks after each, then SetGuardian", async () => {
+  it("upgrades in §f order and checks after each", async () => {
     const chain = simulatedChain();
     const store = memoryStore();
-    const result = await runSixProgramUpgrade({ chain, store, guardian: GUARDIAN });
+    const result = await runSixProgramUpgrade({ chain, store });
     assert.equal(result.completed, true);
     assert.deepEqual(chain.upgrades, [...SIX_PROGRAM_ORDER]);
-    assert.equal(chain.programs.get("kar_fixed_price")!.guardian, GUARDIAN);
-    assert.equal(chain.programs.get("kar_ascending")!.guardian, GUARDIAN);
     assert.deepEqual(
       result.log.filter((s) => s.action === "check").map((s) => s.key),
       [...SIX_PROGRAM_ORDER],
     );
+  });
+
+  it("a subset still follows §f order", async () => {
+    const chain = simulatedChain();
+    const store = memoryStore();
+    const programs = resolveUpgradeProgramList("kar_passport,kar_pro_pass");
+    assert.deepEqual(programs, ["kar_pro_pass", "kar_passport"]);
+    const result = await runSixProgramUpgrade({ chain, store, programs });
+    assert.equal(result.completed, true);
+    assert.deepEqual(chain.upgrades, ["kar_pro_pass", "kar_passport"]);
+    assert.equal(chain.programs.get("kar_pro_staking")!.digest, "old-kar_pro_staking");
   });
 
   it("stop after each change, rerun learns already-upgraded programs from chain", async () => {
@@ -157,14 +156,13 @@ describe("svm-six-program-upgrade", () => {
       const stopped = await runSixProgramUpgrade({
         chain,
         store,
-        guardian: GUARDIAN,
         stopAfter: key,
       });
       assert.equal(stopped.completed, false);
       assert.equal(chain.programs.get(key)!.digest, `new-${key}`);
     }
     chain.upgrades.length = 0;
-    const resumed = await runSixProgramUpgrade({ chain, store, guardian: GUARDIAN });
+    const resumed = await runSixProgramUpgrade({ chain, store });
     assert.equal(resumed.completed, true);
     assert.deepEqual(chain.upgrades, []);
     assert.equal(
@@ -177,7 +175,7 @@ describe("svm-six-program-upgrade", () => {
     const chain = simulatedChain({ failOn: "kar_passport" });
     const store = memoryStore();
     await assert.rejects(
-      () => runSixProgramUpgrade({ chain, store, guardian: GUARDIAN }),
+      () => runSixProgramUpgrade({ chain, store }),
       /planted fail kar_passport/,
     );
     assert.equal(chain.programs.get("kar_pro_pass")!.digest, "old-kar_pro_pass");
@@ -189,7 +187,7 @@ describe("svm-six-program-upgrade", () => {
   it("explicit rollback restores previous ELFs in reverse order", async () => {
     const chain = simulatedChain();
     const store = memoryStore();
-    await runSixProgramUpgrade({ chain, store, guardian: GUARDIAN });
+    await runSixProgramUpgrade({ chain, store });
     const log = await rollbackSixProgramUpgrade({ chain, store });
     assert.deepEqual(
       log.map((s) => s.key),
@@ -206,22 +204,13 @@ describe("svm-six-program-upgrade", () => {
       throw new Error("planted rollback fail");
     };
     await assert.rejects(
-      () => runSixProgramUpgrade({ chain, store: memoryStore(), guardian: GUARDIAN }),
+      () => runSixProgramUpgrade({ chain, store: memoryStore() }),
       (err: unknown) => {
         assert.ok(err instanceof Error);
         assert.match(err.message, /planted fail kar_pro_staking/);
         assert.match(err.message, /planted rollback fail/);
         return true;
       },
-    );
-  });
-
-  it("guardian command takes a public key, never a path", async () => {
-    const chain = simulatedChain();
-    const store = memoryStore();
-    await assert.rejects(
-      () => runSixProgramUpgrade({ chain, store, guardian: "/tmp/guardian.json" }),
-      /guardian must be a public key/,
     );
   });
 
@@ -233,7 +222,6 @@ describe("svm-six-program-upgrade", () => {
       await runSixProgramUpgrade({
         chain,
         store,
-        guardian: GUARDIAN,
         stopAfter: key,
         afterCheck: async (checked) => {
           evidence.set(checked, chain.programs.get(checked)!.digest);
@@ -265,19 +253,23 @@ describe("svm-six-program-upgrade", () => {
       /wrong order/,
     );
     assertSixProgramOrder([...SIX_PROGRAM_ORDER]);
+    assert.throws(
+      () => assertUpgradeProgramOrder(["kar_passport", "kar_pro_pass"]),
+      /wrong order/,
+    );
+    assertUpgradeProgramOrder(["kar_pro_pass", "kar_passport"]);
   });
 
   it("plant: skipped check is red then a real check is green", async () => {
     const dirty = simulatedChain({ skipCheck: "kar_pro_pass" });
     await assert.rejects(
-      () => runSixProgramUpgrade({ chain: dirty, store: memoryStore(), guardian: GUARDIAN }),
+      () => runSixProgramUpgrade({ chain: dirty, store: memoryStore() }),
       /digest .* != shipping/,
     );
     const clean = simulatedChain();
     const result = await runSixProgramUpgrade({
       chain: clean,
       store: memoryStore(),
-      guardian: GUARDIAN,
     });
     assert.equal(result.completed, true);
   });
@@ -288,7 +280,6 @@ describe("svm-six-program-upgrade", () => {
     await runSixProgramUpgrade({
       chain,
       store,
-      guardian: GUARDIAN,
       stopAfter: "kar_pro_pass",
     });
     const first = store.saved!.get("kar_pro_pass")!.digest;
@@ -310,19 +301,9 @@ describe("svm-six-program-upgrade", () => {
         ),
       /already saved/,
     );
-    await runSixProgramUpgrade({ chain, store, guardian: GUARDIAN });
+    await runSixProgramUpgrade({ chain, store });
     assert.equal(store.saved!.get("kar_pro_pass")!.digest, "old-kar_pro_pass");
     assert.equal(store.writes, 1);
-  });
-
-  it("SetGuardian data is ordinal plus 32-byte public key", () => {
-    const bytes = Uint8Array.from({ length: 32 }, (_, i) => i);
-    const fp = encodeSetGuardianData("kar-fixed-price", bytes);
-    const asc = encodeSetGuardianData("kar-ascending", bytes);
-    assert.equal(fp[0], 28);
-    assert.equal(asc[0], 33);
-    assert.equal(fp.length, 33);
-    assert.deepEqual([...fp.slice(1)], [...bytes]);
   });
 
   it("separate processes: stop, crash before evidence, rerun, later failure, rollback", () => {
@@ -340,8 +321,6 @@ describe("svm-six-program-upgrade", () => {
       savedDir,
       "--evidence",
       evidence,
-      "--guardian",
-      GUARDIAN,
     ];
 
     const stopped = runSim([...common, "--stop-after", "kar_pro_pass"]);

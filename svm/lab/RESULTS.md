@@ -52,7 +52,7 @@ Neither lab row nor these stand rows may be copied into `lz-receive-gas.ts` unti
 
 **Reconciliation:** receive pin governs hub→Solana Executor lzReceive options. Send CU is local Solana compute before debit completes; oversize send fails locally (user retries). Do not conflate the two.
 
-**Ops notes:** OApp EXECUTOR config must store **ExecutorConfig PDA** (not program id) or `SendHelper` cannot deserialize. Hub testnet committer may stall after DVN quorum — product UI ownership is **S8** (SPEC §13.4 / §13.16); `pnpm svm:y5-rt` nudges only as test tooling. Passport `bridge_gateway` bind accepts gateway_config PDA (and legacy program-id→PDA). Y5 tooling creates **ephemeral** ALTs (authority = deployer hot); product must not pin a durable deployer-owned ALT (SPEC §13.4).
+**Ops notes:** OApp EXECUTOR config must store **ExecutorConfig PDA** (not program id) or `SendHelper` cannot deserialize. Hub testnet committer may stall after DVN quorum — product UI ownership is **S8** (SPEC §13.4 / §13.16); product UI owns the stall surface. Passport `bridge_gateway` bind accepts gateway_config PDA (and legacy program-id→PDA). Y5 tooling creates **ephemeral** ALTs (authority = deployer hot); product must not pin a durable deployer-owned ALT (SPEC §13.4).
 
 ## S4a local figures (2026-08-29) — do not pin
 
@@ -63,7 +63,7 @@ Neither lab row nor these stand rows may be copied into `lz-receive-gas.ts` unti
 | **S4a upgradeable mint** | `run-stand.sh --live-upgradeable` → foreign `LzReceive` | Same receive-shaped mint as stand row above, under upgradeable loader | ≈ **64553** CU | **Yes — mint-shaped**; local only; S4b re-measures on Devnet |
 | **S4a upgradeable unlock** | same → home unlock `LzReceive` | Same unlock-shaped path under upgradeable loader | ≈ **59249** CU | **Yes — unlock-shaped**; local only |
 | **S4a state PDA rent** | `solana rent 256` on local Agave 4.3 | Passport companion state PDA size from S3 (256 B) | **0.00267264 SOL** rent-exempt min | Rent component only — not CU |
-| **S4a program account rent** | `pnpm deploy:svm:dry-run` / `solana rent 36` | Upgradeable Program account (36 B data) | **0.00114144 SOL** | Deploy cost, not per-receive |
+| **S4a program account rent** | `solana rent 36` | Upgradeable Program account (36 B data) | **0.00114144 SOL** | Deploy cost, not per-receive |
 | **S4a 731 URI single-tx** | `KARGAIN_SVM_STAND_URI_CEILING=1` live | Full foreign `LzReceive` ix with URI = **731** UTF-8 bytes | **FAIL** — `Transaction too large: 1552 > 1232` | **Finding:** ceiling URI does not fit one Solana tx on this account list; S4b must use ALT / split / smaller static list before pinning receive budget |
 
 **Do not** write any of these into [`lib/web3/bridge/lz-receive-gas.ts`](../../lib/web3/bridge/lz-receive-gas.ts). S4b re-measures on Devnet after the 731-URI transport path is fixed.
@@ -387,7 +387,7 @@ Fixtures: `lab-*.bin` + `local-five.json`. Decoder = same offsets as chain.
 
 | Path | Fixture | Instruction | Log bytes | Lines | Program-data bytes | CU | Headroom vs 10KB / 64 lines | vs pin |
 |------|---------|-------------|-----------|-------|-------------------|-----|------------------------------|--------|
-| Heaviest settle — kar-fixed-price Buy SPL agented Margin S=1000 p=250bps floor=700; seller ATA absent → ClaimRecorded + split + close | measure-heaviest-settle | Buy | 2180 | 28 | 425 | 56103 | 7820B / 36 lines | — |
+| Heaviest settle — kar-fixed-price Buy SPL agented Margin S=1000 p=250bps floor=700; seller ATA absent → ClaimRecorded + split + close | local validator Buy measurement | Buy | 2180 | 28 | 425 | 56103 | 7820B / 36 lines | — |
 | Bridge foreign mint @ URI=160 | live-roundtrip | LzReceive | 2226 | 32 | 344 | 73159 | 7774B / 32 lines | pin **139638** (Δ 66479) |
 
 **Stop rule:** log msg bytes > **10000** or log lines > **64** → redesign encoding (never split settle). Bridge CU ≥ pin → S4b re-pin (report only).

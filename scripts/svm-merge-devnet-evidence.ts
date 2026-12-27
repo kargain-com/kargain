@@ -2,7 +2,7 @@
  * CLI: additive merge write for deployments/svm-{eid}.json via sole owner.
  *
  *   pnpm exec tsx scripts/svm-merge-devnet-evidence.ts \
- *     --caller deploy-s9-0-modes.sh \
+ *     --caller svm-upgrade-in-place.ts \
  *     --evidence deployments/svm-40168.json \
  *     --programs-json '{"kar_fixed_price":{...}}' \
  *     --attach-so-json '{"kar_fixed_price":"svm/target/deploy/kar_fixed_price.so"}'

@@ -1,6 +1,6 @@
 /**
- * Stand deploy scripts must not mutate global solana CLI config.
- * Every invocation passes -u / --keypair explicitly (owner: deploy-stand-programs.sh).
+ * No repository shell script may mutate global solana CLI config.
+ * Every invocation passes -u / --keypair explicitly.
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -14,9 +14,9 @@ import { listTrackedFiles } from "./policy-content-search.ts";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const CONFIG_SET_RE = /\bsolana\s+config\s+set\b/;
 
-function standShellScripts(): Array<{ path: string; source: string }> {
-  return listTrackedFiles(ROOT, ["svm/stand/*.sh"])
-    .filter((p) => p.startsWith("svm/stand/") && p.endsWith(".sh"))
+function repoShellScripts(): Array<{ path: string; source: string }> {
+  return listTrackedFiles(ROOT, ["*.sh", "**/*.sh"])
+    .filter((p) => p.endsWith(".sh"))
     .map((rel) => ({
       path: rel,
       source: fs.readFileSync(path.join(ROOT, rel), "utf8"),
@@ -28,8 +28,8 @@ function activeHasConfigSet(source: string): boolean {
 }
 
 describe("stand deploy config policy", () => {
-  it("live: no svm/stand/*.sh contains solana config set", () => {
-    const hits = standShellScripts().filter((f) => activeHasConfigSet(f.source));
+  it("live: no repository shell script contains solana config set", () => {
+    const hits = repoShellScripts().filter((f) => activeHasConfigSet(f.source));
     assert.deepEqual(
       hits.map((h) => h.path),
       [],
@@ -43,7 +43,7 @@ describe("stand deploy config policy", () => {
       source: '#!/bin/bash\nsolana config set --url http://127.0.0.1:8899\n',
     };
     assert.equal(activeHasConfigSet(plant.source), true);
-    const liveHits = standShellScripts().filter((f) =>
+    const liveHits = repoShellScripts().filter((f) =>
       activeHasConfigSet(f.source),
     );
     assert.deepEqual(liveHits, []);
