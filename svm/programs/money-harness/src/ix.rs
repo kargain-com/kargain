@@ -97,7 +97,12 @@ fn pay_leg(program_id: &Pubkey, accounts: &[AccountInfo], amount: u64) -> Progra
             Some(recipient_ata)
         };
     let reachability =
-        classify_spl_receive_reachability(recipient_opt, mint.key, token_program.key);
+        classify_spl_receive_reachability(
+            recipient_opt,
+            mint.key,
+            token_program.key,
+            recipient_wallet.key,
+        );
 
     if amount > 0 && matches!(reachability, SplReceiveReachability::Unreachable(_)) {
         ensure_claim_accounts(
@@ -260,7 +265,7 @@ fn withdraw(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
     };
 
     let reachability =
-        classify_spl_receive_reachability(Some(dest_ata), mint.key, token_program.key);
+        classify_spl_receive_reachability(Some(dest_ata), mint.key, token_program.key, recipient.key);
     if !matches!(reachability, SplReceiveReachability::Reachable) {
         return Err(into_pe(KargainError::TransferFailed));
     }

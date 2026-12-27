@@ -34,14 +34,27 @@ use kar_passport::state::{
     PASSPORT_CONFIG_DISCRIMINATOR, PASSPORT_STATE_DISCRIMINATOR, PASSPORT_STATE_SPACE,
 };
 use kar_pro_staking::state::{
-    StakeAccount, STAKE_ACCOUNT_SPACE, STAKE_DISCRIMINATOR,
+    StakeAccount, StakingConfig, STAKE_ACCOUNT_SPACE, STAKE_DISCRIMINATOR,
+    STAKING_CONFIG_DISCRIMINATOR,
 };
+use kar_pro_pass::state::{
+    PassConfig, PassMeta, PASS_CONFIG_DISCRIMINATOR, PASS_META_DISCRIMINATOR,
+};
+use kar_gateway::config::{GatewayConfig, GATEWAY_CONFIG_DISCRIMINATOR};
+use kar_gateway::peer::{PeerConfig, PEER_CONFIG_DISCRIMINATOR};
+use kar_fixed_price::ix::{
+    PaymentTokenRecord as FpPaymentTokenRecord, SettlementNoteRecord, NOTE_DISC,
+    PAYMENT_TOKEN_DISC as FP_PAYMENT_TOKEN_DISC,
+};
+use kar_ascending::ix::{PaymentTokenRecord as AscPaymentTokenRecord, PAYMENT_TOKEN_DISC as ASC_PAYMENT_TOKEN_DISC};
+use kar_passport::state::{PassportRecord, PASSPORT_RECORD_DISCRIMINATOR};
+use kargain_claimable_payouts::{ClaimAccount, CLAIM_ACCOUNT_DISCRIMINATOR};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
 use crate::{
-    field_bool, field_fixed, field_remainder_unmodelled, field_u128, field_u16, field_u32,
-    field_u64, field_u8, field_vec_encumbrance_source, hex_of, FieldDecl,
+    field_bool, field_fixed, field_remainder_unmodelled, field_string, field_u128, field_u16,
+    field_u32, field_u64, field_u8, field_vec_encumbrance_source, hex_of, FieldDecl,
 };
 
 pub const STATE_MANIFEST_REL_PATH: &str = "state.manifest.json";
@@ -993,6 +1006,442 @@ fn hold_record_layout() -> StateLayoutEntry {
     }
 }
 
+fn exact_layout(
+    id: &str,
+    program: &str,
+    disc: &[u8],
+    fields: Vec<StateFieldDecl>,
+    sample: Map<String, Value>,
+    payload: Vec<u8>,
+) -> StateLayoutEntry {
+    let len = payload.len();
+    StateLayoutEntry {
+        id: id.into(),
+        program: program.into(),
+        golden_byte_length: len,
+        discriminator_hex: hex_of(disc),
+        fields,
+        sample,
+        golden_hex: hex_of(&payload),
+        modelled_byte_length: len,
+    }
+}
+
+fn fp_payment_token_layout() -> StateLayoutEntry {
+    let mint = [0xb1u8; 32];
+    let rec = FpPaymentTokenRecord {
+        discriminator: FP_PAYMENT_TOKEN_DISC,
+        mint,
+        enabled: true,
+        decimals: 6,
+        bump: 254,
+        price_program: [0u8; 32],
+        feed_id: [0u8; 32],
+        staleness_tolerance: 0,
+        max_confidence_bps: 0,
+    };
+    let payload = borsh::to_vec(&rec).expect("borsh Fp PaymentTokenRecord");
+    assert_eq!(payload.len(), FpPaymentTokenRecord::SPACE);
+    let mut sample = Map::new();
+    sample.insert("discriminator".into(), json!(hex_of(&FP_PAYMENT_TOKEN_DISC)));
+    sample.insert("mint".into(), json!(hex_of(&mint)));
+    sample.insert("enabled".into(), json!(true));
+    sample.insert("decimals".into(), json!(6u8));
+    sample.insert("bump".into(), json!(254u8));
+    sample.insert("price_program".into(), json!(hex_of(&[0u8; 32])));
+    sample.insert("feed_id".into(), json!(hex_of(&[0u8; 32])));
+    sample.insert("staleness_tolerance".into(), json!(0u32));
+    sample.insert("max_confidence_bps".into(), json!(0u32));
+    exact_layout(
+        "kar-fixed-price/PaymentTokenRecord",
+        "kar-fixed-price",
+        &FP_PAYMENT_TOKEN_DISC,
+        vec![
+            wrap_field(field_fixed("discriminator", 8)),
+            wrap_field(field_fixed("mint", 32)),
+            wrap_field(field_bool("enabled")),
+            wrap_field(field_u8("decimals")),
+            wrap_field(field_u8("bump")),
+            wrap_field(field_fixed("price_program", 32)),
+            wrap_field(field_fixed("feed_id", 32)),
+            wrap_field(field_u32("staleness_tolerance")),
+            wrap_field(field_u32("max_confidence_bps")),
+        ],
+        sample,
+        payload,
+    )
+}
+
+fn asc_payment_token_layout() -> StateLayoutEntry {
+    let mint = [0xb2u8; 32];
+    let rec = AscPaymentTokenRecord {
+        discriminator: ASC_PAYMENT_TOKEN_DISC,
+        mint,
+        enabled: true,
+        decimals: 6,
+        bump: 253,
+    };
+    let payload = borsh::to_vec(&rec).expect("borsh Asc PaymentTokenRecord");
+    assert_eq!(payload.len(), AscPaymentTokenRecord::SPACE);
+    let mut sample = Map::new();
+    sample.insert("discriminator".into(), json!(hex_of(&ASC_PAYMENT_TOKEN_DISC)));
+    sample.insert("mint".into(), json!(hex_of(&mint)));
+    sample.insert("enabled".into(), json!(true));
+    sample.insert("decimals".into(), json!(6u8));
+    sample.insert("bump".into(), json!(253u8));
+    exact_layout(
+        "kar-ascending/PaymentTokenRecord",
+        "kar-ascending",
+        &ASC_PAYMENT_TOKEN_DISC,
+        vec![
+            wrap_field(field_fixed("discriminator", 8)),
+            wrap_field(field_fixed("mint", 32)),
+            wrap_field(field_bool("enabled")),
+            wrap_field(field_u8("decimals")),
+            wrap_field(field_u8("bump")),
+        ],
+        sample,
+        payload,
+    )
+}
+
+fn settlement_note_layout() -> StateLayoutEntry {
+    let token_id = [0xb3u8; 32];
+    let mut note = [0u8; 256];
+    note[0] = b'n';
+    let rec = SettlementNoteRecord {
+        discriminator: NOTE_DISC,
+        token_id,
+        note_len: 1,
+        note,
+        bump: 252,
+    };
+    let payload = borsh::to_vec(&rec).expect("borsh SettlementNoteRecord");
+    assert_eq!(payload.len(), SettlementNoteRecord::SPACE);
+    let mut sample = Map::new();
+    sample.insert("discriminator".into(), json!(hex_of(&NOTE_DISC)));
+    sample.insert("token_id".into(), json!(hex_of(&token_id)));
+    sample.insert("note_len".into(), json!(1u32));
+    sample.insert("note".into(), json!(hex_of(&note)));
+    sample.insert("bump".into(), json!(252u8));
+    exact_layout(
+        "kar-fixed-price/SettlementNoteRecord",
+        "kar-fixed-price",
+        &NOTE_DISC,
+        vec![
+            wrap_field(field_fixed("discriminator", 8)),
+            wrap_field(field_fixed("token_id", 32)),
+            wrap_field(field_u32("note_len")),
+            wrap_field(field_fixed("note", 256)),
+            wrap_field(field_u8("bump")),
+        ],
+        sample,
+        payload,
+    )
+}
+
+fn claim_account_layout() -> StateLayoutEntry {
+    let recipient = [0xb4u8; 32];
+    let mint = [0xb5u8; 32];
+    let rec = ClaimAccount {
+        discriminator: CLAIM_ACCOUNT_DISCRIMINATOR,
+        recipient,
+        mint,
+        amount: 1_000,
+        bump: 251,
+    };
+    let payload = borsh::to_vec(&rec).expect("borsh ClaimAccount");
+    assert_eq!(payload.len(), ClaimAccount::SPACE);
+    let mut sample = Map::new();
+    sample.insert(
+        "discriminator".into(),
+        json!(hex_of(&CLAIM_ACCOUNT_DISCRIMINATOR)),
+    );
+    sample.insert("recipient".into(), json!(hex_of(&recipient)));
+    sample.insert("mint".into(), json!(hex_of(&mint)));
+    sample.insert("amount".into(), json!("1000"));
+    sample.insert("bump".into(), json!(251u8));
+    exact_layout(
+        "kargain-claimable-payouts/ClaimAccount",
+        "kargain-claimable-payouts",
+        &CLAIM_ACCOUNT_DISCRIMINATOR,
+        vec![
+            wrap_field(field_fixed("discriminator", 8)),
+            wrap_field(field_fixed("recipient", 32)),
+            wrap_field(field_fixed("mint", 32)),
+            wrap_field(field_u64("amount")),
+            wrap_field(field_u8("bump")),
+        ],
+        sample,
+        payload,
+    )
+}
+
+fn passport_record_layout() -> StateLayoutEntry {
+    let token_id = [0xb6u8; 32];
+    let author = [0xb7u8; 32];
+    let rec = PassportRecord {
+        discriminator: PASSPORT_RECORD_DISCRIMINATOR,
+        token_id,
+        index: 0,
+        timestamp: 1_700_000_000,
+        author,
+        record_type: "attestation".into(),
+        description: "ok".into(),
+        evidence_cid: "bafy".into(),
+        bump: 250,
+    };
+    let payload = borsh::to_vec(&rec).expect("borsh PassportRecord");
+    let mut sample = Map::new();
+    sample.insert(
+        "discriminator".into(),
+        json!(hex_of(&PASSPORT_RECORD_DISCRIMINATOR)),
+    );
+    sample.insert("token_id".into(), json!(hex_of(&token_id)));
+    sample.insert("index".into(), json!(0u32));
+    sample.insert("timestamp".into(), json!("1700000000"));
+    sample.insert("author".into(), json!(hex_of(&author)));
+    sample.insert("record_type".into(), json!("attestation"));
+    sample.insert("description".into(), json!("ok"));
+    sample.insert("evidence_cid".into(), json!("bafy"));
+    sample.insert("bump".into(), json!(250u8));
+    exact_layout(
+        "kar-passport/PassportRecord",
+        "kar-passport",
+        &PASSPORT_RECORD_DISCRIMINATOR,
+        vec![
+            wrap_field(field_fixed("discriminator", 8)),
+            wrap_field(field_fixed("token_id", 32)),
+            wrap_field(field_u32("index")),
+            wrap_field(field_u64("timestamp")),
+            wrap_field(field_fixed("author", 32)),
+            wrap_field(field_string("record_type")),
+            wrap_field(field_string("description")),
+            wrap_field(field_string("evidence_cid")),
+            wrap_field(field_u8("bump")),
+        ],
+        sample,
+        payload,
+    )
+}
+
+fn gateway_config_layout() -> StateLayoutEntry {
+    let authority = [0xb8u8; 32];
+    let endpoint = [0xb9u8; 32];
+    let passport = [0xbau8; 32];
+    let rec = GatewayConfig {
+        discriminator: GATEWAY_CONFIG_DISCRIMINATOR,
+        authority,
+        local_eid: 40168,
+        endpoint_program: endpoint,
+        passport_program: passport,
+        namespace: 2_000_040_168,
+        bump: 249,
+        freeze_bump: 248,
+    };
+    let payload = borsh::to_vec(&rec).expect("borsh GatewayConfig");
+    let mut sample = Map::new();
+    sample.insert(
+        "discriminator".into(),
+        json!(hex_of(&GATEWAY_CONFIG_DISCRIMINATOR)),
+    );
+    sample.insert("authority".into(), json!(hex_of(&authority)));
+    sample.insert("local_eid".into(), json!(40168u32));
+    sample.insert("endpoint_program".into(), json!(hex_of(&endpoint)));
+    sample.insert("passport_program".into(), json!(hex_of(&passport)));
+    sample.insert("namespace".into(), json!("2000040168"));
+    sample.insert("bump".into(), json!(249u8));
+    sample.insert("freeze_bump".into(), json!(248u8));
+    exact_layout(
+        "kar-gateway/GatewayConfig",
+        "kar-gateway",
+        &GATEWAY_CONFIG_DISCRIMINATOR,
+        vec![
+            wrap_field(field_fixed("discriminator", 8)),
+            wrap_field(field_fixed("authority", 32)),
+            wrap_field(field_u32("local_eid")),
+            wrap_field(field_fixed("endpoint_program", 32)),
+            wrap_field(field_fixed("passport_program", 32)),
+            wrap_field(field_u128("namespace")),
+            wrap_field(field_u8("bump")),
+            wrap_field(field_u8("freeze_bump")),
+        ],
+        sample,
+        payload,
+    )
+}
+
+fn peer_config_layout() -> StateLayoutEntry {
+    let peer = [0xbbu8; 32];
+    let rec = PeerConfig::new(peer, 247);
+    let payload = borsh::to_vec(&rec).expect("borsh PeerConfig");
+    assert_eq!(payload.len(), PeerConfig::SPACE);
+    let mut sample = Map::new();
+    sample.insert(
+        "discriminator".into(),
+        json!(hex_of(&PEER_CONFIG_DISCRIMINATOR)),
+    );
+    sample.insert("peer_address".into(), json!(hex_of(&peer)));
+    sample.insert("bump".into(), json!(247u8));
+    exact_layout(
+        "kar-gateway/PeerConfig",
+        "kar-gateway",
+        &PEER_CONFIG_DISCRIMINATOR,
+        vec![
+            wrap_field(field_fixed("discriminator", 8)),
+            wrap_field(field_fixed("peer_address", 32)),
+            wrap_field(field_u8("bump")),
+        ],
+        sample,
+        payload,
+    )
+}
+
+fn receive_types_layout() -> StateLayoutEntry {
+    let store = [0xbcu8; 32];
+    let alt = [0u8; 32];
+    let mut payload = Vec::with_capacity(73);
+    payload.extend_from_slice(b"lzrcvtyp");
+    payload.extend_from_slice(&store);
+    payload.extend_from_slice(&alt);
+    payload.push(246);
+    assert_eq!(payload.len(), 73);
+    let mut sample = Map::new();
+    sample.insert("discriminator".into(), json!(hex_of(b"lzrcvtyp")));
+    sample.insert("store".into(), json!(hex_of(&store)));
+    sample.insert("alt".into(), json!(hex_of(&alt)));
+    sample.insert("bump".into(), json!(246u8));
+    exact_layout(
+        "kar-gateway/LzReceiveTypes",
+        "kar-gateway",
+        b"lzrcvtyp",
+        vec![
+            wrap_field(field_fixed("discriminator", 8)),
+            wrap_field(field_fixed("store", 32)),
+            wrap_field(field_fixed("alt", 32)),
+            wrap_field(field_u8("bump")),
+        ],
+        sample,
+        payload,
+    )
+}
+
+fn staking_config_layout() -> StateLayoutEntry {
+    let authority = [0xbdu8; 32];
+    let pass = [0xbeu8; 32];
+    let rec = StakingConfig {
+        discriminator: STAKING_CONFIG_DISCRIMINATOR,
+        authority,
+        pass_program: pass,
+        min_stake_lamports: 50_000_000,
+        min_stake_floor_lamports: 50_000_000,
+        unbonding_period_secs: 1_209_600,
+        bump: 245,
+    };
+    let payload = borsh::to_vec(&rec).expect("borsh StakingConfig");
+    let mut sample = Map::new();
+    sample.insert(
+        "discriminator".into(),
+        json!(hex_of(&STAKING_CONFIG_DISCRIMINATOR)),
+    );
+    sample.insert("authority".into(), json!(hex_of(&authority)));
+    sample.insert("pass_program".into(), json!(hex_of(&pass)));
+    sample.insert("min_stake_lamports".into(), json!("50000000"));
+    sample.insert("min_stake_floor_lamports".into(), json!("50000000"));
+    sample.insert("unbonding_period_secs".into(), json!("1209600"));
+    sample.insert("bump".into(), json!(245u8));
+    exact_layout(
+        "kar-pro-staking/StakingConfig",
+        "kar-pro-staking",
+        &STAKING_CONFIG_DISCRIMINATOR,
+        vec![
+            wrap_field(field_fixed("discriminator", 8)),
+            wrap_field(field_fixed("authority", 32)),
+            wrap_field(field_fixed("pass_program", 32)),
+            wrap_field(field_u64("min_stake_lamports")),
+            wrap_field(field_u64("min_stake_floor_lamports")),
+            wrap_field(field_u64("unbonding_period_secs")),
+            wrap_field(field_u8("bump")),
+        ],
+        sample,
+        payload,
+    )
+}
+
+fn pass_config_layout() -> StateLayoutEntry {
+    let authority = [0xbfu8; 32];
+    let staking = [0xc0u8; 32];
+    let rec = PassConfig {
+        discriminator: PASS_CONFIG_DISCRIMINATOR,
+        authority,
+        staking_program: staking,
+        bump: 244,
+    };
+    let payload = borsh::to_vec(&rec).expect("borsh PassConfig");
+    let mut sample = Map::new();
+    sample.insert(
+        "discriminator".into(),
+        json!(hex_of(&PASS_CONFIG_DISCRIMINATOR)),
+    );
+    sample.insert("authority".into(), json!(hex_of(&authority)));
+    sample.insert("staking_program".into(), json!(hex_of(&staking)));
+    sample.insert("bump".into(), json!(244u8));
+    exact_layout(
+        "kar-pro-pass/PassConfig",
+        "kar-pro-pass",
+        &PASS_CONFIG_DISCRIMINATOR,
+        vec![
+            wrap_field(field_fixed("discriminator", 8)),
+            wrap_field(field_fixed("authority", 32)),
+            wrap_field(field_fixed("staking_program", 32)),
+            wrap_field(field_u8("bump")),
+        ],
+        sample,
+        payload,
+    )
+}
+
+fn pass_meta_layout() -> StateLayoutEntry {
+    let holder = [0xc1u8; 32];
+    let rec = PassMeta {
+        discriminator: PASS_META_DISCRIMINATOR,
+        holder,
+        category: 1,
+        name: "n".into(),
+        metadata_uri: "u".into(),
+        issued_at: 1_700_000_000,
+        bump: 243,
+    };
+    let payload = borsh::to_vec(&rec).expect("borsh PassMeta");
+    let mut sample = Map::new();
+    sample.insert(
+        "discriminator".into(),
+        json!(hex_of(&PASS_META_DISCRIMINATOR)),
+    );
+    sample.insert("holder".into(), json!(hex_of(&holder)));
+    sample.insert("category".into(), json!(1u8));
+    sample.insert("name".into(), json!("n"));
+    sample.insert("metadata_uri".into(), json!("u"));
+    sample.insert("issued_at".into(), json!("1700000000"));
+    sample.insert("bump".into(), json!(243u8));
+    exact_layout(
+        "kar-pro-pass/PassMeta",
+        "kar-pro-pass",
+        &PASS_META_DISCRIMINATOR,
+        vec![
+            wrap_field(field_fixed("discriminator", 8)),
+            wrap_field(field_fixed("holder", 32)),
+            wrap_field(field_u8("category")),
+            wrap_field(field_string("name")),
+            wrap_field(field_string("metadata_uri")),
+            wrap_field(field_u64("issued_at")),
+            wrap_field(field_u8("bump")),
+        ],
+        sample,
+        payload,
+    )
+}
+
 pub fn build_state_manifest() -> StateManifest {
     StateManifest {
         version: 1,
@@ -1010,8 +1459,45 @@ pub fn build_state_manifest() -> StateManifest {
             recall_record_layout(),
             auction_terms_record_layout(),
             hold_record_layout(),
+            fp_payment_token_layout(),
+            asc_payment_token_layout(),
+            settlement_note_layout(),
+            claim_account_layout(),
+            passport_record_layout(),
+            gateway_config_layout(),
+            peer_config_layout(),
+            receive_types_layout(),
+            staking_config_layout(),
+            pass_config_layout(),
+            pass_meta_layout(),
         ],
     }
+}
+
+/// Product decode keeps the original thirteen layouts (ADR 0026 §d).
+pub const PRODUCT_LAYOUT_COUNT: usize = 13;
+
+pub fn build_product_state_manifest() -> StateManifest {
+    let full = build_state_manifest();
+    StateManifest {
+        version: full.version,
+        layouts: full.layouts.into_iter().take(PRODUCT_LAYOUT_COUNT).collect(),
+    }
+}
+
+pub fn product_state_manifest_json_pretty() -> String {
+    let mut text = serde_json::to_string_pretty(&build_product_state_manifest())
+        .expect("serialize product state manifest");
+    if !text.ends_with('\n') {
+        text.push_str("\n");
+    }
+    text
+}
+
+pub const PRODUCT_STATE_MANIFEST_REL_PATH: &str = "state.product.manifest.json";
+
+pub fn committed_product_state_manifest_path() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(PRODUCT_STATE_MANIFEST_REL_PATH)
 }
 
 pub fn state_manifest_json_pretty() -> String {
@@ -1042,6 +1528,20 @@ pub fn assert_committed_state_matches_regen() {
             path.display()
         );
     }
+    let product_path = committed_product_state_manifest_path();
+    let product = std::fs::read_to_string(&product_path).unwrap_or_else(|e| {
+        panic!(
+            "state_product_manifest_drift: missing committed {} ({e})",
+            product_path.display()
+        )
+    });
+    let product_regen = product_state_manifest_json_pretty();
+    if product != product_regen {
+        panic!(
+            "state_product_manifest_drift: committed {} differs from Rust BorshSerialize regen (byte identity)",
+            product_path.display()
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1054,9 +1554,10 @@ mod tests {
     }
 
     #[test]
-    fn thirteen_layouts_including_mode_commerce_records() {
+    fn twenty_four_layouts_including_program_owned_records() {
         let m = build_state_manifest();
-        assert_eq!(m.layouts.len(), 13);
+        assert_eq!(m.layouts.len(), 24);
+        assert_eq!(build_product_state_manifest().layouts.len(), 13);
         for layout in &m.layouts {
             assert_eq!(
                 layout.golden_byte_length,

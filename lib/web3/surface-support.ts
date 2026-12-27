@@ -325,7 +325,7 @@ export const SURFACE_SUPPORT_TABLE: Readonly<
   has_unresolved_settlement: productOwnerOwed(),
   challenge_open: dualVmOwner(),
   // D-25 cross-program ApproveEscrow (retired 141) — product reader owed;
-  // class-A read evidence = Core TransferDelegate via consignment-base Asset parse
+  // class-A read evidence = Core plugin registry via the account-load plugin reader
   passport_approve: productOwnerOwed(),
   passport_approval_state: productOwnerOwed(),
   // ERC-721 setApprovalForAll has no SVM counterpart (approval = TransferDelegate)

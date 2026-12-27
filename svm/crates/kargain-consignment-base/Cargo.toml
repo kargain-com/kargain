@@ -15,5 +15,6 @@ kargain-config-authority = { workspace = true }
 kargain-passport-asset = { workspace = true }
 solana-program = { workspace = true }
 mpl-core = { workspace = true }
+kargain-account-load = { workspace = true, features = ["core-plugin"] }
 
 [dev-dependencies]

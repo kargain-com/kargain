@@ -7,9 +7,8 @@ use kargain_bonded_challenge::{
 };
 use kargain_bonded_challenge::emit::{emit_challenge, ChallengeEmitter};
 use kargain_errors::KargainError;
-use kargain_events::passport_terminal::{emit_verification_lapsed, emit_verification_stood};
 use kar_pro_staking::prove_active_verifier;
-use solana_program::pubkey::Pubkey;
+use solana_program::{account_info::AccountInfo, pubkey::Pubkey};
 
 use crate::records::{
     append_record_checked, RECORD_TYPE_DISPUTE_WITHDRAWN,
@@ -123,19 +122,11 @@ pub fn challenge_seeds(token_id: &[u8; 32], bump: u8) -> Vec<u8> {
 }
 
 pub fn require_active_judge(
-    stake_data: Option<&[u8]>,
+    stake: &AccountInfo,
     judge: &[u8; 32],
-    stake_owned_by_staking: bool,
-    stake_key: Option<&Pubkey>,
     staking_program: &Pubkey,
 ) -> Result<bool, KargainError> {
-    prove_active_verifier(
-        stake_data,
-        judge,
-        stake_owned_by_staking,
-        stake_key,
-        staking_program,
-    )?;
+    prove_active_verifier(stake, judge, staking_program)?;
     Ok(true)
 }
 

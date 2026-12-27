@@ -10,7 +10,6 @@ use solana_program::{
     account_info::AccountInfo,
     program_error::ProgramError,
     pubkey::Pubkey,
-    system_program,
 };
 
 /// Seed under the mode program id for the one-shot passport binding PDA.
@@ -61,40 +60,51 @@ pub fn require_bound_passport_program(
     binding_info: &AccountInfo,
 ) -> Result<Pubkey, ProgramError> {
     let (expected, _) = passport_binding_pda(mode_program);
-    if binding_info.key != &expected {
-        return Err(ProgramError::InvalidSeeds);
+    match kargain_account_load::load_or_absent_space::<PassportBinding>(
+        binding_info,
+        mode_program,
+        &expected,
+        &PASSPORT_BINDING_DISCRIMINATOR,
+        PassportBinding::SPACE,
+        |_| true,
+    ) {
+        Ok(kargain_account_load::Loaded::Nothing) => {
+            Err(into_pe(KargainError::PassportProgramUnbound))
+        }
+        Ok(kargain_account_load::Loaded::Record(binding)) => Ok(binding.passport_program_key()),
+        Err(ProgramError::InvalidSeeds) => Err(ProgramError::InvalidSeeds),
+        Err(ProgramError::IncorrectProgramId) => Err(ProgramError::IncorrectProgramId),
+        Err(_) => Err(into_pe(KargainError::PassportProgramUnbound)),
     }
-    let data = binding_info.try_borrow_data()?;
-    if data.is_empty() {
-        return Err(into_pe(KargainError::PassportProgramUnbound));
-    }
-    if binding_info.owner != mode_program {
-        return Err(ProgramError::IncorrectProgramId);
-    }
-    if data.len() < PassportBinding::SPACE {
-        return Err(into_pe(KargainError::PassportProgramUnbound));
-    }
-    let binding = PassportBinding::try_from_slice(&data[..PassportBinding::SPACE])
-        .map_err(|_| into_pe(KargainError::PassportProgramUnbound))?;
-    if binding.discriminator != PASSPORT_BINDING_DISCRIMINATOR {
-        return Err(into_pe(KargainError::PassportProgramUnbound));
-    }
-    Ok(binding.passport_program_key())
 }
 
-/// Refuse a second bind when the binding PDA is already allocated.
-/// Empty only — any non-empty data means the one-shot slot is taken.
-pub fn require_binding_uninitialised(binding_info: &AccountInfo) -> Result<(), ProgramError> {
-    let data = binding_info.try_borrow_data()?;
-    if data.is_empty() {
-        return Ok(());
+/// Refuse a second bind when the binding PDA is already a record.
+/// Nothing at the derived address (including a prefunded nothing) is free.
+pub fn require_binding_uninitialised(
+    mode_program: &Pubkey,
+    binding_info: &AccountInfo,
+) -> Result<(), ProgramError> {
+    let (expected, _) = passport_binding_pda(mode_program);
+    match kargain_account_load::load_or_absent_space::<PassportBinding>(
+        binding_info,
+        mode_program,
+        &expected,
+        &PASSPORT_BINDING_DISCRIMINATOR,
+        PassportBinding::SPACE,
+        |_| true,
+    ) {
+        Ok(kargain_account_load::Loaded::Nothing) => Ok(()),
+        Ok(kargain_account_load::Loaded::Record(_)) => {
+            Err(ProgramError::AccountAlreadyInitialized)
+        }
+        Err(e) => Err(e),
     }
-    Err(ProgramError::AccountAlreadyInitialized)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use solana_program::system_program;
 
     #[test]
     fn space_is_exact() {
@@ -200,8 +210,9 @@ mod tests {
         let mode = Pubkey::new_from_array([3u8; 32]);
         let (bkey, _) = passport_binding_pda(&mode);
         let mut lamports = 1u64;
-        // All-zero non-empty — previously allowed; now AAI.
-        let mut data = vec![0u8; PassportBinding::SPACE];
+        let binding = PassportBinding::new(Pubkey::new_from_array([9u8; 32]), 255);
+        let mut data = borsh::to_vec(&binding).unwrap();
+        data.resize(PassportBinding::SPACE, 0);
         let info = AccountInfo::new(
             &bkey,
             false,
@@ -213,7 +224,7 @@ mod tests {
             0,
         );
         assert_eq!(
-            require_binding_uninitialised(&info).unwrap_err(),
+            require_binding_uninitialised(&mode, &info).unwrap_err(),
             ProgramError::AccountAlreadyInitialized,
         );
         let mut empty = vec![];
@@ -227,6 +238,6 @@ mod tests {
             false,
             0,
         );
-        assert!(require_binding_uninitialised(&empty_info).is_ok());
+        assert!(require_binding_uninitialised(&mode, &empty_info).is_ok());
     }
 }

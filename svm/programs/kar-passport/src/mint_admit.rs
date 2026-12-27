@@ -18,7 +18,9 @@ pub struct MintAdmissionPlan {
     pub token_id: [u8; 32],
     pub next_token_id: [u8; 32],
     pub freeze: Pubkey,
+    pub asset_key: Pubkey,
     pub asset_bump: u8,
+    pub state_key: Pubkey,
     pub state_bump: u8,
 }
 
@@ -144,13 +146,15 @@ pub fn admit_mint_passport(
     if asset_key != &expected_asset {
         return Err(MintAdmissionError::AssetMismatch);
     }
-    let (_state_key, state_bump) = state_pda(program_id, &token_id);
+    let (state_key, state_bump) = state_pda(program_id, &token_id);
 
     Ok(MintAdmissionPlan {
         token_id,
         next_token_id,
         freeze,
+        asset_key: expected_asset,
         asset_bump,
+        state_key,
         state_bump,
     })
 }

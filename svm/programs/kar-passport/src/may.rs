@@ -7,14 +7,13 @@ use kargain_encumbrance::{
     EncumbranceSourceEntry, ENCUMBRANCE_ANSWER_DISCRIMINATOR,
 };
 use kargain_errors::KargainError;
-use borsh::BorshDeserialize;
 use solana_program::{
     account_info::AccountInfo, entrypoint::ProgramResult, program_error::ProgramError,
     pubkey::Pubkey,
 };
 
 use crate::core_asset::is_live_core_asset;
-use crate::seeds::{asset_pda, config_pda, state_pda};
+use crate::seeds::{config_pda, state_pda};
 use crate::state::{
     PassportConfig, PassportState, Status, PASSPORT_CONFIG_DISCRIMINATOR,
     PASSPORT_STATE_DISCRIMINATOR,
@@ -64,37 +63,6 @@ pub fn may_leave_or_open(
     Ok(true)
 }
 
-/// Parse an answer account blob. Wrong discriminator / short data = unanswerable.
-pub fn classify_answer_data(
-    data: Option<&[u8]>,
-    expected_token_id: &[u8; 32],
-    expected_intent: u8,
-    owned_by_source_program: bool,
-) -> SourceAnswerView {
-    let Some(data) = data else {
-        return SourceAnswerView::Uninitialised;
-    };
-    if data.is_empty() {
-        return SourceAnswerView::Uninitialised;
-    }
-    if !owned_by_source_program {
-        return SourceAnswerView::Unanswerable;
-    }
-    let parsed = match EncumbranceAnswer::try_from_slice(data) {
-        Ok(a) => a,
-        Err(_) => return SourceAnswerView::Unanswerable,
-    };
-    if parsed.discriminator != ENCUMBRANCE_ANSWER_DISCRIMINATOR {
-        return SourceAnswerView::Unanswerable;
-    }
-    if &parsed.token_id != expected_token_id || parsed.intent != expected_intent {
-        return SourceAnswerView::Unanswerable;
-    }
-    SourceAnswerView::Answer {
-        allowed: parsed.allowed,
-    }
-}
-
 /// Challenge activity = `ChallengeAccount.opened_at != 0` only (never PassportState.status).
 pub fn challenge_active_from_account(
     program_id: &Pubkey,
@@ -102,19 +70,17 @@ pub fn challenge_active_from_account(
     token_id: &[u8; 32],
 ) -> Result<bool, ProgramError> {
     let (expected, _) = Pubkey::find_program_address(&[CHALLENGE_SEED, token_id], program_id);
-    if challenge.key != &expected {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if challenge.data_is_empty() {
-        return Ok(false);
-    }
-    if challenge.owner != program_id {
-        return Err(into_pe(KargainError::SourceUnanswerable));
-    }
-    let data = challenge.try_borrow_data()?;
-    let account = ChallengeAccount::try_from_slice(&data)
-        .map_err(|_| into_pe(KargainError::SourceUnanswerable))?;
-    Ok(account.is_active())
+    let loaded = kargain_account_load::load_or_absent::<ChallengeAccount>(
+        challenge,
+        program_id,
+        &expected,
+        &kargain_bonded_challenge::CHALLENGE_ACCOUNT_DISCRIMINATOR,
+        |c| &c.subject_id == token_id,
+    )?;
+    Ok(match loaded {
+        kargain_account_load::Loaded::Nothing => false,
+        kargain_account_load::Loaded::Record(account) => account.is_active(),
+    })
 }
 
 fn into_pe(e: KargainError) -> ProgramError {
@@ -134,20 +100,20 @@ pub fn classify_answer_account(
     if answer.key != &expected {
         return Err(KargainError::SourceUnanswerable);
     }
-    let owned = answer.owner == &source_program;
-    let data = answer
-        .try_borrow_data()
-        .map_err(|_| KargainError::SourceUnanswerable)?;
-    Ok(classify_answer_data(
-        if data.is_empty() {
-            None
-        } else {
-            Some(&data[..])
-        },
-        token_id,
-        intent,
-        owned,
-    ))
+    match kargain_account_load::load_or_absent_space::<EncumbranceAnswer>(
+        answer,
+        &source_program,
+        &expected,
+        &ENCUMBRANCE_ANSWER_DISCRIMINATOR,
+        EncumbranceAnswer::SPACE,
+        |r| &r.token_id == token_id && r.intent == intent,
+    ) {
+        Ok(kargain_account_load::Loaded::Nothing) => Ok(SourceAnswerView::Uninitialised),
+        Ok(kargain_account_load::Loaded::Record(parsed)) => Ok(SourceAnswerView::Answer {
+            allowed: parsed.allowed,
+        }),
+        Err(_) => Ok(SourceAnswerView::Unanswerable),
+    }
 }
 
 /// Sole may evaluator from account metas.
@@ -169,23 +135,22 @@ pub fn resolve_may_accounts(
     let answer_tail = &accounts[3..];
 
     let (cfg_key, _) = config_pda(program_id);
-    if config_ai.key != &cfg_key {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if config_ai.owner != program_id {
-        return Err(ProgramError::IncorrectProgramId);
-    }
-    let cfg = PassportConfig::try_from_slice(&config_ai.try_borrow_data()?)
-        .map_err(|_| ProgramError::InvalidAccountData)?;
-    if cfg.discriminator != PASSPORT_CONFIG_DISCRIMINATOR {
-        return Err(ProgramError::InvalidAccountData);
-    }
+    let cfg = kargain_account_load::load::<PassportConfig>(
+        config_ai,
+        program_id,
+        &cfg_key,
+        &PASSPORT_CONFIG_DISCRIMINATOR,
+        |_| true,
+    )?;
 
     // Bind asset to this token before any existence predicate (sibling of MintPassport).
-    let (expected_asset, _) = asset_pda(program_id, &token_id);
-    if asset.key != &expected_asset {
-        return Err(ProgramError::InvalidSeeds);
-    }
+    kargain_account_load::bind_passport_asset(program_id, &token_id, asset).map_err(|e| {
+        if e == into_pe(KargainError::NotLiveCoreAsset) {
+            into_pe(KargainError::NonexistentToken)
+        } else {
+            e
+        }
+    })?;
 
     let n = cfg.encumbrance_sources.len();
     if answer_tail.len() != n {
@@ -220,17 +185,13 @@ pub fn encumbrance_seed_prefix_for_source(
     source_program: &Pubkey,
 ) -> Result<(Vec<u8>, usize), ProgramError> {
     let (cfg_key, _) = config_pda(passport_program);
-    if config_ai.key != &cfg_key {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if config_ai.owner != passport_program {
-        return Err(ProgramError::IncorrectProgramId);
-    }
-    let cfg = PassportConfig::try_from_slice(&config_ai.try_borrow_data()?)
-        .map_err(|_| ProgramError::InvalidAccountData)?;
-    if cfg.discriminator != PASSPORT_CONFIG_DISCRIMINATOR {
-        return Err(ProgramError::InvalidAccountData);
-    }
+    let cfg = kargain_account_load::load::<PassportConfig>(
+        config_ai,
+        passport_program,
+        &cfg_key,
+        &PASSPORT_CONFIG_DISCRIMINATOR,
+        |_| true,
+    )?;
     let registry_len = cfg.encumbrance_sources.len();
     let source_bytes = source_program.to_bytes();
     let seed_prefix = cfg
@@ -257,25 +218,13 @@ pub fn require_passport_status(
     state_ai: &AccountInfo,
 ) -> Result<Status, ProgramError> {
     let (expected, _) = state_pda(passport_program, token_id);
-    if state_ai.key != &expected {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if state_ai.data_is_empty() {
-        return Err(ProgramError::UninitializedAccount);
-    }
-    if state_ai.owner != passport_program {
-        return Err(ProgramError::IncorrectProgramId);
-    }
-    // Fixed PASSPORT_STATE_SPACE with trailing padding — cursor deserialize, not try_from_slice.
-    let data = state_ai.try_borrow_data()?;
-    let mut cursor: &[u8] = &data;
-    let st = PassportState::deserialize(&mut cursor).map_err(|_| ProgramError::InvalidAccountData)?;
-    if st.discriminator != PASSPORT_STATE_DISCRIMINATOR {
-        return Err(ProgramError::InvalidAccountData);
-    }
-    if &st.token_id != token_id {
-        return Err(ProgramError::InvalidAccountData);
-    }
+    let st = kargain_account_load::load_padded::<PassportState>(
+        state_ai,
+        passport_program,
+        &expected,
+        &PASSPORT_STATE_DISCRIMINATOR,
+        |st| &st.token_id == token_id,
+    )?;
     Ok(st.status)
 }
 
@@ -373,24 +322,61 @@ mod tests {
         );
     }
 
+    struct AnswerSlot {
+        key: Pubkey,
+        owner: Pubkey,
+        lamports: u64,
+        data: Vec<u8>,
+    }
+
+    fn answer_info<'a>(slot: &'a mut AnswerSlot) -> AccountInfo<'a> {
+        AccountInfo::new(
+            &slot.key,
+            false,
+            false,
+            &mut slot.lamports,
+            slot.data.as_mut_slice(),
+            &slot.owner,
+            false,
+            0,
+        )
+    }
+
+    fn view_of(slot: &mut AnswerSlot, token_id: &[u8; 32], intent: u8) -> SourceAnswerView {
+        classify_answer_account(&answer_info(slot), &src(), token_id, intent)
+            .unwrap_or(SourceAnswerView::Unanswerable)
+    }
+
+    fn answer_key(token_id: &[u8; 32], intent: u8) -> Pubkey {
+        let source = src();
+        let program = Pubkey::new_from_array(source.program_id);
+        derive_encumbrance_answer_pda(&program, &source.seed_prefix, token_id, intent)
+            .unwrap()
+            .0
+    }
+
     #[test]
     fn classify_empty_uninitialised() {
-        assert_eq!(
-            classify_answer_data(None, &[0u8; 32], 0, true),
-            SourceAnswerView::Uninitialised
-        );
-        assert_eq!(
-            classify_answer_data(Some(&[]), &[0u8; 32], 0, true),
-            SourceAnswerView::Uninitialised
-        );
+        let token = [0u8; 32];
+        let mut slot = AnswerSlot {
+            key: answer_key(&token, 0),
+            owner: solana_program::system_program::ID,
+            lamports: 1,
+            data: vec![],
+        };
+        assert_eq!(view_of(&mut slot, &token, 0), SourceAnswerView::Uninitialised);
     }
 
     #[test]
     fn classify_wrong_owner_unanswerable() {
-        assert_eq!(
-            classify_answer_data(Some(&[1, 2, 3]), &[0u8; 32], 0, false),
-            SourceAnswerView::Unanswerable
-        );
+        let token = [0u8; 32];
+        let mut slot = AnswerSlot {
+            key: answer_key(&token, 0),
+            owner: Pubkey::new_from_array([9u8; 32]),
+            lamports: 1,
+            data: vec![1, 2, 3],
+        };
+        assert_eq!(view_of(&mut slot, &token, 0), SourceAnswerView::Unanswerable);
     }
 
     #[test]
@@ -404,10 +390,15 @@ mod tests {
         ]
         .concat();
         assert_eq!(legacy.len(), 42);
-        assert_eq!(
-            classify_answer_data(Some(&legacy), &[1u8; 32], 0, true),
-            SourceAnswerView::Unanswerable
-        );
+        let token = [1u8; 32];
+        let source = src();
+        let mut slot = AnswerSlot {
+            key: answer_key(&token, 0),
+            owner: Pubkey::new_from_array(source.program_id),
+            lamports: 1,
+            data: legacy,
+        };
+        assert_eq!(view_of(&mut slot, &token, 0), SourceAnswerView::Unanswerable);
     }
 
     #[test]
@@ -422,18 +413,31 @@ mod tests {
         let mut buf = Vec::new();
         borsh::BorshSerialize::serialize(&rec, &mut buf).unwrap();
         assert_eq!(buf.len(), EncumbranceAnswer::SPACE);
+        let token = [7u8; 32];
+        let source = src();
+        let mut slot = AnswerSlot {
+            key: answer_key(&token, 0),
+            owner: Pubkey::new_from_array(source.program_id),
+            lamports: 1,
+            data: buf,
+        };
         assert_eq!(
-            classify_answer_data(Some(&buf), &[7u8; 32], 0, true),
+            view_of(&mut slot, &token, 0),
             SourceAnswerView::Answer { allowed: false }
         );
     }
 
     #[test]
-    fn empty_after_realloc_is_uninitialised() {
-        assert_eq!(
-            classify_answer_data(Some(&[]), &[0u8; 32], 0, true),
-            SourceAnswerView::Uninitialised
-        );
+    fn empty_after_realloc_is_unanswerable() {
+        let token = [0u8; 32];
+        let source = src();
+        let mut slot = AnswerSlot {
+            key: answer_key(&token, 0),
+            owner: Pubkey::new_from_array(source.program_id),
+            lamports: 1,
+            data: vec![],
+        };
+        assert_eq!(view_of(&mut slot, &token, 0), SourceAnswerView::Unanswerable);
     }
 
     #[test]
@@ -846,7 +850,7 @@ mod tests {
             false,
             &mut lamports,
             &mut data[..],
-            &passport,
+            &solana_program::system_program::ID,
             false,
             0,
         );

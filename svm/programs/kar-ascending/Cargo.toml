@@ -25,3 +25,4 @@ kar-pro-staking = { path = "../kar-pro-staking", default-features = false, featu
 kargain-events = { workspace = true }
 kargain-encumbrance = { workspace = true }
 kar-passport = { path = "../kar-passport", default-features = false, features = ["no-entrypoint"] }
+kargain-account-load = { workspace = true }

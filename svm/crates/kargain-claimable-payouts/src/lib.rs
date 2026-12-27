@@ -30,8 +30,6 @@ pub const CLAIM_ACCOUNT_DISCRIMINATOR: [u8; 8] = *b"kp_clm\0\0";
 /// Classic SPL Token account size (Token-2022 base is the same first 165 bytes).
 pub const SPL_TOKEN_ACCOUNT_LEN: usize = 165;
 const SPL_TOKEN_ACCOUNT_MINT_OFFSET: usize = 0;
-/// Classic SPL Token account: `amount: u64` after mint(32) + owner(32).
-pub const SPL_TOKEN_ACCOUNT_AMOUNT_OFFSET: usize = 64;
 const SPL_TOKEN_ACCOUNT_STATE_OFFSET: usize = 108;
 
 /// `AccountState` ordinals (spl-token).
@@ -162,6 +160,8 @@ pub enum SplUnreachable {
     Uninitialized,
     /// Packed mint ≠ expected settlement mint.
     WrongMint,
+    /// Token-account authority ≠ named recipient.
+    WrongAuthority,
     /// `state == Frozen` — spl-token refuses inbound transfer (measured: custom 0x11).
     Frozen,
 }
@@ -188,6 +188,7 @@ pub fn classify_spl_receive_reachability(
     token_account: Option<&AccountInfo>,
     expected_mint: &Pubkey,
     token_program_id: &Pubkey,
+    expected_authority: &Pubkey,
 ) -> SplReceiveReachability {
     let Some(info) = token_account else {
         return SplReceiveReachability::Unreachable(SplUnreachable::Absent);
@@ -195,16 +196,32 @@ pub fn classify_spl_receive_reachability(
     if info.data_is_empty() {
         return SplReceiveReachability::Unreachable(SplUnreachable::Absent);
     }
-    if info.owner != token_program_id {
-        return SplReceiveReachability::Unreachable(SplUnreachable::WrongTokenProgram);
-    }
-    let data = match info.try_borrow_data() {
-        Ok(d) => d,
-        Err(_) => {
-            return SplReceiveReachability::Unreachable(SplUnreachable::BadLayout);
+    if kargain_account_load::bind_token_account_receive(
+        info,
+        token_program_id,
+        expected_mint,
+        expected_authority,
+    )
+    .is_err()
+    {
+        if info.owner != token_program_id {
+            return SplReceiveReachability::Unreachable(SplUnreachable::WrongTokenProgram);
         }
-    };
-    classify_spl_receive_from_parts(true, true, &data, &expected_mint.to_bytes())
+        let data = match info.try_borrow_data() {
+            Ok(d) => d,
+            Err(_) => {
+                return SplReceiveReachability::Unreachable(SplUnreachable::BadLayout);
+            }
+        };
+        return classify_spl_receive_from_parts(
+            true,
+            true,
+            &data,
+            &expected_mint.to_bytes(),
+            &expected_authority.to_bytes(),
+        );
+    }
+    SplReceiveReachability::Reachable
 }
 
 /// Pure classifier over raw bytes (unit tests / host without AccountInfo).
@@ -213,6 +230,7 @@ pub fn classify_spl_receive_from_parts(
     owner_is_token_program: bool,
     data: &[u8],
     expected_mint: &[u8; 32],
+    expected_authority: &[u8; 32],
 ) -> SplReceiveReachability {
     if !present || data.is_empty() {
         return SplReceiveReachability::Unreachable(SplUnreachable::Absent);
@@ -220,26 +238,28 @@ pub fn classify_spl_receive_from_parts(
     if !owner_is_token_program {
         return SplReceiveReachability::Unreachable(SplUnreachable::WrongTokenProgram);
     }
-    if data.len() < SPL_TOKEN_ACCOUNT_LEN {
-        return SplReceiveReachability::Unreachable(SplUnreachable::BadLayout);
+    match kargain_account_load::token_receive_refusal(
+        data,
+        &Pubkey::new_from_array(*expected_mint),
+        &Pubkey::new_from_array(*expected_authority),
+    ) {
+        None => SplReceiveReachability::Reachable,
+        Some(kargain_account_load::TokenReceiveRefusal::BadLayout) => {
+            SplReceiveReachability::Unreachable(SplUnreachable::BadLayout)
+        }
+        Some(kargain_account_load::TokenReceiveRefusal::Uninitialized) => {
+            SplReceiveReachability::Unreachable(SplUnreachable::Uninitialized)
+        }
+        Some(kargain_account_load::TokenReceiveRefusal::Frozen) => {
+            SplReceiveReachability::Unreachable(SplUnreachable::Frozen)
+        }
+        Some(kargain_account_load::TokenReceiveRefusal::WrongMint) => {
+            SplReceiveReachability::Unreachable(SplUnreachable::WrongMint)
+        }
+        Some(kargain_account_load::TokenReceiveRefusal::WrongAuthority) => {
+            SplReceiveReachability::Unreachable(SplUnreachable::WrongAuthority)
+        }
     }
-    let state = data[SPL_TOKEN_ACCOUNT_STATE_OFFSET];
-    if state == SPL_ACCOUNT_UNINITIALIZED {
-        return SplReceiveReachability::Unreachable(SplUnreachable::Uninitialized);
-    }
-    if state == SPL_ACCOUNT_FROZEN {
-        return SplReceiveReachability::Unreachable(SplUnreachable::Frozen);
-    }
-    if state != SPL_ACCOUNT_INITIALIZED {
-        return SplReceiveReachability::Unreachable(SplUnreachable::BadLayout);
-    }
-    let mint_bytes: [u8; 32] = data[SPL_TOKEN_ACCOUNT_MINT_OFFSET..SPL_TOKEN_ACCOUNT_MINT_OFFSET + 32]
-        .try_into()
-        .expect("slice len");
-    if &mint_bytes != expected_mint {
-        return SplReceiveReachability::Unreachable(SplUnreachable::WrongMint);
-    }
-    SplReceiveReachability::Reachable
 }
 
 const EXT_TRANSFER_FEE_CONFIG: u16 = 1;
@@ -326,17 +346,6 @@ pub fn require_admitted_spl_mint_account(
     Ok(mint_data[MINT_DECIMALS_OFFSET])
 }
 
-/// Read `amount` from an SPL / Token-2022 token-account layout (base offsets).
-pub fn spl_token_account_amount(data: &[u8]) -> Result<u64, KargainError> {
-    if data.len() < SPL_TOKEN_ACCOUNT_AMOUNT_OFFSET + 8 {
-        return Err(KargainError::TokenNonConforming);
-    }
-    let bytes: [u8; 8] = data
-        [SPL_TOKEN_ACCOUNT_AMOUNT_OFFSET..SPL_TOKEN_ACCOUNT_AMOUNT_OFFSET + 8]
-        .try_into()
-        .map_err(|_| KargainError::TokenNonConforming)?;
-    Ok(u64::from_le_bytes(bytes))
-}
 
 /// Measured pull delivery: escrow (or mode) balance delta must equal requested amount.
 ///
@@ -451,10 +460,11 @@ fn into_program_error(e: KargainError) -> ProgramError {
 mod tests {
     use super::*;
 
-    fn blank_token_account(mint: [u8; 32], state: u8) -> Vec<u8> {
+    fn blank_token_account(mint: [u8; 32], authority: [u8; 32], state: u8) -> Vec<u8> {
         let mut data = vec![0u8; SPL_TOKEN_ACCOUNT_LEN];
         data[SPL_TOKEN_ACCOUNT_MINT_OFFSET..SPL_TOKEN_ACCOUNT_MINT_OFFSET + 32]
             .copy_from_slice(&mint);
+        data[32..64].copy_from_slice(&authority);
         data[SPL_TOKEN_ACCOUNT_STATE_OFFSET] = state;
         data
     }
@@ -497,13 +507,14 @@ mod tests {
     #[test]
     fn reachability_absent_and_uninitialized() {
         let mint = [7u8; 32];
+        let authority = [4u8; 32];
         assert_eq!(
-            classify_spl_receive_from_parts(false, true, &[], &mint),
+            classify_spl_receive_from_parts(false, true, &[], &mint, &authority),
             SplReceiveReachability::Unreachable(SplUnreachable::Absent)
         );
-        let data = blank_token_account(mint, SPL_ACCOUNT_UNINITIALIZED);
+        let data = blank_token_account(mint, authority, SPL_ACCOUNT_UNINITIALIZED);
         assert_eq!(
-            classify_spl_receive_from_parts(true, true, &data, &mint),
+            classify_spl_receive_from_parts(true, true, &data, &mint, &authority),
             SplReceiveReachability::Unreachable(SplUnreachable::Uninitialized)
         );
     }
@@ -511,14 +522,15 @@ mod tests {
     #[test]
     fn reachability_wrong_mint_and_program() {
         let mint = [7u8; 32];
-        let data = blank_token_account([8u8; 32], SPL_ACCOUNT_INITIALIZED);
+        let authority = [4u8; 32];
+        let data = blank_token_account([8u8; 32], authority, SPL_ACCOUNT_INITIALIZED);
         assert_eq!(
-            classify_spl_receive_from_parts(true, true, &data, &mint),
+            classify_spl_receive_from_parts(true, true, &data, &mint, &authority),
             SplReceiveReachability::Unreachable(SplUnreachable::WrongMint)
         );
-        let ok_data = blank_token_account(mint, SPL_ACCOUNT_INITIALIZED);
+        let ok_data = blank_token_account(mint, authority, SPL_ACCOUNT_INITIALIZED);
         assert_eq!(
-            classify_spl_receive_from_parts(true, false, &ok_data, &mint),
+            classify_spl_receive_from_parts(true, false, &ok_data, &mint, &authority),
             SplReceiveReachability::Unreachable(SplUnreachable::WrongTokenProgram)
         );
     }
@@ -526,15 +538,21 @@ mod tests {
     #[test]
     fn reachability_initialized_ok_frozen_unreachable() {
         let mint = [7u8; 32];
-        let init = blank_token_account(mint, SPL_ACCOUNT_INITIALIZED);
+        let authority = [4u8; 32];
+        let init = blank_token_account(mint, authority, SPL_ACCOUNT_INITIALIZED);
         assert_eq!(
-            classify_spl_receive_from_parts(true, true, &init, &mint),
+            classify_spl_receive_from_parts(true, true, &init, &mint, &authority),
             SplReceiveReachability::Reachable
         );
-        let frozen = blank_token_account(mint, SPL_ACCOUNT_FROZEN);
+        let frozen = blank_token_account(mint, authority, SPL_ACCOUNT_FROZEN);
         assert_eq!(
-            classify_spl_receive_from_parts(true, true, &frozen, &mint),
+            classify_spl_receive_from_parts(true, true, &frozen, &mint, &authority),
             SplReceiveReachability::Unreachable(SplUnreachable::Frozen)
+        );
+        let wrong_auth = blank_token_account(mint, [9u8; 32], SPL_ACCOUNT_INITIALIZED);
+        assert_eq!(
+            classify_spl_receive_from_parts(true, true, &wrong_auth, &mint, &authority),
+            SplReceiveReachability::Unreachable(SplUnreachable::WrongAuthority)
         );
     }
 
@@ -619,14 +637,14 @@ mod tests {
     }
 
     #[test]
-    fn spl_token_account_amount_reads_offset_64() {
+    fn token_account_amount_reads_offset_64() {
         let mut data = vec![0u8; SPL_TOKEN_ACCOUNT_LEN];
         data[64..72].copy_from_slice(&42u64.to_le_bytes());
-        assert_eq!(spl_token_account_amount(&data), Ok(42));
         assert_eq!(
-            spl_token_account_amount(&[0u8; 10]),
-            Err(KargainError::TokenNonConforming)
+            kargain_account_load::token_account_amount_bytes(&data).unwrap(),
+            42
         );
+        assert!(kargain_account_load::token_account_amount_bytes(&[0u8; 10]).is_err());
     }
 
     /// Realistic Token-2022 mint: pad to 165, AccountType=Mint, then TLV.

@@ -11,13 +11,10 @@ use solana_program::{
     program::set_return_data,
     program_error::ProgramError,
     pubkey::Pubkey,
-    rent::Rent,
-    system_instruction,
-    sysvar::Sysvar,
 };
 
 use crate::account::into_program_error;
-use crate::config::{require_config_authority, GatewayConfig};
+use crate::config::require_config_authority;
 use crate::lz_receive_types::{lz_receive_types, LzReceiveAccountList};
 use crate::seeds::config_pda;
 
@@ -144,10 +141,14 @@ fn handle_types_info(
     if oapp.key != &expected_cfg {
         return Err(ProgramError::InvalidSeeds);
     }
+    crate::config::load_config(program_id, oapp)?;
     let (expected_types, _) = lz_receive_types_pda(program_id, oapp.key);
-    if types_pda.key != &expected_types {
-        return Err(ProgramError::InvalidSeeds);
+    kargain_account_load::load_pda_owned(types_pda, program_id, &expected_types)?;
+    let types_data = types_pda.try_borrow_data()?;
+    if types_data.len() < 8 || types_data[..8] != *b"lzrcvtyp" {
+        return Err(ProgramError::InvalidAccountData);
     }
+    drop(types_data);
     // V2 versioned payload = LzReceiveTypesV2Accounts used to call lz_receive_types_v2.
     let payload = LzReceiveTypesV2Accounts {
         accounts: vec![*oapp.key],
@@ -176,8 +177,7 @@ fn handle_types_v2(
     if oapp.key != &expected_cfg {
         return Err(ProgramError::InvalidSeeds);
     }
-    let cfg = GatewayConfig::try_from_slice(&oapp.try_borrow_data()?)
-        .map_err(|_| ProgramError::InvalidAccountData)?;
+    let cfg = crate::config::load_config(program_id, oapp)?;
 
     let list = lz_receive_types(
         program_id,
@@ -312,27 +312,27 @@ pub fn init_lz_receive_types_accounts(
     if types_pda.key != &expected {
         return Err(ProgramError::InvalidSeeds);
     }
-    if types_pda.lamports() > 0 {
-        msg!("lz_receive_types PDA already exists");
-        return Ok(());
+    match kargain_account_load::load_pda_owned_or_absent(types_pda, program_id, &expected)? {
+        kargain_account_load::Loaded::Record(()) => {
+            msg!("lz_receive_types PDA already exists");
+            return Ok(());
+        }
+        kargain_account_load::Loaded::Nothing => {}
     }
     let space = 8 + 32 + 32 + 1; // disc + store + alt + bump
-    let rent = Rent::get()?.minimum_balance(space);
     let seeds: &[&[u8]] = &[
         LZ_RECEIVE_TYPES_SEED,
         gateway_config.key.as_ref(),
         &[bump],
     ];
-    solana_program::program::invoke_signed(
-        &system_instruction::create_account(
-            payer.key,
-            types_pda.key,
-            rent,
-            space as u64,
-            program_id,
-        ),
-        &[payer.clone(), types_pda.clone(), system.clone()],
-        &[seeds],
+    kargain_account_load::create_pda(
+        program_id,
+        payer,
+        types_pda,
+        system,
+        space,
+        &expected,
+        seeds,
     )?;
     let mut data = types_pda.try_borrow_mut_data()?;
     data[..8].copy_from_slice(b"lzrcvtyp");

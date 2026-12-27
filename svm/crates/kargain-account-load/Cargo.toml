@@ -1,0 +1,29 @@
+[package]
+name = "kargain-account-load"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Sole loader, binder, and creator of commercial SVM program accounts (ADR 0026)"
+
+[dependencies]
+borsh = { workspace = true }
+solana-program = { workspace = true }
+mpl-core = { workspace = true }
+kargain-errors = { workspace = true }
+kargain-core-liveness = { workspace = true }
+kargain-passport-asset = { workspace = true }
+kargain-config-pda = { workspace = true }
+kargain-freeze-pda = { workspace = true }
+
+[features]
+default = []
+core-plugin = []
+
+[dev-dependencies]
+solana-account = "=2.2.1"
+solana-keypair = "=2.2.3"
+solana-program-test = "=2.3.7"
+solana-sdk-ids = "=2.2.1"
+solana-signer = "=2.2.1"
+solana-transaction = "=2.2.3"

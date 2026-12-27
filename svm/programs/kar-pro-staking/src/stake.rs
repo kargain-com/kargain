@@ -4,11 +4,10 @@
 //! `active == true`. Mismatch on 1–3 → SourceUnanswerable; inactive → NotActiveVerifier.
 
 use kargain_errors::KargainError;
-use solana_program::pubkey::Pubkey;
+use solana_program::{account_info::AccountInfo, program_error::ProgramError, pubkey::Pubkey};
 
 use crate::seeds::stake_pda;
 use crate::state::{StakeAccount, STAKE_DISCRIMINATOR};
-use borsh::BorshDeserialize;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StakeAnswerView {
@@ -19,61 +18,45 @@ pub enum StakeAnswerView {
 
 /// Host/unit helper — same predicate passport uses on-chain.
 pub fn classify_stake_answer(
-    data: Option<&[u8]>,
+    stake: &AccountInfo,
     expected_wallet: &[u8; 32],
-    owned_by_staking_program: bool,
-    account_key: Option<&Pubkey>,
     staking_program: &Pubkey,
 ) -> StakeAnswerView {
-    if !owned_by_staking_program {
-        return StakeAnswerView::Unanswerable;
-    }
-    let Some(raw) = data else {
-        return StakeAnswerView::Unanswerable;
-    };
-    let Some(stake) = (|| {
-        let mut cursor: &[u8] = raw;
-        StakeAccount::deserialize(&mut cursor).ok()
-    })() else {
-        return StakeAnswerView::Unanswerable;
-    };
-    if stake.discriminator != STAKE_DISCRIMINATOR {
-        return StakeAnswerView::Unanswerable;
-    }
-    if stake.wallet != *expected_wallet {
-        return StakeAnswerView::Unanswerable;
-    }
-    if let Some(key) = account_key {
-        let (expected, _) = stake_pda(staking_program, expected_wallet);
-        if key != &expected {
-            return StakeAnswerView::Unanswerable;
-        }
-    }
-    if stake.active {
-        StakeAnswerView::Active
-    } else {
-        StakeAnswerView::Inactive
+    let (expected, _) = stake_pda(staking_program, expected_wallet);
+    match kargain_account_load::load_padded::<StakeAccount>(
+        stake,
+        staking_program,
+        &expected,
+        &STAKE_DISCRIMINATOR,
+        |s| &s.wallet == expected_wallet,
+    ) {
+        Ok(loaded) if loaded.active => StakeAnswerView::Active,
+        Ok(_) => StakeAnswerView::Inactive,
+        Err(_) => StakeAnswerView::Unanswerable,
     }
 }
 
 pub fn prove_active_verifier(
-    data: Option<&[u8]>,
+    stake: &AccountInfo,
     expected_wallet: &[u8; 32],
-    owned_by_staking_program: bool,
-    account_key: Option<&Pubkey>,
     staking_program: &Pubkey,
 ) -> Result<(), KargainError> {
-    match classify_stake_answer(
-        data,
-        expected_wallet,
-        owned_by_staking_program,
-        account_key,
-        staking_program,
-    ) {
+    match classify_stake_answer(stake, expected_wallet, staking_program) {
         StakeAnswerView::Active => Ok(()),
         StakeAnswerView::Inactive => Err(KargainError::NotActiveVerifier),
         StakeAnswerView::Unanswerable => Err(KargainError::SourceUnanswerable),
     }
+}
+
+/// On-chain §13.7a proof: load the stake through the account-load owner.
+/// Failures of owner, discriminator, or derived key are `SourceUnanswerable`.
+pub fn prove_active_verifier_account(
+    stake: &AccountInfo,
+    expected_wallet: &[u8; 32],
+    staking_program: &Pubkey,
+) -> Result<(), ProgramError> {
+    prove_active_verifier(stake, expected_wallet, staking_program)
+        .map_err(|e| ProgramError::Custom(u32::from(e)))
 }
 
 pub fn is_active_verifier_record(stake: Option<&StakeAccount>) -> bool {
@@ -83,7 +66,8 @@ pub fn is_active_verifier_record(stake: Option<&StakeAccount>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{StakeAccount, STAKE_ACCOUNT_SPACE};
+    use crate::state::STAKE_ACCOUNT_SPACE;
+    use solana_program::system_program;
 
     fn sample_active(wallet: [u8; 32]) -> StakeAccount {
         StakeAccount {
@@ -96,6 +80,26 @@ mod tests {
             verification_fee: 0,
             bump: 255,
         }
+    }
+
+    struct StakeSlot {
+        key: Pubkey,
+        owner: Pubkey,
+        lamports: u64,
+        data: Vec<u8>,
+    }
+
+    fn info<'a>(slot: &'a mut StakeSlot) -> AccountInfo<'a> {
+        AccountInfo::new(
+            &slot.key,
+            false,
+            false,
+            &mut slot.lamports,
+            slot.data.as_mut_slice(),
+            &slot.owner,
+            false,
+            0,
+        )
     }
 
     #[test]
@@ -111,10 +115,16 @@ mod tests {
     #[test]
     fn wrong_owner_unanswerable() {
         let w = [1u8; 32];
-        let encoded = borsh::to_vec(&sample_active(w)).unwrap();
         let pid = Pubkey::new_unique();
+        let (key, _) = stake_pda(&pid, &w);
+        let mut slot = StakeSlot {
+            key,
+            owner: Pubkey::new_unique(),
+            lamports: 1,
+            data: borsh::to_vec(&sample_active(w)).unwrap(),
+        };
         assert_eq!(
-            prove_active_verifier(Some(&encoded), &w, false, None, &pid),
+            prove_active_verifier(&info(&mut slot), &w, &pid),
             Err(KargainError::SourceUnanswerable)
         );
     }
@@ -122,11 +132,15 @@ mod tests {
     #[test]
     fn wrong_pda_key_unanswerable() {
         let w = [2u8; 32];
-        let encoded = borsh::to_vec(&sample_active(w)).unwrap();
         let pid = Pubkey::new_unique();
-        let wrong = Pubkey::new_unique();
+        let mut slot = StakeSlot {
+            key: Pubkey::new_unique(),
+            owner: pid,
+            lamports: 1,
+            data: borsh::to_vec(&sample_active(w)).unwrap(),
+        };
         assert_eq!(
-            prove_active_verifier(Some(&encoded), &w, true, Some(&wrong), &pid),
+            prove_active_verifier(&info(&mut slot), &w, &pid),
             Err(KargainError::SourceUnanswerable)
         );
     }
@@ -137,11 +151,16 @@ mod tests {
         let mut s = sample_active(w);
         s.active = false;
         s.unlock_at = 99;
-        let encoded = borsh::to_vec(&s).unwrap();
         let pid = Pubkey::new_unique();
         let (key, _) = stake_pda(&pid, &w);
+        let mut slot = StakeSlot {
+            key,
+            owner: pid,
+            lamports: 1,
+            data: borsh::to_vec(&s).unwrap(),
+        };
         assert_eq!(
-            prove_active_verifier(Some(&encoded), &w, true, Some(&key), &pid),
+            prove_active_verifier(&info(&mut slot), &w, &pid),
             Err(KargainError::NotActiveVerifier)
         );
     }
@@ -149,10 +168,15 @@ mod tests {
     #[test]
     fn active_ok() {
         let w = [4u8; 32];
-        let encoded = borsh::to_vec(&sample_active(w)).unwrap();
         let pid = Pubkey::new_unique();
         let (key, _) = stake_pda(&pid, &w);
-        assert!(prove_active_verifier(Some(&encoded), &w, true, Some(&key), &pid).is_ok());
+        let mut slot = StakeSlot {
+            key,
+            owner: pid,
+            lamports: 1,
+            data: borsh::to_vec(&sample_active(w)).unwrap(),
+        };
+        assert!(prove_active_verifier(&info(&mut slot), &w, &pid).is_ok());
     }
 
     #[test]
@@ -174,8 +198,14 @@ mod tests {
         let w = [5u8; 32];
         let pid = Pubkey::new_unique();
         let (key, _) = stake_pda(&pid, &w);
+        let mut slot = StakeSlot {
+            key,
+            owner: system_program::ID,
+            lamports: 1,
+            data: vec![],
+        };
         assert_eq!(
-            prove_active_verifier(Some(&[]), &w, true, Some(&key), &pid),
+            prove_active_verifier(&info(&mut slot), &w, &pid),
             Err(KargainError::SourceUnanswerable)
         );
     }

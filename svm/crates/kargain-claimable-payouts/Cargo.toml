@@ -11,5 +11,6 @@ kargain-errors = { workspace = true }
 kargain-events = { workspace = true }
 borsh = { workspace = true }
 solana-program = { workspace = true }
+kargain-account-load = { workspace = true }
 
 [dev-dependencies]

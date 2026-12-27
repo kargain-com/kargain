@@ -9,7 +9,7 @@
  * - ForceAuctionEndsAt → Settle: auction closed, hold present, buyer owns Core asset, escrow unchanged
  * - Gateway Send while hold → LeaveChainRefused(37)
  * - Challenge freeze/thaw clock; ConfirmReceipt three-leg split = fee snapshot
- * - Challenge path: uphold → reversal → completeReversal (NotPassportHolder via stranger Core asset)
+ * - Challenge path: uphold → reversal → another live asset refused by address; lot passport moved off the buyer → NotPassportHolder
  * - Pause: open/bid refuse ContractPaused
  *
  * Requires: local validator, kar_ascending + kar_passport + kar_gateway + consignment_harness +
@@ -82,6 +82,8 @@ import {
 } from "./stand-tx-confirm.ts";
 import { standBlockTimeUnix } from "./stand-block-time.ts";
 import { isStandValidatorReadyNow } from "./stand-validator-ready.ts";
+import { associatedTokenAddress, createAssociatedTokenIx } from "./stand-ata.ts";
+import { expectStandTransactionRefusal } from "./stand-tx-refusal.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.resolve(__dirname, "../lab/package.json"));
@@ -104,6 +106,8 @@ const {
 
 const ROOT = path.resolve(__dirname, "../..");
 const RPC = RPC_DEFAULT;
+/** Direct lots store the zero key as lot agent (ADR 0026 ConfirmReceipt / agent). */
+const NO_AGENT = new PublicKey(Buffer.alloc(32));
 const DEPLOY = standDeployDir();
 
 const ERR = {
@@ -856,7 +860,7 @@ function completeReversalKeys(
     claim: Pk;
     claimAta: Pk;
   },
-  /** Plant override: Core asset whose owner ≠ hold.buyer → NotPassportHolder. */
+  /** Plant override: another live Core asset → refused by address. */
   assetOverride?: Pk,
 ): Meta[] {
   const keys = completeReversalAscendingKeys({
@@ -1045,6 +1049,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
   const judge = Keypair.generate();
   const bidder1 = Keypair.generate();
   const bidder2 = Keypair.generate();
+  const bidder3 = Keypair.generate();
   const stranger = Keypair.generate();
   const agent = Keypair.generate();
   const inactiveVerifier = Keypair.generate();
@@ -1059,6 +1064,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
     judge,
     bidder1,
     bidder2,
+    bidder3,
     stranger,
     agent,
     inactiveVerifier,
@@ -1107,6 +1113,15 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
     passConfig,
     passFreeze,
     bidder1,
+  );
+  const bidder3Stake = await joinVerifier(
+    conn,
+    stakingProgram,
+    passProgram,
+    stakingConfig,
+    passConfig,
+    passFreeze,
+    bidder3,
   );
   const forfeitStake = await joinVerifier(
     conn,
@@ -1656,6 +1671,34 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
   const refundDelta = balB1After - balB1Before;
   assert.equal(refundDelta, RESERVE);
 
+  const bid3Amt = minNextBid(bid2Amt);
+  const balB2Before = BigInt(await conn.getBalance(bidder2.publicKey));
+  await sendAndConfirmTransaction(
+    conn,
+    new Transaction().add(
+      bidIx({
+        programId,
+        bidder: bidder3.publicKey,
+        config: configPda,
+        consignment: lotA.consign,
+        auction: lotA.auction,
+        hold: lotA.hold,
+        escrow: lotA.escrow,
+        payer: payer.publicKey,
+        tokenId: tokenA,
+        amount: bid3Amt,
+        prevBidder: bidder2.publicKey,
+      }),
+    ),
+    [bidder3, payer],
+  );
+  const balB2After = BigInt(await conn.getBalance(bidder2.publicKey));
+  assert.equal(balB2After - balB2Before, bid2Amt);
+  const escrowRentA = BigInt(await conn.getMinimumBalanceForRentExemption(
+    (await conn.getAccountInfo(lotA.escrow))!.data.length,
+  ));
+  assert.equal(BigInt(await conn.getBalance(lotA.escrow)) - escrowRentA, bid3Amt);
+
   const escrowBeforeSettle = BigInt(await conn.getBalance(lotA.escrow));
   const holdAbsentBefore = (await conn.getAccountInfo(lotA.hold)) == null;
   assert.ok(holdAbsentBefore);
@@ -1693,7 +1736,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
         binding,
         stack,
         custody: custodyPda,
-        buyer: bidder2.publicKey,
+        buyer: bidder3.publicKey,
         payer: payer.publicKey,
       }),
     ),
@@ -1714,7 +1757,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       passportConfig: stack.passportConfig,
       asset: lotA.asset,
       custody: custodyPda,
-      buyer: bidder2.publicKey,
+      buyer: bidder3.publicKey,
       escrow: lotA.escrow,
       payer: payer.publicKey,
       answerLeave: lotA.answers.leave,
@@ -1765,9 +1808,9 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
   const escrowDeltaSettle = escrowAfterSettle - escrowBeforeSettle;
   assert.ok(auctionClosed);
   assert.ok(holdAfterSettle.active);
-  assert.equal(assetAfterSettleOwner.toBase58(), bidder2.publicKey.toBase58());
+  assert.equal(assetAfterSettleOwner.toBase58(), bidder3.publicKey.toBase58());
   assert.equal(escrowDeltaSettle, 0n);
-  assert.equal(holdAfterSettle.gross, bid2Amt);
+  assert.equal(holdAfterSettle.gross, bid3Amt);
   // Settle creates hold + both answer PDAs from payer; auction rent returns via payer.
   // payerΔ + hold + answers + fee === auctionBefore
   assert.equal(
@@ -1795,7 +1838,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
   };
 
 
-  const leaveChainSendWhileHold = await tryGatewaySend(conn, stack, bidder2, payer, {
+  const leaveChainSendWhileHold = await tryGatewaySend(conn, stack, bidder3, payer, {
     tokenId: lotA.tokenId,
     asset: lotA.asset,
     state: lotA.state,
@@ -1814,7 +1857,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       ix(
         programId,
         [
-          { pubkey: bidder2.publicKey, isSigner: true, isWritable: true },
+          { pubkey: bidder3.publicKey, isSigner: true, isWritable: true },
           { pubkey: configPda, isSigner: false, isWritable: false },
           { pubkey: lotA.consign, isSigner: false, isWritable: false },
           { pubkey: lotA.hold, isSigner: false, isWritable: true },
@@ -1825,7 +1868,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
         Buffer.concat([Buffer.from([IX.OpenChallenge]), tokenA]),
       ),
     ),
-    [bidder2, payer],
+    [bidder3, payer],
   );
   const holdFrozen = readHold((await conn.getAccountInfo(lotA.hold))!.data as Buffer);
   assert.equal(holdFrozen.protectionEndsAt, holdBeforeChallenge.protectionEndsAt);
@@ -1839,7 +1882,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       ix(
         programId,
         [
-          { pubkey: bidder2.publicKey, isSigner: true, isWritable: true },
+          { pubkey: bidder3.publicKey, isSigner: true, isWritable: true },
           { pubkey: configPda, isSigner: false, isWritable: false },
           { pubkey: lotA.consign, isSigner: false, isWritable: false },
           { pubkey: lotA.hold, isSigner: false, isWritable: true },
@@ -1848,7 +1891,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
         Buffer.concat([Buffer.from([IX.WithdrawChallenge]), tokenA]),
       ),
     ),
-    [bidder2],
+    [bidder3],
   );
   const holdThawed = readHold((await conn.getAccountInfo(lotA.hold))!.data as Buffer);
   assert.equal(holdThawed.frozenRemaining, 0n);
@@ -1866,8 +1909,8 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
   };
 
   // ConfirmReceipt — three-leg split
-  const expectedPlatform = (bid2Amt * BigInt(FEE_BPS)) / BPS_DENOM;
-  const expectedSeller = bid2Amt - expectedPlatform;
+  const expectedPlatform = (bid3Amt * BigInt(FEE_BPS)) / BPS_DENOM;
+  const expectedSeller = bid3Amt - expectedPlatform;
   const balP0 = BigInt(await conn.getBalance(platform.publicKey));
   const balS0 = BigInt(await conn.getBalance(seller.publicKey));
   const balAgent0 = BigInt(await conn.getBalance(stranger.publicKey));
@@ -1886,19 +1929,19 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
     ix(
       programId,
       confirmKeys(
-        bidder2.publicKey,
+        bidder3.publicKey,
         lotA,
         binding,
         stack,
         configPda,
         platform.publicKey,
         seller.publicKey,
-        stranger.publicKey,
+        NO_AGENT,
         payer.publicKey,
       ),
       Buffer.concat([Buffer.from([IX.ConfirmReceipt]), tokenA]),
     ),
-    [bidder2, payer],
+    [bidder3, payer],
   );
 
   const closedA = readConsignment((await conn.getAccountInfo(lotA.consign))!.data as Buffer);
@@ -1914,7 +1957,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
   // was proven on the answer accounts above and both accounts are absent after close.
 
   // After hold-clear, answers absent → LeaveChain allows; gateway Send ok for buyer.
-  const leaveChainSendAfterConfirm = await tryGatewaySend(conn, stack, bidder2, payer, {
+  const leaveChainSendAfterConfirm = await tryGatewaySend(conn, stack, bidder3, payer, {
     tokenId: lotA.tokenId,
     asset: lotA.asset,
     state: lotA.state,
@@ -1975,6 +2018,51 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
     [bidder1, payer],
   );
 
+  const bid2B = minNextBid(RESERVE);
+  await sendAndConfirmTransaction(
+    conn,
+    new Transaction().add(
+      bidIx({
+        programId,
+        bidder: bidder2.publicKey,
+        config: configPda,
+        consignment: lotB.consign,
+        auction: lotB.auction,
+        hold: lotB.hold,
+        escrow: lotB.escrow,
+        payer: payer.publicKey,
+        tokenId: tokenB,
+        amount: bid2B,
+        prevBidder: bidder1.publicKey,
+      }),
+    ),
+    [bidder2, payer],
+  );
+  const bid3B = minNextBid(bid2B);
+  await sendAndConfirmTransaction(
+    conn,
+    new Transaction().add(
+      bidIx({
+        programId,
+        bidder: bidder3.publicKey,
+        config: configPda,
+        consignment: lotB.consign,
+        auction: lotB.auction,
+        hold: lotB.hold,
+        escrow: lotB.escrow,
+        payer: payer.publicKey,
+        tokenId: tokenB,
+        amount: bid3B,
+        prevBidder: bidder2.publicKey,
+      }),
+    ),
+    [bidder3, payer],
+  );
+  const escrowRentB = BigInt(await conn.getMinimumBalanceForRentExemption(
+    (await conn.getAccountInfo(lotB.escrow))!.data.length,
+  ));
+  assert.equal(BigInt(await conn.getBalance(lotB.escrow)) - escrowRentB, bid3B);
+
   await sendAndConfirmTransaction(
     conn,
     new Transaction().add(
@@ -2000,7 +2088,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
         binding,
         stack,
         custody: custodyPda,
-        buyer: bidder1.publicKey,
+        buyer: bidder3.publicKey,
         payer: payer.publicKey,
       }),
     ),
@@ -2034,7 +2122,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       ix(
         programId,
         [
-          { pubkey: bidder1.publicKey, isSigner: true, isWritable: true },
+          { pubkey: bidder3.publicKey, isSigner: true, isWritable: true },
           { pubkey: configPda, isSigner: false, isWritable: false },
           { pubkey: lotB.consign, isSigner: false, isWritable: false },
           { pubkey: lotB.hold, isSigner: false, isWritable: true },
@@ -2045,7 +2133,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
         Buffer.concat([Buffer.from([IX.OpenChallenge]), tokenB]),
       ),
     ),
-    [bidder1, payer],
+    [bidder3, payer],
   );
 
   const noReversalBeforeUphold = await expectCustom(
@@ -2054,7 +2142,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       ix(
         programId,
         completeReversalKeys(
-          bidder1.publicKey,
+          bidder3.publicKey,
           lotB,
           binding,
           stack,
@@ -2065,7 +2153,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
         Buffer.concat([Buffer.from([IX.CompleteReversal]), tokenB]),
       ),
     ),
-    [bidder1, payer],
+    [bidder3, payer],
     ERR.NoReversalPending,
   );
 
@@ -2075,23 +2163,23 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       ix(
         programId,
         judgeKeys(
-          bidder1.publicKey,
+          bidder3.publicKey,
           lotB,
           binding,
           stack,
           configPda,
-          bidder1.publicKey,
-          bidder1Stake,
+          bidder3.publicKey,
+          bidder3Stake,
           stakingProgram,
           platform.publicKey,
           seller.publicKey,
-          stranger.publicKey,
+          NO_AGENT,
           payer.publicKey,
         ),
         Buffer.concat([Buffer.from([IX.JudgeChallenge]), tokenB, Buffer.from([0])]),
       ),
     ),
-    [bidder1, payer],
+    [bidder3, payer],
     ERR.CannotResolveOwnDispute,
   );
 
@@ -2110,12 +2198,12 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
           binding,
           stack,
           configPda,
-          bidder1.publicKey, // bond → challenger on uphold
+          bidder3.publicKey, // bond → challenger on uphold
           judgeStake,
           stakingProgram,
           platform.publicKey,
           seller.publicKey,
-          stranger.publicKey,
+          NO_AGENT,
           payer.publicKey,
         ),
         Buffer.concat([Buffer.from([IX.JudgeChallenge]), tokenB, Buffer.from([0])]), // Upheld
@@ -2130,14 +2218,14 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
   assert.equal(holdAfterUphold.frozenRemaining, 0n);
   assert.ok(holdAfterUphold.abandonmentDeadline > 0n);
 
-  const balBuyerBeforeRev = BigInt(await conn.getBalance(bidder1.publicKey));
+  const balBuyerBeforeRev = BigInt(await conn.getBalance(bidder3.publicKey));
   const balEscrowBeforeRev = BigInt(await conn.getBalance(lotB.escrow));
   {
     const tx = new Transaction().add(
       ix(
         programId,
         completeReversalKeys(
-          bidder1.publicKey,
+          bidder3.publicKey,
           lotB,
           binding,
           stack,
@@ -2149,9 +2237,9 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       ),
     );
     tx.feePayer = payer.publicKey;
-    await sendAndConfirmTransaction(conn, tx, [payer, bidder1], { commitment: "confirmed" });
+    await sendAndConfirmTransaction(conn, tx, [payer, bidder3], { commitment: "confirmed" });
   }
-  const balBuyerAfterRev = BigInt(await conn.getBalance(bidder1.publicKey));
+  const balBuyerAfterRev = BigInt(await conn.getBalance(bidder3.publicKey));
   const balEscrowAfterRev = BigInt(await conn.getBalance(lotB.escrow));
   const assetAfterRevOwner = coreOwner((await conn.getAccountInfo(lotB.asset))!.data as Buffer);
   const phaseAfterRev = readConsignment(
@@ -2159,8 +2247,8 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
   ).phase;
   assert.equal(phaseAfterRev, PHASE.Returned);
   assert.equal(assetAfterRevOwner.toBase58(), seller.publicKey.toBase58());
-  assert.equal(balBuyerAfterRev - balBuyerBeforeRev, RESERVE);
-  assert.equal(balEscrowBeforeRev - balEscrowAfterRev, RESERVE);
+  assert.equal(balBuyerAfterRev - balBuyerBeforeRev, bid3B);
+  assert.equal(balEscrowBeforeRev - balEscrowAfterRev, bid3B);
 
   // ---------- Negatives (expectCustom each name) ----------
   async function openBidForceSettle(lot: MintedLot, buyer: Kp) {
@@ -2453,7 +2541,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
     negatives.HoldNotReady = await expectCustom(
       conn,
       new Transaction().add(
-        ix(programId, releaseKeys(lotN, binding, stack, configPda, platform.publicKey, seller.publicKey, stranger.publicKey, payer.publicKey, stranger.publicKey), Buffer.concat([Buffer.from([IX.ReleaseFunds]), tokenN])),
+        ix(programId, releaseKeys(lotN, binding, stack, configPda, platform.publicKey, seller.publicKey, NO_AGENT, payer.publicKey, stranger.publicKey), Buffer.concat([Buffer.from([IX.ReleaseFunds]), tokenN])),
       ),
       [payer],
       ERR.HoldNotReady,
@@ -2471,7 +2559,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       new Transaction().add(
         ix(
           programId,
-          confirmKeys(stranger.publicKey, lotN, binding, stack, configPda, platform.publicKey, seller.publicKey, stranger.publicKey, payer.publicKey),
+          confirmKeys(stranger.publicKey, lotN, binding, stack, configPda, platform.publicKey, seller.publicKey, NO_AGENT, payer.publicKey),
           Buffer.concat([Buffer.from([IX.ConfirmReceipt]), tokenN]),
         ),
       ),
@@ -2504,7 +2592,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       new Transaction().add(
         ix(
           programId,
-          confirmKeys(bidder1.publicKey, lotN, binding, stack, configPda, platform.publicKey, seller.publicKey, stranger.publicKey, payer.publicKey),
+          confirmKeys(bidder1.publicKey, lotN, binding, stack, configPda, platform.publicKey, seller.publicKey, NO_AGENT, payer.publicKey),
           Buffer.concat([Buffer.from([IX.ConfirmReceipt]), tokenN]),
         ),
       ),
@@ -2514,7 +2602,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
     negatives.DisputeActiveRelease = await expectCustom(
       conn,
       new Transaction().add(
-        ix(programId, releaseKeys(lotN, binding, stack, configPda, platform.publicKey, seller.publicKey, stranger.publicKey, payer.publicKey, stranger.publicKey), Buffer.concat([Buffer.from([IX.ReleaseFunds]), tokenN])),
+        ix(programId, releaseKeys(lotN, binding, stack, configPda, platform.publicKey, seller.publicKey, NO_AGENT, payer.publicKey, stranger.publicKey), Buffer.concat([Buffer.from([IX.ReleaseFunds]), tokenN])),
       ),
       [payer],
       ERR.DisputeActive,
@@ -2553,7 +2641,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
             stakingProgram,
             platform.publicKey,
             seller.publicKey,
-            stranger.publicKey,
+            NO_AGENT,
             payer.publicKey,
           ),
           Buffer.concat([Buffer.from([IX.JudgeChallenge]), tokenN, Buffer.from([0])]),
@@ -2578,7 +2666,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
             stakingProgram,
             platform.publicKey,
             seller.publicKey,
-            stranger.publicKey,
+            NO_AGENT,
             payer.publicKey,
           ),
           Buffer.concat([Buffer.from([IX.JudgeChallenge]), tokenN, Buffer.from([0])]),
@@ -2603,7 +2691,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
             stakingProgram,
             platform.publicKey,
             seller.publicKey,
-            stranger.publicKey,
+            NO_AGENT,
             payer.publicKey,
           ),
           Buffer.concat([Buffer.from([IX.JudgeChallenge]), tokenN, Buffer.from([0])]),
@@ -2629,7 +2717,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
             stakingProgram,
             platform.publicKey,
             seller.publicKey,
-            stranger.publicKey,
+            NO_AGENT,
             payer.publicKey,
           ),
           Buffer.concat([Buffer.from([IX.JudgeChallenge]), tokenN, Buffer.from([1])]), // Rejected
@@ -2639,7 +2727,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       ERR.CannotRouteBondToJudge,
     );
 
-    // Uphold then ReversalPending / AbandonmentNotReady / NotHoldBuyer Abandon+Complete / NotPassportHolder
+    // Uphold then ReversalPending / AbandonmentNotReady / NotHoldBuyer Abandon+Complete / other asset / NotPassportHolder
     await sendAndConfirmTransaction(
       conn,
       new Transaction().add(
@@ -2656,7 +2744,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
             stakingProgram,
             platform.publicKey,
             seller.publicKey,
-            stranger.publicKey,
+            NO_AGENT,
             payer.publicKey,
           ),
           Buffer.concat([Buffer.from([IX.JudgeChallenge]), tokenN, Buffer.from([0])]),
@@ -2670,7 +2758,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       new Transaction().add(
         ix(
           programId,
-          confirmKeys(bidder1.publicKey, lotN, binding, stack, configPda, platform.publicKey, seller.publicKey, stranger.publicKey, payer.publicKey),
+          confirmKeys(bidder1.publicKey, lotN, binding, stack, configPda, platform.publicKey, seller.publicKey, NO_AGENT, payer.publicKey),
           Buffer.concat([Buffer.from([IX.ConfirmReceipt]), tokenN]),
         ),
       ),
@@ -2680,7 +2768,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
     negatives.ReversalPendingRelease = await expectCustom(
       conn,
       new Transaction().add(
-        ix(programId, releaseKeys(lotN, binding, stack, configPda, platform.publicKey, seller.publicKey, stranger.publicKey, payer.publicKey, stranger.publicKey), Buffer.concat([Buffer.from([IX.ReleaseFunds]), tokenN])),
+        ix(programId, releaseKeys(lotN, binding, stack, configPda, platform.publicKey, seller.publicKey, NO_AGENT, payer.publicKey, stranger.publicKey), Buffer.concat([Buffer.from([IX.ReleaseFunds]), tokenN])),
       ),
       [payer],
       ERR.ReversalPending,
@@ -2717,7 +2805,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
             configPda,
             platform.publicKey,
             seller.publicKey,
-            stranger.publicKey,
+            NO_AGENT,
             payer.publicKey,
             stranger.publicKey,
           ),
@@ -2747,7 +2835,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       [stranger, payer],
       ERR.NotHoldBuyer,
     );
-    // Stranger-owned Core asset (not lotN) → owner ≠ hold.buyer → NotPassportHolder
+    // Another live Core asset: refused by its address, before the owner is read.
     const lotAway = await mintCoreLot(
       conn,
       stack,
@@ -2757,6 +2845,51 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       judge,
       judgeStake,
       true,
+    );
+    const otherAssetObs = await expectStandTransactionRefusal({
+      conn,
+      transaction: new Transaction().add(
+        ix(
+          programId,
+          completeReversalKeys(
+            bidder1.publicKey,
+            lotN,
+            binding,
+            stack,
+            configPda,
+            seller.publicKey,
+            payer.publicKey,
+            undefined,
+            lotAway.asset,
+          ),
+          Buffer.concat([Buffer.from([IX.CompleteReversal]), tokenN]),
+        ),
+      ),
+      signers: [bidder1, payer],
+      expected: { kind: "native", name: "InvalidSeeds" },
+    });
+    assert.equal(otherAssetObs.kind, "native");
+    assert.equal(otherAssetObs.name, "InvalidSeeds");
+    // The lot passport, moved by the buyer to another wallet during the hold.
+    const [lotNState] = pda(stack.passportProgram, [SEED.state, lotN.tokenId]);
+    await sendAndConfirmTransaction(
+      conn,
+      new Transaction().add(
+        ix(
+          stack.passportProgram,
+          [
+            { pubkey: lotN.asset, isSigner: false, isWritable: true },
+            { pubkey: lotNState, isSigner: false, isWritable: false },
+            { pubkey: bidder1.publicKey, isSigner: true, isWritable: false },
+            { pubkey: stranger.publicKey, isSigner: false, isWritable: false },
+            { pubkey: payer.publicKey, isSigner: true, isWritable: true },
+            { pubkey: CORE_ID, isSigner: false, isWritable: false },
+            { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+          ],
+          Buffer.concat([Buffer.from([20]), tokenN]),
+        ),
+      ),
+      [bidder1, payer],
     );
     negatives.NotPassportHolder = await expectCustom(
       conn,
@@ -2771,8 +2904,6 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
             configPda,
             seller.publicKey,
             payer.publicKey,
-            undefined,
-            lotAway.asset,
           ),
           Buffer.concat([Buffer.from([IX.CompleteReversal]), tokenN]),
         ),
@@ -2837,7 +2968,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       new Transaction().add(
         ix(
           programId,
-          confirmKeys(bidder2.publicKey, lotN, binding, stack, configPda, stranger.publicKey, seller.publicKey, stranger.publicKey, payer.publicKey),
+          confirmKeys(bidder2.publicKey, lotN, binding, stack, configPda, stranger.publicKey, seller.publicKey, NO_AGENT, payer.publicKey),
           Buffer.concat([Buffer.from([IX.ConfirmReceipt]), tokenN]),
         ),
       ),
@@ -2849,7 +2980,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       new Transaction().add(
         ix(
           programId,
-          confirmKeys(bidder2.publicKey, lotN, binding, stack, configPda, platform.publicKey, seller.publicKey, stranger.publicKey, payer.publicKey),
+          confirmKeys(bidder2.publicKey, lotN, binding, stack, configPda, platform.publicKey, seller.publicKey, NO_AGENT, payer.publicKey),
           Buffer.concat([Buffer.from([IX.ConfirmReceipt]), tokenN]),
         ),
       ),
@@ -2860,7 +2991,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       new Transaction().add(
         ix(
           programId,
-          confirmKeys(bidder2.publicKey, lotN, binding, stack, configPda, platform.publicKey, seller.publicKey, stranger.publicKey, payer.publicKey),
+          confirmKeys(bidder2.publicKey, lotN, binding, stack, configPda, platform.publicKey, seller.publicKey, NO_AGENT, payer.publicKey),
           Buffer.concat([Buffer.from([IX.ConfirmReceipt]), tokenN]),
         ),
       ),
@@ -3044,7 +3175,8 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
   );
   const bidder1Ata = Keypair.generate();
   const bidder2Ata = Keypair.generate();
-  const escrowAta = Keypair.generate();
+  const escrowAta = associatedTokenAddress(lotS.escrow, mint.publicKey);
+  const bidder2PayoutAta = associatedTokenAddress(bidder2.publicKey, mint.publicKey);
   await sendAndConfirmTransaction(
     conn,
     new Transaction().add(
@@ -3064,14 +3196,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
         programId: TOKEN_PROGRAM_ID,
       }),
       createInitializeAccount3Instruction(bidder2Ata.publicKey, mint.publicKey, bidder2.publicKey),
-      SystemProgram.createAccount({
-        fromPubkey: payer.publicKey,
-        newAccountPubkey: escrowAta.publicKey,
-        space: TOKEN_ACCOUNT_SPACE,
-        lamports: ataRent,
-        programId: TOKEN_PROGRAM_ID,
-      }),
-      createInitializeAccount3Instruction(escrowAta.publicKey, mint.publicKey, lotS.escrow),
+      createAssociatedTokenIx(payer.publicKey, lotS.escrow, mint.publicKey),
       createMintToInstruction(mint.publicKey, bidder1Ata.publicKey, payer.publicKey, Number(RESERVE)),
       createMintToInstruction(
         mint.publicKey,
@@ -3080,7 +3205,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
         Number(minNextBid(RESERVE)),
       ),
     ),
-    [payer, bidder1Ata, bidder2Ata, escrowAta],
+    [payer, bidder1Ata, bidder2Ata],
   );
 
   await sendAndConfirmTransaction(
@@ -3099,7 +3224,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
         amount: RESERVE,
         spl: {
           bidderAta: bidder1Ata.publicKey,
-          escrowAta: escrowAta.publicKey,
+          escrowAta,
           mint: mint.publicKey,
         },
       }),
@@ -3118,7 +3243,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
     mint.publicKey.toBuffer(),
   ]);
   // Absent prior ATA → claim (pass bidder1 pubkey as unreachable prevAta placeholder)
-  const absentPrevAta = Keypair.generate().publicKey;
+  const absentPrevAta = associatedTokenAddress(bidder1.publicKey, mint.publicKey);
   const payerBeforeClaim = BigInt(await conn.getBalance(payer.publicKey));
   const bid2Spl = minNextBid(RESERVE);
   await sendAndConfirmTransaction(
@@ -3138,7 +3263,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
         prevBidder: bidder1.publicKey,
         spl: {
           bidderAta: bidder2Ata.publicKey,
-          escrowAta: escrowAta.publicKey,
+          escrowAta,
           mint: mint.publicKey,
           prevAta: absentPrevAta,
           claim: priorClaim,
@@ -3232,12 +3357,12 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
         custody: custodyPda,
         buyer: bidder2.publicKey,
         payer: payer.publicKey,
-        escrowAta: escrowAta.publicKey,
+        escrowAta,
       }),
     ),
     [payer],
   );
-  const escrowSplBeforeUphold = (await getAccount(conn, escrowAta.publicKey)).amount;
+  const escrowSplBeforeUphold = (await getAccount(conn, escrowAta)).amount;
   assert.equal(escrowSplBeforeUphold, bid2Spl);
 
   await sendAndConfirmTransaction(
@@ -3276,7 +3401,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
           stakingProgram,
           platform.publicKey,
           seller.publicKey,
-          stranger.publicKey,
+          NO_AGENT,
           payer.publicKey,
         ),
         Buffer.concat([Buffer.from([IX.JudgeChallenge]), tokenS, Buffer.from([0])]),
@@ -3295,7 +3420,12 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
     bidder2.publicKey.toBuffer(),
     mint.publicKey.toBuffer(),
   ]);
-  const buyerSplBefore = BigInt((await getAccount(conn, bidder2Ata.publicKey)).amount);
+  await sendAndConfirmTransaction(
+    conn,
+    new Transaction().add(createAssociatedTokenIx(payer.publicKey, bidder2.publicKey, mint.publicKey)),
+    [payer],
+  );
+  const buyerSplBefore = BigInt((await getAccount(conn, bidder2PayoutAta)).amount);
   await sendAndConfirmTransaction(
     conn,
     new Transaction().add(
@@ -3310,8 +3440,8 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
           seller.publicKey,
           payer.publicKey,
           {
-            buyerAta: bidder2Ata.publicKey,
-            escrowAta: escrowAta.publicKey,
+            buyerAta: bidder2PayoutAta,
+            escrowAta,
             mint: mint.publicKey,
             claim: buyer2Claim,
             claimAta: buyer2ClaimAta,
@@ -3323,9 +3453,9 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
     [bidder2, payer],
   );
   const buyerSplDelta =
-    BigInt((await getAccount(conn, bidder2Ata.publicKey)).amount) - buyerSplBefore;
+    BigInt((await getAccount(conn, bidder2PayoutAta)).amount) - buyerSplBefore;
   const escrowSplAfterComplete = BigInt(
-    (await getAccount(conn, escrowAta.publicKey)).amount,
+    (await getAccount(conn, escrowAta)).amount,
   );
   assert.equal(buyerSplDelta, bid2Spl);
   assert.equal(escrowSplAfterComplete, 0n);
@@ -3525,7 +3655,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
       platformDelta: balP1 - balP0,
       sellerDelta: balS1 - balS0,
       agentDelta: balAgent1 - balAgent0,
-      gross: bid2Amt,
+      gross: bid3Amt,
       feeBps: closedA.feeBps,
     },
     challengePath: {

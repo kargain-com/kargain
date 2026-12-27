@@ -37,6 +37,10 @@ solana program show <PROGRAM_ID> -u "$SOLANA_RPC_URL"
 
 `pnpm verify:svm-authority` runs **at any time** over the program rows the evidence lists (each with a `programId`). Every such row’s `upgradeAuthority` must equal on-chain ProgramData Authority (sole owner: `scripts/lib/assert-svm-upgrade-authority.ts`). Incomplete commercial census is printed as a **summary** (`checked N of 6; incomplete: missing programId: …` and/or `missing deploySlot: …`) — same predicate as ingest (`programId` + `deploySlot`); it does **not** refuse. Full six-program census is the condition to **enable svm-ingest**, not to verify authority. Do not keep a live `plannedFinalUpgradeAuthority` field.
 
+## Six-program upgrade
+
+The ADR 0026 operation is [`svm-six-program-upgrade.md`](./svm-six-program-upgrade.md).
+
 ## Related
 
 - First deploy (retain deployer UA): [`svm/scripts/deploy-devnet.sh`](../../../svm/scripts/deploy-devnet.sh)

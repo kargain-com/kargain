@@ -3,8 +3,9 @@
  * assemble instructions or admission facts (U7 / U6.5 / U6.7.3 / S8-E 9.2).
  *
  * Layout + goldens come from Rust `BorshSerialize` via the committed
- * `svm/crates/kargain-ix-wire/state.manifest.json`. This module never authors
- * goldens.
+ * `svm/crates/kargain-ix-wire/state.product.manifest.json` (the thirteen
+ * product-read layouts). The full census lives in `state.manifest.json`.
+ * This module never authors goldens.
  *
  * Layout honesty:
  * - Fixed-padded (`PassportState`, `StakeAccount`): cursor ignores trailing zeros.
@@ -21,7 +22,7 @@
  * `@solana/addresses` direct).
  */
 
-import stateManifest from "../../svm/crates/kargain-ix-wire/state.manifest.json" with {
+import stateManifest from "../../svm/crates/kargain-ix-wire/state.product.manifest.json" with {
   type: "json",
 };
 import { encodeSvmPubkeyBytes, svmPubkeyToBytes32 } from "@/lib/web3/protocol-address";

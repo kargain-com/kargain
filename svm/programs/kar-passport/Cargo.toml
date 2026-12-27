@@ -26,4 +26,5 @@ kargain-config-authority = { workspace = true }
 kargain-config-pda = { workspace = true }
 kargain-freeze-pda = { workspace = true }
 kargain-passport-asset = { workspace = true }
+kargain-account-load = { workspace = true }
 kar-pro-staking = { path = "../kar-pro-staking", features = ["no-entrypoint"] }

@@ -25,3 +25,4 @@ kargain-events = { workspace = true }
 kargain-encumbrance = { workspace = true }
 kar-passport = { path = "../kar-passport", features = ["no-entrypoint"] }
 mpl-core = { workspace = true }
+kargain-account-load = { workspace = true }

@@ -27,7 +27,7 @@ fn map_of(pairs: &[(&str, Value)]) -> Map<String, Value> {
 }
 
 pub fn all_entries() -> Vec<ManifestEntry> {
-    let mut out = Vec::with_capacity(102);
+    let mut out = Vec::with_capacity(105);
     out.extend(passport_entries());
     out.extend(gateway_entries());
     out.extend(staking_entries());
@@ -352,7 +352,7 @@ fn layout_and_sample_passport(ix: PassportIx) -> ManifestEntry {
     entry_from_borsh("kar-passport", "PassportIx", name, fields, sample, &ix)
 }
 
-// ---- Gateway (9) ----
+// ---- Gateway (8) ----
 
 fn gateway_entries() -> Vec<ManifestEntry> {
     gateway_samples()
@@ -653,7 +653,7 @@ fn layout_and_sample_pass(ix: PassIx) -> ManifestEntry {
     entry_from_borsh("kar-pro-pass", "PassIx", name, fields, sample, &ix)
 }
 
-// ---- FixedPrice (29) ----
+// ---- FixedPrice (30) ----
 
 fn fixed_price_entries() -> Vec<ManifestEntry> {
     fixed_price_samples()
@@ -770,6 +770,11 @@ fn fixed_price_samples() -> Vec<FixedPriceIx> {
         FixedPriceIx::BindPassportProgram,
         FixedPriceIx::SetGuardian {
             new_guardian: b32(0xc0),
+        },
+        FixedPriceIx::BuyWithLimit {
+            token_id: b32(0xc1),
+            settlement_asset: b32(0xc2),
+            max_amount: 1_000_000,
         },
     ]
 }
@@ -1021,6 +1026,23 @@ fn layout_and_sample_fixed_price(ix: FixedPriceIx) -> ManifestEntry {
             "SetGuardian",
             vec![field_fixed("new_guardian", 32)],
             map_of(&[("new_guardian", sample_bytes(new_guardian))]),
+        ),
+        FixedPriceIx::BuyWithLimit {
+            token_id,
+            settlement_asset,
+            max_amount,
+        } => (
+            "BuyWithLimit",
+            vec![
+                field_fixed("token_id", 32),
+                field_fixed("settlement_asset", 32),
+                field_u64("max_amount"),
+            ],
+            map_of(&[
+                ("token_id", sample_bytes(token_id)),
+                ("settlement_asset", sample_bytes(settlement_asset)),
+                ("max_amount", sample_u64(*max_amount)),
+            ]),
         ),
     };
     entry_from_borsh("kar-fixed-price", "FixedPriceIx", name, fields, sample, &ix)

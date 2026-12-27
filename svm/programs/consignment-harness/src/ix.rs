@@ -19,8 +19,8 @@ use kargain_consignment_base::{
     RecallRecord, CONFIG_SEED, CONSIGNMENT_SEED, MANDATE_SEED, PASSPORT_ASSET_SEED,
     RECALL_DISCRIMINATOR, RECALL_SEED,
     emit::{
-        emit_commerce, event_closed, event_commission_lowered, event_floor_lowered,
-        event_mandate_granted, event_opened, event_price_set, event_split_paid, CommerceEmitter,
+        emit_commerce, event_closed, event_mandate_granted, event_opened, event_split_paid,
+        CommerceEmitter,
         ConsignmentEvent,
     },
 };
@@ -1259,7 +1259,12 @@ fn pay_spl_leg<'a>(
             Some(recipient_ata)
         };
     let reachability =
-        classify_spl_receive_reachability(recipient_opt, mint.key, token_program.key);
+        classify_spl_receive_reachability(
+            recipient_opt,
+            mint.key,
+            token_program.key,
+            recipient_wallet.key,
+        );
     if amount > 0 && matches!(reachability, SplReceiveReachability::Unreachable(_)) {
         ensure_claim(
             program_id,

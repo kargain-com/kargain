@@ -11,7 +11,8 @@ pub mod state;
 
 pub use entrypoint::process_instruction;
 pub use stake::{
-    classify_stake_answer, is_active_verifier_record, prove_active_verifier, StakeAnswerView,
+    classify_stake_answer, is_active_verifier_record, prove_active_verifier,
+    prove_active_verifier_account, StakeAnswerView,
 };
 pub use seeds::stake_pda;
 pub use state::{StakeAccount, STAKE_ACCOUNT_SPACE, STAKE_DISCRIMINATOR};

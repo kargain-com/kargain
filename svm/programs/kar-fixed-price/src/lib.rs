@@ -10,5 +10,8 @@ use solana_program::entrypoint;
 pub mod ix;
 pub use ix::process_instruction;
 
+#[cfg(test)]
+mod purchase;
+
 #[cfg(not(feature = "no-entrypoint"))]
 entrypoint!(process_instruction);

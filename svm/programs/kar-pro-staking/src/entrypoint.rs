@@ -107,9 +107,6 @@ fn initialize(
     if config.key != &expected {
         return Err(ProgramError::InvalidSeeds);
     }
-    if !config.data_is_empty() {
-        return Err(ProgramError::AccountAlreadyInitialized);
-    }
     let record = StakingConfig {
         discriminator: STAKING_CONFIG_DISCRIMINATOR,
         authority: authority.key.to_bytes(),
@@ -120,17 +117,14 @@ fn initialize(
         bump,
     };
     let encoded = borsh::to_vec(&record).map_err(|_| ProgramError::InvalidAccountData)?;
-    let lamports = Rent::get()?.minimum_balance(encoded.len());
-    solana_program::program::invoke_signed(
-        &system_instruction::create_account(
-            authority.key,
-            config.key,
-            lamports,
-            encoded.len() as u64,
-            program_id,
-        ),
-        &[authority.clone(), config.clone(), system.clone()],
-        &[&[CONFIG_SEED, &[bump]]],
+    kargain_account_load::create_pda(
+        program_id,
+        authority,
+        config,
+        system,
+        encoded.len(),
+        &expected,
+        &[CONFIG_SEED, &[bump]],
     )?;
     config.try_borrow_mut_data()?[..encoded.len()].copy_from_slice(&encoded);
     msg!("kar-pro-staking Initialize ok");
@@ -153,18 +147,13 @@ fn require_config_authority(
 
 fn load_config(program_id: &Pubkey, config: &AccountInfo) -> Result<StakingConfig, ProgramError> {
     let (expected, _) = config_pda(program_id);
-    if config.key != &expected {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if config.owner != program_id {
-        return Err(ProgramError::IncorrectProgramId);
-    }
-    let data = config.try_borrow_data()?;
-    let cfg = StakingConfig::try_from_slice(&data).map_err(|_| ProgramError::InvalidAccountData)?;
-    if cfg.discriminator != STAKING_CONFIG_DISCRIMINATOR {
-        return Err(ProgramError::InvalidAccountData);
-    }
-    Ok(cfg)
+    kargain_account_load::load(
+        config,
+        program_id,
+        &expected,
+        &STAKING_CONFIG_DISCRIMINATOR,
+        |_| true,
+    )
 }
 
 fn load_stake(
@@ -173,20 +162,13 @@ fn load_stake(
     wallet: &[u8; 32],
 ) -> Result<StakeAccount, ProgramError> {
     let (expected, _) = stake_pda(program_id, wallet);
-    if stake.key != &expected {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if stake.owner != program_id {
-        return Err(ProgramError::IncorrectProgramId);
-    }
-    let data = stake.try_borrow_data()?;
-    // Fixed STAKE_ACCOUNT_SPACE may exceed borsh payload — do not use try_from_slice.
-    let mut cursor: &[u8] = &data;
-    let s = StakeAccount::deserialize(&mut cursor).map_err(|_| ProgramError::InvalidAccountData)?;
-    if s.discriminator != STAKE_DISCRIMINATOR {
-        return Err(ProgramError::InvalidAccountData);
-    }
-    Ok(s)
+    kargain_account_load::load_padded(
+        stake,
+        program_id,
+        &expected,
+        &STAKE_DISCRIMINATOR,
+        |s: &StakeAccount| &s.wallet == wallet,
+    )
 }
 
 fn write_stake(stake: &AccountInfo, record: &StakeAccount) -> ProgramResult {
@@ -233,9 +215,9 @@ fn join(
         return Err(ProgramError::MissingRequiredSignature);
     }
     let cfg = load_config(program_id, config)?;
-    if pass_program_ai.key.to_bytes() != cfg.pass_program {
-        return Err(ProgramError::IncorrectProgramId);
-    }
+    kargain_account_load::require_exec(pass_program_ai, &Pubkey::new_from_array(cfg.pass_program))?;
+    kargain_account_load::require_exec(core, &kargain_account_load::CORE_PROGRAM_ID)?;
+    kargain_account_load::require_system(system)?;
     if amount < cfg.min_stake_lamports {
         return Err(into_program_error(KargainError::BelowMinStake));
     }
@@ -246,32 +228,33 @@ fn join(
         return Err(ProgramError::InvalidSeeds);
     }
 
-    let existing = if stake.owner == program_id && !stake.data_is_empty() {
-        Some(load_stake(program_id, stake, &wallet)?)
-    } else {
-        None
+    let existing = match kargain_account_load::load_or_absent_padded::<StakeAccount>(
+        stake,
+        program_id,
+        &stake_key,
+        &STAKE_DISCRIMINATOR,
+        |s| &s.wallet == &wallet,
+    )? {
+        kargain_account_load::Loaded::Nothing => None,
+        kargain_account_load::Loaded::Record(s) => Some(s),
     };
     require_can_join(existing.as_ref())?;
 
-    let rent = Rent::get()?.minimum_balance(STAKE_ACCOUNT_SPACE);
-    if stake.data_is_empty() || stake.lamports() == 0 {
-        solana_program::program::invoke_signed(
-            &system_instruction::create_account(
-                verifier.key,
-                stake.key,
-                rent.saturating_add(amount),
-                STAKE_ACCOUNT_SPACE as u64,
-                program_id,
-            ),
-            &[verifier.clone(), stake.clone(), system.clone()],
-            &[&[STAKE_SEED, &wallet, &[stake_bump]]],
-        )?;
-    } else {
-        invoke(
-            &system_instruction::transfer(verifier.key, stake.key, amount),
-            &[verifier.clone(), stake.clone(), system.clone()],
+    if existing.is_none() {
+        kargain_account_load::create_pda(
+            program_id,
+            verifier,
+            stake,
+            system,
+            STAKE_ACCOUNT_SPACE,
+            &stake_key,
+            &[STAKE_SEED, &wallet, &[stake_bump]],
         )?;
     }
+    invoke(
+        &system_instruction::transfer(verifier.key, stake.key, amount),
+        &[verifier.clone(), stake.clone(), system.clone()],
+    )?;
 
     let now = Clock::get()?.unix_timestamp as u64;
     let record = StakeAccount {
@@ -468,9 +451,9 @@ fn close_pass(program_id: &Pubkey, accounts: &[AccountInfo]) -> ProgramResult {
         return Err(ProgramError::MissingRequiredSignature);
     }
     let cfg = load_config(program_id, config)?;
-    if pass_program_ai.key.to_bytes() != cfg.pass_program {
-        return Err(ProgramError::IncorrectProgramId);
-    }
+    kargain_account_load::require_exec(pass_program_ai, &Pubkey::new_from_array(cfg.pass_program))?;
+    kargain_account_load::require_exec(core, &kargain_account_load::CORE_PROGRAM_ID)?;
+    kargain_account_load::require_system(system)?;
     let wallet = verifier.key.to_bytes();
     let s = load_stake(program_id, stake, &wallet)?;
     if s.active {

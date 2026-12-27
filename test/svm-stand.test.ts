@@ -165,8 +165,22 @@ describe("svm-stand live Core CPI round trip", () => {
       assert.equal(result.homeStatusAfterUnlock, 0, "UNVERIFIED after unlock");
       assert.equal(result.uriTravelled, true);
       assert.ok(
-        result.foreignMintCu == null || result.foreignMintCu > 0,
-        "receive-shaped CU should be measured when available",
+        result.receiveBaseCu != null && result.receiveBaseCu > 0,
+        "receive base CU with no extra PDA try should be measured",
+      );
+      assert.ok(result.receiveAssetExtraCu != null && result.receiveStateExtraCu != null);
+      const assetExtraCost = result.receiveAssetExtraCu! - result.receiveBaseCu!;
+      const stateExtraCost = result.receiveStateExtraCu! - result.receiveBaseCu!;
+      console.warn(
+        `[svm-stand] receive base=${result.receiveBaseCu} assetExtra=${result.receiveAssetExtraCu} stateExtra=${result.receiveStateExtraCu} assetTry=${assetExtraCost} stateTry=${stateExtraCost}`,
+      );
+      assert.ok(
+        assetExtraCost <= 2_000,
+        `one extra asset try cost ${assetExtraCost} CU, more than one derivation`,
+      );
+      assert.ok(
+        stateExtraCost <= 2_000,
+        `one extra state try cost ${stateExtraCost} CU, more than one derivation`,
       );
       assert.ok(
         result.foreignMintTxSize != null && result.foreignMintTxSize > 0,
@@ -476,7 +490,7 @@ describe("svm-stand live Core CPI round trip", () => {
       assert.equal(asc.settle.auctionClosed, true);
       assert.equal(asc.settle.holdActive, true);
       assert.equal(asc.settle.escrowDelta, 0n);
-      assert.equal(asc.settle.gross, 1030n);
+      assert.equal(asc.settle.gross, 1060n);
       assert.equal(asc.settleRent.holdAfter, asc.settleRent.holdRentExempt);
       assert.equal(asc.settleRent.escrowDelta, 0n);
       assert.equal(
@@ -509,8 +523,8 @@ describe("svm-stand live Core CPI round trip", () => {
         2n,
       );
       assert.equal(asc.confirmSplit.phase, 2, "Closed");
-      assert.equal(asc.confirmSplit.platformDelta, 25n);
-      assert.equal(asc.confirmSplit.sellerDelta, 1005n);
+      assert.equal(asc.confirmSplit.platformDelta, 26n);
+      assert.equal(asc.confirmSplit.sellerDelta, 1034n);
       assert.equal(
         asc.confirmSplit.platformDelta +
           asc.confirmSplit.sellerDelta +
@@ -530,7 +544,7 @@ describe("svm-stand live Core CPI round trip", () => {
       );
       assert.equal(asc.challengePath.abandonmentWindow, 30n * 24n * 60n * 60n);
       assert.equal(asc.challengePath.completePhase, 3, "Returned");
-      assert.equal(asc.challengePath.buyerGrossDelta, 1000n);
+      assert.equal(asc.challengePath.buyerGrossDelta, 1060n);
       assert.equal(asc.negatives.NotHoldBuyer, 114);
       assert.equal(asc.negatives.NotPassportHolder, 120);
       assert.equal(asc.negatives.AbandonmentNotReady, 117);

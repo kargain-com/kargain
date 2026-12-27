@@ -19,5 +19,19 @@ fn main() -> ExitCode {
         path.display(),
         count
     );
+    let product_path = kargain_ix_wire::state::committed_product_state_manifest_path();
+    let product_json = kargain_ix_wire::state::product_state_manifest_json_pretty();
+    if let Err(e) = std::fs::write(&product_path, product_json) {
+        eprintln!(
+            "emit-state-manifest: failed to write {}: {e}",
+            product_path.display()
+        );
+        return ExitCode::FAILURE;
+    }
+    eprintln!(
+        "emit-state-manifest: wrote {} ({} layouts)",
+        product_path.display(),
+        kargain_ix_wire::state::PRODUCT_LAYOUT_COUNT
+    );
     ExitCode::SUCCESS
 }

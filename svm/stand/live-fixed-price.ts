@@ -88,6 +88,7 @@ import {
   assertAnswersOpen,
   bindPassportProgramIx,
   buyHeadKeys,
+  buyWithLimitData,
   confirmExternalKeys,
   coreOwner,
   encU16,
@@ -122,6 +123,7 @@ import {
   confirmStandSentSignature,
 } from "./stand-tx-confirm.ts";
 import { isStandValidatorReadyNow } from "./stand-validator-ready.ts";
+import { associatedTokenAddress, createAssociatedTokenIx } from "./stand-ata.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.resolve(__dirname, "../lab/package.json"));
@@ -147,6 +149,8 @@ const {
 } = require("@solana/spl-token") as typeof import("@solana/spl-token");
 
 const RPC = RPC_DEFAULT;
+/** Direct lots store the all-zero agent. BuyWithLimit requires that key. */
+const NO_AGENT = new PublicKey(Buffer.alloc(32));
 
 const ERR = {
   ContractPaused: 76,
@@ -164,6 +168,9 @@ const ERR = {
   PassportProgramUnbound: 140,
   HarnessInstructionRetired: 141,
   WrongAnswerFunder: 142,
+  BuyRetired: 145,
+  WrongSettlementAsset: 146,
+  PurchaseLimitExceeded: 147,
 } as const;
 
 const PHASE = { Offered: 1, Closed: 2 } as const;
@@ -234,6 +241,24 @@ function encApproveWithFeed(
     encU32(staleness),
     encU32(maxConfBps),
   ]);
+}
+
+async function buyLimitData(
+  conn: Conn,
+  consign: Pk,
+  tokenId: Buffer,
+  maxAmount?: bigint | number,
+): Promise<Buffer> {
+  const info = await conn.getAccountInfo(consign);
+  if (info == null) {
+    throw new Error("buyLimitData: consignment account missing");
+  }
+  const decoded = decodeConsignmentRecord(new Uint8Array(info.data as Buffer));
+  if (!decoded.ok) {
+    throw new Error(`buyLimitData: ${decoded.cause}`);
+  }
+  const settlement = new PublicKey(decoded.value.asset).toBuffer();
+  return buyWithLimitData(tokenId, settlement, maxAmount);
 }
 
 function readConsignment(data: Buffer): {
@@ -904,6 +929,109 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
   await openDirectNative(conn, ctx, lotN, priceN);
   await assertAnswersOpen(conn, lotN.answers.leave, lotN.answers.open, programId, "lotN after open");
 
+  {
+    const buyerBeforeLimit = BigInt(await conn.getBalance(buyer.publicKey));
+    const sellerBeforeLimit = BigInt(await conn.getBalance(seller.publicKey));
+    const platformBeforeLimit = BigInt(await conn.getBalance(platform.publicKey));
+    const limitLowCode = await expectCustom(
+      conn,
+      new Transaction().add(
+        ix(
+          programId,
+          buyHeadKeys({
+            buyer: buyer.publicKey,
+            config: configPda,
+            consign: lotN.consign,
+            binding,
+            passportConfig: stack.passportConfig,
+            asset: lotN.asset,
+            custody: custodyPda,
+            platform: platform.publicKey,
+            seller: seller.publicKey,
+            agent: NO_AGENT,
+            recall: lotN.recall,
+            payer: payer.publicKey,
+            escrow: lotN.escrow,
+            answerLeave: lotN.answers.leave,
+            answerOpen: lotN.answers.open,
+            answerFunder: lotN.answerFunder,
+          }),
+          buyWithLimitData(lotN.tokenId, Buffer.alloc(32), priceN - 1n),
+        ),
+      ),
+      [buyer, payer],
+      ERR.PurchaseLimitExceeded,
+    );
+    assert.equal(limitLowCode, ERR.PurchaseLimitExceeded);
+    const wrongAssetCode = await expectCustom(
+      conn,
+      new Transaction().add(
+        ix(
+          programId,
+          buyHeadKeys({
+            buyer: buyer.publicKey,
+            config: configPda,
+            consign: lotN.consign,
+            binding,
+            passportConfig: stack.passportConfig,
+            asset: lotN.asset,
+            custody: custodyPda,
+            platform: platform.publicKey,
+            seller: seller.publicKey,
+            agent: NO_AGENT,
+            recall: lotN.recall,
+            payer: payer.publicKey,
+            escrow: lotN.escrow,
+            answerLeave: lotN.answers.leave,
+            answerOpen: lotN.answers.open,
+            answerFunder: lotN.answerFunder,
+          }),
+          buyWithLimitData(lotN.tokenId, Buffer.alloc(32, 5), priceN),
+        ),
+      ),
+      [buyer, payer],
+      ERR.WrongSettlementAsset,
+    );
+    assert.equal(wrongAssetCode, ERR.WrongSettlementAsset);
+    const buyRetiredCode = await expectCustom(
+      conn,
+      new Transaction().add(
+        ix(
+          programId,
+          buyHeadKeys({
+            buyer: buyer.publicKey,
+            config: configPda,
+            consign: lotN.consign,
+            binding,
+            passportConfig: stack.passportConfig,
+            asset: lotN.asset,
+            custody: custodyPda,
+            platform: platform.publicKey,
+            seller: seller.publicKey,
+            agent: NO_AGENT,
+            recall: lotN.recall,
+            payer: payer.publicKey,
+            escrow: lotN.escrow,
+            answerLeave: lotN.answers.leave,
+            answerOpen: lotN.answers.open,
+            answerFunder: lotN.answerFunder,
+          }),
+          Buffer.concat([Buffer.from([FP_IX.Buy]), lotN.tokenId]),
+        ),
+      ),
+      [buyer, payer],
+      ERR.BuyRetired,
+    );
+    assert.equal(buyRetiredCode, ERR.BuyRetired);
+    assert.equal(
+      readConsignment((await conn.getAccountInfo(lotN.consign))!.data as Buffer).phase,
+      PHASE.Offered,
+    );
+    assert.equal(BigInt(await conn.getBalance(seller.publicKey)), sellerBeforeLimit);
+    assert.equal(BigInt(await conn.getBalance(platform.publicKey)), platformBeforeLimit);
+    assert.ok(BigInt(await conn.getBalance(buyer.publicKey)) <= buyerBeforeLimit);
+  }
+
   // Product May simulate (9.3c): LeaveChain while live answers refuse → Custom(37).
   const cfgInfo = await conn.getAccountInfo(stack.passportConfig);
   assert.ok(cfgInfo, "passport config for May simulate");
@@ -1005,7 +1133,7 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
           custody: custodyPda,
           platform: platform.publicKey,
           seller: seller.publicKey,
-          agent: agent.publicKey,
+          agent: NO_AGENT,
           recall: lotN.recall,
           payer: payer.publicKey,
           escrow: lotN.escrow,
@@ -1013,7 +1141,7 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
           answerOpen: lotN.answers.open,
           answerFunder: lotN.answerFunder,
         }),
-        Buffer.concat([Buffer.from([FP_IX.Buy]), lotN.tokenId]),
+        await buyLimitData(conn, lotN.consign, lotN.tokenId),
       ),
     ),
     [buyer, payer],
@@ -1341,7 +1469,7 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
           custody: custodyPda,
           platform: platform.publicKey,
           seller: seller.publicKey,
-          agent: agent.publicKey,
+          agent: NO_AGENT,
           recall: lotPb.recall,
           payer: payer.publicKey,
           escrow: lotPb.escrow,
@@ -1349,7 +1477,7 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
           answerOpen: lotPb.answers.open,
           answerFunder: lotPb.answerFunder,
         }),
-        Buffer.concat([Buffer.from([FP_IX.Buy]), lotPb.tokenId]),
+        await buyLimitData(conn, lotPb.consign, lotPb.tokenId),
       ),
     ),
     [buyer, payer],
@@ -1489,6 +1617,46 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
     priceS,
   );
 
+  {
+    const tokenLow = await expectCustom(
+      conn,
+      new Transaction().add(
+        ix(
+          programId,
+          [
+            ...buyHeadKeys({
+              buyer: buyer.publicKey,
+              config: configPda,
+              consign: lotS.consign,
+              binding,
+              passportConfig: stack.passportConfig,
+              asset: lotS.asset,
+              custody: custodyPda,
+              platform: platform.publicKey,
+              seller: seller.publicKey,
+              agent: NO_AGENT,
+              recall: lotS.recall,
+              payer: payer.publicKey,
+              escrow: lotS.escrow,
+              answerLeave: lotS.answers.leave,
+              answerOpen: lotS.answers.open,
+              answerFunder: lotS.answerFunder,
+            }),
+            { pubkey: mint.publicKey, isSigner: false, isWritable: false },
+          ],
+          buyWithLimitData(lotS.tokenId, mint.publicKey.toBuffer(), priceS - 1n),
+        ),
+      ),
+      [buyer, payer],
+      ERR.PurchaseLimitExceeded,
+    );
+    assert.equal(tokenLow, ERR.PurchaseLimitExceeded);
+    assert.equal(
+      readConsignment((await conn.getAccountInfo(lotS.consign))!.data as Buffer).phase,
+      PHASE.Offered,
+    );
+  }
+
   await sendAndConfirmTransaction(
     conn,
     new Transaction().add(
@@ -1507,9 +1675,9 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
 
   const ataRent = await getMinimumBalanceForRentExemptAccount(conn);
   const buyerAta = Keypair.generate();
-  const escrowAta = Keypair.generate();
-  const platformAta = Keypair.generate();
-  const sellerAta = Keypair.generate();
+  const escrowAta = associatedTokenAddress(lotS.escrow, mint.publicKey);
+  const platformAta = associatedTokenAddress(platform.publicKey, mint.publicKey);
+  const sellerAta = associatedTokenAddress(seller.publicKey, mint.publicKey);
   const [platClaim] = pda(programId, [
     SEED.claim,
     platform.publicKey.toBuffer(),
@@ -1542,33 +1710,12 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
         programId: TOKEN_PROGRAM_ID,
       }),
       createInitializeAccount3Instruction(buyerAta.publicKey, mint.publicKey, buyer.publicKey),
-      SystemProgram.createAccount({
-        fromPubkey: payer.publicKey,
-        newAccountPubkey: escrowAta.publicKey,
-        space: 165,
-        lamports: ataRent,
-        programId: TOKEN_PROGRAM_ID,
-      }),
-      createInitializeAccount3Instruction(escrowAta.publicKey, mint.publicKey, lotS.escrow),
+      createAssociatedTokenIx(payer.publicKey, lotS.escrow, mint.publicKey),
       createMintToInstruction(mint.publicKey, buyerAta.publicKey, payer.publicKey, Number(priceS)),
-      SystemProgram.createAccount({
-        fromPubkey: payer.publicKey,
-        newAccountPubkey: platformAta.publicKey,
-        space: 165,
-        lamports: ataRent,
-        programId: TOKEN_PROGRAM_ID,
-      }),
-      createInitializeAccount3Instruction(platformAta.publicKey, mint.publicKey, platform.publicKey),
-      SystemProgram.createAccount({
-        fromPubkey: payer.publicKey,
-        newAccountPubkey: sellerAta.publicKey,
-        space: 165,
-        lamports: ataRent,
-        programId: TOKEN_PROGRAM_ID,
-      }),
-      createInitializeAccount3Instruction(sellerAta.publicKey, mint.publicKey, seller.publicKey),
+      createAssociatedTokenIx(payer.publicKey, platform.publicKey, mint.publicKey),
+      createAssociatedTokenIx(payer.publicKey, seller.publicKey, mint.publicKey),
     ),
-    [payer, buyerAta, escrowAta, platformAta, sellerAta],
+    [payer, buyerAta],
   );
 
   await sendAndConfirmTransaction(
@@ -1587,7 +1734,7 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
             custody: custodyPda,
             platform: platform.publicKey,
             seller: seller.publicKey,
-            agent: agent.publicKey,
+            agent: NO_AGENT,
             recall: lotS.recall,
             payer: payer.publicKey,
             escrow: lotS.escrow,
@@ -1596,17 +1743,17 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
           answerFunder: lotS.answerFunder,
           }),
           { pubkey: buyerAta.publicKey, isSigner: false, isWritable: true },
-          { pubkey: escrowAta.publicKey, isSigner: false, isWritable: true },
+          { pubkey: escrowAta, isSigner: false, isWritable: true },
           { pubkey: mint.publicKey, isSigner: false, isWritable: false },
           { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
-          { pubkey: platformAta.publicKey, isSigner: false, isWritable: true },
+          { pubkey: platformAta, isSigner: false, isWritable: true },
           { pubkey: platClaim, isSigner: false, isWritable: true },
           { pubkey: platClaimAta, isSigner: false, isWritable: true },
-          { pubkey: sellerAta.publicKey, isSigner: false, isWritable: true },
+          { pubkey: sellerAta, isSigner: false, isWritable: true },
           { pubkey: sellClaim, isSigner: false, isWritable: true },
           { pubkey: sellClaimAta, isSigner: false, isWritable: true },
         ],
-        Buffer.concat([Buffer.from([FP_IX.Buy]), lotS.tokenId]),
+        await buyLimitData(conn, lotS.consign, lotS.tokenId),
       ),
     ),
     [buyer, payer],
@@ -1616,8 +1763,8 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
     (await conn.getAccountInfo(lotS.consign))!.data as Buffer,
   ).phase;
   assert.equal(softRevokeBuyPhase, PHASE.Closed);
-  const platTok = await getAccount(conn, platformAta.publicKey);
-  const sellTok = await getAccount(conn, sellerAta.publicKey);
+  const platTok = await getAccount(conn, platformAta);
+  const sellTok = await getAccount(conn, sellerAta);
   const splBuySettledTotal = platTok.amount + sellTok.amount;
   assert.equal(splBuySettledTotal, priceS);
 
@@ -1820,7 +1967,7 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
       150_0000_0000n,
     );
     const bAta = Keypair.generate();
-    const eAta = Keypair.generate();
+    const eAta = associatedTokenAddress(lot.escrow, mintFiat.publicKey);
     await sendAndConfirmTransaction(
       conn,
       new Transaction().add(
@@ -1832,17 +1979,10 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
           programId: TOKEN_PROGRAM_ID,
         }),
         createInitializeAccount3Instruction(bAta.publicKey, mintFiat.publicKey, buyer.publicKey),
-        SystemProgram.createAccount({
-          fromPubkey: payer.publicKey,
-          newAccountPubkey: eAta.publicKey,
-          space: 165,
-          lamports: ataRent,
-          programId: TOKEN_PROGRAM_ID,
-        }),
-        createInitializeAccount3Instruction(eAta.publicKey, mintFiat.publicKey, lot.escrow),
+        createAssociatedTokenIx(payer.publicKey, lot.escrow, mintFiat.publicKey),
         createMintToInstruction(mintFiat.publicKey, bAta.publicKey, payer.publicKey, 10_000_000),
       ),
-      [payer, bAta, eAta],
+      [payer, bAta],
     );
     return expectCustom(
       conn,
@@ -1860,7 +2000,7 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
               custody: custodyPda,
               platform: platform.publicKey,
               seller: seller.publicKey,
-              agent: seller.publicKey,
+              agent: NO_AGENT,
               recall: lot.recall,
               payer: payer.publicKey,
               escrow: lot.escrow,
@@ -1871,11 +2011,11 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
             { pubkey: payTokFiat, isSigner: false, isWritable: false },
             { pubkey: priceAcc, isSigner: false, isWritable: false },
             { pubkey: bAta.publicKey, isSigner: false, isWritable: true },
-            { pubkey: eAta.publicKey, isSigner: false, isWritable: true },
+            { pubkey: eAta, isSigner: false, isWritable: true },
             { pubkey: mintFiat.publicKey, isSigner: false, isWritable: false },
             { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
           ],
-          Buffer.concat([Buffer.from([FP_IX.Buy]), lot.tokenId]),
+          await buyLimitData(conn, lot.consign, lot.tokenId),
         ),
       ),
       [buyer, payer],
@@ -1886,6 +2026,58 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
   const staleBuyCode = await fiatRefuseBuy(STAND_PRICE_STALE, ERR.StalePrice);
   const wideConfCode = await fiatRefuseBuy(STAND_PRICE_WIDE, ERR.ConfidenceTooWide);
   const badOracleCode = await fiatRefuseBuy(STAND_PRICE_BAD, ERR.BadOracleAnswer);
+
+  {
+    const lotUsdLimit = await mintCoreLot(conn, stack, programId, payer, seller);
+    await openDirectSpl(
+      conn,
+      ctx,
+      lotUsdLimit,
+      mintFiat.publicKey,
+      payTokFiat,
+      DENOM_FIAT,
+      CURRENCY_USD,
+      150_0000_0000n,
+    );
+    const usdLow = await expectCustom(
+      conn,
+      new Transaction().add(
+        ix(
+          programId,
+          [
+            ...buyHeadKeys({
+              buyer: buyer.publicKey,
+              config: configPda,
+              consign: lotUsdLimit.consign,
+              binding,
+              passportConfig: stack.passportConfig,
+              asset: lotUsdLimit.asset,
+              custody: custodyPda,
+              platform: platform.publicKey,
+              seller: seller.publicKey,
+              agent: NO_AGENT,
+              recall: lotUsdLimit.recall,
+              payer: payer.publicKey,
+              escrow: lotUsdLimit.escrow,
+              answerLeave: lotUsdLimit.answers.leave,
+              answerOpen: lotUsdLimit.answers.open,
+              answerFunder: lotUsdLimit.answerFunder,
+            }),
+            { pubkey: payTokFiat, isSigner: false, isWritable: false },
+            { pubkey: STAND_PRICE_FRESH, isSigner: false, isWritable: false },
+          ],
+          await buyLimitData(conn, lotUsdLimit.consign, lotUsdLimit.tokenId, 1n),
+        ),
+      ),
+      [buyer, payer],
+      ERR.PurchaseLimitExceeded,
+    );
+    assert.equal(usdLow, ERR.PurchaseLimitExceeded);
+    assert.equal(
+      readConsignment((await conn.getAccountInfo(lotUsdLimit.consign))!.data as Buffer).phase,
+      PHASE.Offered,
+    );
+  }
 
   // Wrong-owner price account (SPL Token program, not admitted receiver) → InvalidFeed
   const wrongOwnerPrice = Keypair.generate();
@@ -1923,9 +2115,9 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
     fiatPrice1e8,
   );
   const buyerAtaFresh = Keypair.generate();
-  const escrowAtaFresh = Keypair.generate();
-  const platformAtaF = Keypair.generate();
-  const sellerAtaF = Keypair.generate();
+  const escrowAtaFresh = associatedTokenAddress(lotFresh.escrow, mintFiat.publicKey);
+  const platformAtaF = associatedTokenAddress(platform.publicKey, mintFiat.publicKey);
+  const sellerAtaF = associatedTokenAddress(seller.publicKey, mintFiat.publicKey);
   const [platClaimF] = pda(programId, [
     SEED.claim,
     platform.publicKey.toBuffer(),
@@ -1961,46 +2153,17 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
         mintFiat.publicKey,
         buyer.publicKey,
       ),
-      SystemProgram.createAccount({
-        fromPubkey: payer.publicKey,
-        newAccountPubkey: escrowAtaFresh.publicKey,
-        space: 165,
-        lamports: ataRent,
-        programId: TOKEN_PROGRAM_ID,
-      }),
-      createInitializeAccount3Instruction(
-        escrowAtaFresh.publicKey,
-        mintFiat.publicKey,
-        lotFresh.escrow,
-      ),
+      createAssociatedTokenIx(payer.publicKey, lotFresh.escrow, mintFiat.publicKey),
       createMintToInstruction(
         mintFiat.publicKey,
         buyerAtaFresh.publicKey,
         payer.publicKey,
         Number(mintBuyerAmt),
       ),
-      SystemProgram.createAccount({
-        fromPubkey: payer.publicKey,
-        newAccountPubkey: platformAtaF.publicKey,
-        space: 165,
-        lamports: ataRent,
-        programId: TOKEN_PROGRAM_ID,
-      }),
-      createInitializeAccount3Instruction(
-        platformAtaF.publicKey,
-        mintFiat.publicKey,
-        platform.publicKey,
-      ),
-      SystemProgram.createAccount({
-        fromPubkey: payer.publicKey,
-        newAccountPubkey: sellerAtaF.publicKey,
-        space: 165,
-        lamports: ataRent,
-        programId: TOKEN_PROGRAM_ID,
-      }),
-      createInitializeAccount3Instruction(sellerAtaF.publicKey, mintFiat.publicKey, seller.publicKey),
+      createAssociatedTokenIx(payer.publicKey, platform.publicKey, mintFiat.publicKey),
+      createAssociatedTokenIx(payer.publicKey, seller.publicKey, mintFiat.publicKey),
     ),
-    [payer, buyerAtaFresh, escrowAtaFresh, platformAtaF, sellerAtaF],
+    [payer, buyerAtaFresh],
   );
   await sendAndConfirmTransaction(
     conn,
@@ -2018,7 +2181,7 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
             custody: custodyPda,
             platform: platform.publicKey,
             seller: seller.publicKey,
-            agent: seller.publicKey,
+            agent: NO_AGENT,
             recall: lotFresh.recall,
             payer: payer.publicKey,
             escrow: lotFresh.escrow,
@@ -2029,17 +2192,17 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
           { pubkey: payTokFiat, isSigner: false, isWritable: false },
           { pubkey: STAND_PRICE_FRESH, isSigner: false, isWritable: false },
           { pubkey: buyerAtaFresh.publicKey, isSigner: false, isWritable: true },
-          { pubkey: escrowAtaFresh.publicKey, isSigner: false, isWritable: true },
+          { pubkey: escrowAtaFresh, isSigner: false, isWritable: true },
           { pubkey: mintFiat.publicKey, isSigner: false, isWritable: false },
           { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
-          { pubkey: platformAtaF.publicKey, isSigner: false, isWritable: true },
+          { pubkey: platformAtaF, isSigner: false, isWritable: true },
           { pubkey: platClaimF, isSigner: false, isWritable: true },
           { pubkey: platClaimAtaF, isSigner: false, isWritable: true },
-          { pubkey: sellerAtaF.publicKey, isSigner: false, isWritable: true },
+          { pubkey: sellerAtaF, isSigner: false, isWritable: true },
           { pubkey: sellClaimF, isSigner: false, isWritable: true },
           { pubkey: sellClaimAtaF, isSigner: false, isWritable: true },
         ],
-        Buffer.concat([Buffer.from([FP_IX.Buy]), lotFresh.tokenId]),
+        await buyLimitData(conn, lotFresh.consign, lotFresh.tokenId),
       ),
     ),
     [buyer, payer],
@@ -2139,10 +2302,10 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
   const floorBefore = lotAgBefore.floor;
 
   const buyerAtaAg = Keypair.generate();
-  const escrowAtaAg = Keypair.generate();
-  const platformAtaAg = Keypair.generate();
-  const sellerAtaAg = Keypair.generate();
-  const agentAtaAg = Keypair.generate();
+  const escrowAtaAg = associatedTokenAddress(lotAg.escrow, mintFiat.publicKey);
+  const platformAtaAg = associatedTokenAddress(platform.publicKey, mintFiat.publicKey);
+  const sellerAtaAg = associatedTokenAddress(seller.publicKey, mintFiat.publicKey);
+  const agentAtaAg = associatedTokenAddress(agent.publicKey, mintFiat.publicKey);
   const [platClaimAg] = pda(programId, [
     SEED.claim,
     platform.publicKey.toBuffer(),
@@ -2185,59 +2348,23 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
         programId: TOKEN_PROGRAM_ID,
       }),
       createInitializeAccount3Instruction(buyerAtaAg.publicKey, mintFiat.publicKey, buyer.publicKey),
-      SystemProgram.createAccount({
-        fromPubkey: payer.publicKey,
-        newAccountPubkey: escrowAtaAg.publicKey,
-        space: 165,
-        lamports: ataRent,
-        programId: TOKEN_PROGRAM_ID,
-      }),
-      createInitializeAccount3Instruction(escrowAtaAg.publicKey, mintFiat.publicKey, lotAg.escrow),
+      createAssociatedTokenIx(payer.publicKey, lotAg.escrow, mintFiat.publicKey),
       createMintToInstruction(
         mintFiat.publicKey,
         buyerAtaAg.publicKey,
         payer.publicKey,
         Number(amountAg),
       ),
-      SystemProgram.createAccount({
-        fromPubkey: payer.publicKey,
-        newAccountPubkey: platformAtaAg.publicKey,
-        space: 165,
-        lamports: ataRent,
-        programId: TOKEN_PROGRAM_ID,
-      }),
-      createInitializeAccount3Instruction(
-        platformAtaAg.publicKey,
-        mintFiat.publicKey,
-        platform.publicKey,
-      ),
-      SystemProgram.createAccount({
-        fromPubkey: payer.publicKey,
-        newAccountPubkey: sellerAtaAg.publicKey,
-        space: 165,
-        lamports: ataRent,
-        programId: TOKEN_PROGRAM_ID,
-      }),
-      createInitializeAccount3Instruction(
-        sellerAtaAg.publicKey,
-        mintFiat.publicKey,
-        seller.publicKey,
-      ),
-      SystemProgram.createAccount({
-        fromPubkey: payer.publicKey,
-        newAccountPubkey: agentAtaAg.publicKey,
-        space: 165,
-        lamports: ataRent,
-        programId: TOKEN_PROGRAM_ID,
-      }),
-      createInitializeAccount3Instruction(agentAtaAg.publicKey, mintFiat.publicKey, agent.publicKey),
+      createAssociatedTokenIx(payer.publicKey, platform.publicKey, mintFiat.publicKey),
+      createAssociatedTokenIx(payer.publicKey, seller.publicKey, mintFiat.publicKey),
+      createAssociatedTokenIx(payer.publicKey, agent.publicKey, mintFiat.publicKey),
     ),
-    [payer, buyerAtaAg, escrowAtaAg, platformAtaAg, sellerAtaAg, agentAtaAg],
+    [payer, buyerAtaAg],
   );
 
-  const platBeforeAg = (await getAccount(conn, platformAtaAg.publicKey)).amount;
-  const sellBeforeAg = (await getAccount(conn, sellerAtaAg.publicKey)).amount;
-  const agentBeforeAg = (await getAccount(conn, agentAtaAg.publicKey)).amount;
+  const platBeforeAg = (await getAccount(conn, platformAtaAg)).amount;
+  const sellBeforeAg = (await getAccount(conn, sellerAtaAg)).amount;
+  const agentBeforeAg = (await getAccount(conn, agentAtaAg)).amount;
 
   const agentedBuyIx = ix(
     programId,
@@ -2263,20 +2390,20 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
       { pubkey: payTokFiat, isSigner: false, isWritable: false },
       { pubkey: STAND_PRICE_FRESH, isSigner: false, isWritable: false },
       { pubkey: buyerAtaAg.publicKey, isSigner: false, isWritable: true },
-      { pubkey: escrowAtaAg.publicKey, isSigner: false, isWritable: true },
+      { pubkey: escrowAtaAg, isSigner: false, isWritable: true },
       { pubkey: mintFiat.publicKey, isSigner: false, isWritable: false },
       { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
-      { pubkey: platformAtaAg.publicKey, isSigner: false, isWritable: true },
+      { pubkey: platformAtaAg, isSigner: false, isWritable: true },
       { pubkey: platClaimAg, isSigner: false, isWritable: true },
       { pubkey: platClaimAtaAg, isSigner: false, isWritable: true },
-      { pubkey: sellerAtaAg.publicKey, isSigner: false, isWritable: true },
+      { pubkey: sellerAtaAg, isSigner: false, isWritable: true },
       { pubkey: sellClaimAg, isSigner: false, isWritable: true },
       { pubkey: sellClaimAtaAg, isSigner: false, isWritable: true },
-      { pubkey: agentAtaAg.publicKey, isSigner: false, isWritable: true },
+      { pubkey: agentAtaAg, isSigner: false, isWritable: true },
       { pubkey: agentClaimAg, isSigner: false, isWritable: true },
       { pubkey: agentClaimAtaAg, isSigner: false, isWritable: true },
     ],
-    Buffer.concat([Buffer.from([FP_IX.Buy]), lotAg.tokenId]),
+    await buyLimitData(conn, lotAg.consign, lotAg.tokenId),
   );
   const agentedBuyAlt = await sendIxWithAlt(conn, payer, agentedBuyIx, [buyer, payer]);
   console.warn(
@@ -2289,9 +2416,9 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
   // Sold clears durable floor; D-27 rewrite is proven by Margin owner leg === expectedFloorAsset.
   assert.equal(lotAgAfter.floor, 0n);
   const platformDeltaAg =
-    (await getAccount(conn, platformAtaAg.publicKey)).amount - platBeforeAg;
-  const ownerDeltaAg = (await getAccount(conn, sellerAtaAg.publicKey)).amount - sellBeforeAg;
-  const agentDeltaAg = (await getAccount(conn, agentAtaAg.publicKey)).amount - agentBeforeAg;
+    (await getAccount(conn, platformAtaAg)).amount - platBeforeAg;
+  const ownerDeltaAg = (await getAccount(conn, sellerAtaAg)).amount - sellBeforeAg;
+  const agentDeltaAg = (await getAccount(conn, agentAtaAg)).amount - agentBeforeAg;
   const expectedPlatformAg = (amountAg * feeBpsAg) / 10_000n;
   assert.equal(ownerDeltaAg, expectedFloorAsset, "D-27 Margin owner = rewritten floor");
   assert.equal(platformDeltaAg, expectedPlatformAg);
@@ -2772,7 +2899,7 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
           custody: custodyPda,
           platform: platform.publicKey,
           seller: seller.publicKey,
-          agent: agent.publicKey,
+          agent: NO_AGENT,
           recall: lot.recall,
           payer: payer.publicKey,
           escrow: lot.escrow,
@@ -2780,7 +2907,7 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
           answerOpen: lot.answers.open,
           answerFunder: lot.answerFunder,
         }),
-        Buffer.concat([Buffer.from([FP_IX.Buy]), lot.tokenId]),
+        await buyLimitData(conn, lot.consign, lot.tokenId),
       ),
       [buyer, payer],
     );
@@ -2826,9 +2953,9 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
     const priceBd = 1_000n;
     await openDirectSpl(conn, ctx, lot, mintBd.publicKey, payTokBd, 0, Buffer.alloc(32, 0), priceBd);
     const bAta = Keypair.generate();
-    const eAta = Keypair.generate();
-    const pAta = Keypair.generate();
-    const sAta = Keypair.generate();
+    const eAta = associatedTokenAddress(lot.escrow, mintBd.publicKey);
+    const pAta = associatedTokenAddress(platform.publicKey, mintBd.publicKey);
+    const sAta = associatedTokenAddress(seller.publicKey, mintBd.publicKey);
     const [pClaim] = pda(programId, [SEED.claim, platform.publicKey.toBuffer(), mintBd.publicKey.toBuffer()]);
     const [pClaimAta] = pda(programId, [
       SEED.claimAta,
@@ -2852,33 +2979,12 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
           programId: TOKEN_PROGRAM_ID,
         }),
         createInitializeAccount3Instruction(bAta.publicKey, mintBd.publicKey, buyer.publicKey),
-        SystemProgram.createAccount({
-          fromPubkey: payer.publicKey,
-          newAccountPubkey: eAta.publicKey,
-          space: 165,
-          lamports: ataRent,
-          programId: TOKEN_PROGRAM_ID,
-        }),
-        createInitializeAccount3Instruction(eAta.publicKey, mintBd.publicKey, lot.escrow),
+        createAssociatedTokenIx(payer.publicKey, lot.escrow, mintBd.publicKey),
         createMintToInstruction(mintBd.publicKey, bAta.publicKey, payer.publicKey, Number(priceBd)),
-        SystemProgram.createAccount({
-          fromPubkey: payer.publicKey,
-          newAccountPubkey: pAta.publicKey,
-          space: 165,
-          lamports: ataRent,
-          programId: TOKEN_PROGRAM_ID,
-        }),
-        createInitializeAccount3Instruction(pAta.publicKey, mintBd.publicKey, platform.publicKey),
-        SystemProgram.createAccount({
-          fromPubkey: payer.publicKey,
-          newAccountPubkey: sAta.publicKey,
-          space: 165,
-          lamports: ataRent,
-          programId: TOKEN_PROGRAM_ID,
-        }),
-        createInitializeAccount3Instruction(sAta.publicKey, mintBd.publicKey, seller.publicKey),
+        createAssociatedTokenIx(payer.publicKey, platform.publicKey, mintBd.publicKey),
+        createAssociatedTokenIx(payer.publicKey, seller.publicKey, mintBd.publicKey),
       ),
-      [payer, bAta, eAta, pAta, sAta],
+      [payer, bAta],
     );
     ixBudget["Buy SPL direct"] = await sendAndMeasure(
       conn,
@@ -2896,7 +3002,7 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
             custody: custodyPda,
             platform: platform.publicKey,
             seller: seller.publicKey,
-            agent: agent.publicKey,
+            agent: NO_AGENT,
             recall: lot.recall,
             payer: payer.publicKey,
             escrow: lot.escrow,
@@ -2905,17 +3011,17 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
           answerFunder: lot.answerFunder,
           }),
           { pubkey: bAta.publicKey, isSigner: false, isWritable: true },
-          { pubkey: eAta.publicKey, isSigner: false, isWritable: true },
+          { pubkey: eAta, isSigner: false, isWritable: true },
           { pubkey: mintBd.publicKey, isSigner: false, isWritable: false },
           { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
-          { pubkey: pAta.publicKey, isSigner: false, isWritable: true },
+          { pubkey: pAta, isSigner: false, isWritable: true },
           { pubkey: pClaim, isSigner: false, isWritable: true },
           { pubkey: pClaimAta, isSigner: false, isWritable: true },
-          { pubkey: sAta.publicKey, isSigner: false, isWritable: true },
+          { pubkey: sAta, isSigner: false, isWritable: true },
           { pubkey: sClaim, isSigner: false, isWritable: true },
           { pubkey: sClaimAta, isSigner: false, isWritable: true },
         ],
-        Buffer.concat([Buffer.from([FP_IX.Buy]), lot.tokenId]),
+        await buyLimitData(conn, lot.consign, lot.tokenId),
       ),
       [buyer, payer],
     );
@@ -3000,7 +3106,7 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
           answerOpen: lot.answers.open,
           answerFunder: lot.answerFunder,
         }),
-        Buffer.concat([Buffer.from([FP_IX.Buy]), lot.tokenId]),
+        await buyLimitData(conn, lot.consign, lot.tokenId),
       ),
       [buyer, payer],
     );
@@ -3066,10 +3172,10 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
       [agent, payer],
     );
     const bAta = Keypair.generate();
-    const eAta = Keypair.generate();
-    const pAta = Keypair.generate();
-    const sAta = Keypair.generate();
-    const aAta = Keypair.generate();
+    const eAta = associatedTokenAddress(lot.escrow, mintFiat.publicKey);
+    const pAta = associatedTokenAddress(platform.publicKey, mintFiat.publicKey);
+    const sAta = associatedTokenAddress(seller.publicKey, mintFiat.publicKey);
+    const aAta = associatedTokenAddress(agent.publicKey, mintFiat.publicKey);
     const [pClaim] = pda(programId, [
       SEED.claim,
       platform.publicKey.toBuffer(),
@@ -3111,41 +3217,13 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
           programId: TOKEN_PROGRAM_ID,
         }),
         createInitializeAccount3Instruction(bAta.publicKey, mintFiat.publicKey, buyer.publicKey),
-        SystemProgram.createAccount({
-          fromPubkey: payer.publicKey,
-          newAccountPubkey: eAta.publicKey,
-          space: 165,
-          lamports: ataRent,
-          programId: TOKEN_PROGRAM_ID,
-        }),
-        createInitializeAccount3Instruction(eAta.publicKey, mintFiat.publicKey, lot.escrow),
+        createAssociatedTokenIx(payer.publicKey, lot.escrow, mintFiat.publicKey),
         createMintToInstruction(mintFiat.publicKey, bAta.publicKey, payer.publicKey, Number(mintBuyerAmt)),
-        SystemProgram.createAccount({
-          fromPubkey: payer.publicKey,
-          newAccountPubkey: pAta.publicKey,
-          space: 165,
-          lamports: ataRent,
-          programId: TOKEN_PROGRAM_ID,
-        }),
-        createInitializeAccount3Instruction(pAta.publicKey, mintFiat.publicKey, platform.publicKey),
-        SystemProgram.createAccount({
-          fromPubkey: payer.publicKey,
-          newAccountPubkey: sAta.publicKey,
-          space: 165,
-          lamports: ataRent,
-          programId: TOKEN_PROGRAM_ID,
-        }),
-        createInitializeAccount3Instruction(sAta.publicKey, mintFiat.publicKey, seller.publicKey),
-        SystemProgram.createAccount({
-          fromPubkey: payer.publicKey,
-          newAccountPubkey: aAta.publicKey,
-          space: 165,
-          lamports: ataRent,
-          programId: TOKEN_PROGRAM_ID,
-        }),
-        createInitializeAccount3Instruction(aAta.publicKey, mintFiat.publicKey, agent.publicKey),
+        createAssociatedTokenIx(payer.publicKey, platform.publicKey, mintFiat.publicKey),
+        createAssociatedTokenIx(payer.publicKey, seller.publicKey, mintFiat.publicKey),
+        createAssociatedTokenIx(payer.publicKey, agent.publicKey, mintFiat.publicKey),
       ),
-      [payer, bAta, eAta, pAta, sAta, aAta],
+      [payer, bAta],
     );
     ixBudget["Buy SPL agented"] = await sendAndMeasure(
       conn,
@@ -3174,20 +3252,20 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
           { pubkey: payTokFiat, isSigner: false, isWritable: false },
           { pubkey: STAND_PRICE_FRESH, isSigner: false, isWritable: false },
           { pubkey: bAta.publicKey, isSigner: false, isWritable: true },
-          { pubkey: eAta.publicKey, isSigner: false, isWritable: true },
+          { pubkey: eAta, isSigner: false, isWritable: true },
           { pubkey: mintFiat.publicKey, isSigner: false, isWritable: false },
           { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
-          { pubkey: pAta.publicKey, isSigner: false, isWritable: true },
+          { pubkey: pAta, isSigner: false, isWritable: true },
           { pubkey: pClaim, isSigner: false, isWritable: true },
           { pubkey: pClaimAta, isSigner: false, isWritable: true },
-          { pubkey: sAta.publicKey, isSigner: false, isWritable: true },
+          { pubkey: sAta, isSigner: false, isWritable: true },
           { pubkey: sClaim, isSigner: false, isWritable: true },
           { pubkey: sClaimAta, isSigner: false, isWritable: true },
-          { pubkey: aAta.publicKey, isSigner: false, isWritable: true },
+          { pubkey: aAta, isSigner: false, isWritable: true },
           { pubkey: aClaim, isSigner: false, isWritable: true },
           { pubkey: aClaimAta, isSigner: false, isWritable: true },
         ],
-        Buffer.concat([Buffer.from([FP_IX.Buy]), lot.tokenId]),
+        await buyLimitData(conn, lot.consign, lot.tokenId),
       ),
       [buyer, payer],
     );

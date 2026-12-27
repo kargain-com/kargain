@@ -46,6 +46,15 @@ use crate::uri::{check_mint_uri, check_set_uri};
 use crate::verify::check_verify_passport;
 use kargain_bonded_challenge::JudgeOutcome;
 
+fn require_system_account(system: &AccountInfo) -> ProgramResult {
+    kargain_account_load::require_system(system)
+}
+
+fn require_core_and_system(core: &AccountInfo, system: &AccountInfo) -> ProgramResult {
+    kargain_account_load::require_exec(core, &kargain_account_load::CORE_PROGRAM_ID)?;
+    kargain_account_load::require_system(system)
+}
+
 pub fn process_instruction(
     program_id: &Pubkey,
     accounts: &[AccountInfo],
@@ -157,6 +166,7 @@ fn initialize(
     let config = next_account_info(iter)?;
     let authority = next_account_info(iter)?;
     let system = next_account_info(iter)?;
+    require_system_account(system)?;
     if !authority.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
@@ -180,17 +190,14 @@ fn initialize(
         bump,
     };
     let encoded = borsh::to_vec(&record).map_err(|_| ProgramError::InvalidAccountData)?;
-    let lamports = Rent::get()?.minimum_balance(encoded.len());
-    solana_program::program::invoke_signed(
-        &system_instruction::create_account(
-            authority.key,
-            config.key,
-            lamports,
-            encoded.len() as u64,
-            program_id,
-        ),
-        &[authority.clone(), config.clone(), system.clone()],
-        &[&[CONFIG_SEED, &[bump]]],
+    kargain_account_load::create_pda(
+        program_id,
+        authority,
+        config,
+        system,
+        encoded.len(),
+        &expected,
+        &[CONFIG_SEED, &[bump]],
     )?;
     config.try_borrow_mut_data()?[..encoded.len()].copy_from_slice(&encoded);
     ops_log!("kar-passport Initialize ok");
@@ -199,14 +206,13 @@ fn initialize(
 
 fn load_config(program_id: &Pubkey, config: &AccountInfo) -> Result<PassportConfig, ProgramError> {
     let (expected, _) = config_pda(program_id);
-    if config.key != &expected {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if config.owner != program_id {
-        return Err(ProgramError::IncorrectProgramId);
-    }
-    PassportConfig::try_from_slice(&config.try_borrow_data()?)
-        .map_err(|_| ProgramError::InvalidAccountData)
+    kargain_account_load::load(
+        config,
+        program_id,
+        &expected,
+        &PASSPORT_CONFIG_DISCRIMINATOR,
+        |_| true,
+    )
 }
 
 fn save_config(config_ai: &AccountInfo, cfg: &PassportConfig) -> ProgramResult {
@@ -295,6 +301,7 @@ fn add_encumbrance_source(
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
+    require_system_account(system)?;
     require_valid_seed_prefix(&seed_prefix).map_err(into_program_error)?;
     let mut cfg = require_config_authority(program_id, config, authority)?;
     if cfg.encumbrance_sources.len() >= MAX_ENCUMBRANCE_SOURCES {
@@ -335,6 +342,7 @@ fn remove_encumbrance_source(
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
+    require_system_account(system)?;
     let mut cfg = require_config_authority(program_id, config, authority)?;
     let Some(idx) = cfg
         .encumbrance_sources
@@ -362,17 +370,22 @@ fn load_state(
     token_id: &[u8; 32],
 ) -> Result<PassportState, ProgramError> {
     let (expected, _) = state_pda(program_id, token_id);
-    if state.key != &expected {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if state.owner != program_id || state.data_is_empty() {
-        return Err(ProgramError::UninitializedAccount);
-    }
-    // State PDA is fixed PASSPORT_STATE_SPACE; borsh payload is shorter — do not use
-    // try_from_slice (exact-length), which rejects trailing padding.
-    let data = state.try_borrow_data()?;
-    let mut cursor: &[u8] = &data;
-    PassportState::deserialize(&mut cursor).map_err(|_| ProgramError::InvalidAccountData)
+    load_state_at(program_id, state, &expected, token_id)
+}
+
+fn load_state_at(
+    program_id: &Pubkey,
+    state: &AccountInfo,
+    expected: &Pubkey,
+    token_id: &[u8; 32],
+) -> Result<PassportState, ProgramError> {
+    kargain_account_load::load_padded(
+        state,
+        program_id,
+        expected,
+        &crate::state::PASSPORT_STATE_DISCRIMINATOR,
+        |st: &PassportState| &st.token_id == token_id,
+    )
 }
 
 fn save_state(state_ai: &AccountInfo, st: &PassportState) -> ProgramResult {
@@ -453,6 +466,7 @@ fn verify_passport(
     }
     let cfg = load_config(program_id, config)?;
     let mut st = load_state(program_id, state, &token_id)?;
+    kargain_account_load::bind_passport_asset(program_id, &token_id, asset)?;
     let live = is_live_core_asset(asset);
     let asset_owner = if live {
         read_owner(asset)?
@@ -461,12 +475,7 @@ fn verify_passport(
     };
 
     let staking_program = Pubkey::new_from_array(cfg.staking_program);
-    let owned_by_staking = stake.owner == &staking_program;
-    let stake_data = if stake.data_is_empty() {
-        None
-    } else {
-        Some(stake.try_borrow_data()?.to_vec())
-    };
+    kar_pro_staking::prove_active_verifier_account(stake, &verifier.key.to_bytes(), &staking_program)?;
 
     check_verify_passport(
         live,
@@ -475,10 +484,6 @@ fn verify_passport(
         st.status,
         &asset_owner,
         verifier.key,
-        stake_data.as_deref(),
-        owned_by_staking,
-        Some(stake.key),
-        &staking_program,
     )
     .map_err(into_program_error)?;
 
@@ -498,31 +503,24 @@ fn create_state_account<'info>(
     payer: &AccountInfo<'info>,
     system: &AccountInfo<'info>,
     token_id: &[u8; 32],
+    state_key: &Pubkey,
     state_bump: u8,
 ) -> ProgramResult {
-    let (expected, _) = state_pda(program_id, token_id);
-    if state.key != &expected {
+    if state.key != state_key {
         return Err(ProgramError::InvalidSeeds);
     }
     if system.key != &system_program::ID {
         return Err(ProgramError::IncorrectProgramId);
     }
-    if state.lamports() != 0 {
-        return Err(ProgramError::AccountAlreadyInitialized);
-    }
-    let lamports = Rent::get()?.minimum_balance(PASSPORT_STATE_SPACE);
-    solana_program::program::invoke_signed(
-        &system_instruction::create_account(
-            payer.key,
-            state.key,
-            lamports,
-            PASSPORT_STATE_SPACE as u64,
-            program_id,
-        ),
-        &[payer.clone(), state.clone(), system.clone()],
-        &[&[STATE_SEED, token_id, &[state_bump]]],
-    )?;
-    Ok(())
+    kargain_account_load::create_pda(
+        program_id,
+        payer,
+        state,
+        system,
+        PASSPORT_STATE_SPACE,
+        state_key,
+        &[STATE_SEED, token_id, &[state_bump]],
+    )
 }
 
 fn mint_passport(program_id: &Pubkey, accounts: &[AccountInfo], uri: String) -> ProgramResult {
@@ -537,6 +535,7 @@ fn mint_passport(program_id: &Pubkey, accounts: &[AccountInfo], uri: String) -> 
     let gateway_config = next_account_info(iter)?;
     let core = next_account_info(iter)?;
     let system = next_account_info(iter)?;
+    require_core_and_system(core, system)?;
 
     let mut cfg = load_config(program_id, config)?;
     // Admission sole owner: crate::mint_admit::admit_mint_passport (L below).
@@ -556,7 +555,6 @@ fn mint_passport(program_id: &Pubkey, accounts: &[AccountInfo], uri: String) -> 
     let uri_for_event = uri.clone();
 
     create_asset_with_freeze(
-        program_id,
         asset,
         payer,
         owner,
@@ -567,6 +565,7 @@ fn mint_passport(program_id: &Pubkey, accounts: &[AccountInfo], uri: String) -> 
         &plan.token_id,
         uri,
         false,
+        &plan.asset_key,
         plan.asset_bump,
         cfg.bump,
     )?;
@@ -576,6 +575,7 @@ fn mint_passport(program_id: &Pubkey, accounts: &[AccountInfo], uri: String) -> 
         payer,
         system,
         &plan.token_id,
+        &plan.state_key,
         plan.state_bump,
     )?;
     let st = PassportState::new_unverified(plan.token_id, plan.state_bump);
@@ -619,17 +619,14 @@ fn set_passport_uri(
     let payer = next_account_info(iter)?;
     let core = next_account_info(iter)?;
     let system = next_account_info(iter)?;
+    require_core_and_system(core, system)?;
 
     if !owner.is_signer || !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
     let cfg = load_config(program_id, config)?;
     let mut st = load_state(program_id, state, &token_id)?;
-    if !is_live_core_asset(asset) {
-        return Err(into_program_error(
-            kargain_errors::KargainError::NonexistentToken,
-        ));
-    }
+    kargain_account_load::bind_passport_asset(program_id, &token_id, asset)?;
     let current = read_uri(asset)?;
     let asset_owner = read_owner(asset)?;
     let outcome = check_set_uri(
@@ -682,12 +679,14 @@ fn set_custody_lock(
     let freeze = next_account_info(iter)?;
     let core = next_account_info(iter)?;
     let system = next_account_info(iter)?;
+    require_core_and_system(core, system)?;
 
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
     let cfg = load_config(program_id, config)?;
     require_gateway(&cfg, gateway)?;
+    kargain_account_load::bind_passport_asset(program_id, &token_id, asset)?;
     let live = is_live_core_asset(asset);
     check_set_custody_lock(true, &token_id, cfg.namespace, live).map_err(into_program_error)?;
     let mut st = load_state(program_id, state, &token_id)?;
@@ -718,6 +717,7 @@ fn bridge_mint(
     let freeze_authority = next_account_info(iter)?;
     let core = next_account_info(iter)?;
     let system = next_account_info(iter)?;
+    require_core_and_system(core, system)?;
 
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
@@ -729,17 +729,15 @@ fn bridge_mint(
     require_gateway(&cfg, gateway)?;
     let expected_freeze = require_bound_gateway_freeze(&cfg, gateway)?;
     crate::mint_admit::admit_freeze_authority_key(&expected_freeze, freeze_authority.key)?;
-    let exists = is_live_core_asset(asset);
-    check_bridge_mint(true, &token_id, cfg.namespace, exists, &uri).map_err(into_program_error)?;
-
     let (asset_key, asset_bump) = asset_pda(program_id, &token_id);
     if asset.key != &asset_key {
         return Err(ProgramError::InvalidSeeds);
     }
-    let (_state_key, state_bump) = state_pda(program_id, &token_id);
+    let exists = is_live_core_asset(asset);
+    check_bridge_mint(true, &token_id, cfg.namespace, exists, &uri).map_err(into_program_error)?;
+    let (state_key, state_bump) = state_pda(program_id, &token_id);
 
     create_asset_with_freeze(
-        program_id,
         asset,
         payer,
         owner,
@@ -750,18 +748,28 @@ fn bridge_mint(
         &token_id,
         uri.clone(),
         false,
+        &asset_key,
         asset_bump,
         cfg.bump,
     )?;
 
-    // State PDA: create if absent; refuse remint if live asset already existed (checked above).
-    // After foreign burn, state may remain as tombstone — reuse it (D-17).
-    if state.lamports() == 0 {
-        create_state_account(program_id, state, payer, system, &token_id, state_bump)?;
+    // State PDA: create if nothing at the derived address, including a
+    // prefunded nothing. After foreign burn, state may remain as tombstone —
+    // reuse it (D-17).
+    if kargain_account_load::is_nothing_at(state, &state_key) {
+        create_state_account(
+            program_id,
+            state,
+            payer,
+            system,
+            &token_id,
+            &state_key,
+            state_bump,
+        )?;
         let st = PassportState::new_unverified(token_id, state_bump);
         save_state(state, &st)?;
     } else {
-        let mut st = load_state(program_id, state, &token_id)?;
+        let mut st = load_state_at(program_id, state, &state_key, &token_id)?;
         st.status = Status::Unverified;
         st.verifier = [0u8; 32];
         st.verified_at = 0;
@@ -786,12 +794,14 @@ fn bridge_burn(program_id: &Pubkey, accounts: &[AccountInfo], token_id: [u8; 32]
     let freeze = next_account_info(iter)?;
     let core = next_account_info(iter)?;
     let system = next_account_info(iter)?;
+    require_core_and_system(core, system)?;
 
     if !payer.is_signer || !owner.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
     let cfg = load_config(program_id, config)?;
     require_gateway(&cfg, gateway)?;
+    kargain_account_load::bind_passport_asset(program_id, &token_id, asset)?;
     let live = is_live_core_asset(asset);
     check_bridge_burn(true, &token_id, cfg.namespace, live).map_err(into_program_error)?;
     let asset_owner = read_owner(asset)?;
@@ -831,12 +841,20 @@ fn bridge_reset_on_unlock(
     let freeze = next_account_info(iter)?;
     let core = next_account_info(iter)?;
     let system = next_account_info(iter)?;
+    require_core_and_system(core, system)?;
 
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
     let cfg = load_config(program_id, config)?;
     require_gateway(&cfg, gateway)?;
+    let (expected_asset, _) = asset_pda(program_id, &token_id);
+    if asset.key != &expected_asset {
+        return Err(ProgramError::InvalidSeeds);
+    }
+    if asset.owner != &kargain_account_load::CORE_PROGRAM_ID {
+        return Err(ProgramError::IncorrectProgramId);
+    }
     let live = is_live_core_asset(asset);
     let mut st = load_state(program_id, state, &token_id)?;
     let plan = check_bridge_reset_on_unlock(
@@ -882,7 +900,7 @@ fn append_record(
     evidence_cid: String,
 ) -> ProgramResult {
     let iter = &mut accounts.iter();
-    let _config = next_account_info(iter)?;
+    let config = next_account_info(iter)?;
     let asset = next_account_info(iter)?;
     let state = next_account_info(iter)?;
     let record = next_account_info(iter)?;
@@ -893,8 +911,10 @@ fn append_record(
     if !author.is_signer || !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
+    require_system_account(system)?;
+    let _cfg = load_config(program_id, config)?;
     let mut st = load_state(program_id, state, &token_id)?;
-    let (live, owner) = gate_and_read_owner(asset)?;
+    let (live, owner) = gate_and_read_owner(program_id, &token_id, asset)?;
     check_append_record(
         live,
         st.burned,
@@ -931,7 +951,7 @@ fn report_discrepancy(
     evidence_cid: String,
 ) -> ProgramResult {
     let iter = &mut accounts.iter();
-    let _config = next_account_info(iter)?;
+    let config = next_account_info(iter)?;
     let asset = next_account_info(iter)?;
     let state = next_account_info(iter)?;
     let record = next_account_info(iter)?;
@@ -942,8 +962,10 @@ fn report_discrepancy(
     if !reporter.is_signer || !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
+    require_system_account(system)?;
+    let _cfg = load_config(program_id, config)?;
     let mut st = load_state(program_id, state, &token_id)?;
-    let (live, _) = gate_and_read_owner(asset)?;
+    let (live, _) = gate_and_read_owner(program_id, &token_id, asset)?;
     check_report_discrepancy(live, st.burned, st.custody_locked, &description)
         .map_err(into_program_error)?;
     let now = Clock::get()?.unix_timestamp as u64;
@@ -985,25 +1007,22 @@ fn append_attestation(
     if !attester.is_signer || !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
+    require_system_account(system)?;
     let cfg = load_config(program_id, config)?;
     let mut st = load_state(program_id, state, &token_id)?;
-    let (live, _) = gate_and_read_owner(asset)?;
+    let (live, _) = gate_and_read_owner(program_id, &token_id, asset)?;
     let staking_program = Pubkey::new_from_array(cfg.staking_program);
-    let stake_data = if stake.data_is_empty() {
-        None
-    } else {
-        Some(stake.try_borrow_data()?.to_vec())
-    };
+    kar_pro_staking::prove_active_verifier_account(
+        stake,
+        &attester.key.to_bytes(),
+        &staking_program,
+    )?;
     check_append_attestation(
         live,
         st.burned,
         st.custody_locked,
         &description,
-        stake_data.as_deref(),
-        stake.owner == &staking_program,
-        Some(stake.key),
         attester.key,
-        &staking_program,
     )
     .map_err(into_program_error)?;
     let now = Clock::get()?.unix_timestamp as u64;
@@ -1034,18 +1053,9 @@ fn create_pda<'a>(
     space: usize,
     seeds: &[&[u8]],
 ) -> ProgramResult {
-    let lamports = Rent::get()?.minimum_balance(space);
-    solana_program::program::invoke_signed(
-        &system_instruction::create_account(
-            payer.key,
-            account.key,
-            lamports,
-            space as u64,
-            program_id,
-        ),
-        &[payer.clone(), account.clone(), system.clone()],
-        &[seeds],
-    )
+    let derived = Pubkey::create_program_address(seeds, program_id)
+        .map_err(|_| ProgramError::InvalidSeeds)?;
+    kargain_account_load::create_pda(program_id, payer, account, system, space, &derived, seeds)
 }
 
 fn pay_native<'a>(
@@ -1063,9 +1073,19 @@ fn pay_native<'a>(
     )
 }
 
-fn load_challenge(challenge: &AccountInfo) -> Result<ChallengeAccount, ProgramError> {
-    ChallengeAccount::try_from_slice(&challenge.try_borrow_data()?)
-        .map_err(|_| ProgramError::InvalidAccountData)
+fn load_challenge(
+    program_id: &Pubkey,
+    challenge: &AccountInfo,
+    token_id: &[u8; 32],
+) -> Result<ChallengeAccount, ProgramError> {
+    let (expected, _) = challenge_pda_for(program_id, token_id);
+    kargain_account_load::load(
+        challenge,
+        program_id,
+        &expected,
+        &kargain_bonded_challenge::CHALLENGE_ACCOUNT_DISCRIMINATOR,
+        |c: &ChallengeAccount| &c.subject_id == token_id,
+    )
 }
 
 fn save_challenge(challenge: &AccountInfo, account: &ChallengeAccount) -> ProgramResult {
@@ -1093,9 +1113,10 @@ fn open_challenge(
     if !challenger.is_signer || !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
+    require_system_account(system)?;
     let cfg = load_config(program_id, config)?;
     let mut st = load_state(program_id, state, &token_id)?;
-    let (live, owner) = gate_and_read_owner(asset)?;
+    let (live, owner) = gate_and_read_owner(program_id, &token_id, asset)?;
     check_open_challenge(live, st.burned, st.custody_locked, st.status)
         .map_err(into_program_error)?;
 
@@ -1103,22 +1124,30 @@ fn open_challenge(
     if challenge_info.key != &chkey {
         return Err(ProgramError::InvalidSeeds);
     }
-    if !challenge_info.data_is_empty() {
-        let existing = load_challenge(challenge_info)?;
-        if existing.is_active() {
-            return Err(into_program_error(
-                kargain_errors::KargainError::DisputeActive,
-            ));
+    match kargain_account_load::load_or_absent::<ChallengeAccount>(
+        challenge_info,
+        program_id,
+        &chkey,
+        &kargain_bonded_challenge::CHALLENGE_ACCOUNT_DISCRIMINATOR,
+        |c| &c.subject_id == &token_id,
+    )? {
+        kargain_account_load::Loaded::Record(existing) => {
+            if existing.is_active() {
+                return Err(into_program_error(
+                    kargain_errors::KargainError::DisputeActive,
+                ));
+            }
         }
-    } else {
-        create_pda(
-            program_id,
-            payer,
-            challenge_info,
-            system,
-            ChallengeAccount::SPACE,
-            &[CHALLENGE_SEED, &token_id, &[chbump]],
-        )?;
+        kargain_account_load::Loaded::Nothing => {
+            create_pda(
+                program_id,
+                payer,
+                challenge_info,
+                system,
+                ChallengeAccount::SPACE,
+                &[CHALLENGE_SEED, &token_id, &[chbump]],
+            )?;
+        }
     }
 
     let now = Clock::get()?.unix_timestamp as u64;
@@ -1169,10 +1198,11 @@ fn withdraw_challenge(
     if !challenger.is_signer || !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
+    require_system_account(system)?;
     let cfg = load_config(program_id, config)?;
     let mut st = load_state(program_id, state, &token_id)?;
-    let (_, owner) = gate_and_read_owner(asset)?;
-    let mut account = load_challenge(challenge_info)?;
+    let (_, owner) = gate_and_read_owner(program_id, &token_id, asset)?;
+    let mut account = load_challenge(program_id, challenge_info, &token_id)?;
     let now = Clock::get()?.unix_timestamp as u64;
     let mut hooks = PassportHooks {
         state: &mut st,
@@ -1189,12 +1219,6 @@ fn withdraw_challenge(
         now,
     )
     .map_err(into_program_error)?;
-    {
-        let mut from = challenge_info.try_borrow_mut_lamports()?;
-        let mut to = challenger.try_borrow_mut_lamports()?;
-        crate::challenge::transfer_bond(&mut from, &mut to, disposition.amount)
-            .map_err(into_program_error)?;
-    }
     save_challenge(challenge_info, &account)?;
     if hooks.pending_withdraw_record {
         append_dispute_withdrawn_record(
@@ -1207,6 +1231,13 @@ fn withdraw_challenge(
             challenger.key.to_bytes(),
             now,
         )?;
+    }
+    // Bond moves after the record create so a later system CPI cannot drop it.
+    {
+        let mut from = challenge_info.try_borrow_mut_lamports()?;
+        let mut to = challenger.try_borrow_mut_lamports()?;
+        crate::challenge::transfer_bond(&mut from, &mut to, disposition.amount)
+            .map_err(into_program_error)?;
     }
     save_state(state, &st)?;
     emit_verification_stood(token_id);
@@ -1243,25 +1274,19 @@ fn judge_challenge(
         _ => return Err(ProgramError::InvalidInstructionData),
     };
     let cfg = load_config(program_id, config)?;
-    if staking_program.key.to_bytes() != cfg.staking_program {
-        return Err(ProgramError::InvalidAccountData);
-    }
+    kargain_account_load::require_exec(
+        staking_program,
+        &Pubkey::new_from_array(cfg.staking_program),
+    )?;
     let mut st = load_state(program_id, state, &token_id)?;
-    let (_, owner) = gate_and_read_owner(asset)?;
-    let stake_data = if stake.data_is_empty() {
-        None
-    } else {
-        Some(stake.try_borrow_data()?.to_vec())
-    };
-    let judge_qualified = crate::challenge::require_active_judge(
-        stake_data.as_deref(),
+    let (_, owner) = gate_and_read_owner(program_id, &token_id, asset)?;
+    kar_pro_staking::prove_active_verifier_account(
+        stake,
         &judge.key.to_bytes(),
-        stake.owner == staking_program.key,
-        Some(stake.key),
         staking_program.key,
-    )
-    .map_err(into_program_error)?;
-    let mut account = load_challenge(challenge_info)?;
+    )?;
+    let judge_qualified = true;
+    let mut account = load_challenge(program_id, challenge_info, &token_id)?;
     let now = Clock::get()?.unix_timestamp as u64;
     let mut hooks = PassportHooks {
         state: &mut st,
@@ -1319,8 +1344,8 @@ fn conclude_challenge(
     }
     let cfg = load_config(program_id, config)?;
     let mut st = load_state(program_id, state, &token_id)?;
-    let (_, owner) = gate_and_read_owner(asset)?;
-    let mut account = load_challenge(challenge_info)?;
+    let (_, owner) = gate_and_read_owner(program_id, &token_id, asset)?;
+    let mut account = load_challenge(program_id, challenge_info, &token_id)?;
     let now = Clock::get()?.unix_timestamp as u64;
     let mut hooks = PassportHooks {
         state: &mut st,
@@ -1390,12 +1415,9 @@ fn transfer_passport(
     if !owner.is_signer || !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
+    require_core_and_system(core, system)?;
     let _st = load_state(program_id, state, &token_id)?;
-    if !is_live_core_asset(asset) {
-        return Err(into_program_error(
-            kargain_errors::KargainError::NonexistentToken,
-        ));
-    }
+    kargain_account_load::bind_passport_asset(program_id, &token_id, asset)?;
     let asset_owner = read_owner(asset)?;
     if asset_owner != *owner.key {
         return Err(into_program_error(kargain_errors::KargainError::NotOwner));
@@ -1781,7 +1803,7 @@ mod config_authority_tests {
         let (state, _) = state_pda(&program_id, &next);
         let payer = Pubkey::new_from_array([30u8; 32]);
         let owner = Pubkey::new_from_array([31u8; 32]);
-        let core = Pubkey::new_from_array([34u8; 32]);
+        let core = kargain_account_load::CORE_PROGRAM_ID;
         let system = system_program::ID;
         let mut cl = 0u64;
         let mut al = 0u64;
@@ -1808,7 +1830,7 @@ mod config_authority_tests {
             ai(&owner, false, false, &mut ol, &mut d3, &program_id),
             ai(&freeze_key, false, false, &mut fl, &mut d4, &gateway_program),
             ai(&gw_cfg_key, false, false, &mut gl, &mut d5, &gateway_program),
-            ai(&core, false, false, &mut col, &mut d6, &program_id),
+            AccountInfo::new(&core, false, false, &mut col, &mut d6, &system, true, 0),
             ai(&system, false, false, &mut syl, &mut d7, &program_id),
         ];
         assert_eq!(

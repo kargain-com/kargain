@@ -21,3 +21,4 @@ kargain-errors = { workspace = true }
 kargain-events = { workspace = true }
 kargain-config-pda = { workspace = true }
 kargain-core-liveness = { workspace = true }
+kargain-account-load = { workspace = true }

@@ -8,13 +8,12 @@ use solana_program::{
     msg,
     program_error::ProgramError,
     pubkey::Pubkey,
-    rent::Rent,
-    system_instruction, system_program,
+    system_program,
     sysvar::Sysvar,
 };
 
 use crate::account::into_program_error;
-use crate::core_asset::{create_pass_asset, is_live_core_asset, thaw_and_burn};
+use crate::core_asset::{create_pass_asset, thaw_and_burn};
 use crate::instruction::PassIx;
 use crate::seeds::{
     config_pda, freeze_pda, pass_asset_pda, pass_meta_pda, CONFIG_SEED, PASS_META_SEED,
@@ -61,9 +60,6 @@ fn initialize(
     if config.key != &expected {
         return Err(ProgramError::InvalidSeeds);
     }
-    if !config.data_is_empty() {
-        return Err(ProgramError::AccountAlreadyInitialized);
-    }
     let record = PassConfig {
         discriminator: PASS_CONFIG_DISCRIMINATOR,
         authority: authority.key.to_bytes(),
@@ -71,17 +67,14 @@ fn initialize(
         bump,
     };
     let encoded = borsh::to_vec(&record).map_err(|_| ProgramError::InvalidAccountData)?;
-    let lamports = Rent::get()?.minimum_balance(encoded.len());
-    solana_program::program::invoke_signed(
-        &system_instruction::create_account(
-            authority.key,
-            config.key,
-            lamports,
-            encoded.len() as u64,
-            program_id,
-        ),
-        &[authority.clone(), config.clone(), system.clone()],
-        &[&[CONFIG_SEED, &[bump]]],
+    kargain_account_load::create_pda(
+        program_id,
+        authority,
+        config,
+        system,
+        encoded.len(),
+        &expected,
+        &[CONFIG_SEED, &[bump]],
     )?;
     config.try_borrow_mut_data()?[..encoded.len()].copy_from_slice(&encoded);
     // Ensure freeze PDA address is derived (account need not exist until first thaw).
@@ -92,18 +85,13 @@ fn initialize(
 
 fn load_config(program_id: &Pubkey, config: &AccountInfo) -> Result<PassConfig, ProgramError> {
     let (expected, _) = config_pda(program_id);
-    if config.key != &expected {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if config.owner != program_id {
-        return Err(ProgramError::IncorrectProgramId);
-    }
-    let data = config.try_borrow_data()?;
-    let cfg = PassConfig::try_from_slice(&data).map_err(|_| ProgramError::InvalidAccountData)?;
-    if cfg.discriminator != PASS_CONFIG_DISCRIMINATOR {
-        return Err(ProgramError::InvalidAccountData);
-    }
-    Ok(cfg)
+    kargain_account_load::load(
+        config,
+        program_id,
+        &expected,
+        &PASS_CONFIG_DISCRIMINATOR,
+        |_| true,
+    )
 }
 
 /// Staking authorizes mint/close by signing with its config PDA (CPI invoke_signed).
@@ -145,6 +133,8 @@ fn mint(
 
     let cfg = load_config(program_id, config)?;
     require_staking_signer(&cfg, staking_config)?;
+    kargain_account_load::require_exec(core, &mpl_core::ID)?;
+    kargain_account_load::require_system(system)?;
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
@@ -160,19 +150,23 @@ fn mint(
 
     let holder_bytes = holder.key.to_bytes();
     let (asset_key, asset_bump) = pass_asset_pda(program_id, &holder_bytes);
-    if asset.key != &asset_key {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if is_live_core_asset(asset) {
+    kargain_account_load::require_wallet(asset, &asset_key)?;
+    if kargain_account_load::core_asset_owner(asset).is_ok() {
         return Err(into_program_error(KargainError::AlreadyHoldsPass));
     }
 
     let (meta_key, meta_bump) = pass_meta_pda(program_id, &holder_bytes);
-    if meta.key != &meta_key {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if !meta.data_is_empty() && meta.lamports() > 0 {
-        return Err(into_program_error(KargainError::AlreadyHoldsPass));
+    match kargain_account_load::load_or_absent::<PassMeta>(
+        meta,
+        program_id,
+        &meta_key,
+        &PASS_META_DISCRIMINATOR,
+        |m| m.holder == holder_bytes,
+    )? {
+        kargain_account_load::Loaded::Record(_) => {
+            return Err(into_program_error(KargainError::AlreadyHoldsPass));
+        }
+        kargain_account_load::Loaded::Nothing => {}
     }
 
     let (freeze_key, _) = freeze_pda(program_id);
@@ -207,20 +201,15 @@ fn mint(
         bump: meta_bump,
     };
     let encoded = borsh::to_vec(&record).map_err(|_| ProgramError::InvalidAccountData)?;
-    let rent = Rent::get()?.minimum_balance(encoded.len());
-    if meta.data_is_empty() || meta.lamports() == 0 {
-        solana_program::program::invoke_signed(
-            &system_instruction::create_account(
-                payer.key,
-                meta.key,
-                rent,
-                encoded.len() as u64,
-                program_id,
-            ),
-            &[payer.clone(), meta.clone(), system.clone()],
-            &[&[PASS_META_SEED, &holder_bytes, &[meta_bump]]],
-        )?;
-    }
+    kargain_account_load::create_pda(
+        program_id,
+        payer,
+        meta,
+        system,
+        encoded.len(),
+        &meta_key,
+        &[PASS_META_SEED, &holder_bytes, &[meta_bump]],
+    )?;
     meta.try_borrow_mut_data()?[..encoded.len()].copy_from_slice(&encoded);
     generated::emit_kar_pro_pass_pro_pass_minted(
         holder_bytes,
@@ -247,6 +236,8 @@ fn close_pass(program_id: &Pubkey, accounts: &[AccountInfo], holder: [u8; 32]) -
 
     let cfg = load_config(program_id, config)?;
     require_staking_signer(&cfg, staking_config)?;
+    kargain_account_load::require_exec(core, &mpl_core::ID)?;
+    kargain_account_load::require_system(system)?;
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
@@ -255,12 +246,7 @@ fn close_pass(program_id: &Pubkey, accounts: &[AccountInfo], holder: [u8; 32]) -
     }
 
     let (asset_key, _) = pass_asset_pda(program_id, &holder);
-    if asset.key != &asset_key {
-        return Err(ProgramError::InvalidSeeds);
-    }
-    if !is_live_core_asset(asset) {
-        return Err(into_program_error(KargainError::DoesNotHoldPass));
-    }
+    kargain_account_load::bind_core_asset_at(asset, &asset_key)?;
 
     let (freeze_key, freeze_bump) = freeze_pda(program_id);
     if freeze.key != &freeze_key {
@@ -278,15 +264,24 @@ fn close_pass(program_id: &Pubkey, accounts: &[AccountInfo], holder: [u8; 32]) -
     )?;
 
     let (meta_key, _) = pass_meta_pda(program_id, &holder);
-    if meta.key == &meta_key && meta.owner == program_id && !meta.data_is_empty() {
-        let lamports = meta.lamports();
-        **meta.try_borrow_mut_lamports()? = 0;
-        **rent_recipient.try_borrow_mut_lamports()? = rent_recipient
-            .lamports()
-            .checked_add(lamports)
-            .ok_or(ProgramError::ArithmeticOverflow)?;
-        meta.try_borrow_mut_data()?.fill(0);
-        meta.assign(&system_program::ID);
+    match kargain_account_load::load_or_absent::<PassMeta>(
+        meta,
+        program_id,
+        &meta_key,
+        &PASS_META_DISCRIMINATOR,
+        |m| m.holder == holder,
+    )? {
+        kargain_account_load::Loaded::Nothing => {}
+        kargain_account_load::Loaded::Record(_) => {
+            let lamports = meta.lamports();
+            **meta.try_borrow_mut_lamports()? = 0;
+            **rent_recipient.try_borrow_mut_lamports()? = rent_recipient
+                .lamports()
+                .checked_add(lamports)
+                .ok_or(ProgramError::ArithmeticOverflow)?;
+            meta.try_borrow_mut_data()?.fill(0);
+            meta.assign(&system_program::ID);
+        }
     }
 
     generated::emit_kar_pro_pass_pro_pass_burned(holder);

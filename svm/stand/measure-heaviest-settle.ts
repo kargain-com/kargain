@@ -20,6 +20,7 @@ import {
   answerPdas,
   bindPassportProgram,
   buyHeadKeys,
+  buyWithLimitData,
   encU16,
   encU64,
   ensurePassportCommerceStack,
@@ -36,6 +37,7 @@ import {
   standRequestAirdropAndConfirm,
   confirmStandSentSignature,
 } from "./stand-tx-confirm.ts";
+import { associatedTokenAddress, createAssociatedTokenIx } from "./stand-ata.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.resolve(__dirname, "../lab/package.json"));
@@ -59,7 +61,7 @@ const FORM_MARGIN = 0;
 
 export type HeaviestSettleMeasure = {
   signature: string;
-  ixName: "Buy";
+  ixName: "BuyWithLimit";
   fixtureDescription: string;
   legacyWouldBe: number;
   versionedSize: number;
@@ -244,10 +246,10 @@ export async function runMeasureHeaviestSettle(opts?: {
 
   const ataRent = await getMinimumBalanceForRentExemptAccount(conn);
   const buyerAta = Keypair.generate();
-  const escrowAta = Keypair.generate();
-  const platformAta = Keypair.generate();
-  const agentAta = Keypair.generate();
-  const absentSellerAta = Keypair.generate().publicKey;
+  const escrowAta = associatedTokenAddress(escrowPb, mint.publicKey);
+  const platformAta = associatedTokenAddress(platform.publicKey, mint.publicKey);
+  const agentAta = associatedTokenAddress(agent.publicKey, mint.publicKey);
+  const absentSellerAta = associatedTokenAddress(seller.publicKey, mint.publicKey);
 
   const [platClaim] = pda(programId, [
     SEED.claim,
@@ -291,33 +293,12 @@ export async function runMeasureHeaviestSettle(opts?: {
         programId: TOKEN_PROGRAM_ID,
       }),
       createInitializeAccount3Instruction(buyerAta.publicKey, mint.publicKey, buyer.publicKey),
-      SystemProgram.createAccount({
-        fromPubkey: payer.publicKey,
-        newAccountPubkey: escrowAta.publicKey,
-        space: 165,
-        lamports: ataRent,
-        programId: TOKEN_PROGRAM_ID,
-      }),
-      createInitializeAccount3Instruction(escrowAta.publicKey, mint.publicKey, escrowPb),
+      createAssociatedTokenIx(payer.publicKey, escrowPb, mint.publicKey),
       createMintToInstruction(mint.publicKey, buyerAta.publicKey, payer.publicKey, Number(price)),
-      SystemProgram.createAccount({
-        fromPubkey: payer.publicKey,
-        newAccountPubkey: platformAta.publicKey,
-        space: 165,
-        lamports: ataRent,
-        programId: TOKEN_PROGRAM_ID,
-      }),
-      createInitializeAccount3Instruction(platformAta.publicKey, mint.publicKey, platform.publicKey),
-      SystemProgram.createAccount({
-        fromPubkey: payer.publicKey,
-        newAccountPubkey: agentAta.publicKey,
-        space: 165,
-        lamports: ataRent,
-        programId: TOKEN_PROGRAM_ID,
-      }),
-      createInitializeAccount3Instruction(agentAta.publicKey, mint.publicKey, agent.publicKey),
+      createAssociatedTokenIx(payer.publicKey, platform.publicKey, mint.publicKey),
+      createAssociatedTokenIx(payer.publicKey, agent.publicKey, mint.publicKey),
     ),
-    [payer, buyerAta, escrowAta, platformAta, agentAta],
+    [payer, buyerAta],
   );
 
   const buyIx = ix(
@@ -342,28 +323,28 @@ export async function runMeasureHeaviestSettle(opts?: {
         answerFunder: payer.publicKey,
       }),
       { pubkey: buyerAta.publicKey, isSigner: false, isWritable: true },
-      { pubkey: escrowAta.publicKey, isSigner: false, isWritable: true },
+      { pubkey: escrowAta, isSigner: false, isWritable: true },
       { pubkey: mint.publicKey, isSigner: false, isWritable: false },
       { pubkey: TOKEN_PROGRAM_ID, isSigner: false, isWritable: false },
-      { pubkey: platformAta.publicKey, isSigner: false, isWritable: true },
+      { pubkey: platformAta, isSigner: false, isWritable: true },
       { pubkey: platClaim, isSigner: false, isWritable: true },
       { pubkey: platClaimAta, isSigner: false, isWritable: true },
       { pubkey: absentSellerAta, isSigner: false, isWritable: true },
       { pubkey: sellClaim, isSigner: false, isWritable: true },
       { pubkey: sellClaimAta, isSigner: false, isWritable: true },
-      { pubkey: agentAta.publicKey, isSigner: false, isWritable: true },
+      { pubkey: agentAta, isSigner: false, isWritable: true },
       { pubkey: agentClaim, isSigner: false, isWritable: true },
       { pubkey: agentClaimAta, isSigner: false, isWritable: true },
     ],
-    Buffer.concat([Buffer.from([FP_IX.Buy]), tokenId]),
+    buyWithLimitData(tokenId, mint.publicKey.toBuffer(), price),
   );
   const alt = await sendIxWithAlt(conn, payer, buyIx, [buyer, payer]);
 
   return {
     signature: alt.signature,
-    ixName: "Buy",
+    ixName: "BuyWithLimit",
     fixtureDescription:
-      "kar-fixed-price Buy SPL agented Margin S=1000 p=250bps floor=700 (Core passport); seller ATA absent → ClaimRecorded + split + close",
+      "kar-fixed-price BuyWithLimit SPL agented Margin S=1000 p=250bps floor=700 (Core passport); seller ATA absent → ClaimRecorded + split + close",
     legacyWouldBe: alt.legacyWouldBe,
     versionedSize: alt.versionedSize,
     altNeeded: alt.legacyWouldBe > 1232,

@@ -24,5 +24,6 @@ kargain-encumbrance = { workspace = true }
 kargain-config-authority = { workspace = true }
 kargain-config-pda = { workspace = true }
 kargain-freeze-pda = { workspace = true }
+kargain-account-load = { workspace = true }
 kar-passport = { path = "../kar-passport", features = ["no-entrypoint"] }
 mock-endpoint = { path = "../mock-endpoint", features = ["no-entrypoint"] }

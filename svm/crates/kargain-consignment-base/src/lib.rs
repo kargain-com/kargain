@@ -244,37 +244,52 @@ impl ConsignmentRecord {
     }
 }
 
-/// Consignment liveness from account data — fail closed on undecodable records.
-///
-/// Empty → not live. Non-empty but undecodable → `InvalidAccountData` (never invent
-/// "not live" on a corrupt lot account).
-pub fn consignment_account_is_live(info: &AccountInfo) -> Result<bool, ProgramError> {
-    if info.data_is_empty() {
-        return Ok(false);
+/// Consignment liveness — nothing at the derived address is not live; a refusal
+/// is never mapped onto that answer.
+pub fn consignment_account_is_live(
+    program_id: &Pubkey,
+    info: &AccountInfo,
+    token_id: &[u8; 32],
+) -> Result<bool, ProgramError> {
+    let (expected, _) = consignment_pda(program_id, token_id);
+    match kargain_account_load::load_or_absent::<ConsignmentRecord>(
+        info,
+        program_id,
+        &expected,
+        &CONSIGNMENT_DISCRIMINATOR,
+        |c| &c.token_id == token_id,
+    )? {
+        kargain_account_load::Loaded::Nothing => Ok(false),
+        kargain_account_load::Loaded::Record(record) => Ok(record.is_live()),
     }
-    let data = info.try_borrow_data()?;
-    let record = ConsignmentRecord::try_from_slice(&data)
-        .map_err(|_| ProgramError::InvalidAccountData)?;
-    Ok(record.is_live())
 }
 
-/// Recall request flag from account data — fail closed on undecodable records.
-///
-/// Empty → not requested. Non-empty but undecodable → `InvalidAccountData` (never
-/// invent `requested_at == 0` on corrupt recall bytes).
-pub fn recall_account_requested_at(info: &AccountInfo) -> Result<u64, ProgramError> {
-    if info.data_is_empty() {
-        return Ok(0);
+/// Recall request time — nothing at the derived address is not requested.
+pub fn recall_account_requested_at(
+    program_id: &Pubkey,
+    info: &AccountInfo,
+    token_id: &[u8; 32],
+) -> Result<u64, ProgramError> {
+    let (expected, _) = recall_pda(program_id, token_id);
+    match kargain_account_load::load_or_absent::<RecallRecord>(
+        info,
+        program_id,
+        &expected,
+        &RECALL_DISCRIMINATOR,
+        |r| &r.token_id == token_id,
+    )? {
+        kargain_account_load::Loaded::Nothing => Ok(0),
+        kargain_account_load::Loaded::Record(record) => Ok(record.requested_at),
     }
-    let data = info.try_borrow_data()?;
-    let record = RecallRecord::try_from_slice(&data)
-        .map_err(|_| ProgramError::InvalidAccountData)?;
-    Ok(record.requested_at)
 }
 
 /// Whether a recall account records a non-zero `requested_at`.
-pub fn recall_account_is_requested(info: &AccountInfo) -> Result<bool, ProgramError> {
-    Ok(recall_account_requested_at(info)? != 0)
+pub fn recall_account_is_requested(
+    program_id: &Pubkey,
+    info: &AccountInfo,
+    token_id: &[u8; 32],
+) -> Result<bool, ProgramError> {
+    Ok(recall_account_requested_at(program_id, info, token_id)? != 0)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
@@ -1116,18 +1131,24 @@ mod tests {
 
     #[test]
     fn consignment_account_is_live_empty_is_false() {
-        let key = Pubkey::new_from_array(pk(9));
-        let owner = Pubkey::new_from_array(pk(1));
+        let program_id = Pubkey::new_from_array(pk(7));
+        let token_id = pk(2);
+        let (key, _) = consignment_pda(&program_id, &token_id);
+        let owner = solana_program::system_program::ID;
         let mut lamports = 0u64;
         let mut data: Vec<u8> = vec![];
         let info = AccountInfo::new(&key, false, false, &mut lamports, &mut data, &owner, false, 0);
-        assert_eq!(consignment_account_is_live(&info).unwrap(), false);
+        assert_eq!(
+            consignment_account_is_live(&program_id, &info, &token_id).unwrap(),
+            false
+        );
     }
 
     #[test]
     fn consignment_account_is_live_undecodable_is_invalid_account_data() {
-        let key = Pubkey::new_from_array(pk(9));
-        let owner = Pubkey::new_from_array(pk(1));
+        let program_id = Pubkey::new_from_array(pk(7));
+        let token_id = pk(2);
+        let (key, _) = consignment_pda(&program_id, &token_id);
         let mut lamports = 1u64;
         let mut data = vec![0xABu8; 16]; // non-empty, not a ConsignmentRecord
         // Old soft pattern would invent false; fail-closed refuses.
@@ -1135,41 +1156,68 @@ mod tests {
             .map(|c| c.is_live())
             .unwrap_or(false);
         assert!(!soft, "soft unwrap_or(false) invents not-live (red control)");
-        let info = AccountInfo::new(&key, false, false, &mut lamports, &mut data, &owner, false, 0);
+        let info = AccountInfo::new(
+            &key,
+            false,
+            false,
+            &mut lamports,
+            &mut data,
+            &program_id,
+            false,
+            0,
+        );
         assert_eq!(
-            consignment_account_is_live(&info).unwrap_err(),
+            consignment_account_is_live(&program_id, &info, &token_id).unwrap_err(),
             ProgramError::InvalidAccountData,
         );
     }
 
     #[test]
     fn recall_account_is_requested_empty_is_false() {
-        let key = Pubkey::new_from_array(pk(9));
-        let owner = Pubkey::new_from_array(pk(1));
+        let program_id = Pubkey::new_from_array(pk(7));
+        let token_id = pk(2);
+        let (key, _) = recall_pda(&program_id, &token_id);
+        let owner = solana_program::system_program::ID;
         let mut lamports = 0u64;
         let mut data: Vec<u8> = vec![];
         let info = AccountInfo::new(&key, false, false, &mut lamports, &mut data, &owner, false, 0);
-        assert_eq!(recall_account_is_requested(&info).unwrap(), false);
-        assert_eq!(recall_account_requested_at(&info).unwrap(), 0);
+        assert_eq!(
+            recall_account_is_requested(&program_id, &info, &token_id).unwrap(),
+            false
+        );
+        assert_eq!(
+            recall_account_requested_at(&program_id, &info, &token_id).unwrap(),
+            0
+        );
     }
 
     #[test]
     fn recall_account_is_requested_undecodable_is_invalid_account_data() {
-        let key = Pubkey::new_from_array(pk(9));
-        let owner = Pubkey::new_from_array(pk(1));
+        let program_id = Pubkey::new_from_array(pk(7));
+        let token_id = pk(2);
+        let (key, _) = recall_pda(&program_id, &token_id);
         let mut lamports = 1u64;
         let mut data = vec![0xABu8; 16]; // non-empty, not a RecallRecord
         let soft = RecallRecord::try_from_slice(&data)
             .map(|r| r.requested_at != 0)
             .unwrap_or(false);
         assert!(!soft, "soft unwrap_or(false) invents not-requested (red control)");
-        let info = AccountInfo::new(&key, false, false, &mut lamports, &mut data, &owner, false, 0);
+        let info = AccountInfo::new(
+            &key,
+            false,
+            false,
+            &mut lamports,
+            &mut data,
+            &program_id,
+            false,
+            0,
+        );
         assert_eq!(
-            recall_account_is_requested(&info).unwrap_err(),
+            recall_account_is_requested(&program_id, &info, &token_id).unwrap_err(),
             ProgramError::InvalidAccountData,
         );
         assert_eq!(
-            recall_account_requested_at(&info).unwrap_err(),
+            recall_account_requested_at(&program_id, &info, &token_id).unwrap_err(),
             ProgramError::InvalidAccountData,
         );
     }

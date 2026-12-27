@@ -1,6 +1,6 @@
 //! Native claim withdraw — asset `[0u8; 32]` mirrors EVM `address(0)`.
 
-use borsh::{BorshDeserialize, BorshSerialize};
+use borsh::BorshSerialize;
 use kargain_claimable_payouts::{
     claim_pda, withdraw_claim, withdraw_claim_prepare, ClaimAccount,
 };
@@ -44,10 +44,13 @@ pub fn withdraw_claim_ix(program_id: &Pubkey, accounts: &[AccountInfo]) -> Progr
         return Err(ProgramError::IncorrectProgramId);
     }
 
-    let mut claim = {
-        let data = claim_info.try_borrow_data()?;
-        ClaimAccount::try_from_slice(&data).map_err(|_| ProgramError::InvalidAccountData)?
-    };
+    let mut claim = kargain_account_load::load::<ClaimAccount>(
+        claim_info,
+        program_id,
+        &claim_key,
+        &kargain_claimable_payouts::CLAIM_ACCOUNT_DISCRIMINATOR,
+        |c| c.recipient == recipient.key.to_bytes() && c.mint == mint.to_bytes(),
+    )?;
 
     let amount = withdraw_claim_prepare(&claim).map_err(into_program_error)?;
 

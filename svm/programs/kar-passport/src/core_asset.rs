@@ -1,7 +1,6 @@
 //! Metaplex Core helpers — live-asset predicate + CPI builders (lab pattern).
 
 use mpl_core::{
-    accounts::BaseAssetV1,
     instructions::{
         BurnV1CpiBuilder, CreateV1CpiBuilder, TransferV1CpiBuilder, UpdatePluginV1CpiBuilder,
         UpdateV1CpiBuilder,
@@ -20,21 +19,11 @@ use crate::seeds::ASSET_SEED;
 pub use kargain_passport_asset::is_live_core_asset;
 
 pub fn read_uri(asset: &AccountInfo) -> Result<String, ProgramError> {
-    if !is_live_core_asset(asset) {
-        return Err(ProgramError::UninitializedAccount);
-    }
-    let data = asset.try_borrow_data()?;
-    let base = BaseAssetV1::from_bytes(&data).map_err(|_| ProgramError::InvalidAccountData)?;
-    Ok(base.uri)
+    kargain_account_load::core_asset_uri(asset)
 }
 
 pub fn read_owner(asset: &AccountInfo) -> Result<Pubkey, ProgramError> {
-    if !is_live_core_asset(asset) {
-        return Err(ProgramError::UninitializedAccount);
-    }
-    let data = asset.try_borrow_data()?;
-    let base = BaseAssetV1::from_bytes(&data).map_err(|_| ProgramError::InvalidAccountData)?;
-    Ok(base.owner)
+    kargain_account_load::core_asset_owner(asset).map_err(|_| ProgramError::UninitializedAccount)
 }
 
 /// Create Core asset at passport asset PDA + PermanentFreeze (authority = gateway freeze PDA).
@@ -42,7 +31,6 @@ pub fn read_owner(asset: &AccountInfo) -> Result<Pubkey, ProgramError> {
 /// Core `CreateV1` requires the update-authority account to sign when set — that is the
 /// passport config PDA, so we `invoke_signed` with both asset and config seeds.
 pub fn create_asset_with_freeze<'info>(
-    program_id: &Pubkey,
     asset: &AccountInfo<'info>,
     payer: &AccountInfo<'info>,
     owner: &AccountInfo<'info>,
@@ -53,6 +41,7 @@ pub fn create_asset_with_freeze<'info>(
     token_id: &[u8; 32],
     uri: String,
     frozen: bool,
+    asset_key: &Pubkey,
     asset_bump: u8,
     config_bump: u8,
 ) -> ProgramResult {
@@ -62,10 +51,8 @@ pub fn create_asset_with_freeze<'info>(
     if system.key != &system_program::ID {
         return Err(ProgramError::IncorrectProgramId);
     }
-    let (expected, _) = crate::seeds::asset_pda(program_id, token_id);
-    if asset.key != &expected {
-        return Err(ProgramError::InvalidSeeds);
-    }
+    let asset_seeds: &[&[u8]] = &[ASSET_SEED, token_id, &[asset_bump]];
+    kargain_account_load::prepare_core_create(asset, asset_key, payer, system, asset_seeds)?;
 
     let plugins = vec![PluginAuthorityPair {
         plugin: Plugin::PermanentFreezeDelegate(PermanentFreezeDelegate { frozen }),
@@ -74,7 +61,6 @@ pub fn create_asset_with_freeze<'info>(
         }),
     }];
 
-    let asset_seeds: &[&[u8]] = &[ASSET_SEED, token_id, &[asset_bump]];
     let config_seeds: &[&[u8]] = &[crate::seeds::CONFIG_SEED, &[config_bump]];
     CreateV1CpiBuilder::new(core_program)
         .asset(asset)
