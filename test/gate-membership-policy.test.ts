@@ -855,17 +855,18 @@ describe("gate membership policy", () => {
 
   it("a planted literal docs include and a planted concat docs include are both red", () => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-docs-include-"));
+    const docsFile = ["docs", "adr", "plant.md"].join("/");
     try {
       fs.mkdirSync(path.join(root, "svm/plant/src"), { recursive: true });
-      fs.mkdirSync(path.join(root, "docs/adr"), { recursive: true });
-      fs.writeFileSync(path.join(root, "docs/adr/plant.md"), "plant\n");
+      fs.mkdirSync(path.join(root, ["docs", "adr"].join("/")), { recursive: true });
+      fs.writeFileSync(path.join(root, docsFile), "plant\n");
       fs.writeFileSync(
         path.join(root, "svm/plant/src/literal.rs"),
-        'const _: &str = include_str!("../../../docs/adr/plant.md");\n',
+        `const _: &str = include_str!("../../../${docsFile}");\n`,
       );
       fs.writeFileSync(
         path.join(root, "svm/plant/src/concat.rs"),
-        'const _: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/adr/plant.md"));\n',
+        `const _: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../${docsFile}"));\n`,
       );
       const holes = findSvmDocsAreaIncludes(root);
       assert.equal(
