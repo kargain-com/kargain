@@ -6,10 +6,13 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { synthesizeElf64WithEFlags } from "../scripts/lib/svm-deploy-artifact.ts";
+import { programBinaryDigest } from "../scripts/lib/svm-program-binary-identity.ts";
 import { createDirectoryPreviousStore } from "../scripts/lib/svm-six-program-upgrade-store.ts";
 import {
   assertSixProgramOrder,
   assertUpgradeProgramOrder,
+  inspectUpgradeOperation,
   resolveUpgradeProgramList,
   rollbackSixProgramUpgrade,
   runSixProgramUpgrade,
@@ -19,6 +22,13 @@ import {
   type UpgradeChain,
   type UpgradeProgramSnapshot,
 } from "../scripts/lib/svm-six-program-upgrade.ts";
+
+const OLD_ELF = synthesizeElf64WithEFlags(0x1);
+const NEW_ELF = synthesizeElf64WithEFlags(0x3);
+const NEXT_ELF = synthesizeElf64WithEFlags(0x2);
+const OLD_DIGEST = programBinaryDigest(OLD_ELF).digest;
+const NEW_DIGEST = programBinaryDigest(NEW_ELF).digest;
+const NEXT_DIGEST = programBinaryDigest(NEXT_ELF).digest;
 
 const ROOT = join(fileURLToPath(import.meta.url), "../..");
 const SIM = join(ROOT, "test/svm-six-program-upgrade-sim.ts");
@@ -52,31 +62,47 @@ function memoryStore(): PreviousBinaryStore & {
 function simulatedChain(opts?: {
   failOn?: SixProgramKey;
   skipCheck?: SixProgramKey;
-}): UpgradeChain & { programs: Map<SixProgramKey, UpgradeProgramSnapshot>; upgrades: string[] } {
+  shippingDigest?: string;
+  shippingElf?: Uint8Array;
+}): UpgradeChain & {
+  programs: Map<SixProgramKey, UpgradeProgramSnapshot>;
+  records: Map<SixProgramKey, string | null>;
+  upgrades: string[];
+  shippingDigestValue: string;
+  shippingElf: Uint8Array;
+} {
   const programs = new Map<SixProgramKey, UpgradeProgramSnapshot>();
+  const records = new Map<SixProgramKey, string | null>();
   for (const key of SIX_PROGRAM_ORDER) {
     programs.set(key, {
       programId: `id-${key}`,
-      digest: `old-${key}`,
+      digest: OLD_DIGEST,
       capacityBytes: 1000,
-      previousElf: Uint8Array.from([1, 2, 3]),
+      previousElf: Uint8Array.from(OLD_ELF),
     });
+    records.set(key, OLD_DIGEST);
   }
   const upgrades: string[] = [];
-  return {
+  const chain = {
     programs,
+    records,
     upgrades,
-    async snapshot(key) {
+    shippingDigestValue: opts?.shippingDigest ?? NEW_DIGEST,
+    shippingElf: opts?.shippingElf ?? NEW_ELF,
+    async snapshot(key: SixProgramKey) {
       const row = programs.get(key)!;
       return { ...row, previousElf: Uint8Array.from(row.previousElf) };
     },
-    async shippingDigest(key) {
-      return `new-${key}`;
+    async shippingDigest() {
+      return chain.shippingDigestValue;
     },
     async shippingBytes() {
-      return 800;
+      return chain.shippingElf.byteLength;
     },
-    async upgrade(key) {
+    async recordDigest(key: SixProgramKey) {
+      return records.get(key) ?? null;
+    },
+    async upgrade(key: SixProgramKey) {
       upgrades.push(key);
       if (opts?.failOn === key) {
         throw new Error(`planted fail ${key}`);
@@ -85,15 +111,16 @@ function simulatedChain(opts?: {
       if (opts?.skipCheck === key) {
         return;
       }
-      row.digest = `new-${key}`;
-      row.previousElf = Uint8Array.from([9, 9, 9]);
+      row.digest = chain.shippingDigestValue;
+      row.previousElf = Uint8Array.from(chain.shippingElf);
     },
-    async rollback(key, previousElf) {
+    async rollback(key: SixProgramKey, previousElf: Uint8Array) {
       const row = programs.get(key)!;
-      row.digest = `old-${key}`;
+      row.digest = programBinaryDigest(previousElf).digest;
       row.previousElf = Uint8Array.from(previousElf);
     },
   };
+  return chain;
 }
 
 function seedSim(dir: string): void {
@@ -101,9 +128,9 @@ function seedSim(dir: string): void {
   for (const key of SIX_PROGRAM_ORDER) {
     programs[key] = {
       programId: `id-${key}`,
-      digest: `old-${key}`,
+      digest: OLD_DIGEST,
       capacityBytes: 1000,
-      previousElf: [1, 2, 3],
+      previousElf: [...OLD_ELF],
     };
   }
   writeFileSync(join(dir, "chain.json"), `${JSON.stringify({ programs }, null, 2)}\n`);
@@ -146,7 +173,7 @@ describe("svm-six-program-upgrade", () => {
     const result = await runSixProgramUpgrade({ chain, store, programs });
     assert.equal(result.completed, true);
     assert.deepEqual(chain.upgrades, ["kar_pro_pass", "kar_passport"]);
-    assert.equal(chain.programs.get("kar_pro_staking")!.digest, "old-kar_pro_staking");
+    assert.equal(chain.programs.get("kar_pro_staking")!.digest, OLD_DIGEST);
   });
 
   it("stop after each change, rerun learns already-upgraded programs from chain", async () => {
@@ -159,7 +186,7 @@ describe("svm-six-program-upgrade", () => {
         stopAfter: key,
       });
       assert.equal(stopped.completed, false);
-      assert.equal(chain.programs.get(key)!.digest, `new-${key}`);
+      assert.equal(chain.programs.get(key)!.digest, NEW_DIGEST);
     }
     chain.upgrades.length = 0;
     const resumed = await runSixProgramUpgrade({ chain, store });
@@ -178,10 +205,10 @@ describe("svm-six-program-upgrade", () => {
       () => runSixProgramUpgrade({ chain, store }),
       /planted fail kar_passport/,
     );
-    assert.equal(chain.programs.get("kar_pro_pass")!.digest, "old-kar_pro_pass");
-    assert.equal(chain.programs.get("kar_pro_staking")!.digest, "old-kar_pro_staking");
-    assert.equal(chain.programs.get("kar_passport")!.digest, "old-kar_passport");
-    assert.equal(chain.programs.get("kar_gateway")!.digest, "old-kar_gateway");
+    assert.equal(chain.programs.get("kar_pro_pass")!.digest, OLD_DIGEST);
+    assert.equal(chain.programs.get("kar_pro_staking")!.digest, OLD_DIGEST);
+    assert.equal(chain.programs.get("kar_passport")!.digest, OLD_DIGEST);
+    assert.equal(chain.programs.get("kar_gateway")!.digest, OLD_DIGEST);
   });
 
   it("explicit rollback restores previous ELFs in reverse order", async () => {
@@ -194,7 +221,7 @@ describe("svm-six-program-upgrade", () => {
       [...SIX_PROGRAM_ORDER].reverse(),
     );
     for (const key of SIX_PROGRAM_ORDER) {
-      assert.equal(chain.programs.get(key)!.digest, `old-${key}`);
+      assert.equal(chain.programs.get(key)!.digest, OLD_DIGEST);
     }
   });
 
@@ -231,9 +258,9 @@ describe("svm-six-program-upgrade", () => {
         const digest = chain.programs.get(done)!.digest;
         if (evidence.has(done)) {
           assert.equal(evidence.get(done), digest);
-          assert.equal(digest, `new-${done}`);
+          assert.equal(digest, NEW_DIGEST);
         } else {
-          assert.equal(digest, `old-${done}`);
+          assert.equal(digest, OLD_DIGEST);
         }
       }
     }
@@ -283,7 +310,7 @@ describe("svm-six-program-upgrade", () => {
       stopAfter: "kar_pro_pass",
     });
     const first = store.saved!.get("kar_pro_pass")!.digest;
-    assert.equal(first, "old-kar_pro_pass");
+    assert.equal(first, OLD_DIGEST);
     await assert.rejects(
       () =>
         store.saveOnce(
@@ -292,9 +319,9 @@ describe("svm-six-program-upgrade", () => {
               "kar_pro_pass",
               {
                 programId: "id-kar_pro_pass",
-                digest: "new-kar_pro_pass",
+                digest: NEW_DIGEST,
                 capacityBytes: 1000,
-                previousElf: Uint8Array.from([9, 9, 9]),
+                previousElf: Uint8Array.from(NEW_ELF),
               },
             ],
           ]),
@@ -302,7 +329,7 @@ describe("svm-six-program-upgrade", () => {
       /already saved/,
     );
     await runSixProgramUpgrade({ chain, store });
-    assert.equal(store.saved!.get("kar_pro_pass")!.digest, "old-kar_pro_pass");
+    assert.equal(store.saved!.get("kar_pro_pass")!.digest, OLD_DIGEST);
     assert.equal(store.writes, 1);
   });
 
@@ -326,22 +353,22 @@ describe("svm-six-program-upgrade", () => {
     const stopped = runSim([...common, "--stop-after", "kar_pro_pass"]);
     assert.equal(stopped.status, 0, stopped.stderr);
     let chain = readJson(join(chainDir, "chain.json"));
-    assert.equal(chain.programs.kar_pro_pass!.digest, "new-kar_pro_pass");
-    assert.equal(chain.programs.kar_pro_staking!.digest, "old-kar_pro_staking");
+    assert.equal(chain.programs.kar_pro_pass!.digest, NEW_DIGEST);
+    assert.equal(chain.programs.kar_pro_staking!.digest, OLD_DIGEST);
     const saved = readJson(join(savedDir, "index.json"));
-    assert.equal(saved.programs.kar_pro_pass!.digest, "old-kar_pro_pass");
+    assert.equal(saved.programs.kar_pro_pass!.digest, OLD_DIGEST);
 
     const crashed = runSim([...common, "--crash-before-evidence", "--stop-after", "kar_pro_staking"]);
     assert.notEqual(crashed.status, 0);
     chain = readJson(join(chainDir, "chain.json"));
-    assert.equal(chain.programs.kar_pro_staking!.digest, "new-kar_pro_staking");
+    assert.equal(chain.programs.kar_pro_staking!.digest, NEW_DIGEST);
 
     const resumed = runSim([...common, "--stop-after", "kar_passport"]);
     assert.equal(resumed.status, 0, resumed.stderr);
     const evidenceAfter = readJson(evidence);
     chain = readJson(join(chainDir, "chain.json"));
     for (const key of ["kar_pro_pass", "kar_pro_staking", "kar_passport"] as const) {
-      assert.equal(chain.programs[key]!.digest, `new-${key}`);
+      assert.equal(chain.programs[key]!.digest, NEW_DIGEST);
       assert.equal(evidenceAfter.programs[key]!.digest, chain.programs[key]!.digest);
     }
 
@@ -350,7 +377,7 @@ describe("svm-six-program-upgrade", () => {
     chain = readJson(join(chainDir, "chain.json"));
     const evidenceFailed = readJson(evidence);
     for (const key of SIX_PROGRAM_ORDER) {
-      assert.equal(chain.programs[key]!.digest, `old-${key}`, `${key} rolled back`);
+      assert.equal(chain.programs[key]!.digest, OLD_DIGEST, `${key} rolled back`);
       assert.equal(
         evidenceFailed.programs[key]!.digest,
         chain.programs[key]!.digest,
@@ -365,11 +392,11 @@ describe("svm-six-program-upgrade", () => {
     chain = readJson(join(chainDir, "chain.json"));
     const evidenceRolled = readJson(evidence);
     for (const key of SIX_PROGRAM_ORDER) {
-      assert.equal(chain.programs[key]!.digest, `old-${key}`);
-      assert.equal(evidenceRolled.programs[key]!.digest, `old-${key}`);
+      assert.equal(chain.programs[key]!.digest, OLD_DIGEST);
+      assert.equal(evidenceRolled.programs[key]!.digest, OLD_DIGEST);
     }
     const savedAfter = readJson(join(savedDir, "index.json"));
-    assert.equal(savedAfter.programs.kar_passport!.digest, "old-kar_passport");
+    assert.equal(savedAfter.programs.kar_passport!.digest, OLD_DIGEST);
   });
 
   it("directory store refuses a second save", async () => {
@@ -379,14 +406,69 @@ describe("svm-six-program-upgrade", () => {
     for (const key of SIX_PROGRAM_ORDER) {
       previous.set(key, {
         programId: `id-${key}`,
-        digest: `old-${key}`,
+        digest: OLD_DIGEST,
         capacityBytes: 1000,
-        previousElf: Uint8Array.from([1, 2, 3]),
+        previousElf: Uint8Array.from(OLD_ELF),
       });
     }
     await store.saveOnce(previous);
     await assert.rejects(() => store.saveOnce(previous), /already saved/);
     const loaded = await store.load();
-    assert.equal(loaded!.get("kar_passport")!.digest, "old-kar_passport");
+    assert.equal(loaded!.get("kar_passport")!.digest, OLD_DIGEST);
+  });
+
+  it("a later shipping binary in the same previous-dir is refused", async () => {
+    const chain = simulatedChain();
+    const store = memoryStore();
+    await runSixProgramUpgrade({ chain, store });
+    chain.shippingDigestValue = NEXT_DIGEST;
+    chain.shippingElf = NEXT_ELF;
+    await assert.rejects(
+      () => runSixProgramUpgrade({ chain, store }),
+      /neither the saved previous nor the new binary/,
+    );
+    assert.equal(chain.programs.get("kar_pro_pass")!.digest, NEW_DIGEST);
+    assert.equal(store.saved!.get("kar_pro_pass")!.digest, OLD_DIGEST);
+  });
+
+  it("unchanged programs whose record matches are skipped and kept out of the saved set", async () => {
+    const chain = simulatedChain();
+    for (const key of SIX_PROGRAM_ORDER) {
+      if (key === "kar_passport") continue;
+      chain.programs.get(key)!.digest = NEW_DIGEST;
+      chain.programs.get(key)!.previousElf = Uint8Array.from(NEW_ELF);
+      chain.records.set(key, NEW_DIGEST);
+    }
+    const store = memoryStore();
+    const inspected = await inspectUpgradeOperation({
+      chain,
+      store,
+      programs: SIX_PROGRAM_ORDER,
+    });
+    assert.deepEqual(
+      inspected.plans.filter((p) => p.skip).map((p) => p.key),
+      SIX_PROGRAM_ORDER.filter((k) => k !== "kar_passport"),
+    );
+    assert.deepEqual([...inspected.toSave.keys()], ["kar_passport"]);
+    const result = await runSixProgramUpgrade({ chain, store });
+    assert.equal(result.completed, true);
+    assert.deepEqual(chain.upgrades, ["kar_passport"]);
+    assert.deepEqual([...store.saved!.keys()], ["kar_passport"]);
+  });
+
+  it("chain already new and record stale with no saved previous is refused", async () => {
+    const chain = simulatedChain();
+    chain.programs.get("kar_passport")!.digest = NEW_DIGEST;
+    chain.programs.get("kar_passport")!.previousElf = Uint8Array.from(NEW_ELF);
+    chain.records.set("kar_passport", OLD_DIGEST);
+    await assert.rejects(
+      () =>
+        inspectUpgradeOperation({
+          chain,
+          store: memoryStore(),
+          programs: SIX_PROGRAM_ORDER,
+        }),
+      /kar_passport previous binary is lost/,
+    );
   });
 });

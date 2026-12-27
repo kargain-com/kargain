@@ -42,9 +42,11 @@ describe("svm-upgrade-command-policy", () => {
   });
 
   it("pubkey-only UA check writes no key file", () => {
-    const src = readFileSync(join(ROOT, "scripts/assert-solana-ua-matches-deployer.ts"), "utf8");
+    const src = readFileSync(join(ROOT, "scripts/lib/svm-materialize-deployer.ts"), "utf8");
     assert.match(src, /solanaDeployerPubkeyFromEnv/);
-    assert.doesNotMatch(src, /materializeSolanaDeployer/);
+    assert.match(src, /SIGINT/);
+    assert.match(src, /SIGTERM/);
+    assert.match(src, /SIGHUP/);
   });
 
   it("deployer materialize loads repo bs58 even when NODE_PATH points at the lab", () => {

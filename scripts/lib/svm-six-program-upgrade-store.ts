@@ -1,11 +1,13 @@
 /**
  * Durable previous-binary store for ADR 0026 §f. Saved once, outside temporary
- * folders. A later run never replaces the files.
+ * folders. A later run never replaces the files. Identity of each saved binary
+ * is recomputed from the stored ELF image.
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { programBinaryDigest } from "./svm-program-binary-identity.ts";
 import {
   isSixProgramKey,
   type PreviousBinaryStore,
@@ -41,14 +43,18 @@ export function createDirectoryPreviousStore(dir: string): PreviousBinaryStore {
           throw new Error(`svm-six-program-upgrade-store: unknown key ${rawKey}`);
         }
         const elf = readFileSync(elfPath(rawKey));
-        if (elf.byteLength !== row.soBytes) {
+        const measured = programBinaryDigest(elf);
+        if (measured.bytes !== row.soBytes) {
           throw new Error(`svm-six-program-upgrade-store: ${rawKey} saved length changed`);
+        }
+        if (measured.digest !== row.digest) {
+          throw new Error(`svm-six-program-upgrade-store: ${rawKey} saved digest changed`);
         }
         out.set(rawKey, {
           programId: row.programId,
-          digest: row.digest,
+          digest: measured.digest,
           capacityBytes: row.capacityBytes,
-          previousElf: Uint8Array.from(elf),
+          previousElf: Uint8Array.from(measured.image),
         });
       }
       return out;
@@ -60,12 +66,13 @@ export function createDirectoryPreviousStore(dir: string): PreviousBinaryStore {
       mkdirSync(dir, { recursive: true });
       const programs: Record<string, IndexRow> = {};
       for (const [key, row] of previous.entries()) {
-        writeFileSync(elfPath(key), row.previousElf);
+        const measured = programBinaryDigest(row.previousElf);
+        writeFileSync(elfPath(key), measured.image);
         programs[key] = {
           programId: row.programId,
-          digest: row.digest,
+          digest: measured.digest,
           capacityBytes: row.capacityBytes,
-          soBytes: row.previousElf.byteLength,
+          soBytes: measured.bytes,
         };
       }
       writeFileSync(indexPath, `${JSON.stringify({ programs }, null, 2)}\n`);

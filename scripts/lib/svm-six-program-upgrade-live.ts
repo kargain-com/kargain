@@ -3,14 +3,14 @@
  * work directory, upgrades with --no-auto-extend. Keypair files are loaded for
  * signing and never printed. Previous binaries are not stored here.
  * Every Solana CLI call passes -u and --keypair; the default CLI key is unused.
+ * Binary identity comes from the dumped ELF image, not from deploy-v3 size.
  */
 
-import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { artifactDigestFromSo } from "./svm-devnet-evidence-write.ts";
+import { programBinaryDigest } from "./svm-program-binary-identity.ts";
+import { runSolanaCli } from "./svm-solana-cli.ts";
 import { parseProgramDataCapacityBytes } from "./svm-upgrade-in-place-assert.ts";
 import type {
   SixProgramKey,
@@ -21,29 +21,25 @@ import type {
 export type LiveUpgradeProgram = {
   key: SixProgramKey;
   programId: string;
-  soPath: string;
+  soPath?: string;
 };
 
-function runSolana(args: string[]): { status: number; stdout: string; stderr: string } {
-  const r = spawnSync("solana", args, { encoding: "utf8", env: process.env });
-  if (r.error) {
+async function runSolana(args: string[]): Promise<{ status: number; stdout: string; stderr: string }> {
+  try {
+    return await runSolanaCli(args);
+  } catch (err) {
     throw new Error(
-      `svm-six-program-upgrade-live: solana cannot start (${r.error.message})`,
+      `svm-six-program-upgrade-live: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  return { status: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
-function sha256Leading(bytes: Buffer, soBytes: number): string {
-  return createHash("sha256").update(bytes.subarray(0, soBytes)).digest("hex");
-}
-
-export function closeUpgradeBuffers(args: {
+export async function closeUpgradeBuffers(args: {
   rpc: string;
   deployerKp: string;
   recipient: string;
-}): void {
-  const closed = runSolana([
+}): Promise<void> {
+  const closed = await runSolana([
     "program",
     "close",
     "--buffers",
@@ -69,6 +65,7 @@ export function createLiveUpgradeChain(args: {
   deployerKp: string;
   programs: readonly LiveUpgradeProgram[];
   workDir: string;
+  recordDigest: (key: SixProgramKey) => string | null;
 }): UpgradeChain & { dumpDir: string } {
   const byKey = new Map(args.programs.map((p) => [p.key, p]));
   const dumpDir = args.workDir;
@@ -82,8 +79,16 @@ export function createLiveUpgradeChain(args: {
     return row;
   }
 
+  function shippingPath(key: SixProgramKey): string {
+    const path = program(key).soPath;
+    if (path == null || path.trim() === "") {
+      throw new Error(`svm-six-program-upgrade-live: shipping artifact missing for ${key}`);
+    }
+    return path;
+  }
+
   async function dumpElf(programId: string, dest: string): Promise<Buffer> {
-    const dump = runSolana([
+    const dump = await runSolana([
       "program",
       "dump",
       programId,
@@ -103,8 +108,7 @@ export function createLiveUpgradeChain(args: {
     dumpDir,
     async snapshot(key) {
       const row = program(key);
-      const shipping = artifactDigestFromSo(row.soPath);
-      const show = runSolana([
+      const show = await runSolana([
         "program",
         "show",
         row.programId,
@@ -121,29 +125,29 @@ export function createLiveUpgradeChain(args: {
       }
       const dest = join(dumpDir, `${key}.so`);
       const dumped = await dumpElf(row.programId, dest);
-      const digest =
-        dumped.byteLength >= shipping.soBytes
-          ? sha256Leading(dumped, shipping.soBytes)
-          : createHash("sha256").update(dumped).digest("hex");
+      const measured = programBinaryDigest(dumped);
       return {
         programId: row.programId,
-        digest,
+        digest: measured.digest,
         capacityBytes: parseProgramDataCapacityBytes(`${show.stdout}\n${show.stderr}`),
-        previousElf: dumped,
+        previousElf: Uint8Array.from(measured.image),
       } satisfies UpgradeProgramSnapshot;
     },
     async shippingDigest(key) {
-      return artifactDigestFromSo(program(key).soPath).soSha256;
+      return programBinaryDigest(readFileSync(shippingPath(key))).digest;
     },
     async shippingBytes(key) {
-      return artifactDigestFromSo(program(key).soPath).soBytes;
+      return programBinaryDigest(readFileSync(shippingPath(key))).bytes;
+    },
+    async recordDigest(key) {
+      return args.recordDigest(key);
     },
     async upgrade(key) {
       const row = program(key);
-      const deploy = runSolana([
+      const deploy = await runSolana([
         "program",
         "deploy",
-        row.soPath,
+        shippingPath(key),
         "--program-id",
         row.programId,
         "--upgrade-authority",
@@ -161,10 +165,8 @@ export function createLiveUpgradeChain(args: {
     async rollback(key, previousElf) {
       const row = program(key);
       const dest = join(dumpDir, `${key}-rollback.so`);
-      let end = previousElf.byteLength;
-      while (end > 0 && previousElf[end - 1] === 0) end -= 1;
-      writeFileSync(dest, previousElf.subarray(0, end));
-      const deploy = runSolana([
+      writeFileSync(dest, previousElf);
+      const deploy = await runSolana([
         "program",
         "deploy",
         dest,

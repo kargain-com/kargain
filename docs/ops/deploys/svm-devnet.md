@@ -28,18 +28,16 @@ key uses `solanaDeployerPubkeyFromEnv` and writes no file.
 
 ## First deploy of a new network
 
-A new network is a commercial-registry change. After the six program accounts
-exist under the ids the registry will carry:
+A new network is a commercial-registry change. The first deployment of the
+program accounts has no command yet.
 
-1. Build shipping artifacts: `pnpm svm:build-artifacts -- --purpose upgradeable_ship`
-2. Deploy each ELF with the upgradeable loader, `--upgrade-authority` and
-   `--keypair` set to the deployer, `-u` set to the cluster RPC. Do not change
-   the global Solana CLI config.
-3. `pnpm svm:init -- --rpc <url>` — passport and gateway
-4. `pnpm svm:s5-init -- --rpc <url>` — staking, pass, passport staking bind
-5. `pnpm svm:init-modes -- --rpc <url>` — both sale programs
-6. `pnpm svm:bind-modes -- --eid 40168 --rpc <url> --live` — passport binding
-7. `pnpm svm:pathway-init` — bridge pathway
+After the six program accounts exist under the ids the registry will carry:
+
+1. `pnpm svm:init -- --rpc <url>` — passport and gateway
+2. `pnpm svm:s5-init -- --rpc <url>` — staking, pass, passport staking bind
+3. `pnpm svm:init-modes -- --rpc <url>` — both sale programs
+4. `pnpm svm:bind-modes -- --eid 40168 --rpc <url> --live` — passport binding
+5. `pnpm svm:pathway-init` — bridge pathway
 
 An existing commercial id is upgraded only by [`svm-six-program-upgrade.md`](./svm-six-program-upgrade.md).
 

@@ -8,12 +8,13 @@ export PATH="${HOME}/.local/share/solana/install/active_release/bin:${HOME}/.car
 
 RPC="${SVM_STAND_RPC:-http://127.0.0.1:8899}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/kargain-svm-upgrade-proof.XXXXXX")"
+export TMPDIR="$WORK/tmp"
 LEDGER="$WORK/ledger"
 EVIDENCE_DIR="$WORK/evidence"
 PREV_GENESIS="$WORK/genesis-prev"
 SHIP_BAK="$WORK/ship-bak"
 DUMP="$WORK/dump"
-mkdir -p "$EVIDENCE_DIR" "$PREV_GENESIS" "$SHIP_BAK" "$DUMP"
+mkdir -p "$TMPDIR" "$EVIDENCE_DIR" "$PREV_GENESIS" "$SHIP_BAK" "$DUMP"
 EVIDENCE="$EVIDENCE_DIR/svm-40168.json"
 VAL_PID=""
 
@@ -28,6 +29,12 @@ cleanup() {
     kill "$VAL_PID" 2>/dev/null || true
     wait "$VAL_PID" 2>/dev/null || true
   fi
+  if [[ -f "$SHIP_BAK/kar_ascending.so" ]]; then
+    cp "$SHIP_BAK/kar_ascending.so" svm/target/deploy-v3/kar_ascending.so
+  fi
+  if [[ -f "$SHIP_BAK/deploy-artifact.manifest.json" ]]; then
+    cp "$SHIP_BAK/deploy-artifact.manifest.json" svm/target/deploy-v3/deploy-artifact.manifest.json
+  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT INT TERM
@@ -38,6 +45,7 @@ pnpm svm:build-artifacts -- --purpose upgradeable_ship
 for stem in kar_pro_pass kar_pro_staking kar_passport kar_gateway kar_fixed_price kar_ascending; do
   cp "svm/target/deploy-v3/${stem}.so" "$SHIP_BAK/${stem}.so"
 done
+cp svm/target/deploy-v3/deploy-artifact.manifest.json "$SHIP_BAK/deploy-artifact.manifest.json"
 
 echo "==> RED: no Agave folder on PATH"
 set +e
@@ -128,6 +136,36 @@ buffers_text() {
 assert_record() {
   dump_chain
   pnpm exec tsx svm/stand/upgrade-proof-record.ts equals-chain --evidence "$EVIDENCE" --dump-dir "$DUMP"
+}
+
+assert_previous_binaries() {
+  dump_chain
+  python3 - "$PREV_GENESIS" "$DUMP" <<'PY'
+import hashlib, pathlib, sys
+prev, dump = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+stems = [
+  "kar_pro_pass", "kar_pro_staking", "kar_passport",
+  "kar_gateway", "kar_fixed_price", "kar_ascending",
+]
+for stem in stems:
+    prev_b = (prev / f"{stem}.so").read_bytes()
+    dump_b = (dump / f"{stem}.so").read_bytes()
+    if dump_b[:len(prev_b)] != prev_b or any(b != 0 for b in dump_b[len(prev_b):]):
+        raise SystemExit(f"{stem} is not the previous binary")
+    print(f"{stem} previous {hashlib.sha256(prev_b).hexdigest()}")
+PY
+}
+
+assert_no_key_folder() {
+  if compgen -G "$TMPDIR/kargain-svm-deploy-*" > /dev/null; then
+    echo "ERROR: deployer key folder left under $TMPDIR:" >&2
+    ls -ld "$TMPDIR"/kargain-svm-deploy-* >&2
+    exit 1
+  fi
+}
+
+upgrade_node_pid() {
+  pgrep -f "scripts/svm-upgrade-in-place.ts" | head -n 1 || true
 }
 
 seed_evidence() {
@@ -230,7 +268,6 @@ if [[ "$saw_buffer" -eq 1 ]]; then
   echo "    red ok: buffer left by in-flight run"
   kill -9 "$UP_PID" 2>/dev/null || true
   wait "$UP_PID" 2>/dev/null || true
-  rm -rf "${TMPDIR:-/tmp}"/kargain-svm-deploy-*
 else
   wait "$UP_PID" 2>/dev/null || true
   echo "ERROR: killed-run proof never observed an upload buffer" >&2
@@ -294,6 +331,12 @@ if [[ "$FAIL_RC" -eq 0 ]]; then
   cat "$WORK/fail.log" >&2
   exit 1
 fi
+if grep -q "rollback failed" "$WORK/fail.log"; then
+  echo "ERROR: automatic rollback reported rollback failed" >&2
+  cat "$WORK/fail.log" >&2
+  exit 1
+fi
+assert_previous_binaries
 assert_record
 echo "    automatic rollback ok"
 
@@ -303,7 +346,160 @@ solana airdrop 100 "$AUTH" -u "$RPC" --keypair "$WORK/deployer.json" >/dev/null
 seed_evidence
 run_upgrade "$WORK/prev-rb" | filter_cli
 run_upgrade "$WORK/prev-rb" --rollback | filter_cli
+assert_previous_binaries
 assert_record
 echo "    rollback command ok"
+
+echo "==> rollback after a later artifact of another size"
+start_validator
+solana airdrop 100 "$AUTH" -u "$RPC" --keypair "$WORK/deployer.json" >/dev/null
+seed_evidence
+run_upgrade "$WORK/prev-size" | filter_cli
+python3 - <<'PY' svm/target/deploy-v3/kar_ascending.so svm/target/deploy-v3/deploy-artifact.manifest.json
+import hashlib, json, pathlib, sys
+so, man = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+b = so.read_bytes()[:-1]
+so.write_bytes(b)
+doc = json.loads(man.read_text())
+for row in doc["programs"]:
+    if row["stem"] == "kar_ascending":
+        row["sha256"] = hashlib.sha256(b).hexdigest()
+        row["bytes"] = len(b)
+man.write_text(json.dumps(doc, indent=2) + "\n")
+PY
+run_upgrade "$WORK/prev-size" --rollback | filter_cli
+cp "$SHIP_BAK/kar_ascending.so" svm/target/deploy-v3/kar_ascending.so
+cp "$SHIP_BAK/deploy-artifact.manifest.json" svm/target/deploy-v3/deploy-artifact.manifest.json
+assert_previous_binaries
+echo "    later-size rollback ok"
+
+echo "==> only kar_passport changed, new previous-dir"
+if [[ -n "${VAL_PID}" ]]; then
+  kill "$VAL_PID" 2>/dev/null || true
+  wait "$VAL_PID" 2>/dev/null || true
+  VAL_PID=""
+fi
+rm -rf "$LEDGER"
+mkdir -p "$LEDGER"
+args=(--ledger "$LEDGER" --reset --quiet)
+for stem in kar_pro_pass kar_pro_staking kar_gateway kar_fixed_price kar_ascending; do
+  args+=(--upgradeable-program "$(id_of "$stem")" "$SHIP_BAK/${stem}.so" "$AUTH")
+done
+args+=(--upgradeable-program "$(id_of kar_passport)" "$PREV_GENESIS/kar_passport.so" "$AUTH")
+solana-test-validator "${args[@]}" >"$WORK/validator.log" 2>&1 &
+VAL_PID=$!
+for i in $(seq 1 90); do
+  solana cluster-version -u "$RPC" >/dev/null 2>&1 && break
+  sleep 1
+done
+solana airdrop 100 "$AUTH" -u "$RPC" --keypair "$WORK/deployer.json" >/dev/null
+python3 - "$EVIDENCE" "$SHIP_BAK" "$PREV_GENESIS" "$AUTH" <<'PY'
+import hashlib, json, pathlib, subprocess, sys
+evidence, ship, prev, auth = sys.argv[1:]
+ids = json.loads(subprocess.check_output(["pnpm","exec","tsx","svm/stand/upgrade-proof-record.ts","ids"], text=True))
+head = subprocess.check_output(["git","rev-parse","HEAD"], text=True).strip()
+programs = {}
+for key, pid in ids.items():
+    src = pathlib.Path(prev if key == "kar_passport" else ship) / f"{key}.so"
+    b = src.read_bytes()
+    programs[key] = {
+        "programId": pid,
+        "soSha256": hashlib.sha256(b).hexdigest(),
+        "soBytes": len(b),
+        "sourceGitHead": head,
+        "upgradeAuthority": auth,
+        "deploySlot": 0,
+    }
+pathlib.Path(evidence).write_text(json.dumps({"cluster":"local-stand","eid":40168,"programs":programs}, indent=2) + "\n")
+PY
+run_upgrade "$WORK/prev-partial" --dry-run | filter_cli
+run_upgrade "$WORK/prev-partial" | filter_cli
+assert_record
+echo "    partial change ok"
+
+echo "==> previous-dir from another operation"
+start_validator
+solana airdrop 100 "$AUTH" -u "$RPC" --keypair "$WORK/deployer.json" >/dev/null
+seed_evidence
+run_upgrade "$WORK/prev-reuse" | filter_cli
+python3 - <<'PY' svm/target/deploy-v3/kar_ascending.so svm/target/deploy-v3/deploy-artifact.manifest.json
+import hashlib, json, pathlib, sys
+so, man = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+b = bytearray(so.read_bytes())
+b[-1] ^= 0xFF
+so.write_bytes(b)
+doc = json.loads(man.read_text())
+for row in doc["programs"]:
+    if row["stem"] == "kar_ascending":
+        row["sha256"] = hashlib.sha256(b).hexdigest()
+        row["bytes"] = len(b)
+man.write_text(json.dumps(doc, indent=2) + "\n")
+PY
+set +e
+REUSE="$(run_upgrade "$WORK/prev-reuse" 2>&1)"
+REUSE_RC=$?
+set -e
+cp "$SHIP_BAK/kar_ascending.so" svm/target/deploy-v3/kar_ascending.so
+cp "$SHIP_BAK/deploy-artifact.manifest.json" svm/target/deploy-v3/deploy-artifact.manifest.json
+if [[ "$REUSE_RC" -eq 0 ]]; then
+  echo "ERROR: reused previous-dir accepted a later operation" >&2
+  echo "$REUSE" >&2
+  exit 1
+fi
+echo "$REUSE" | grep -q "neither the saved previous nor the new binary" || {
+  echo "ERROR: reused previous-dir did not refuse by name:" >&2
+  echo "$REUSE" >&2
+  exit 1
+}
+echo "    previous-dir reuse refused"
+
+for sig in INT TERM HUP; do
+  echo "==> ${sig} during live upgrade"
+  start_validator
+  solana airdrop 100 "$AUTH" -u "$RPC" --keypair "$WORK/deployer.json" >/dev/null
+  seed_evidence
+  run_upgrade "$WORK/prev-${sig}" >"$WORK/${sig}.log" 2>&1 &
+  UP_PID=$!
+  saw_buffer=0
+  for i in $(seq 1 120); do
+    if buffers_text | grep -qE '^[1-9A-HJ-NP-Za-km-z]{32,}'; then
+      saw_buffer=1
+      break
+    fi
+    if ! kill -0 "$UP_PID" 2>/dev/null; then
+      break
+    fi
+    sleep 0.2
+  done
+  if [[ "$saw_buffer" -ne 1 ]]; then
+    echo "ERROR: ${sig} proof never observed an upload buffer" >&2
+    cat "$WORK/${sig}.log" >&2
+    exit 1
+  fi
+  NODE_PID="$(upgrade_node_pid)"
+  if [[ -z "$NODE_PID" ]]; then
+    echo "ERROR: upgrade node process missing before ${sig}" >&2
+    exit 1
+  fi
+  kill -s "$sig" "$NODE_PID"
+  set +e
+  wait "$UP_PID"
+  SIG_RC=$?
+  set -e
+  if grep -q "upgrade complete" "$WORK/${sig}.log"; then
+    echo "ERROR: ${sig} did not stop the upgrade command" >&2
+    cat "$WORK/${sig}.log" >&2
+    exit 1
+  fi
+  if [[ "$SIG_RC" -eq 0 ]]; then
+    echo "ERROR: ${sig} left the upgrade command with exit 0" >&2
+    exit 1
+  fi
+  assert_no_key_folder
+  run_upgrade "$WORK/prev-${sig}" | filter_cli
+  assert_record
+  assert_no_key_folder
+  echo "    ${sig} stopped, key folder gone, rerun resumed"
+done
 
 echo "==> stand upgrade proof complete"

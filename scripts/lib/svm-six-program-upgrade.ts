@@ -8,6 +8,8 @@
  * already upgraded in this operation, reverse order. Restart reads
  * already-upgraded programs from chain digests. Previous binaries are saved
  * once before the first change and a later run never replaces them.
+ * `--previous-dir` belongs to one operation: a selected chain binary must be
+ * the saved previous or the new shipping binary.
  * SetGuardian is not part of this operation.
  */
 
@@ -85,6 +87,7 @@ export type UpgradeChain = {
   snapshot(key: SixProgramKey): Promise<UpgradeProgramSnapshot>;
   shippingDigest(key: SixProgramKey): Promise<string>;
   shippingBytes(key: SixProgramKey): Promise<number>;
+  recordDigest(key: SixProgramKey): Promise<string | null>;
   upgrade(key: SixProgramKey): Promise<void>;
   rollback(key: SixProgramKey, previousElf: Uint8Array): Promise<void>;
 };
@@ -99,32 +102,81 @@ export type UpgradeStepLog = {
   action: "skip_already" | "upgrade" | "check" | "rollback";
 };
 
+export type UpgradeProgramPlan = {
+  key: SixProgramKey;
+  skip: boolean;
+  snapshot: UpgradeProgramSnapshot;
+  shipping: string;
+};
+
+export async function inspectUpgradeOperation(args: {
+  chain: UpgradeChain;
+  store: PreviousBinaryStore;
+  programs: readonly SixProgramKey[];
+}): Promise<{
+  plans: UpgradeProgramPlan[];
+  saved: Map<SixProgramKey, UpgradeProgramSnapshot> | null;
+  toSave: Map<SixProgramKey, UpgradeProgramSnapshot>;
+}> {
+  const saved = await args.store.load();
+  const plans: UpgradeProgramPlan[] = [];
+  const toSave = new Map<SixProgramKey, UpgradeProgramSnapshot>();
+
+  for (const key of args.programs) {
+    const snapshot = await args.chain.snapshot(key);
+    const shipping = await args.chain.shippingDigest(key);
+    const record = await args.chain.recordDigest(key);
+    const prior = saved?.get(key);
+
+    if (saved != null) {
+      const isSaved = prior != null && snapshot.digest === prior.digest;
+      const isNew = snapshot.digest === shipping;
+      if (!isSaved && !isNew) {
+        throw new Error(
+          `svm-six-program-upgrade: ${key} chain binary is neither the saved previous nor the new binary`,
+        );
+      }
+    }
+
+    if (snapshot.digest === shipping) {
+      if (record === shipping) {
+        plans.push({ key, skip: true, snapshot, shipping });
+        continue;
+      }
+      if (prior != null) {
+        plans.push({ key, skip: true, snapshot, shipping });
+        continue;
+      }
+      throw new Error(
+        `svm-six-program-upgrade: ${key} previous binary is lost`,
+      );
+    }
+
+    if (saved != null && prior == null) {
+      throw new Error(`svm-six-program-upgrade: saved previous binary missing for ${key}`);
+    }
+    plans.push({ key, skip: false, snapshot, shipping });
+    if (saved == null) {
+      toSave.set(key, snapshot);
+    }
+  }
+
+  return { plans, saved, toSave };
+}
+
 export async function loadOrSavePreviousBinaries(args: {
   chain: UpgradeChain;
   store: PreviousBinaryStore;
   programs: readonly SixProgramKey[];
 }): Promise<Map<SixProgramKey, UpgradeProgramSnapshot>> {
-  const saved = await args.store.load();
-  if (saved != null) {
-    for (const key of args.programs) {
-      if (!saved.has(key)) {
-        throw new Error(`svm-six-program-upgrade: saved previous binary missing for ${key}`);
-      }
-    }
-    return saved;
+  const inspected = await inspectUpgradeOperation(args);
+  if (inspected.saved != null) {
+    return inspected.saved;
   }
-  const previous = new Map<SixProgramKey, UpgradeProgramSnapshot>();
-  for (const key of args.programs) {
-    const snap = await args.chain.snapshot(key);
-    const shipping = await args.chain.shippingDigest(key);
-    if (snap.digest === shipping) {
-      throw new Error(
-        "svm-six-program-upgrade: previous binaries were not saved before the first change",
-      );
-    }
-    previous.set(key, snap);
+  if (inspected.toSave.size === 0) {
+    return new Map();
   }
-  await args.store.saveOnce(previous);
+  await args.store.saveOnce(inspected.toSave);
   const again = await args.store.load();
   if (again == null) {
     throw new Error("svm-six-program-upgrade: previous binaries were not saved");
@@ -143,14 +195,17 @@ export async function runSixProgramUpgrade(args: {
   const programs = args.programs ?? SIX_PROGRAM_ORDER;
   assertUpgradeProgramOrder(programs);
   const log: UpgradeStepLog[] = [];
-  const previous = await loadOrSavePreviousBinaries({
+  const inspected = await inspectUpgradeOperation({
     chain: args.chain,
     store: args.store,
     programs,
   });
-  void previous;
+  if (inspected.saved == null && inspected.toSave.size > 0) {
+    await args.store.saveOnce(inspected.toSave);
+  }
 
-  for (const key of programs) {
+  for (const plan of inspected.plans) {
+    const key = plan.key;
     const before = await args.chain.snapshot(key);
     const shipping = await args.chain.shippingDigest(key);
     const bytes = await args.chain.shippingBytes(key);
@@ -227,7 +282,7 @@ export async function rollbackSixProgramUpgrade(args: {
   for (const key of [...programs].reverse()) {
     const prior = previous.get(key);
     if (prior == null) {
-      throw new Error(`svm-six-program-upgrade: saved previous binary missing for ${key}`);
+      continue;
     }
     const now = await args.chain.snapshot(key);
     if (now.digest !== prior.digest) {

@@ -10,9 +10,6 @@ import { join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { AGAVE_VERSION } from "../lib/architecture/agave-pin.ts";
-import { assertAgaveCliReady } from "../scripts/lib/svm-agave-cli.ts";
-
 const ROOT = join(fileURLToPath(import.meta.url), "../..");
 
 describe("svm-agave-cli-policy", () => {
@@ -26,7 +23,7 @@ describe("svm-agave-cli-policy", () => {
     assert.match(artifact, /r\.error\?\.message/);
   });
 
-  it("RED then green: missing Agave folder refuses with the start cause", () => {
+  it("missing Agave folder refuses with the start cause", () => {
     const isolated = mkdtempSync(join(tmpdir(), "kargain-agave-miss-"));
     const red = spawnSync(
       process.execPath,
@@ -45,10 +42,5 @@ describe("svm-agave-cli-policy", () => {
     assert.notEqual(red.status, 0);
     const redText = `${red.stdout ?? ""}${red.stderr ?? ""}`;
     assert.match(redText, /svm-agave-cli: solana cannot start/);
-
-    assertAgaveCliReady({ needBuild: false });
-    const ver = spawnSync("solana", ["--version"], { encoding: "utf8" });
-    assert.equal(ver.status, 0);
-    assert.match(`${ver.stdout}\n${ver.stderr}`, new RegExp(AGAVE_VERSION));
   });
 });

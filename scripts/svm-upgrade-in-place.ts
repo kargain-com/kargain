@@ -13,7 +13,6 @@
  * must equal the deployer pubkey.
  */
 
-import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import type { SvmDevnetEvidence } from "../lib/svm/devnet-evidence.js";
@@ -65,6 +64,7 @@ import {
   type UpgradeProgramStatusRow,
 } from "./lib/svm-upgrade-in-place-preflight.js";
 import {
+  inspectUpgradeOperation,
   resolveUpgradeProgramList,
   rollbackSixProgramUpgrade,
   runSixProgramUpgrade,
@@ -77,6 +77,8 @@ import {
 } from "./lib/svm-six-program-upgrade-live.js";
 import { withMaterializedSolanaDeployer } from "./lib/svm-materialize-deployer.js";
 import { assertAgaveCliReady } from "./lib/svm-agave-cli.js";
+import { runSolanaCli } from "./lib/svm-solana-cli.js";
+import { programBinaryDigest } from "./lib/svm-program-binary-identity.js";
 
 const require = createRequire(import.meta.url);
 try {
@@ -163,19 +165,12 @@ function registryProgramId(
   return id;
 }
 
-function runSolana(args: string[]): { status: number; stdout: string; stderr: string } {
-  const r = spawnSync("solana", args, {
-    encoding: "utf8",
-    env: process.env,
-  });
-  if (r.error) {
-    throw new Error(`${CALLER}: solana cannot start (${r.error.message})`);
+async function runSolana(args: string[]): Promise<{ status: number; stdout: string; stderr: string }> {
+  try {
+    return await runSolanaCli(args);
+  } catch (err) {
+    throw new Error(`${CALLER}: ${err instanceof Error ? err.message : String(err)}`);
   }
-  return {
-    status: r.status ?? 1,
-    stdout: r.stdout ?? "",
-    stderr: r.stderr ?? "",
-  };
 }
 
 async function assertConfiguredRpcRetention(
@@ -205,21 +200,23 @@ async function assertConfiguredRpcRetention(
   return { requiredSlot, firstAvailableBlock, headSlot };
 }
 
-function sleepMs(ms: number): void {
-  spawnSync("sleep", [String(ms / 1000)], { encoding: "utf8" });
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
 }
 
-function programShow(args: {
+async function programShow(args: {
   programId: string;
   rpc: string;
   deployerKp: string;
   evidenceKey: string;
   attempts?: number;
-}): { stdout: string; stderr: string } {
+}): Promise<{ stdout: string; stderr: string }> {
   const attempts = args.attempts ?? 4;
   let lastDetail = "";
   for (let i = 0; i < attempts; i++) {
-    const show = runSolana([
+    const show = await runSolana([
       "program",
       "show",
       args.programId,
@@ -239,7 +236,7 @@ function programShow(args: {
       );
     }
     if (i + 1 < attempts && isTransportCliFailure(lastDetail)) {
-      sleepMs(1_000 * (i + 1));
+      await sleepMs(1_000 * (i + 1));
       continue;
     }
     throw new Error(
@@ -253,8 +250,8 @@ function programShow(args: {
   );
 }
 
-function rentExemptLamportsForDataLength(dataLength: number, rpc: string): number {
-  const r = runSolana(["rent", String(dataLength), "--lamports", "-u", rpc]);
+async function rentExemptLamportsForDataLength(dataLength: number, rpc: string): Promise<number> {
+  const r = await runSolana(["rent", String(dataLength), "--lamports", "-u", rpc]);
   if (r.status !== 0) {
     throw new Error(
       `${CALLER}: solana rent failed for dataLength=${dataLength}: ` +
@@ -264,8 +261,8 @@ function rentExemptLamportsForDataLength(dataLength: number, rpc: string): numbe
   return parseRentExemptLamports(`${r.stdout}\n${r.stderr}`);
 }
 
-function payerBalanceLamports(deployerKp: string, rpc: string): number {
-  const r = runSolana([
+async function payerBalanceLamports(deployerKp: string, rpc: string): Promise<number> {
+  const r = await runSolana([
     "balance",
     "-k",
     deployerKp,
@@ -301,15 +298,17 @@ async function main(): Promise<void> {
   }
 
   assertAgaveCliReady({ needBuild: false });
-  requireCleanGitForShippingBuild();
 
   const dryRun = hasFlag("--dry-run");
   const rollback = hasFlag("--rollback");
   const rpc = arg("--rpc");
-  const previousDir = dryRun ? optionalArg("--previous-dir") : arg("--previous-dir");
+  const previousDir = arg("--previous-dir");
   const evidencePath = optionalArg("--evidence") ?? "deployments/svm-40168.json";
   const eid = Number(optionalArg("--eid") ?? "40168");
   const programs = resolveUpgradeProgramList(optionalArg("--programs"));
+  if (!rollback) {
+    requireCleanGitForShippingBuild();
+  }
 
   await withMaterializedSolanaDeployer(async (mat) => {
     const deployerKp = mat.keypairPath;
@@ -329,6 +328,12 @@ async function main(): Promise<void> {
       { path: string; gitHead: string }
     >();
     const livePrograms = programs.map((key) => {
+      if (rollback) {
+        return {
+          key,
+          programId: registryProgramId(stack, key),
+        };
+      }
       const resolved = requireDeployArtifact({
         purpose: "upgradeable_ship",
         stem: key,
@@ -353,7 +358,7 @@ async function main(): Promise<void> {
 
     console.log(`==> upgrade order ${programs.join(" → ")}`);
     for (const row of livePrograms) {
-      const show = programShow({
+      const show = await programShow({
         programId: row.programId,
         rpc,
         deployerKp,
@@ -369,23 +374,26 @@ async function main(): Promise<void> {
       });
       const deployedCapacityBytes = parseProgramDataCapacityBytes(showText);
       const parsedShow = parseProgramShowAuthority(showText);
-      const resolved = resolvedByKey.get(row.key)!;
-      const digest = artifactDigestFromSo(resolved.path);
       console.log(
         `==> on-chain ${row.key} id=${maskBase58Id(row.programId)} ` +
           `owner=${parsedShow.ownerLine ?? "absent"} ` +
           `authority=${parsedShow.authority ? maskBase58Id(parsedShow.authority) : "absent"} ` +
           `dataLength=${deployedCapacityBytes}`,
       );
+      if (rollback) {
+        continue;
+      }
+      const resolved = resolvedByKey.get(row.key)!;
+      const digest = programBinaryDigest(readFileSync(resolved.path));
       console.log(
-        `==> artifact ${row.key} path=${resolved.path} sha256=${digest.soSha256} ` +
-          `bytes=${digest.soBytes} manifestGitHead=${resolved.gitHead}`,
+        `==> artifact ${row.key} path=${resolved.path} sha256=${digest.digest} ` +
+          `bytes=${digest.bytes} manifestGitHead=${resolved.gitHead}`,
       );
       const fit = evaluateArtifactCapacityFit({
         evidenceKey: row.key,
         programId: row.programId,
         deployedCapacityBytes,
-        artifactBytes: digest.soBytes,
+        artifactBytes: digest.bytes,
         caller: CALLER,
       });
       const priorProg = prior?.programs?.[row.key as keyof typeof prior.programs];
@@ -393,10 +401,10 @@ async function main(): Promise<void> {
         evidenceKey: row.key,
         maskedProgramId: maskBase58Id(row.programId),
         priorDigest: priorProg?.soSha256 ?? "absent",
-        newDigest: digest.soSha256,
+        newDigest: digest.digest,
         priorDeploySlot:
           priorProg?.deploySlot != null ? String(priorProg.deploySlot) : "absent",
-        soBytes: digest.soBytes,
+        soBytes: digest.bytes,
         deployedCapacityBytes,
         fits: fit.ok ? "yes" : "no",
         deficitBytes: fit.ok ? 0 : fit.deficitBytes,
@@ -412,7 +420,7 @@ async function main(): Promise<void> {
       } else {
         largestBufferRent = Math.max(
           largestBufferRent,
-          rentExemptLamportsForDataLength(digest.soBytes, rpc),
+          await rentExemptLamportsForDataLength(digest.bytes, rpc),
         );
         if (dryRun) {
           statusRows.push({
@@ -425,25 +433,50 @@ async function main(): Promise<void> {
       }
     }
 
-    const payerLamports = payerBalanceLamports(deployerKp, rpc);
-    console.log(
-      `==> payerLamports=${payerLamports} largestBufferRentLamports=${largestBufferRent} ` +
-        `(solana rent <soBytes> --lamports of the largest artifact that fits)`,
-    );
-    const uniqueHeads = [
-      ...new Set([...resolvedByKey.values()].map((r) => r.gitHead)),
-    ];
-    console.log(`==> sourceGitHead(from manifest)=${uniqueHeads.join(",")}`);
-    console.log(formatUpgradePlannedChangeTable(planned));
-    if (capacityFailures.length > 0) {
-      console.log(formatUpgradeProgramStatusTable(statusRows));
-      throw new Error(capacityFailures.join("\n"));
+    if (!rollback) {
+      const payerLamports = await payerBalanceLamports(deployerKp, rpc);
+      console.log(
+        `==> payerLamports=${payerLamports} largestBufferRentLamports=${largestBufferRent} ` +
+          `(solana rent <soBytes> --lamports of the largest artifact that fits)`,
+      );
+      const uniqueHeads = [
+        ...new Set([...resolvedByKey.values()].map((r) => r.gitHead)),
+      ];
+      console.log(`==> sourceGitHead(from manifest)=${uniqueHeads.join(",")}`);
+      console.log(formatUpgradePlannedChangeTable(planned));
+      if (capacityFailures.length > 0) {
+        console.log(formatUpgradeProgramStatusTable(statusRows));
+        throw new Error(capacityFailures.join("\n"));
+      }
+      assertPayerCoversUpgradeCost({
+        payerLamports,
+        estimatedCostLamports: largestBufferRent,
+        caller: CALLER,
+      });
     }
-    assertPayerCoversUpgradeCost({
-      payerLamports,
-      estimatedCostLamports: largestBufferRent,
-      caller: CALLER,
+
+    if (!dryRun) {
+      mkdirSync(previousDir, { recursive: true });
+    }
+    const recordDigest = (key: SixProgramKey): string | null => {
+      const row = prior?.programs?.[key as keyof typeof prior.programs];
+      return row?.soSha256 ?? null;
+    };
+    const inspectChain = createLiveUpgradeChain({
+      rpc,
+      deployerKp,
+      programs: livePrograms,
+      workDir: dryRun ? join(mat.workDir, "dump") : join(previousDir, "work"),
+      recordDigest,
     });
+    const inspectStore = createDirectoryPreviousStore(previousDir);
+    if (!rollback) {
+      await inspectUpgradeOperation({
+        chain: inspectChain,
+        store: inspectStore,
+        programs,
+      });
+    }
 
     if (dryRun) {
       console.log(formatUpgradeProgramStatusTable(statusRows));
@@ -452,33 +485,24 @@ async function main(): Promise<void> {
       );
       for (const row of livePrograms) {
         const resolved = resolvedByKey.get(row.key)!;
-        const digest = artifactDigestFromSo(resolved.path);
+        const digest = programBinaryDigest(readFileSync(resolved.path));
         console.log(
-          `==> would-write evidence ${row.key}: soSha256=${digest.soSha256} ` +
-            `soBytes=${digest.soBytes} sourceGitHead=${resolved.gitHead}`,
+          `==> would-write evidence ${row.key}: soSha256=${digest.digest} ` +
+            `soBytes=${digest.bytes} sourceGitHead=${resolved.gitHead}`,
         );
       }
       return;
     }
 
-    if (previousDir == null) {
-      throw new Error(`missing --previous-dir`);
-    }
-    mkdirSync(previousDir, { recursive: true });
     const evidenceBefore = join(previousDir, "evidence-before.json");
     if (!existsSync(evidenceBefore) && existsSync(evidencePath)) {
       copyFileSync(evidencePath, evidenceBefore);
     }
 
-    closeUpgradeBuffers({ rpc, deployerKp, recipient: deployerPub });
+    await closeUpgradeBuffers({ rpc, deployerKp, recipient: deployerPub });
 
-    const chain = createLiveUpgradeChain({
-      rpc,
-      deployerKp,
-      programs: livePrograms,
-      workDir: join(previousDir, "work"),
-    });
-    const store = createDirectoryPreviousStore(previousDir);
+    const chain = inspectChain;
+    const store = inspectStore;
 
     const writeEvidenceFromShipping = async (key: SixProgramKey) => {
       const row = livePrograms.find((p) => p.key === key)!;
@@ -552,7 +576,7 @@ async function main(): Promise<void> {
       for (const step of log) {
         console.log(`==> ${step.action} ${step.key}`);
       }
-      closeUpgradeBuffers({ rpc, deployerKp, recipient: deployerPub });
+      await closeUpgradeBuffers({ rpc, deployerKp, recipient: deployerPub });
       console.log(formatUpgradeProgramStatusTable(
         programs.map((key) => ({
           evidenceKey: key,
@@ -581,7 +605,7 @@ async function main(): Promise<void> {
         detail: step.action,
       });
     }
-    closeUpgradeBuffers({ rpc, deployerKp, recipient: deployerPub });
+    await closeUpgradeBuffers({ rpc, deployerKp, recipient: deployerPub });
     console.log(formatUpgradeProgramStatusTable(statusRows));
     console.log("==> upgrade complete (--no-auto-extend)");
   });

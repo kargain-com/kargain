@@ -93,6 +93,7 @@ export type DeployArtifactManifest = {
 export type DeployArtifactGitState = {
   dirty: boolean;
   head: string;
+  dirtyPaths?: readonly string[];
 };
 
 export type ReadSbfEFlagsOk = { ok: true; eFlags: number };
@@ -162,19 +163,33 @@ export function readDeployArtifactGitState(
     encoding: "utf8",
   });
   if ((porcelain.status ?? 1) !== 0) {
-    return { dirty: true, head: "" };
+    return { dirty: true, head: "", dirtyPaths: ["<git status failed>"] };
   }
   const head = spawnSync("git", ["rev-parse", "HEAD"], {
     cwd: repoRoot,
     encoding: "utf8",
   });
   if ((head.status ?? 1) !== 0) {
-    return { dirty: true, head: "" };
+    return { dirty: true, head: "", dirtyPaths: ["<HEAD unreadable>"] };
   }
+  const dirtyPaths = porcelain.stdout
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .filter((line) => line.length > 0)
+    .map((line) => line.slice(3).trim() || line.trim());
   return {
-    dirty: porcelain.stdout.trim().length > 0,
+    dirty: dirtyPaths.length > 0,
     head: head.stdout.trim(),
+    dirtyPaths,
   };
+}
+
+function dirtyTreeDetail(state: DeployArtifactGitState): string {
+  const paths = state.dirtyPaths ?? [];
+  if (paths.length === 0) {
+    return "working tree unclean; refuse shipping build";
+  }
+  return `working tree unclean; refuse shipping build: ${paths.join(", ")}`;
 }
 
 export function requireCleanGitForShippingBuild(
@@ -184,7 +199,7 @@ export function requireCleanGitForShippingBuild(
   const state = readDeployArtifactGitState(repoRoot, inject);
   if (state.dirty) {
     throw new Error(
-      `svm-deploy-artifact: deploy_artifact_dirty_tree — working tree unclean; refuse shipping build`,
+      `svm-deploy-artifact: deploy_artifact_dirty_tree — ${dirtyTreeDetail(state)}`,
     );
   }
   if (!GIT_HEAD_HEX.test(state.head)) {
@@ -303,7 +318,9 @@ export function resolveDeployArtifact(args: {
         path: soPath,
         purpose: args.purpose,
         expectedEFlags: spec.requiredEFlags,
-        detail: "working tree unclean or HEAD unreadable",
+        detail: git.dirty
+          ? dirtyTreeDetail(git)
+          : "HEAD unreadable",
       });
     }
     const manifestPath = deployArtifactManifestPath(soDir);

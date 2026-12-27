@@ -23,12 +23,20 @@ already upgraded in this operation, in reverse order.
 `--no-auto-extend` stays. If a new artifact does not fit, extension is a
 separate maintainer-approved step at 125 % of that artifact.
 
-The operation learns already-upgraded programs from chain digests. Before the
-first change it saves the binaries that are on chain, once, in
-`--previous-dir`. A later run never replaces those files. A rerun after an
-interruption skips a program whose digest already matches the shipping ELF and
-writes the evidence for that program. `--rollback` re-upgrades the saved
-binaries, checks the chain, and restores the evidence.
+The identity of a program binary is the SHA-256 of its ELF image. ProgramData
+padding is not part of that identity. `--previous-dir` belongs to one
+operation. Before the first change the command saves the previous binary of
+each program that will change, once. A later run never replaces those files.
+A program whose chain binary already equals the artifact and whose record says
+the same is skipped and stays out of the rollback set. When the chain has the
+new binary and the record does not, and that program has no saved previous
+binary, the previous binary is lost and the command refuses, including on
+`--dry-run`. Before the first change it also refuses when the chain binary of
+a selected program is neither the saved previous nor the new binary. A rerun
+after an interruption skips a program whose digest already matches the
+shipping ELF and writes the evidence for that program. `--rollback` re-upgrades
+the saved binaries, checks the chain, and restores the evidence. Rollback does
+not read `svm/target/deploy-v3`.
 
 The command reads program ids from the commercial registry. It materializes
 the deployer key from `SOLANA_DEPLOYER_PRIVATE_KEY` and deletes that folder on
@@ -38,7 +46,8 @@ run and a rerun close leftover upgrade buffers.
 
 `--dry-run` reads the chain and refuses what the live run would refuse: another
 authority, too little capacity, too little SOL for the largest buffer, an
-unclean tree, or stale artifacts.
+unclean tree, stale artifacts, a lost previous binary, or a `--previous-dir`
+that belongs to another operation.
 
 Changing a sale-program guardian is not part of this operation.
 
@@ -62,7 +71,8 @@ curl -sS https://api.devnet.solana.com \
 
 ```bash
 pnpm svm:upgrade -- --dry-run \
-  --rpc https://api.devnet.solana.com
+  --rpc https://api.devnet.solana.com \
+  --previous-dir <durable-previous-binaries-dir>
 ```
 
 ## Live upgrade

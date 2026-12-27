@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 
 import { resolveSolanaDeployerPrivateKey } from "./svm-deploy-plan.js";
+import { killTrackedSolanaCli } from "./svm-solana-cli.js";
 
 const require = createRequire(import.meta.url);
 
@@ -140,7 +141,9 @@ export function materializeSolanaDeployer(
   return { pubkey: kp.publicKey.toBase58(), keypairPath, workDir };
 }
 
-/** Materialize, run `fn`, and delete the work dir on every exit. */
+const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+/** Materialize, run `fn`, and delete the work dir on every exit, including signals. */
 export async function withMaterializedSolanaDeployer<T>(
   fn: (mat: MaterializedDeployer) => Promise<T>,
   env: NodeJS.ProcessEnv = process.env,
@@ -149,10 +152,23 @@ export async function withMaterializedSolanaDeployer<T>(
   const shred = () => {
     rmSync(mat.workDir, { recursive: true, force: true });
   };
+  const onStop = (signal: (typeof STOP_SIGNALS)[number]) => {
+    killTrackedSolanaCli();
+    shred();
+    const code = signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : 143;
+    process.exit(code);
+  };
   process.on("exit", shred);
+  for (const signal of STOP_SIGNALS) {
+    process.on(signal, onStop);
+  }
   try {
     return await fn(mat);
   } finally {
     shred();
+    process.off("exit", shred);
+    for (const signal of STOP_SIGNALS) {
+      process.off(signal, onStop);
+    }
   }
 }

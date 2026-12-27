@@ -135,7 +135,7 @@ describe("svm-deploy-artifact-policy", () => {
             purpose: "upgradeable_ship",
             programDirs: ["kar-passport"],
             repoRoot: repo,
-            gitState: { dirty: true, head: FAKE_HEAD },
+            gitState: { dirty: true, head: FAKE_HEAD, dirtyPaths: ["planted-dirty"] },
             runBuild: () => ({ status: 0, stdout: "", stderr: "" }),
           }),
         (err: unknown) =>
