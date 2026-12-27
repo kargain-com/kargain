@@ -445,7 +445,7 @@ export function mergeAndWriteSvmDevnetEvidence(
   return merged;
 }
 
-/** Bridge-wire pathway peers write — exercised by policy tests. */
+/** Bridge-wire pathway peers write. */
 export function writeSvmBridgePathwayEvidence(args: {
   path: string;
   prior: SvmDevnetEvidence;
@@ -462,21 +462,6 @@ export function writeSvmBridgePathwayEvidence(args: {
       pathwayConfigHash: args.pathwayConfigHash,
       oapp: args.oapp,
       note: args.note,
-    },
-  });
-}
-
-/** Y4 prove annotation write — exercised by policy tests. */
-export function writeSvmY4ProveEvidence(args: {
-  path: string;
-  prior: SvmDevnetEvidence;
-  y4: Record<string, unknown>;
-}): SvmDevnetEvidence {
-  return mergeAndWriteSvmDevnetEvidence(args.path, {
-    caller: "svm-y4-annotation",
-    prior: args.prior,
-    annotations: {
-      y4: args.y4,
     },
   });
 }

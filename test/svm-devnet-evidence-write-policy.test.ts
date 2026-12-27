@@ -27,7 +27,6 @@ import {
   mergeSvmDevnetEvidence,
   SvmDevnetEvidenceWriteError,
   writeSvmBridgePathwayEvidence,
-  writeSvmY4ProveEvidence,
 } from "../scripts/lib/svm-devnet-evidence-write.ts";
 import { assertProgramShowAllowsUpgrade } from "../scripts/lib/svm-upgrade-in-place-assert.ts";
 
@@ -522,27 +521,6 @@ describe("svm-devnet-evidence-write owner", () => {
       const disk = JSON.parse(readFileSync(path, "utf8")) as SvmDevnetEvidence;
       assert.deepEqual(disk.peers, nextPeers);
       assert.equal(disk.pathwayConfigHash, hash);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("executes y4-prove annotation write against synthetic prior", () => {
-    const prior = baselinePrior();
-    const dir = mkdtempSync(join(tmpdir(), "kargain-y4-ev-"));
-    const path = join(dir, "svm-40168.json");
-    try {
-      const y4 = {
-        at: "2026-09-06T00:00:00.000Z",
-        registeredOApp: true,
-        hubStillUnwired: true,
-      };
-      const written = writeSvmY4ProveEvidence({ path, prior, y4 });
-      assert.deepEqual(written.y4, y4);
-      assert.deepEqual(written.peers, prior.peers);
-      const disk = JSON.parse(readFileSync(path, "utf8")) as SvmDevnetEvidence;
-      assert.deepEqual(disk.y4, y4);
-      assert.equal(disk.programs.kar_gateway.deploySlot, 101);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
