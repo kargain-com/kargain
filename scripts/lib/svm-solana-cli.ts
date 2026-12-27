@@ -1,16 +1,32 @@
 /**
  * Async Solana CLI runner for upgrade and other materialized-deployer callers
  * that must stay interruptible. Every call still passes -u and --keypair when
- * the caller supplies them.
+ * the caller supplies them. The CLI child runs in its own process group and
+ * dies with the command, including when the command is killed.
  */
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
+const CHILD = fileURLToPath(new URL("./svm-solana-cli-child.mjs", import.meta.url));
 const children = new Set<ChildProcess>();
+
+function killChildGroup(child: ChildProcess): void {
+  if (child.pid == null) return;
+  try {
+    process.kill(-child.pid, "SIGKILL");
+  } catch {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      /* already gone */
+    }
+  }
+}
 
 export function killTrackedSolanaCli(): void {
   for (const child of children) {
-    child.kill("SIGTERM");
+    killChildGroup(child);
   }
 }
 
@@ -18,9 +34,10 @@ export function runSolanaCli(
   args: string[],
 ): Promise<{ status: number; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn("solana", args, {
+    const child = spawn(process.execPath, [CHILD, "solana", ...args], {
       env: process.env,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe"],
+      detached: true,
     });
     children.add(child);
     let stdout = "";
@@ -39,6 +56,7 @@ export function runSolanaCli(
     });
     child.on("close", (status) => {
       children.delete(child);
+      child.stdin?.end();
       resolve({ status: status ?? 1, stdout, stderr });
     });
   });

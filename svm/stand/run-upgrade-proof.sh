@@ -164,6 +164,40 @@ assert_no_key_folder() {
   fi
 }
 
+assert_no_solana_deploy() {
+  if pgrep -f "solana program deploy" >/dev/null; then
+    echo "ERROR: solana program deploy still running" >&2
+    pgrep -lf "solana program deploy" >&2
+    exit 1
+  fi
+}
+
+wait_upgrade_children_gone() {
+  local i
+  for i in $(seq 1 50); do
+    if ! pgrep -f "solana program deploy" >/dev/null \
+      && ! pgrep -f "scripts/svm-upgrade-in-place.ts" >/dev/null; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  echo "ERROR: upgrade command or its Solana child did not stop" >&2
+  pgrep -lf "svm-upgrade-in-place|solana program deploy" >&2 || true
+  exit 1
+}
+
+stop_upgrade_node() {
+  local node_pid
+  node_pid="$(upgrade_node_pid)"
+  if [[ -z "$node_pid" ]]; then
+    echo "ERROR: upgrade node process missing" >&2
+    exit 1
+  fi
+  kill -9 "$node_pid"
+  wait "$UP_PID" 2>/dev/null || true
+  wait_upgrade_children_gone
+}
+
 upgrade_node_pid() {
   pgrep -f "scripts/svm-upgrade-in-place.ts" | head -n 1 || true
 }
@@ -266,8 +300,7 @@ for i in $(seq 1 120); do
 done
 if [[ "$saw_buffer" -eq 1 ]]; then
   echo "    red ok: buffer left by in-flight run"
-  kill -9 "$UP_PID" 2>/dev/null || true
-  wait "$UP_PID" 2>/dev/null || true
+  stop_upgrade_node
 else
   wait "$UP_PID" 2>/dev/null || true
   echo "ERROR: killed-run proof never observed an upload buffer" >&2
@@ -495,9 +528,12 @@ for sig in INT TERM HUP; do
     echo "ERROR: ${sig} left the upgrade command with exit 0" >&2
     exit 1
   fi
+  wait_upgrade_children_gone
+  assert_no_solana_deploy
   assert_no_key_folder
   run_upgrade "$WORK/prev-${sig}" | filter_cli
   assert_record
+  assert_no_solana_deploy
   assert_no_key_folder
   echo "    ${sig} stopped, key folder gone, rerun resumed"
 done

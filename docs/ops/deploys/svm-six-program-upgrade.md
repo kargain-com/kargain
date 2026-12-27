@@ -40,9 +40,10 @@ not read `svm/target/deploy-v3`.
 
 The command reads program ids from the commercial registry. It materializes
 the deployer key from `SOLANA_DEPLOYER_PRIVATE_KEY` and deletes that folder on
-every exit. `SOLANA_UPGRADE_AUTHORITY` is required and must equal the deployer
-pubkey. The command never needs a default key of the Solana CLI. A finished
-run and a rerun close leftover upgrade buffers.
+every exit, including `SIGINT`, `SIGTERM`, and `SIGHUP`. An interrupted command
+stops its Solana child. `SOLANA_UPGRADE_AUTHORITY` is required and must equal
+the deployer pubkey. The command never needs a default key of the Solana CLI.
+A finished run and a rerun close leftover upgrade buffers.
 
 `--dry-run` reads the chain and refuses what the live run would refuse: another
 authority, too little capacity, too little SOL for the largest buffer, an
