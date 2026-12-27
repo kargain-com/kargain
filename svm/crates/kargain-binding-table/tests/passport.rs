@@ -196,7 +196,7 @@ async fn passport_binding_table_client_instructions() {
             None,
             None,
             None,
-            Some("IncorrectProgramId"),
+            Some("InvalidSeeds"),
             None,
             None,
         ],

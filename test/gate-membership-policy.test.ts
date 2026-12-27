@@ -35,6 +35,7 @@ import {
   fullGateSetInCiOrder,
   computeAffectedAreas,
   findAreaPathClosureHoles,
+  findSvmDocsAreaIncludes,
   type AreaGateEntry,
   type AreaKey,
   type CiJobId,
@@ -845,6 +846,10 @@ describe("gate membership policy", () => {
       }).sort(),
       ["new-file.ts", "new.ts", "old.ts", "package.json"].sort(),
     );
+  });
+
+  it("svm Rust sources do not include a docs-area path", () => {
+    assert.deepEqual(findSvmDocsAreaIncludes(ROOT), []);
   });
 
 });

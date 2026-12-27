@@ -21,7 +21,7 @@ import {
 
 const GUARDIAN = "11111111111111111111111111111112";
 const ROOT = join(fileURLToPath(import.meta.url), "../..");
-const SIM = join(ROOT, "scripts/svm-six-program-upgrade-sim.ts");
+const SIM = join(ROOT, "test/svm-six-program-upgrade-sim.ts");
 
 type SimProgram = UpgradeProgramSnapshot & { guardian: string };
 
@@ -353,8 +353,14 @@ describe("svm-six-program-upgrade", () => {
     const failed = runSim([...common, "--fail-on", "kar_gateway"]);
     assert.notEqual(failed.status, 0);
     chain = readJson(join(chainDir, "chain.json"));
+    const evidenceFailed = readJson(evidence);
     for (const key of SIX_PROGRAM_ORDER) {
       assert.equal(chain.programs[key]!.digest, `old-${key}`, `${key} rolled back`);
+      assert.equal(
+        evidenceFailed.programs[key]!.digest,
+        chain.programs[key]!.digest,
+        `${key} evidence after automatic rollback`,
+      );
     }
 
     const again = runSim(common);

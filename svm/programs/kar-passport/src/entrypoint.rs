@@ -1922,11 +1922,11 @@ mod config_authority_tests {
     #[test]
     fn mint_admission_error_seeds_map_to_invalid_seeds() {
         use crate::mint_admit::MintAdmissionError as E;
-        assert_eq!(
-            ProgramError::from(E::GatewayConfigNotDerived),
-            ProgramError::IncorrectProgramId,
-        );
-        for e in [E::ForeignFreeze, E::AssetMismatch] {
+        for e in [
+            E::GatewayConfigNotDerived,
+            E::ForeignFreeze,
+            E::AssetMismatch,
+        ] {
             assert_eq!(ProgramError::from(e), ProgramError::InvalidSeeds);
         }
         assert_eq!(

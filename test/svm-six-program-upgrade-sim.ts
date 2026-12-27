@@ -13,8 +13,8 @@ import {
   type SixProgramKey,
   type UpgradeChain,
   type UpgradeProgramSnapshot,
-} from "./lib/svm-six-program-upgrade.ts";
-import { createDirectoryPreviousStore } from "./lib/svm-six-program-upgrade-store.ts";
+} from "../scripts/lib/svm-six-program-upgrade.ts";
+import { createDirectoryPreviousStore } from "../scripts/lib/svm-six-program-upgrade-store.ts";
 
 type SimProgram = {
   programId: string;
@@ -64,6 +64,17 @@ function writeEvidence(path: string, chain: SimChainFile): void {
     programs[key] = { digest: chain.programs[key]!.digest };
   }
   writeFileSync(path, `${JSON.stringify({ programs }, null, 2)}\n`);
+}
+
+function writeEvidenceKey(evidencePath: string, chainDir: string, key: SixProgramKey): void {
+  const file = readChain(chainDir);
+  const evidence = existsSync(evidencePath)
+    ? (JSON.parse(readFileSync(evidencePath, "utf8")) as {
+        programs: Record<string, { digest: string }>;
+      })
+    : { programs: {} };
+  evidence.programs[key] = { digest: file.programs[key]!.digest };
+  writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`);
 }
 
 function fileChain(dir: string, opts: { failOn?: string; skipCheck?: string }): UpgradeChain {
@@ -125,21 +136,15 @@ async function main(): Promise<void> {
   const store = createDirectoryPreviousStore(savedDir);
   const crashBeforeEvidence = hasFlag("--crash-before-evidence");
   const stopAfter = optionalArg("--stop-after") as SixProgramKey | "set_guardian" | undefined;
+  const afterRollback = async (key: SixProgramKey) => {
+    writeEvidenceKey(evidencePath, chainDir, key);
+  };
 
   if (hasFlag("--rollback")) {
     await rollbackSixProgramUpgrade({
       chain,
       store,
-      afterRollback: async (key) => {
-        const file = readChain(chainDir);
-        const evidence = existsSync(evidencePath)
-          ? (JSON.parse(readFileSync(evidencePath, "utf8")) as {
-              programs: Record<string, { digest: string }>;
-            })
-          : { programs: {} };
-        evidence.programs[key] = { digest: file.programs[key]!.digest };
-        writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`);
-      },
+      afterRollback,
     });
     return;
   }
@@ -153,15 +158,9 @@ async function main(): Promise<void> {
       if (crashBeforeEvidence && stopAfter === key) {
         throw new Error("crash between chain change and evidence");
       }
-      const file = readChain(chainDir);
-      const evidence = existsSync(evidencePath)
-        ? (JSON.parse(readFileSync(evidencePath, "utf8")) as {
-            programs: Record<string, { digest: string }>;
-          })
-        : { programs: {} };
-      evidence.programs[key] = { digest: file.programs[key]!.digest };
-      writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`);
+      writeEvidenceKey(evidencePath, chainDir, key);
     },
+    afterRollback,
   });
   if (!stopAfter) {
     writeEvidence(evidencePath, readChain(chainDir));

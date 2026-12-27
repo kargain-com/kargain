@@ -77,52 +77,6 @@ pub struct ProductionClearAccounts {
     pub event_authority: Pubkey,
 }
 
-/// Named production send PDAs (minimum T-send, no ULN tail).
-pub struct ProductionSendAccounts {
-    pub send_library_config: Pubkey,
-    pub default_send_library_config: Pubkey,
-    pub message_lib_info: Pubkey,
-    pub endpoint_settings: Pubkey,
-    pub send_nonce: Pubkey,
-    pub event_authority: Pubkey,
-}
-
-pub fn production_send_accounts(
-    endpoint_program: &Pubkey,
-    oapp: &Pubkey,
-    dst_eid: u32,
-    peer: &[u8; 32],
-    send_library: &Pubkey,
-) -> ProductionSendAccounts {
-    let dst = dst_eid.to_be_bytes();
-    let (send_library_config, _) = Pubkey::find_program_address(
-        &[SEND_LIBRARY_CONFIG_SEED, oapp.as_ref(), &dst],
-        endpoint_program,
-    );
-    let (default_send_library_config, _) =
-        Pubkey::find_program_address(&[SEND_LIBRARY_CONFIG_SEED, &dst], endpoint_program);
-    let (message_lib_info, _) = Pubkey::find_program_address(
-        &[MESSAGE_LIB_SEED, send_library.as_ref()],
-        endpoint_program,
-    );
-    let (endpoint_settings, _) =
-        Pubkey::find_program_address(&[ENDPOINT_SEED], endpoint_program);
-    let (send_nonce, _) = Pubkey::find_program_address(
-        &[NONCE_SEED, oapp.as_ref(), &dst, peer],
-        endpoint_program,
-    );
-    let (event_authority, _) =
-        Pubkey::find_program_address(&[EVENT_SEED], endpoint_program);
-    ProductionSendAccounts {
-        send_library_config,
-        default_send_library_config,
-        message_lib_info,
-        endpoint_settings,
-        send_nonce,
-        event_authority,
-    }
-}
-
 pub fn production_clear_accounts(
     endpoint_program: &Pubkey,
     receiver: &Pubkey,

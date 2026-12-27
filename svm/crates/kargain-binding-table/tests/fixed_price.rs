@@ -1500,7 +1500,7 @@ async fn fixed_price_every_row() {
             "IncorrectProgramId",
             "InvalidSeeds",
             "InvalidSeeds",
-            "",
+            "WrongAnswerFunder",
         ],
         &[
             None,
@@ -1698,7 +1698,7 @@ fn close_needles_force() -> [&'static str; 14] {
         "IncorrectProgramId",
         "InvalidSeeds",
         "InvalidSeeds",
-        "",
+        "WrongAnswerFunder",
     ]
 }
 fn close_programs() -> [Option<&'static str>; 14] {
@@ -1744,9 +1744,68 @@ fn native_buy_needles() -> [&'static str; 18] {
         "IncorrectProgramId",
         "InvalidSeeds",
         "InvalidSeeds",
-        "",
+        "WrongAnswerFunder",
     ]
 }
+fn token_buy_needles() -> [&'static str; 28] {
+    let mut out = [""; 28];
+    let native = native_buy_needles();
+    out[..18].copy_from_slice(&native);
+    let extra = [
+        "IncorrectProgramId",
+        "InvalidSeeds",
+        "InvalidAccountData",
+        "IncorrectProgramId",
+        "InvalidSeeds",
+        "InvalidSeeds",
+        "InvalidSeeds",
+        "InvalidSeeds",
+        "InvalidSeeds",
+        "InvalidSeeds",
+    ];
+    out[18..].copy_from_slice(&extra);
+    out
+}
+fn token_buy_programs() -> [Option<&'static str>; 28] {
+    let mut out = [None; 28];
+    let native = native_buy_programs();
+    out[..18].copy_from_slice(&native);
+    let extra = [
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+        None,
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+    ];
+    out[18..].copy_from_slice(&extra);
+    out
+}
+fn usd_buy_needles() -> [&'static str; 30] {
+    let mut out = [""; 30];
+    let native = native_buy_needles();
+    out[..18].copy_from_slice(&native);
+    out[18] = "InvalidSeeds";
+    out[19] = "InvalidFeed";
+    let token = token_buy_needles();
+    out[20..].copy_from_slice(&token[18..]);
+    out
+}
+fn usd_buy_programs() -> [Option<&'static str>; 30] {
+    let mut out = [None; 30];
+    let native = native_buy_programs();
+    out[..18].copy_from_slice(&native);
+    out[18] = Some("IncorrectProgramId");
+    out[19] = Some("InvalidFeed");
+    let token = token_buy_programs();
+    out[20..].copy_from_slice(&token[18..]);
+    out
+}
+
 fn native_buy_programs() -> [Option<&'static str>; 18] {
     [
         None,
@@ -1763,7 +1822,7 @@ fn native_buy_programs() -> [Option<&'static str>; 18] {
         None,
         None,
         Some("IncorrectProgramId"),
-        None,
+        Some("ProgramFailedToComplete"),
         Some("IncorrectProgramId"),
         Some("IncorrectProgramId"),
         None,
@@ -1903,6 +1962,49 @@ async fn token_and_usd_and_claim(
         authority,
         Some(pay_pda),
     );
+    prove_rows_form(
+        ctx,
+        "kar-fixed-price",
+        "OpenDirect",
+        &open,
+        &[owner],
+        &[
+            "NotEnoughSigners",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "SourceUnanswerable",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "IncorrectProgramId",
+            "NotEnoughSigners",
+            "IncorrectProgramId",
+            "InvalidSeeds",
+            "InvalidSeeds",
+        ],
+        &[
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("SourceUnanswerable"),
+            Some("IncorrectProgramId"),
+            None,
+            None,
+            None,
+            None,
+            Some("IncorrectProgramId"),
+            Some("SourceUnanswerable"),
+        ],
+        ListForm::TokenLot { agent: false },
+    )
+    .await;
     send(ctx, open, &[owner]).await.expect("token OpenDirect Ok");
 
     let escrow = escrow_pda(&fp_id(), &t_tok).0;
@@ -1941,6 +2043,17 @@ async fn token_and_usd_and_claim(
         meta(cata_s, false, true),
     ]);
     let before = token_amount(ctx, seller_ata).await;
+    prove_rows_form(
+        ctx,
+        "kar-fixed-price",
+        "BuyWithLimit",
+        &buy,
+        &[buyer],
+        &token_buy_needles(),
+        &token_buy_programs(),
+        ListForm::TokenLot { agent: false },
+    )
+    .await;
     send(ctx, buy.clone(), &[buyer])
         .await
         .expect("token BuyWithLimit equal limit Ok");
@@ -2102,6 +2215,17 @@ async fn token_and_usd_and_claim(
             true,
         ),
     ]);
+    prove_rows_form(
+        ctx,
+        "kar-fixed-price",
+        "BuyWithLimit",
+        &usd_buy,
+        &[buyer],
+        &usd_buy_needles(),
+        &usd_buy_programs(),
+        ListForm::UsdLot { agent: false },
+    )
+    .await;
     send(ctx, usd_buy, &[buyer])
         .await
         .expect("USD BuyWithLimit equal limit Ok");
@@ -2309,6 +2433,102 @@ async fn token_and_usd_and_claim(
     send(ctx, withdraw, &[owner])
         .await
         .expect("WithdrawClaim returns Ok");
+
+    // Agented token purchase carries the agent payout accounts.
+    let agent = Keypair::new();
+    let t_agent_tok = token_id_from_parts(NAMESPACE, 13);
+    mint_passport(ctx, owner, t_agent_tok, passport_cfg, gw_cfg).await;
+    send(
+        ctx,
+        grant_ix(
+            owner.pubkey(),
+            t_agent_tok,
+            agent.pubkey(),
+            mint.pubkey().to_bytes(),
+            0,
+            [0; 32],
+            100,
+            1,
+            100,
+            authority,
+        ),
+        &[owner],
+    )
+    .await
+    .unwrap();
+    send(
+        ctx,
+        open_from_mandate_ix(
+            agent.pubkey(),
+            cfg,
+            passport_cfg,
+            t_agent_tok,
+            0,
+            [0; 32],
+            PRICE,
+            authority,
+            Some(pay_pda),
+        ),
+        &[&agent],
+    )
+    .await
+    .expect("agent token OpenFromMandate Ok");
+    let escrow_agent = escrow_pda(&fp_id(), &t_agent_tok).0;
+    let escrow_ata_agent = associated_token_address(&escrow_agent, &mint.pubkey());
+    plant_token_account(ctx, escrow_ata_agent, mint.pubkey(), escrow_agent, 0).await;
+    let agent_ata = associated_token_address(&agent.pubkey(), &mint.pubkey());
+    plant_token_account(ctx, agent_ata, mint.pubkey(), agent.pubkey(), 0).await;
+    mint_to(ctx, mint.pubkey(), buyer_ata.pubkey(), 50_000_000).await;
+    let mut agent_buy = buy_native_ix(
+        buyer.pubkey(),
+        cfg,
+        passport_cfg,
+        t_agent_tok,
+        platform,
+        owner.pubkey(),
+        agent.pubkey(),
+        buyer.pubkey(),
+        ctx.payer.pubkey(),
+        mint.pubkey().to_bytes(),
+        PRICE,
+    );
+    agent_buy.accounts.extend([
+        meta(buyer_ata.pubkey(), false, true),
+        meta(escrow_ata_agent, false, true),
+        meta(mint.pubkey(), false, false),
+        meta(token_program(), false, false),
+        meta(platform_ata, false, true),
+        meta(claim_pda(&fp_id(), &platform, &mint.pubkey()).0, false, true),
+        meta(claim_ata_pda(&fp_id(), &platform, &mint.pubkey()).0, false, true),
+        meta(seller_ata, false, true),
+        meta(claim_pda(&fp_id(), &owner.pubkey(), &mint.pubkey()).0, false, true),
+        meta(claim_ata_pda(&fp_id(), &owner.pubkey(), &mint.pubkey()).0, false, true),
+        meta(agent_ata, false, true),
+        meta(claim_pda(&fp_id(), &agent.pubkey(), &mint.pubkey()).0, false, true),
+        meta(claim_ata_pda(&fp_id(), &agent.pubkey(), &mint.pubkey()).0, false, true),
+    ]);
+    let mut agent_needles = token_buy_needles().to_vec();
+    agent_needles.extend(["InvalidSeeds", "InvalidSeeds", "InvalidSeeds"]);
+    let mut agent_programs = token_buy_programs().to_vec();
+    agent_programs.extend([
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+    ]);
+    prove_rows_form(
+        ctx,
+        "kar-fixed-price",
+        "BuyWithLimit",
+        &agent_buy,
+        &[buyer],
+        &agent_needles,
+        &agent_programs,
+        ListForm::TokenLot { agent: true },
+    )
+    .await;
+    send(ctx, agent_buy, &[buyer])
+        .await
+        .expect("agent token BuyWithLimit Ok");
 
     let _ = (claim_a, cata_a, pay_pda);
 }
@@ -2651,4 +2871,85 @@ async fn token_addresses_refuse_or_claim() {
         .await
         .unwrap();
     }
+
+    let agent = Keypair::new();
+    let t_man = token_id_from_parts(NAMESPACE, 6);
+    mint_passport(&mut ctx, &owner, t_man, passport_cfg, gw_cfg).await;
+    send(
+        &mut ctx,
+        grant_ix(
+            owner.pubkey(),
+            t_man,
+            agent.pubkey(),
+            mint.pubkey().to_bytes(),
+            0,
+            [0; 32],
+            100,
+            1,
+            100,
+            authority,
+        ),
+        &[&owner],
+    )
+    .await
+    .unwrap();
+    let open_m = open_from_mandate_ix(
+        agent.pubkey(),
+        cfg,
+        passport_cfg,
+        t_man,
+        0,
+        [0; 32],
+        PRICE,
+        authority,
+        Some(pay_pda),
+    );
+    prove_rows_form(
+        &mut ctx,
+        "kar-fixed-price",
+        "OpenFromMandate",
+        &open_m,
+        &[&agent],
+        &[
+            "NotEnoughSigners",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "SourceUnanswerable",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "IncorrectProgramId",
+            "NotEnoughSigners",
+            "IncorrectProgramId",
+            "InvalidSeeds",
+            "InvalidSeeds",
+        ],
+        &[
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("SourceUnanswerable"),
+            Some("IncorrectProgramId"),
+            None,
+            None,
+            None,
+            None,
+            Some("IncorrectProgramId"),
+            Some("SourceUnanswerable"),
+        ],
+        ListForm::TokenLot { agent: false },
+    )
+    .await;
+    send(&mut ctx, open_m, &[&agent])
+        .await
+        .expect("token OpenFromMandate Ok");
 }

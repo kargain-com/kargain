@@ -805,7 +805,7 @@ fn settle_programs() -> [Option<&'static str>; 15] {
         Some("IncorrectProgramId"),
         None,
         None,
-        None,
+        Some("IncorrectProgramId"),
         None,
         None,
         None,
@@ -831,7 +831,7 @@ fn exit_needles_buyer() -> [&'static str; 16] {
         "InvalidSeeds",
         "InvalidSeeds",
         "InvalidSeeds",
-        "",
+        "WrongAnswerFunder",
     ]
 }
 fn exit_needles_anyone() -> [&'static str; 16] {
@@ -851,7 +851,7 @@ fn exit_needles_anyone() -> [&'static str; 16] {
         "InvalidSeeds",
         "InvalidSeeds",
         "InvalidSeeds",
-        "",
+        "WrongAnswerFunder",
     ]
 }
 fn exit_programs() -> [Option<&'static str>; 16] {
@@ -861,7 +861,7 @@ fn exit_programs() -> [Option<&'static str>; 16] {
         Some("IncorrectProgramId"),
         Some("IncorrectProgramId"),
         Some("IncorrectProgramId"),
-        None,
+        Some("IncorrectProgramId"),
         None,
         None,
         None,
@@ -1449,7 +1449,7 @@ async fn ascending_every_row() {
             Some("IncorrectProgramId"),
             Some("IncorrectProgramId"),
             Some("IncorrectProgramId"),
-            None,
+            Some("IncorrectProgramId"),
             None,
             None,
         ],
@@ -1493,7 +1493,7 @@ async fn ascending_every_row() {
             Some("IncorrectProgramId"),
             Some("IncorrectProgramId"),
             Some("IncorrectProgramId"),
-            None,
+            Some("IncorrectProgramId"),
             None,
             None,
             None,
@@ -1795,7 +1795,7 @@ async fn ascending_every_row() {
             "InvalidSeeds",
             "InvalidSeeds",
             "InvalidSeeds",
-            "",
+            "WrongAnswerFunder",
         ],
         &[
             None,
@@ -1806,7 +1806,7 @@ async fn ascending_every_row() {
             None,
             Some("SourceUnanswerable"),
             None,
-            None,
+            Some("IncorrectProgramId"),
             None,
             None,
             None,
@@ -1906,7 +1906,7 @@ async fn ascending_every_row() {
             "InvalidSeeds",
             "InvalidSeeds",
             "InvalidSeeds",
-            "",
+            "WrongAnswerFunder",
         ],
         &[
             None,
@@ -1915,7 +1915,7 @@ async fn ascending_every_row() {
             Some("IncorrectProgramId"),
             Some("IncorrectProgramId"),
             None,
-            None,
+            Some("IncorrectProgramId"),
             None,
             None,
             None,
@@ -2034,7 +2034,7 @@ async fn ascending_every_row() {
             "IncorrectProgramId",
             "InvalidSeeds",
             "InvalidSeeds",
-            "",
+            "WrongAnswerFunder",
         ],
         &[
             None,
@@ -2045,7 +2045,7 @@ async fn ascending_every_row() {
             Some("IncorrectProgramId"),
             Some("IncorrectProgramId"),
             None,
-            None,
+            Some("IncorrectProgramId"),
             None,
             None,
             None,
@@ -2210,14 +2210,14 @@ async fn ascending_every_row() {
             "InvalidSeeds",
             "InvalidSeeds",
             "InvalidSeeds",
-            "",
+            "WrongAnswerFunder",
         ],
         &[
             None,
             Some("IncorrectProgramId"),
             Some("IncorrectProgramId"),
             Some("IncorrectProgramId"),
-            None,
+            Some("IncorrectProgramId"),
             None,
             None,
             None,
@@ -2520,7 +2520,7 @@ async fn ascending_every_row() {
             Some("IncorrectProgramId"),
             Some("IncorrectProgramId"),
             Some("IncorrectProgramId"),
-            None,
+            Some("IncorrectProgramId"),
             None,
             None,
             Some("IncorrectProgramId"),
@@ -2584,7 +2584,7 @@ async fn ascending_every_row() {
             Some("IncorrectProgramId"),
             Some("IncorrectProgramId"),
             Some("IncorrectProgramId"),
-            None,
+            Some("IncorrectProgramId"),
             None,
             None,
             Some("IncorrectProgramId"),
@@ -2647,7 +2647,7 @@ async fn ascending_every_row() {
             Some("IncorrectProgramId"),
             None,
             None,
-            None,
+            Some("IncorrectProgramId"),
             None,
             None,
             None,
@@ -2709,7 +2709,7 @@ async fn ascending_every_row() {
             "InvalidSeeds",
             "InvalidSeeds",
             "InvalidSeeds",
-            "",
+            "WrongAnswerFunder",
             "InvalidSeeds",
             "InvalidAccountData",
             "IncorrectProgramId",
@@ -2726,7 +2726,7 @@ async fn ascending_every_row() {
             Some("IncorrectProgramId"),
             Some("IncorrectProgramId"),
             Some("IncorrectProgramId"),
-            None,
+            Some("IncorrectProgramId"),
             None,
             None,
             None,
@@ -2924,6 +2924,19 @@ async fn ascending_every_row() {
     send(&mut ctx, set_guardian, &[])
         .await
         .expect("SetGuardian returns Ok");
+
+    prove_token_exit_rows(
+        &mut ctx,
+        &owner,
+        &seller,
+        &judge,
+        &agent,
+        &bidder,
+        &boot,
+        &mint_kp,
+        pay_pda,
+    )
+    .await;
 
     let _ = (
         AccountSharedData::default(),
@@ -3320,4 +3333,1513 @@ async fn multi_bid_auction_pays_and_reverses_in_full() {
     .unwrap();
     assert_eq!(token_amount(&mut ctx, pay3).await, before + bid3);
     assert_eq!(token_amount(&mut ctx, escrow_rev).await, 0);
+}
+
+fn token_payout_needles() -> [&'static str; 9] {
+    [
+        "InvalidSeeds",
+        "InvalidAccountData",
+        "IncorrectProgramId",
+        "InvalidSeeds",
+        "InvalidSeeds",
+        "InvalidSeeds",
+        "InvalidSeeds",
+        "InvalidSeeds",
+        "InvalidSeeds",
+    ]
+}
+fn token_payout_programs() -> [Option<&'static str>; 9] {
+    [
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+        None,
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+    ]
+}
+
+fn append_needles<const N: usize, const M: usize>(
+    base: [&'static str; N],
+    extra: [&'static str; M],
+) -> Vec<&'static str> {
+    let mut out = base.to_vec();
+    out.extend(extra);
+    out
+}
+fn append_programs<const N: usize, const M: usize>(
+    base: [Option<&'static str>; N],
+    extra: [Option<&'static str>; M],
+) -> Vec<Option<&'static str>> {
+    let mut out = base.to_vec();
+    out.extend(extra);
+    out
+}
+
+async fn open_token_hold(
+    ctx: &mut ProgramTestContext,
+    owner: &Keypair,
+    seller: &Keypair,
+    bidder: &Keypair,
+    boot: &Boot,
+    mint: &Keypair,
+    pay_pda: Pubkey,
+    token_id: [u8; 32],
+) -> Pubkey {
+    mint_and_verify(ctx, owner, seller, token_id, boot.passport_cfg, boot.gw_cfg).await;
+    send(
+        ctx,
+        open_direct_ix(
+            owner.pubkey(),
+            boot.cfg,
+            boot.passport_cfg,
+            token_id,
+            boot.authority,
+            Some(pay_pda),
+            mint.pubkey().to_bytes(),
+        ),
+        &[owner],
+    )
+    .await
+    .unwrap();
+    let escrow = escrow_pda(&asc_id(), &token_id).0;
+    let escrow_ata = associated_token_address(&escrow, &mint.pubkey());
+    plant_token_account(ctx, escrow_ata, mint.pubkey(), escrow, 0).await;
+    let buyer_ata = Keypair::new();
+    create_token_account(ctx, &buyer_ata, mint.pubkey(), bidder.pubkey()).await;
+    mint_to(ctx, mint.pubkey(), buyer_ata.pubkey(), 50_000_000).await;
+    let mut bid = bid_native_ix(bidder.pubkey(), boot.cfg, token_id, boot.authority, RESERVE);
+    bid.accounts.extend([
+        meta(buyer_ata.pubkey(), false, true),
+        meta(escrow_ata, false, true),
+        meta(mint.pubkey(), false, false),
+        meta(token_program(), false, false),
+    ]);
+    send(ctx, bid, &[bidder]).await.unwrap();
+    end_auction(ctx, boot.cfg, token_id).await;
+    let mut settle = settle_native_ix(
+        boot.authority,
+        boot.passport_cfg,
+        token_id,
+        bidder.pubkey(),
+        boot.authority,
+    );
+    settle.accounts.push(meta(escrow_ata, false, false));
+    send(ctx, settle, &[]).await.unwrap();
+    escrow_ata
+}
+
+async fn open_agent_token_hold(
+    ctx: &mut ProgramTestContext,
+    owner: &Keypair,
+    seller: &Keypair,
+    agent: &Keypair,
+    bidder: &Keypair,
+    boot: &Boot,
+    mint: &Keypair,
+    pay_pda: Pubkey,
+    token_id: [u8; 32],
+) -> Pubkey {
+    mint_and_verify(ctx, owner, seller, token_id, boot.passport_cfg, boot.gw_cfg).await;
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(owner.pubkey(), true, false),
+                meta(passport_binding_pda(&asc_id()).0, false, false),
+                meta(asset_pda(&passport_id(), &token_id).0, false, false),
+                meta(mandate_pda(&asc_id(), &token_id).0, false, true),
+                meta(consignment_pda(&asc_id(), &token_id).0, false, false),
+                meta(custody_authority_pda(&asc_id()).0, false, false),
+                system_meta(),
+                meta(boot.authority, true, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::Grant {
+                token_id,
+                agent: agent.pubkey().to_bytes(),
+                expiry: u64::MAX,
+                asset_mint: mint.pubkey().to_bytes(),
+                denom_kind: 0,
+                currency_code: [0; 32],
+                floor: 1,
+                form: 0,
+                commission_bps: 500,
+            })
+            .unwrap(),
+        },
+        &[owner],
+    )
+    .await
+    .unwrap();
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(agent.pubkey(), true, false),
+                meta(boot.cfg, false, false),
+                meta(mandate_pda(&asc_id(), &token_id).0, false, false),
+                meta(pay_pda, false, false),
+                meta(passport_binding_pda(&asc_id()).0, false, false),
+                meta(boot.passport_cfg, false, false),
+                meta(asset_pda(&passport_id(), &token_id).0, false, true),
+                meta(challenge_pda_for(&passport_id(), &token_id).0, false, false),
+                meta(answer(&token_id, INTENT_OPEN_CONSIGNMENT), false, false),
+                meta(state_pda(&passport_id(), &token_id).0, false, false),
+                meta(consignment_pda(&asc_id(), &token_id).0, false, true),
+                meta(custody_authority_pda(&asc_id()).0, false, false),
+                system_meta(),
+                meta(boot.authority, true, true),
+                meta(mpl_core::ID, false, false),
+                meta(stake_pda(&staking_id(), &agent.pubkey().to_bytes()).0, false, false),
+                meta(staking_id(), false, false),
+                meta(auction_pda(&asc_id(), &token_id).0, false, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::OpenAscendingFromMandate {
+                token_id,
+                reserve: RESERVE,
+                duration: MIN_DURATION,
+                protection_window: MIN_PROTECTION_WINDOW,
+            })
+            .unwrap(),
+        },
+        &[agent],
+    )
+    .await
+    .unwrap();
+    let escrow = escrow_pda(&asc_id(), &token_id).0;
+    let escrow_ata = associated_token_address(&escrow, &mint.pubkey());
+    plant_token_account(ctx, escrow_ata, mint.pubkey(), escrow, 0).await;
+    let buyer_ata = Keypair::new();
+    create_token_account(ctx, &buyer_ata, mint.pubkey(), bidder.pubkey()).await;
+    mint_to(ctx, mint.pubkey(), buyer_ata.pubkey(), 50_000_000).await;
+    let mut bid = bid_native_ix(bidder.pubkey(), boot.cfg, token_id, boot.authority, RESERVE);
+    bid.accounts.extend([
+        meta(buyer_ata.pubkey(), false, true),
+        meta(escrow_ata, false, true),
+        meta(mint.pubkey(), false, false),
+        meta(token_program(), false, false),
+    ]);
+    send(ctx, bid, &[bidder]).await.unwrap();
+    end_auction(ctx, boot.cfg, token_id).await;
+    let mut settle = settle_native_ix(
+        boot.authority,
+        boot.passport_cfg,
+        token_id,
+        bidder.pubkey(),
+        boot.authority,
+    );
+    settle.accounts.push(meta(escrow_ata, false, false));
+    send(ctx, settle, &[]).await.unwrap();
+    escrow_ata
+}
+
+fn plant_exit_atas(
+    ctx_platform: Pubkey,
+    seller: Pubkey,
+    mint: Pubkey,
+) -> (Pubkey, Pubkey) {
+    (
+        associated_token_address(&ctx_platform, &mint),
+        associated_token_address(&seller, &mint),
+    )
+}
+
+async fn prove_token_exit_rows(
+    ctx: &mut ProgramTestContext,
+    owner: &Keypair,
+    seller: &Keypair,
+    judge: &Keypair,
+    agent: &Keypair,
+    bidder: &Keypair,
+    boot: &Boot,
+    mint: &Keypair,
+    pay_pda: Pubkey,
+) {
+    let (platform_ata, seller_ata) = plant_exit_atas(boot.platform, owner.pubkey(), mint.pubkey());
+    plant_token_account(ctx, platform_ata, mint.pubkey(), boot.platform, 0).await;
+    plant_token_account(ctx, seller_ata, mint.pubkey(), owner.pubkey(), 0).await;
+
+    let payout = |ix: &mut Instruction, token_id: [u8; 32], escrow_ata: Pubkey| {
+        ix.accounts.extend([
+            meta(escrow_ata, false, true),
+            meta(mint.pubkey(), false, false),
+            meta(token_program(), false, false),
+            meta(platform_ata, false, true),
+            meta(claim_pda(&asc_id(), &boot.platform, &mint.pubkey()).0, false, true),
+            meta(claim_ata_pda(&asc_id(), &boot.platform, &mint.pubkey()).0, false, true),
+            meta(seller_ata, false, true),
+            meta(claim_pda(&asc_id(), &owner.pubkey(), &mint.pubkey()).0, false, true),
+            meta(claim_ata_pda(&asc_id(), &owner.pubkey(), &mint.pubkey()).0, false, true),
+        ]);
+        let _ = token_id;
+    };
+
+    // ConfirmReceipt agent leg on a token lot.
+    let t_agent = token_id_from_parts(NAMESPACE, 12);
+    mint_and_verify(ctx, owner, seller, t_agent, boot.passport_cfg, boot.gw_cfg).await;
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(owner.pubkey(), true, false),
+                meta(passport_binding_pda(&asc_id()).0, false, false),
+                meta(asset_pda(&passport_id(), &t_agent).0, false, false),
+                meta(mandate_pda(&asc_id(), &t_agent).0, false, true),
+                meta(consignment_pda(&asc_id(), &t_agent).0, false, false),
+                meta(custody_authority_pda(&asc_id()).0, false, false),
+                system_meta(),
+                meta(boot.authority, true, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::Grant {
+                token_id: t_agent,
+                agent: agent.pubkey().to_bytes(),
+                expiry: u64::MAX,
+                asset_mint: mint.pubkey().to_bytes(),
+                denom_kind: 0,
+                currency_code: [0; 32],
+                floor: 1,
+                form: 0,
+                commission_bps: 500,
+            })
+            .unwrap(),
+        },
+        &[owner],
+    )
+    .await
+    .unwrap();
+    let mut from_m = Instruction {
+        program_id: asc_id(),
+        accounts: vec![
+            meta(agent.pubkey(), true, false),
+            meta(boot.cfg, false, false),
+            meta(mandate_pda(&asc_id(), &t_agent).0, false, false),
+            meta(pay_pda, false, false),
+            meta(passport_binding_pda(&asc_id()).0, false, false),
+            meta(boot.passport_cfg, false, false),
+            meta(asset_pda(&passport_id(), &t_agent).0, false, true),
+            meta(challenge_pda_for(&passport_id(), &t_agent).0, false, false),
+            meta(answer(&t_agent, INTENT_OPEN_CONSIGNMENT), false, false),
+            meta(state_pda(&passport_id(), &t_agent).0, false, false),
+            meta(consignment_pda(&asc_id(), &t_agent).0, false, true),
+            meta(custody_authority_pda(&asc_id()).0, false, false),
+            system_meta(),
+            meta(boot.authority, true, true),
+            meta(mpl_core::ID, false, false),
+            meta(stake_pda(&staking_id(), &agent.pubkey().to_bytes()).0, false, false),
+            meta(staking_id(), false, false),
+            meta(auction_pda(&asc_id(), &t_agent).0, false, true),
+        ],
+        data: borsh::to_vec(&AscendingIx::OpenAscendingFromMandate {
+            token_id: t_agent,
+            reserve: RESERVE,
+            duration: MIN_DURATION,
+            protection_window: MIN_PROTECTION_WINDOW,
+        })
+        .unwrap(),
+    };
+    prove_rows_form(
+        ctx,
+        "kar-ascending",
+        "OpenAscendingFromMandate",
+        &from_m,
+        &[agent],
+        &[
+            "NotEnoughSigners",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "SourceUnanswerable",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "IncorrectProgramId",
+            "NotEnoughSigners",
+            "IncorrectProgramId",
+            "SourceUnanswerable",
+            "IncorrectProgramId",
+            "InvalidSeeds",
+        ],
+        &[
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("SourceUnanswerable"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            None,
+            None,
+            None,
+            None,
+            Some("SourceUnanswerable"),
+            None,
+            Some("IncorrectProgramId"),
+        ],
+        ListForm::TokenLot { agent: false },
+    )
+    .await;
+    send(ctx, from_m.clone(), &[agent])
+        .await
+        .expect("token OpenAscendingFromMandate Ok");
+    let _ = &mut from_m;
+    let escrow_a = escrow_pda(&asc_id(), &t_agent).0;
+    let escrow_ata_a = associated_token_address(&escrow_a, &mint.pubkey());
+    plant_token_account(ctx, escrow_ata_a, mint.pubkey(), escrow_a, 0).await;
+    let buyer_ata = Keypair::new();
+    create_token_account(ctx, &buyer_ata, mint.pubkey(), bidder.pubkey()).await;
+    mint_to(ctx, mint.pubkey(), buyer_ata.pubkey(), 50_000_000).await;
+    let mut bid = bid_native_ix(bidder.pubkey(), boot.cfg, t_agent, boot.authority, RESERVE);
+    bid.accounts.extend([
+        meta(buyer_ata.pubkey(), false, true),
+        meta(escrow_ata_a, false, true),
+        meta(mint.pubkey(), false, false),
+        meta(token_program(), false, false),
+    ]);
+    send(ctx, bid, &[bidder]).await.unwrap();
+    end_auction(ctx, boot.cfg, t_agent).await;
+    let mut settle = settle_native_ix(
+        boot.authority,
+        boot.passport_cfg,
+        t_agent,
+        bidder.pubkey(),
+        boot.authority,
+    );
+    settle.accounts.push(meta(escrow_ata_a, false, false));
+    send(ctx, settle, &[]).await.unwrap();
+    let agent_ata = associated_token_address(&agent.pubkey(), &mint.pubkey());
+    plant_token_account(ctx, agent_ata, mint.pubkey(), agent.pubkey(), 0).await;
+    let mut confirm = hold_exit_ix(
+        AscendingIx::ConfirmReceipt { token_id: t_agent },
+        bidder.pubkey(),
+        true,
+        boot.cfg,
+        boot.passport_cfg,
+        t_agent,
+        boot.platform,
+        owner.pubkey(),
+        agent.pubkey(),
+        boot.authority,
+        boot.authority,
+    );
+    payout(&mut confirm, t_agent, escrow_ata_a);
+    confirm.accounts.extend([
+        meta(agent_ata, false, true),
+        meta(claim_pda(&asc_id(), &agent.pubkey(), &mint.pubkey()).0, false, true),
+        meta(claim_ata_pda(&asc_id(), &agent.pubkey(), &mint.pubkey()).0, false, true),
+    ]);
+    let confirm_needles = append_needles(
+        [
+            "NotEnoughSigners",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "WrongPlatformRecipient",
+            "WrongSellerRecipient",
+            "WrongAgentRecipient",
+            "IncorrectProgramId",
+            "NotEnoughSigners",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "WrongAnswerFunder",
+        ],
+        token_payout_needles(),
+    );
+    let mut confirm_needles = confirm_needles;
+    confirm_needles.extend(["InvalidSeeds", "InvalidSeeds", "InvalidSeeds"]);
+    let confirm_programs = append_programs(exit_programs(), token_payout_programs());
+    let mut confirm_programs = confirm_programs;
+    confirm_programs.extend([
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+    ]);
+    prove_rows_form(
+        ctx,
+        "kar-ascending",
+        "ConfirmReceipt",
+        &confirm,
+        &[bidder],
+        &confirm_needles,
+        &confirm_programs,
+        ListForm::TokenLot { agent: true },
+    )
+    .await;
+    send(ctx, confirm, &[bidder])
+        .await
+        .expect("agent token ConfirmReceipt Ok");
+
+    // ReleaseFunds token lot.
+    let t_rel = token_id_from_parts(NAMESPACE, 13);
+    let escrow_rel = open_token_hold(ctx, owner, seller, bidder, boot, mint, pay_pda, t_rel).await;
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(boot.authority, true, false),
+                meta(boot.cfg, false, false),
+                meta(hold_pda(&asc_id(), &t_rel).0, false, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::ForceHoldClock {
+                token_id: t_rel,
+                protection_ends_at: 1,
+                frozen_remaining: 0,
+                abandonment_deadline: u64::MAX,
+            })
+            .unwrap(),
+        },
+        &[],
+    )
+    .await
+    .unwrap();
+    let mut release = hold_exit_ix(
+        AscendingIx::ReleaseFunds { token_id: t_rel },
+        boot.authority,
+        false,
+        boot.cfg,
+        boot.passport_cfg,
+        t_rel,
+        boot.platform,
+        owner.pubkey(),
+        Pubkey::default(),
+        boot.authority,
+        boot.authority,
+    );
+    payout(&mut release, t_rel, escrow_rel);
+    let rel_needles = append_needles(exit_needles_anyone(), token_payout_needles());
+    let rel_programs = append_programs(exit_programs(), token_payout_programs());
+    prove_rows_form(
+        ctx,
+        "kar-ascending",
+        "ReleaseFunds",
+        &release,
+        &[],
+        &rel_needles,
+        &rel_programs,
+        ListForm::TokenLot { agent: false },
+    )
+    .await;
+    send(ctx, release, &[])
+        .await
+        .expect("token ReleaseFunds Ok");
+
+    // JudgeChallenge token lot that pays.
+    let t_judge = token_id_from_parts(NAMESPACE, 14);
+    let escrow_j = open_token_hold(ctx, owner, seller, bidder, boot, mint, pay_pda, t_judge).await;
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(bidder.pubkey(), true, true),
+                meta(boot.cfg, false, false),
+                meta(consignment_pda(&asc_id(), &t_judge).0, false, false),
+                meta(hold_pda(&asc_id(), &t_judge).0, false, true),
+                meta(challenge_pda(&asc_id(), &t_judge).0, false, true),
+                system_meta(),
+                meta(boot.authority, true, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::OpenChallenge { token_id: t_judge }).unwrap(),
+        },
+        &[bidder],
+    )
+    .await
+    .unwrap();
+    let mut judge_ix = Instruction {
+        program_id: asc_id(),
+        accounts: vec![
+            meta(judge.pubkey(), true, false),
+            meta(boot.cfg, false, false),
+            meta(consignment_pda(&asc_id(), &t_judge).0, false, true),
+            meta(hold_pda(&asc_id(), &t_judge).0, false, true),
+            meta(challenge_pda(&asc_id(), &t_judge).0, false, true),
+            meta(boot.forfeit, false, true),
+            meta(stake_pda(&staking_id(), &judge.pubkey().to_bytes()).0, false, false),
+            meta(staking_id(), false, false),
+            meta(escrow_pda(&asc_id(), &t_judge).0, false, true),
+            meta(boot.platform, false, true),
+            meta(owner.pubkey(), false, true),
+            meta(Pubkey::default(), false, true),
+            system_meta(),
+            meta(boot.authority, true, true),
+            meta(boot.binding, false, false),
+            meta(boot.passport_cfg, false, false),
+            meta(answer(&t_judge, INTENT_LEAVE_CHAIN), false, true),
+            meta(answer(&t_judge, INTENT_OPEN_CONSIGNMENT), false, true),
+            meta(boot.authority, false, true),
+        ],
+        data: borsh::to_vec(&AscendingIx::JudgeChallenge {
+            token_id: t_judge,
+            outcome: 1,
+        })
+        .unwrap(),
+    };
+    payout(&mut judge_ix, t_judge, escrow_j);
+    let judge_needles = append_needles(
+        [
+            "NotEnoughSigners",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidAccountData",
+            "SourceUnanswerable",
+            "IncorrectProgramId",
+            "InvalidSeeds",
+            "WrongPlatformRecipient",
+            "WrongSellerRecipient",
+            "WrongAgentRecipient",
+            "IncorrectProgramId",
+            "NotEnoughSigners",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "WrongAnswerFunder",
+        ],
+        token_payout_needles(),
+    );
+    let judge_programs = append_programs(
+        [
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            None,
+            Some("SourceUnanswerable"),
+            None,
+            Some("IncorrectProgramId"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            None,
+        ],
+        token_payout_programs(),
+    );
+    prove_rows_form(
+        ctx,
+        "kar-ascending",
+        "JudgeChallenge",
+        &judge_ix,
+        &[judge],
+        &judge_needles,
+        &judge_programs,
+        ListForm::TokenLot { agent: false },
+    )
+    .await;
+    send(ctx, judge_ix, &[judge])
+        .await
+        .expect("token JudgeChallenge Ok");
+
+    // ConcludeChallenge token lot.
+    let t_con = token_id_from_parts(NAMESPACE, 15);
+    let escrow_c = open_token_hold(ctx, owner, seller, bidder, boot, mint, pay_pda, t_con).await;
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(bidder.pubkey(), true, true),
+                meta(boot.cfg, false, false),
+                meta(consignment_pda(&asc_id(), &t_con).0, false, false),
+                meta(hold_pda(&asc_id(), &t_con).0, false, true),
+                meta(challenge_pda(&asc_id(), &t_con).0, false, true),
+                system_meta(),
+                meta(boot.authority, true, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::OpenChallenge { token_id: t_con }).unwrap(),
+        },
+        &[bidder],
+    )
+    .await
+    .unwrap();
+    let mut clock = ctx.banks_client.get_sysvar::<solana_program::sysvar::clock::Clock>().await.unwrap();
+    clock.unix_timestamp += 61;
+    ctx.set_sysvar(&clock);
+    let mut conclude = Instruction {
+        program_id: asc_id(),
+        accounts: vec![
+            meta(boot.authority, false, false),
+            meta(boot.cfg, false, false),
+            meta(consignment_pda(&asc_id(), &t_con).0, false, true),
+            meta(hold_pda(&asc_id(), &t_con).0, false, true),
+            meta(challenge_pda(&asc_id(), &t_con).0, false, true),
+            meta(boot.forfeit, false, true),
+            meta(escrow_pda(&asc_id(), &t_con).0, false, true),
+            meta(boot.platform, false, true),
+            meta(owner.pubkey(), false, true),
+            meta(Pubkey::default(), false, true),
+            system_meta(),
+            meta(boot.authority, true, true),
+            meta(boot.binding, false, false),
+            meta(boot.passport_cfg, false, false),
+            meta(answer(&t_con, INTENT_LEAVE_CHAIN), false, true),
+            meta(answer(&t_con, INTENT_OPEN_CONSIGNMENT), false, true),
+            meta(boot.authority, false, true),
+        ],
+        data: borsh::to_vec(&AscendingIx::ConcludeChallenge { token_id: t_con }).unwrap(),
+    };
+    payout(&mut conclude, t_con, escrow_c);
+    let conclude_needles = append_needles(
+        [
+            "",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidAccountData",
+            "InvalidSeeds",
+            "WrongPlatformRecipient",
+            "WrongSellerRecipient",
+            "WrongAgentRecipient",
+            "IncorrectProgramId",
+            "NotEnoughSigners",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "WrongAnswerFunder",
+        ],
+        token_payout_needles(),
+    );
+    let conclude_programs = append_programs(
+        [
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            None,
+            Some("IncorrectProgramId"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            None,
+        ],
+        token_payout_programs(),
+    );
+    prove_rows_form(
+        ctx,
+        "kar-ascending",
+        "ConcludeChallenge",
+        &conclude,
+        &[],
+        &conclude_needles,
+        &conclude_programs,
+        ListForm::TokenLot { agent: false },
+    )
+    .await;
+    send(ctx, conclude, &[])
+        .await
+        .expect("token ConcludeChallenge Ok");
+
+    // CompleteReversal token lot.
+    let t_rev = token_id_from_parts(NAMESPACE, 16);
+    let escrow_r = open_token_hold(ctx, owner, seller, bidder, boot, mint, pay_pda, t_rev).await;
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(bidder.pubkey(), true, true),
+                meta(boot.cfg, false, false),
+                meta(consignment_pda(&asc_id(), &t_rev).0, false, false),
+                meta(hold_pda(&asc_id(), &t_rev).0, false, true),
+                meta(challenge_pda(&asc_id(), &t_rev).0, false, true),
+                system_meta(),
+                meta(boot.authority, true, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::OpenChallenge { token_id: t_rev }).unwrap(),
+        },
+        &[bidder],
+    )
+    .await
+    .unwrap();
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(judge.pubkey(), true, false),
+                meta(boot.cfg, false, false),
+                meta(consignment_pda(&asc_id(), &t_rev).0, false, true),
+                meta(hold_pda(&asc_id(), &t_rev).0, false, true),
+                meta(challenge_pda(&asc_id(), &t_rev).0, false, true),
+                meta(bidder.pubkey(), false, true),
+                meta(stake_pda(&staking_id(), &judge.pubkey().to_bytes()).0, false, false),
+                meta(staking_id(), false, false),
+                meta(escrow_pda(&asc_id(), &t_rev).0, false, true),
+                meta(boot.platform, false, true),
+                meta(owner.pubkey(), false, true),
+                meta(Pubkey::default(), false, true),
+                system_meta(),
+                meta(boot.authority, true, true),
+                meta(boot.binding, false, false),
+                meta(boot.passport_cfg, false, false),
+                meta(answer(&t_rev, INTENT_LEAVE_CHAIN), false, true),
+                meta(answer(&t_rev, INTENT_OPEN_CONSIGNMENT), false, true),
+                meta(boot.authority, false, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::JudgeChallenge {
+                token_id: t_rev,
+                outcome: 0,
+            })
+            .unwrap(),
+        },
+        &[judge],
+    )
+    .await
+    .unwrap();
+    let buyer_ata_r = associated_token_address(&bidder.pubkey(), &mint.pubkey());
+    plant_token_account(ctx, buyer_ata_r, mint.pubkey(), bidder.pubkey(), 0).await;
+    let mut complete = Instruction {
+        program_id: asc_id(),
+        accounts: vec![
+            meta(bidder.pubkey(), true, true),
+            meta(boot.cfg, false, false),
+            meta(consignment_pda(&asc_id(), &t_rev).0, false, true),
+            meta(hold_pda(&asc_id(), &t_rev).0, false, true),
+            meta(boot.binding, false, false),
+            meta(boot.passport_cfg, false, false),
+            meta(asset_pda(&passport_id(), &t_rev).0, false, true),
+            meta(owner.pubkey(), false, false),
+            meta(escrow_pda(&asc_id(), &t_rev).0, false, true),
+            system_meta(),
+            meta(boot.authority, true, true),
+            meta(mpl_core::ID, false, false),
+            meta(answer(&t_rev, INTENT_LEAVE_CHAIN), false, true),
+            meta(answer(&t_rev, INTENT_OPEN_CONSIGNMENT), false, true),
+            meta(boot.authority, false, true),
+            meta(buyer_ata_r, false, true),
+            meta(escrow_r, false, true),
+            meta(mint.pubkey(), false, false),
+            meta(token_program(), false, false),
+            meta(claim_pda(&asc_id(), &bidder.pubkey(), &mint.pubkey()).0, false, true),
+            meta(claim_ata_pda(&asc_id(), &bidder.pubkey(), &mint.pubkey()).0, false, true),
+        ],
+        data: borsh::to_vec(&AscendingIx::CompleteReversal { token_id: t_rev }).unwrap(),
+    };
+    let _ = &mut complete;
+    prove_rows_form(
+        ctx,
+        "kar-ascending",
+        "CompleteReversal",
+        &complete,
+        &[bidder],
+        &[
+            "NotEnoughSigners",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidAccountData",
+            "InvalidSeeds",
+            "IncorrectProgramId",
+            "NotEnoughSigners",
+            "IncorrectProgramId",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "WrongAnswerFunder",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidAccountData",
+            "IncorrectProgramId",
+            "InvalidSeeds",
+            "InvalidSeeds",
+        ],
+        &[
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            None,
+            Some("IncorrectProgramId"),
+            None,
+            None,
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+        ],
+        ListForm::TokenLot { agent: false },
+    )
+    .await;
+    send(ctx, complete, &[bidder])
+        .await
+        .expect("token CompleteReversal Ok");
+
+    // AbandonReversal token lot.
+    let t_ab = token_id_from_parts(NAMESPACE, 17);
+    let escrow_ab = open_token_hold(ctx, owner, seller, bidder, boot, mint, pay_pda, t_ab).await;
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(bidder.pubkey(), true, true),
+                meta(boot.cfg, false, false),
+                meta(consignment_pda(&asc_id(), &t_ab).0, false, false),
+                meta(hold_pda(&asc_id(), &t_ab).0, false, true),
+                meta(challenge_pda(&asc_id(), &t_ab).0, false, true),
+                system_meta(),
+                meta(boot.authority, true, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::OpenChallenge { token_id: t_ab }).unwrap(),
+        },
+        &[bidder],
+    )
+    .await
+    .unwrap();
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(judge.pubkey(), true, false),
+                meta(boot.cfg, false, false),
+                meta(consignment_pda(&asc_id(), &t_ab).0, false, true),
+                meta(hold_pda(&asc_id(), &t_ab).0, false, true),
+                meta(challenge_pda(&asc_id(), &t_ab).0, false, true),
+                meta(bidder.pubkey(), false, true),
+                meta(stake_pda(&staking_id(), &judge.pubkey().to_bytes()).0, false, false),
+                meta(staking_id(), false, false),
+                meta(escrow_pda(&asc_id(), &t_ab).0, false, true),
+                meta(boot.platform, false, true),
+                meta(owner.pubkey(), false, true),
+                meta(Pubkey::default(), false, true),
+                system_meta(),
+                meta(boot.authority, true, true),
+                meta(boot.binding, false, false),
+                meta(boot.passport_cfg, false, false),
+                meta(answer(&t_ab, INTENT_LEAVE_CHAIN), false, true),
+                meta(answer(&t_ab, INTENT_OPEN_CONSIGNMENT), false, true),
+                meta(boot.authority, false, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::JudgeChallenge {
+                token_id: t_ab,
+                outcome: 0,
+            })
+            .unwrap(),
+        },
+        &[judge],
+    )
+    .await
+    .unwrap();
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(boot.authority, true, false),
+                meta(boot.cfg, false, false),
+                meta(hold_pda(&asc_id(), &t_ab).0, false, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::ForceHoldClock {
+                token_id: t_ab,
+                protection_ends_at: 0,
+                frozen_remaining: 0,
+                abandonment_deadline: 1,
+            })
+            .unwrap(),
+        },
+        &[],
+    )
+    .await
+    .unwrap();
+    let mut abandon = Instruction {
+        program_id: asc_id(),
+        accounts: vec![
+            meta(boot.authority, false, false),
+            meta(boot.cfg, false, false),
+            meta(consignment_pda(&asc_id(), &t_ab).0, false, true),
+            meta(hold_pda(&asc_id(), &t_ab).0, false, true),
+            meta(escrow_pda(&asc_id(), &t_ab).0, false, true),
+            meta(boot.platform, false, true),
+            meta(owner.pubkey(), false, true),
+            meta(Pubkey::default(), false, true),
+            system_meta(),
+            meta(boot.authority, true, true),
+            meta(boot.binding, false, false),
+            meta(boot.passport_cfg, false, false),
+            meta(answer(&t_ab, INTENT_LEAVE_CHAIN), false, true),
+            meta(answer(&t_ab, INTENT_OPEN_CONSIGNMENT), false, true),
+            meta(boot.authority, false, true),
+        ],
+        data: borsh::to_vec(&AscendingIx::AbandonReversal { token_id: t_ab }).unwrap(),
+    };
+    payout(&mut abandon, t_ab, escrow_ab);
+    let abandon_needles = append_needles(
+        [
+            "",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "WrongPlatformRecipient",
+            "WrongSellerRecipient",
+            "WrongAgentRecipient",
+            "IncorrectProgramId",
+            "NotEnoughSigners",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "WrongAnswerFunder",
+        ],
+        token_payout_needles(),
+    );
+    let abandon_programs = append_programs(
+        [
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            None,
+        ],
+        token_payout_programs(),
+    );
+    prove_rows_form(
+        ctx,
+        "kar-ascending",
+        "AbandonReversal",
+        &abandon,
+        &[],
+        &abandon_needles,
+        &abandon_programs,
+        ListForm::TokenLot { agent: false },
+    )
+    .await;
+    send(ctx, abandon, &[])
+        .await
+        .expect("token AbandonReversal Ok");
+
+    let agent_ata = associated_token_address(&agent.pubkey(), &mint.pubkey());
+    plant_token_account(ctx, agent_ata, mint.pubkey(), agent.pubkey(), 0).await;
+    let agent_payout = |ix: &mut Instruction| {
+        ix.accounts.extend([
+            meta(agent_ata, false, true),
+            meta(claim_pda(&asc_id(), &agent.pubkey(), &mint.pubkey()).0, false, true),
+            meta(claim_ata_pda(&asc_id(), &agent.pubkey(), &mint.pubkey()).0, false, true),
+        ]);
+    };
+    let agent_needles = ["InvalidSeeds", "InvalidSeeds", "InvalidSeeds"];
+    let agent_programs = [
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+        Some("IncorrectProgramId"),
+    ];
+
+    // ReleaseFunds on an agented token lot.
+    let t_rel_a = token_id_from_parts(NAMESPACE, 18);
+    let escrow_rel_a =
+        open_agent_token_hold(ctx, owner, seller, agent, bidder, boot, mint, pay_pda, t_rel_a).await;
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(boot.authority, true, false),
+                meta(boot.cfg, false, false),
+                meta(hold_pda(&asc_id(), &t_rel_a).0, false, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::ForceHoldClock {
+                token_id: t_rel_a,
+                protection_ends_at: 1,
+                frozen_remaining: 0,
+                abandonment_deadline: u64::MAX,
+            })
+            .unwrap(),
+        },
+        &[],
+    )
+    .await
+    .unwrap();
+    let mut release_a = hold_exit_ix(
+        AscendingIx::ReleaseFunds { token_id: t_rel_a },
+        boot.authority,
+        false,
+        boot.cfg,
+        boot.passport_cfg,
+        t_rel_a,
+        boot.platform,
+        owner.pubkey(),
+        agent.pubkey(),
+        boot.authority,
+        boot.authority,
+    );
+    payout(&mut release_a, t_rel_a, escrow_rel_a);
+    agent_payout(&mut release_a);
+    let mut rel_a_needles = append_needles(exit_needles_anyone(), token_payout_needles());
+    rel_a_needles.extend(agent_needles);
+    let mut rel_a_programs = append_programs(exit_programs(), token_payout_programs());
+    rel_a_programs.extend(agent_programs);
+    prove_rows_form(
+        ctx,
+        "kar-ascending",
+        "ReleaseFunds",
+        &release_a,
+        &[],
+        &rel_a_needles,
+        &rel_a_programs,
+        ListForm::TokenLot { agent: true },
+    )
+    .await;
+    send(ctx, release_a, &[])
+        .await
+        .expect("agent token ReleaseFunds Ok");
+
+    // JudgeChallenge on an agented token lot that pays.
+    let t_judge_a = token_id_from_parts(NAMESPACE, 19);
+    let escrow_j_a =
+        open_agent_token_hold(ctx, owner, seller, agent, bidder, boot, mint, pay_pda, t_judge_a).await;
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(bidder.pubkey(), true, true),
+                meta(boot.cfg, false, false),
+                meta(consignment_pda(&asc_id(), &t_judge_a).0, false, false),
+                meta(hold_pda(&asc_id(), &t_judge_a).0, false, true),
+                meta(challenge_pda(&asc_id(), &t_judge_a).0, false, true),
+                system_meta(),
+                meta(boot.authority, true, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::OpenChallenge {
+                token_id: t_judge_a,
+            })
+            .unwrap(),
+        },
+        &[bidder],
+    )
+    .await
+    .unwrap();
+    let mut judge_a = Instruction {
+        program_id: asc_id(),
+        accounts: vec![
+            meta(judge.pubkey(), true, false),
+            meta(boot.cfg, false, false),
+            meta(consignment_pda(&asc_id(), &t_judge_a).0, false, true),
+            meta(hold_pda(&asc_id(), &t_judge_a).0, false, true),
+            meta(challenge_pda(&asc_id(), &t_judge_a).0, false, true),
+            meta(boot.forfeit, false, true),
+            meta(stake_pda(&staking_id(), &judge.pubkey().to_bytes()).0, false, false),
+            meta(staking_id(), false, false),
+            meta(escrow_pda(&asc_id(), &t_judge_a).0, false, true),
+            meta(boot.platform, false, true),
+            meta(owner.pubkey(), false, true),
+            meta(agent.pubkey(), false, true),
+            system_meta(),
+            meta(boot.authority, true, true),
+            meta(boot.binding, false, false),
+            meta(boot.passport_cfg, false, false),
+            meta(answer(&t_judge_a, INTENT_LEAVE_CHAIN), false, true),
+            meta(answer(&t_judge_a, INTENT_OPEN_CONSIGNMENT), false, true),
+            meta(boot.authority, false, true),
+        ],
+        data: borsh::to_vec(&AscendingIx::JudgeChallenge {
+            token_id: t_judge_a,
+            outcome: 1,
+        })
+        .unwrap(),
+    };
+    payout(&mut judge_a, t_judge_a, escrow_j_a);
+    agent_payout(&mut judge_a);
+    let mut judge_a_needles = append_needles(
+        [
+            "NotEnoughSigners",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidAccountData",
+            "SourceUnanswerable",
+            "IncorrectProgramId",
+            "InvalidSeeds",
+            "WrongPlatformRecipient",
+            "WrongSellerRecipient",
+            "WrongAgentRecipient",
+            "IncorrectProgramId",
+            "NotEnoughSigners",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "WrongAnswerFunder",
+        ],
+        token_payout_needles(),
+    );
+    judge_a_needles.extend(agent_needles);
+    let mut judge_a_programs = append_programs(
+        [
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            None,
+            Some("SourceUnanswerable"),
+            None,
+            Some("IncorrectProgramId"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            None,
+        ],
+        token_payout_programs(),
+    );
+    judge_a_programs.extend(agent_programs);
+    prove_rows_form(
+        ctx,
+        "kar-ascending",
+        "JudgeChallenge",
+        &judge_a,
+        &[judge],
+        &judge_a_needles,
+        &judge_a_programs,
+        ListForm::TokenLot { agent: true },
+    )
+    .await;
+    send(ctx, judge_a, &[judge])
+        .await
+        .expect("agent token JudgeChallenge Ok");
+
+    // ConcludeChallenge on an agented token lot.
+    let t_con_a = token_id_from_parts(NAMESPACE, 20);
+    let escrow_c_a =
+        open_agent_token_hold(ctx, owner, seller, agent, bidder, boot, mint, pay_pda, t_con_a).await;
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(bidder.pubkey(), true, true),
+                meta(boot.cfg, false, false),
+                meta(consignment_pda(&asc_id(), &t_con_a).0, false, false),
+                meta(hold_pda(&asc_id(), &t_con_a).0, false, true),
+                meta(challenge_pda(&asc_id(), &t_con_a).0, false, true),
+                system_meta(),
+                meta(boot.authority, true, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::OpenChallenge {
+                token_id: t_con_a,
+            })
+            .unwrap(),
+        },
+        &[bidder],
+    )
+    .await
+    .unwrap();
+    let mut clock = ctx
+        .banks_client
+        .get_sysvar::<solana_program::sysvar::clock::Clock>()
+        .await
+        .unwrap();
+    clock.unix_timestamp += 61;
+    ctx.set_sysvar(&clock);
+    let mut conclude_a = Instruction {
+        program_id: asc_id(),
+        accounts: vec![
+            meta(boot.authority, false, false),
+            meta(boot.cfg, false, false),
+            meta(consignment_pda(&asc_id(), &t_con_a).0, false, true),
+            meta(hold_pda(&asc_id(), &t_con_a).0, false, true),
+            meta(challenge_pda(&asc_id(), &t_con_a).0, false, true),
+            meta(boot.forfeit, false, true),
+            meta(escrow_pda(&asc_id(), &t_con_a).0, false, true),
+            meta(boot.platform, false, true),
+            meta(owner.pubkey(), false, true),
+            meta(agent.pubkey(), false, true),
+            system_meta(),
+            meta(boot.authority, true, true),
+            meta(boot.binding, false, false),
+            meta(boot.passport_cfg, false, false),
+            meta(answer(&t_con_a, INTENT_LEAVE_CHAIN), false, true),
+            meta(answer(&t_con_a, INTENT_OPEN_CONSIGNMENT), false, true),
+            meta(boot.authority, false, true),
+        ],
+        data: borsh::to_vec(&AscendingIx::ConcludeChallenge {
+            token_id: t_con_a,
+        })
+        .unwrap(),
+    };
+    payout(&mut conclude_a, t_con_a, escrow_c_a);
+    agent_payout(&mut conclude_a);
+    let mut conclude_a_needles = append_needles(
+        [
+            "",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidAccountData",
+            "InvalidSeeds",
+            "WrongPlatformRecipient",
+            "WrongSellerRecipient",
+            "WrongAgentRecipient",
+            "IncorrectProgramId",
+            "NotEnoughSigners",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "WrongAnswerFunder",
+        ],
+        token_payout_needles(),
+    );
+    conclude_a_needles.extend(agent_needles);
+    let mut conclude_a_programs = append_programs(
+        [
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            None,
+            Some("IncorrectProgramId"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            None,
+        ],
+        token_payout_programs(),
+    );
+    conclude_a_programs.extend(agent_programs);
+    prove_rows_form(
+        ctx,
+        "kar-ascending",
+        "ConcludeChallenge",
+        &conclude_a,
+        &[],
+        &conclude_a_needles,
+        &conclude_a_programs,
+        ListForm::TokenLot { agent: true },
+    )
+    .await;
+    send(ctx, conclude_a, &[])
+        .await
+        .expect("agent token ConcludeChallenge Ok");
+
+    // AbandonReversal on an agented token lot.
+    let t_ab_a = token_id_from_parts(NAMESPACE, 21);
+    let escrow_ab_a =
+        open_agent_token_hold(ctx, owner, seller, agent, bidder, boot, mint, pay_pda, t_ab_a).await;
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(bidder.pubkey(), true, true),
+                meta(boot.cfg, false, false),
+                meta(consignment_pda(&asc_id(), &t_ab_a).0, false, false),
+                meta(hold_pda(&asc_id(), &t_ab_a).0, false, true),
+                meta(challenge_pda(&asc_id(), &t_ab_a).0, false, true),
+                system_meta(),
+                meta(boot.authority, true, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::OpenChallenge { token_id: t_ab_a }).unwrap(),
+        },
+        &[bidder],
+    )
+    .await
+    .unwrap();
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(judge.pubkey(), true, false),
+                meta(boot.cfg, false, false),
+                meta(consignment_pda(&asc_id(), &t_ab_a).0, false, true),
+                meta(hold_pda(&asc_id(), &t_ab_a).0, false, true),
+                meta(challenge_pda(&asc_id(), &t_ab_a).0, false, true),
+                meta(bidder.pubkey(), false, true),
+                meta(stake_pda(&staking_id(), &judge.pubkey().to_bytes()).0, false, false),
+                meta(staking_id(), false, false),
+                meta(escrow_pda(&asc_id(), &t_ab_a).0, false, true),
+                meta(boot.platform, false, true),
+                meta(owner.pubkey(), false, true),
+                meta(agent.pubkey(), false, true),
+                system_meta(),
+                meta(boot.authority, true, true),
+                meta(boot.binding, false, false),
+                meta(boot.passport_cfg, false, false),
+                meta(answer(&t_ab_a, INTENT_LEAVE_CHAIN), false, true),
+                meta(answer(&t_ab_a, INTENT_OPEN_CONSIGNMENT), false, true),
+                meta(boot.authority, false, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::JudgeChallenge {
+                token_id: t_ab_a,
+                outcome: 0,
+            })
+            .unwrap(),
+        },
+        &[judge],
+    )
+    .await
+    .unwrap();
+    send(
+        ctx,
+        Instruction {
+            program_id: asc_id(),
+            accounts: vec![
+                meta(boot.authority, true, false),
+                meta(boot.cfg, false, false),
+                meta(hold_pda(&asc_id(), &t_ab_a).0, false, true),
+            ],
+            data: borsh::to_vec(&AscendingIx::ForceHoldClock {
+                token_id: t_ab_a,
+                protection_ends_at: 0,
+                frozen_remaining: 0,
+                abandonment_deadline: 1,
+            })
+            .unwrap(),
+        },
+        &[],
+    )
+    .await
+    .unwrap();
+    let mut abandon_a = Instruction {
+        program_id: asc_id(),
+        accounts: vec![
+            meta(boot.authority, false, false),
+            meta(boot.cfg, false, false),
+            meta(consignment_pda(&asc_id(), &t_ab_a).0, false, true),
+            meta(hold_pda(&asc_id(), &t_ab_a).0, false, true),
+            meta(escrow_pda(&asc_id(), &t_ab_a).0, false, true),
+            meta(boot.platform, false, true),
+            meta(owner.pubkey(), false, true),
+            meta(agent.pubkey(), false, true),
+            system_meta(),
+            meta(boot.authority, true, true),
+            meta(boot.binding, false, false),
+            meta(boot.passport_cfg, false, false),
+            meta(answer(&t_ab_a, INTENT_LEAVE_CHAIN), false, true),
+            meta(answer(&t_ab_a, INTENT_OPEN_CONSIGNMENT), false, true),
+            meta(boot.authority, false, true),
+        ],
+        data: borsh::to_vec(&AscendingIx::AbandonReversal { token_id: t_ab_a }).unwrap(),
+    };
+    payout(&mut abandon_a, t_ab_a, escrow_ab_a);
+    agent_payout(&mut abandon_a);
+    let mut abandon_a_needles = append_needles(
+        [
+            "",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "WrongPlatformRecipient",
+            "WrongSellerRecipient",
+            "WrongAgentRecipient",
+            "IncorrectProgramId",
+            "NotEnoughSigners",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "InvalidSeeds",
+            "WrongAnswerFunder",
+        ],
+        token_payout_needles(),
+    );
+    abandon_a_needles.extend(agent_needles);
+    let mut abandon_a_programs = append_programs(
+        [
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            Some("IncorrectProgramId"),
+            None,
+        ],
+        token_payout_programs(),
+    );
+    abandon_a_programs.extend(agent_programs);
+    prove_rows_form(
+        ctx,
+        "kar-ascending",
+        "AbandonReversal",
+        &abandon_a,
+        &[],
+        &abandon_a_needles,
+        &abandon_a_programs,
+        ListForm::TokenLot { agent: true },
+    )
+    .await;
+    send(ctx, abandon_a, &[])
+        .await
+        .expect("agent token AbandonReversal Ok");
 }

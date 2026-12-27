@@ -57,10 +57,9 @@ impl From<MintAdmissionError> for ProgramError {
             MintAdmissionError::NotBridgeGateway => {
                 into_program_error(KargainError::NotBridgeGateway)
             }
-            MintAdmissionError::GatewayConfigNotDerived => ProgramError::IncorrectProgramId,
-            MintAdmissionError::ForeignFreeze | MintAdmissionError::AssetMismatch => {
-                ProgramError::InvalidSeeds
-            }
+            MintAdmissionError::GatewayConfigNotDerived
+            | MintAdmissionError::ForeignFreeze
+            | MintAdmissionError::AssetMismatch => ProgramError::InvalidSeeds,
         }
     }
 }

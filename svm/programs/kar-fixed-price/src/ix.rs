@@ -1647,6 +1647,9 @@ fn buy(
     )
     .map_err(into_pe)?;
     let agent_bytes = agent_acc.key.to_bytes();
+    if agent_bytes != c.agent {
+        return Err(into_pe(KargainError::WrongAgentRecipient));
+    }
     verify_payout_recipient(
         PayoutLeg::Agent,
         split.agent_amount,

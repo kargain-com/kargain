@@ -374,7 +374,7 @@ Soulbound ERC-721: **one pass per wallet**, non-transferable after mint.
 
 | Mode | VERSION | Role |
 |------|---------|------|
-| FixedPriceConsignment | `2.4.0-rc.1` | Mandate → open → buy / delist / recall; fiat registry + native / ERC-20 checkout; per-feed oracle staleness; agent commission splits. A purchase names the settlement asset and the highest amount the buyer accepts, in units of that asset. SVM purchase is `BuyWithLimit`; native SOL is the all-zero key. The program compares `max_amount` with the charge after any USD conversion and before any transfer. EVM `buy` takes the same three arguments; a native purchase keeps its exact `msg.value` check (`WrongValue`), and the charge is at most the named limit. |
+| FixedPriceConsignment | `2.4.0-rc.1` | Mandate → open → buy / delist / recall; fiat registry + native / ERC-20 checkout; per-feed oracle staleness; agent commission splits. A purchase names the settlement asset and the highest amount the buyer accepts, in units of that asset. SVM purchase is `BuyWithLimit`; native SOL is the all-zero key. The program compares `max_amount` with the charge after any USD conversion and before any transfer. EVM `buy` takes the same three arguments once the next EVM contract set lands that unit; until then the present `buy(uint256)` remains. A native purchase keeps its exact `msg.value` check (`WrongValue`), and the charge is at most the named limit. |
 | AscendingConsignment | **`2.5.0-rc.1`** (Nuclear #7) | English ascending auction consignment + settlement hold + BondedChallenge on hold paths |
 
 **Open refusal:** unregistered mode → `ModeNotEncumbranceSource`. Payment-token admission checked **at open only**; soft-revoked assets block new opens while in-flight sales settle.

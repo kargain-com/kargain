@@ -53,7 +53,7 @@ The proving parts named in the binding table are:
 | `wallet` | account key equals the named key |
 | `system` | System program id |
 | `exec` | executable program whose key equals the bound program id |
-| `foreign` | LayerZero / endpoint account whose key is the protocol PDA or the configured endpoint program |
+| `foreign` | The endpoint proves the account in the same call. The gateway does not repeat the LayerZero address rules |
 | `none` | retired or refusing instruction; no state is loaded |
 
 The binding table in §g is the norm the implementation is reviewed against. Every account of every instruction is proven, including accounts a handler reads only for liveness. Each instruction names its caller: the required role, or anyone, with the reason and the EVM counterpart. An instruction with no counterpart on EVM and no caller in the product or the stand keeps its ordinal and refuses by name.
@@ -329,26 +329,26 @@ Then platform `T-leg`, seller `T-leg`, then agent `T-leg` when the agent amount 
 |---|---|---|---|
 | clear_endpoint_program | config.endpoint_program | — | exec |
 | clear_receiver | gateway config | kar-gateway | wallet |
-| clear_oapp_registry | `[OApp, gateway config]` under the endpoint | endpoint | foreign |
-| clear_nonce | `[Nonce, gateway config, src_eid, sender]` under the endpoint | endpoint | foreign |
-| clear_payload_hash | `[PayloadHash, gateway config, src_eid, sender, nonce]` under the endpoint | endpoint | foreign |
-| clear_endpoint_settings | `[Endpoint]` under the endpoint | endpoint | foreign |
-| clear_event_authority | `[__event_authority]` under the endpoint | endpoint | foreign |
-| clear_endpoint_program_event | config.endpoint_program | — | exec |
+| clear_oapp_registry | `[OApp, gateway config]` under the endpoint | endpoint proves | foreign |
+| clear_nonce | `[Nonce, gateway config, src_eid, sender]` under the endpoint | endpoint proves | foreign |
+| clear_payload_hash | `[PayloadHash, gateway config, src_eid, sender, nonce]` under the endpoint | endpoint proves | foreign |
+| clear_endpoint_settings | `[Endpoint]` under the endpoint | endpoint proves | foreign |
+| clear_event_authority | `[__event_authority]` under the endpoint | endpoint proves | foreign |
+| clear_endpoint_program_event | config.endpoint_program | endpoint proves | foreign |
 
 **Production send endpoint (`T-send`).** Present only when `config.endpoint_program` is the production endpoint. Minimum eight accounts after `peer_config`, then remaining ULN accounts in the order the endpoint send expects.
 
 | Account | Key | Owner program | Proof |
 |---|---|---|---|
-| send_library | send-library program of this OApp | — | exec |
-| send_library_config | `[SendLibraryConfig, gateway config, dst_eid]` under the endpoint | endpoint | foreign |
-| default_send_library_config | `[SendLibraryConfig, dst_eid]` under the endpoint | endpoint | foreign |
-| message_lib_info | `[MessageLib, send library]` under the endpoint | endpoint | foreign |
-| endpoint_settings | `[Endpoint]` under the endpoint | endpoint | foreign |
-| send_nonce | `[Nonce, gateway config, dst_eid, peer]` under the endpoint | endpoint | foreign |
-| event_authority | `[__event_authority]` under the endpoint | endpoint | foreign |
+| send_library | send-library program of this OApp | endpoint proves | foreign |
+| send_library_config | `[SendLibraryConfig, gateway config, dst_eid]` under the endpoint | endpoint proves | foreign |
+| default_send_library_config | `[SendLibraryConfig, dst_eid]` under the endpoint | endpoint proves | foreign |
+| message_lib_info | `[MessageLib, message library PDA]`; the message library PDA is `[MessageLib]` under the send-library program | endpoint proves | foreign |
+| endpoint_settings | `[Endpoint]` under the endpoint | endpoint proves | foreign |
+| send_nonce | `[Nonce, gateway config, dst_eid, peer]` under the endpoint | endpoint proves | foreign |
+| event_authority | `[__event_authority]` under the endpoint | endpoint proves | foreign |
 | endpoint_program | config.endpoint_program | — | exec |
-| uln[i] | remaining ULN accounts of that send | endpoint / ULN | foreign |
+| uln[i] | remaining ULN accounts of that send | endpoint proves | foreign |
 
 #### kar-passport (23)
 
@@ -513,7 +513,7 @@ Then platform `T-leg`, seller `T-leg`, then agent `T-leg` when the agent amount 
 | Send | challenge | token_id | kar-passport | load-or-absent |
 | Send | answer[i] | T-may, LeaveChain | source program | answer |
 | Send | peer_config | `[Peer, gateway config, dst_eid]`; production endpoint only | kar-gateway | load |
-| Send | T-send | production endpoint only | endpoint | foreign / exec |
+| Send | T-send | production endpoint only | endpoint proves | foreign / exec |
 | LzReceive mock | gateway_config | none | kar-gateway | load |
 | LzReceive mock | payer | any | — | signer |
 | LzReceive mock | endpoint_program | config.endpoint_program | — | exec |
@@ -537,7 +537,7 @@ Then platform `T-leg`, seller `T-leg`, then agent `T-leg` when the agent amount 
 | LzReceive production | freeze | gateway freeze PDA | — | pda |
 | LzReceive production | core | mpl-core | — | exec |
 | LzReceive production | to | message recipient | — | wallet |
-| LzReceive production | T-clear | eight clear accounts | endpoint | foreign / exec |
+| LzReceive production | T-clear | eight clear accounts | endpoint proves | foreign / exec |
 | LzReceive production | peer_config | `[Peer, gateway config, src_eid]`; peer_address = sender | kar-gateway | load |
 | RecoverLockedHome | gateway_config | none | kar-gateway | load |
 | RecoverLockedHome | authority | config.authority | — | signer |
@@ -554,9 +554,9 @@ Then platform `T-leg`, seller `T-leg`, then agent `T-leg` when the agent amount 
 | RegisterOApp | gateway_config | none | kar-gateway | load |
 | RegisterOApp | authority_payer | config.authority | — | signer |
 | RegisterOApp | endpoint_program | config.endpoint_program | — | exec |
-| RegisterOApp | oapp_registry | `[OApp, gateway config]` under the endpoint | endpoint | foreign + create |
+| RegisterOApp | oapp_registry | `[OApp, gateway config]` under the endpoint | endpoint | foreign + create; no wrong-program: gateway checks the key; the endpoint creates the registry |
 | RegisterOApp | system | System | — | system |
-| RegisterOApp | event_authority | `[__event_authority]` under the endpoint | endpoint | foreign |
+| RegisterOApp | event_authority | `[__event_authority]` under the endpoint | — | foreign |
 | SetPeer | gateway_config | none | kar-gateway | load |
 | SetPeer | authority | config.authority | — | signer |
 | SetPeer | peer_config | `[Peer, gateway config, remote_eid]` | kar-gateway | load-or-absent / create |
@@ -590,7 +590,7 @@ Then platform `T-leg`, seller `T-leg`, then agent `T-leg` when the agent amount 
 | lz_receive production (Anchor) | freeze | gateway freeze PDA | — | pda |
 | lz_receive production (Anchor) | core | mpl-core | — | exec |
 | lz_receive production (Anchor) | to | message recipient | — | wallet |
-| lz_receive production (Anchor) | T-clear | eight clear accounts | endpoint | foreign / exec |
+| lz_receive production (Anchor) | T-clear | eight clear accounts | endpoint proves | foreign / exec |
 | lz_receive production (Anchor) | peer_config | `[Peer, gateway config, src_eid]`; peer_address = sender | kar-gateway | load |
 | lz_receive_types_info | oapp | gateway config | kar-gateway | load |
 | lz_receive_types_info | types_pda | `[LzReceiveTypes, gateway config]` | kar-gateway | load |

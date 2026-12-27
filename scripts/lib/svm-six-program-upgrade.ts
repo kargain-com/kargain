@@ -99,6 +99,7 @@ export async function runSixProgramUpgrade(args: {
   guardian: string;
   stopAfter?: SixProgramKey | "set_guardian";
   afterCheck?: (key: SixProgramKey) => Promise<void>;
+  afterRollback?: (key: SixProgramKey) => Promise<void>;
 }): Promise<{ log: UpgradeStepLog[]; completed: boolean }> {
   if (!isPublicKey(args.guardian)) {
     throw new Error("svm-six-program-upgrade: guardian must be a public key");
@@ -148,14 +149,12 @@ export async function runSixProgramUpgrade(args: {
       log.push({ key, action: "check" });
       upgraded.push(key);
     } catch (err) {
-      for (const done of [...upgraded, key].reverse()) {
-        const prior = previous.get(done);
-        if (prior == null) continue;
-        const now = await args.chain.snapshot(done);
-        if (now.digest === prior.digest) continue;
-        await args.chain.rollback(done, prior.previousElf);
-        log.push({ key: done, action: "rollback" });
-      }
+      const rolled = await rollbackSixProgramUpgrade({
+        chain: args.chain,
+        store: args.store,
+        afterRollback: args.afterRollback,
+      });
+      log.push(...rolled);
       throw err;
     }
     if (args.afterCheck != null) {

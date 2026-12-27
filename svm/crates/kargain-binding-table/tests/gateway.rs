@@ -1,8 +1,6 @@
 //! kar-gateway binding-table proofs, including both Send forms.
 
-use kar_gateway::endpoint_v2::{
-    production_clear_accounts, production_endpoint_v2, production_send_accounts,
-};
+use kar_gateway::endpoint_v2::production_endpoint_v2;
 use kar_gateway::instruction::GatewayIx;
 use kar_gateway::lz_receive_types::{
     MOCK_LZ_RECEIVE_ACCOUNTS, PRODUCTION_LZ_RECEIVE_ACCOUNTS,
@@ -39,6 +37,55 @@ fn passport_id() -> Pubkey {
 }
 fn mock_endpoint_id() -> Pubkey {
     Pubkey::new_from_array([0x33; 32])
+}
+fn send_library_id() -> Pubkey {
+    Pubkey::new_from_array([0x44; 32])
+}
+
+/// Addresses of the pinned LayerZero SDK (`@layerzerolabs/lz-solana-sdk-v2` 3.0.168).
+/// Send metas follow `getSendIXAccountMetaForCPI`: the message library is
+/// `[MessageLib]` under the send-library program, then `[MessageLib, message library]`
+/// under the endpoint. The event authority is `[__event_authority]` and is not created.
+fn sdk_pda(program: &Pubkey, seeds: &[&[u8]]) -> Pubkey {
+    Pubkey::find_program_address(seeds, program).0
+}
+fn sdk_send_accounts(
+    endpoint: &Pubkey,
+    oapp: &Pubkey,
+    dst_eid: u32,
+    peer: &[u8; 32],
+    send_library_program: &Pubkey,
+) -> [Pubkey; 6] {
+    let dst = dst_eid.to_be_bytes();
+    let message_library = sdk_pda(send_library_program, &[b"MessageLib"]);
+    [
+        sdk_pda(endpoint, &[b"SendLibraryConfig", oapp.as_ref(), &dst]),
+        sdk_pda(endpoint, &[b"SendLibraryConfig", &dst]),
+        sdk_pda(endpoint, &[b"MessageLib", message_library.as_ref()]),
+        sdk_pda(endpoint, &[b"Endpoint"]),
+        sdk_pda(endpoint, &[b"Nonce", oapp.as_ref(), &dst, peer]),
+        sdk_pda(endpoint, &[b"__event_authority"]),
+    ]
+}
+fn sdk_clear_accounts(
+    endpoint: &Pubkey,
+    receiver: &Pubkey,
+    src_eid: u32,
+    sender: &[u8; 32],
+    nonce: u64,
+) -> [Pubkey; 5] {
+    let src = src_eid.to_be_bytes();
+    let nonce_bytes = nonce.to_be_bytes();
+    [
+        sdk_pda(endpoint, &[b"OApp", receiver.as_ref()]),
+        sdk_pda(endpoint, &[b"Nonce", receiver.as_ref(), &src, sender]),
+        sdk_pda(
+            endpoint,
+            &[b"PayloadHash", receiver.as_ref(), &src, sender, &nonce_bytes],
+        ),
+        sdk_pda(endpoint, &[b"Endpoint"]),
+        sdk_pda(endpoint, &[b"__event_authority"]),
+    ]
 }
 
 fn test_endpoint(
@@ -85,6 +132,11 @@ async fn setup_production() -> ProgramTestContext {
     pt.add_program(
         "production_endpoint",
         production_endpoint_v2(),
+        processor!(test_endpoint),
+    );
+    pt.add_program(
+        "send_library",
+        send_library_id(),
         processor!(test_endpoint),
     );
     add_core(&mut pt);
@@ -519,18 +571,12 @@ async fn gateway_send_production_every_row() {
     )
     .await
     .unwrap();
-    let send_lib = endpoint;
-    let pdas = production_send_accounts(&endpoint, &cfg, HUB_EID, &[0x55; 32], &send_lib);
-    for key in [
-        pdas.send_library_config,
-        pdas.default_send_library_config,
-        pdas.message_lib_info,
-        pdas.endpoint_settings,
-        pdas.send_nonce,
-        pdas.event_authority,
-    ] {
+    let send_lib = send_library_id();
+    let pdas = sdk_send_accounts(&endpoint, &cfg, HUB_EID, &[0x55; 32], &send_lib);
+    for key in [pdas[0], pdas[1], pdas[2], pdas[3], pdas[4]] {
         plant(&mut ctx, key, endpoint);
     }
+    let event_authority = pdas[5];
     let (challenge, _) = kar_passport::challenge::challenge_pda_for(&passport_id(), &token_id);
     let (answer, _) = kargain_encumbrance::derive_encumbrance_answer_pda(
         &Pubkey::new_from_array([0x71; 32]),
@@ -556,12 +602,12 @@ async fn gateway_send_production_every_row() {
             meta(answer, false, false),
             meta(peer, false, false),
             meta(send_lib, false, false),
-            meta(pdas.send_library_config, false, false),
-            meta(pdas.default_send_library_config, false, false),
-            meta(pdas.message_lib_info, false, false),
-            meta(pdas.endpoint_settings, false, true),
-            meta(pdas.send_nonce, false, true),
-            meta(pdas.event_authority, false, false),
+            meta(pdas[0], false, false),
+            meta(pdas[1], false, false),
+            meta(pdas[2], false, false),
+            meta(pdas[3], false, true),
+            meta(pdas[4], false, true),
+            meta(event_authority, false, false),
             meta(endpoint, false, false),
         ],
         data: borsh::to_vec(&GatewayIx::Send {
@@ -573,6 +619,14 @@ async fn gateway_send_production_every_row() {
         })
         .unwrap(),
     };
+    let mut other_endpoint = send_ix.clone();
+    let last = other_endpoint.accounts.len() - 1;
+    other_endpoint.accounts[last] = meta(mock_endpoint_id(), false, false);
+    kargain_binding_table::harness::assert_err_contains(
+        send(&mut ctx, other_endpoint, &[&owner]).await,
+        "NotEnoughAccountKeys",
+        "production Send another endpoint program",
+    );
     prove_rows(
         &mut ctx,
         "kar-gateway",
@@ -600,7 +654,7 @@ async fn gateway_send_production_every_row() {
             "InvalidArgument",
             "InvalidArgument",
             "InvalidArgument",
-            "IncorrectProgramId",
+            "NotEnoughAccountKeys",
         ],
         &[
             Some("IncorrectProgramId"),
@@ -636,7 +690,7 @@ async fn gateway_send_production_every_row() {
         "production Send stranger",
     )
     .await;
-    send(&mut ctx, send_ix, &[&owner])
+    send(&mut ctx, send_ix.clone(), &[&owner])
         .await
         .expect("production Send returns Ok");
 }
@@ -833,7 +887,7 @@ async fn gateway_receive_mock_and_recover() {
             "InvalidSeeds",
             "InvalidSeeds",
             "IncorrectProgramId",
-            "",
+            "InvalidArgument",
         ],
         &[
             Some("IncorrectProgramId"),
@@ -910,7 +964,7 @@ async fn gateway_receive_mock_and_recover() {
             "InvalidSeeds",
             "InvalidSeeds",
             "IncorrectProgramId",
-            "",
+            "InvalidArgument",
         ],
         &[
             Some("IncorrectProgramId"),
@@ -969,10 +1023,8 @@ async fn gateway_production_receive_register_and_types_v2() {
     .await
     .unwrap();
 
-    let (oapp_reg, _) =
-        Pubkey::find_program_address(&[b"OApp", cfg.as_ref()], &endpoint);
-    let (event, _) = Pubkey::find_program_address(&[b"__event_authority"], &endpoint);
-    plant(&mut ctx, event, endpoint);
+    let oapp_reg = sdk_pda(&endpoint, &[b"OApp", cfg.as_ref()]);
+    let event = sdk_pda(&endpoint, &[b"__event_authority"]);
     let register = Instruction {
         program_id: gateway_id(),
         accounts: vec![
@@ -1006,9 +1058,9 @@ async fn gateway_production_receive_register_and_types_v2() {
             Some("IncorrectProgramId"),
             None,
             None,
-            Some("IncorrectProgramId"),
             None,
-            Some("IncorrectProgramId"),
+            None,
+            None,
         ],
     )
     .await;
@@ -1078,14 +1130,8 @@ async fn gateway_production_receive_register_and_types_v2() {
         .expect("lz_receive_types_v2 returns Ok");
 
     let nonce = 7u64;
-    let clear = production_clear_accounts(&endpoint, &cfg, HUB_EID, &sender, nonce);
-    for key in [
-        clear.oapp_registry,
-        clear.nonce,
-        clear.payload_hash,
-        clear.endpoint_settings,
-        clear.event_authority,
-    ] {
+    let clear = sdk_clear_accounts(&endpoint, &cfg, HUB_EID, &sender, nonce);
+    for key in [clear[0], clear[1], clear[2], clear[3]] {
         plant(&mut ctx, key, endpoint);
     }
     let (f_asset, _) = asset_pda(&passport_id(), &foreign);
@@ -1106,11 +1152,11 @@ async fn gateway_production_receive_register_and_types_v2() {
             meta(owner.pubkey(), false, false),
             meta(endpoint, false, false),
             meta(cfg, false, true),
-            meta(clear.oapp_registry, false, false),
-            meta(clear.nonce, false, true),
-            meta(clear.payload_hash, false, true),
-            meta(clear.endpoint_settings, false, true),
-            meta(clear.event_authority, false, false),
+            meta(clear[0], false, false),
+            meta(clear[1], false, true),
+            meta(clear[2], false, true),
+            meta(clear[3], false, true),
+            meta(clear[4], false, false),
             meta(endpoint, false, false),
             meta(peer, false, false),
         ],
@@ -1125,7 +1171,7 @@ async fn gateway_production_receive_register_and_types_v2() {
     };
     let recv_needles = [
         "NotEnoughSigners",
-        "InvalidSeeds",
+        "InvalidArgument",
         "IncorrectProgramId",
         "IncorrectProgramId",
         "InvalidSeeds",
@@ -1133,7 +1179,7 @@ async fn gateway_production_receive_register_and_types_v2() {
         "InvalidSeeds",
         "InvalidSeeds",
         "IncorrectProgramId",
-        "",
+        "InvalidArgument",
         "IncorrectProgramId",
         "InvalidArgument",
         "InvalidArgument",
@@ -1156,7 +1202,7 @@ async fn gateway_production_receive_register_and_types_v2() {
         None,
         None,
         None,
-        None,
+        Some("IncorrectProgramId"),
         Some("IncorrectProgramId"),
         Some("IncorrectProgramId"),
         Some("IncorrectProgramId"),
@@ -1180,14 +1226,8 @@ async fn gateway_production_receive_register_and_types_v2() {
         .expect("production LzReceive returns Ok");
 
     let nonce = 8u64;
-    let clear = production_clear_accounts(&endpoint, &cfg, HUB_EID, &sender, nonce);
-    for key in [
-        clear.oapp_registry,
-        clear.nonce,
-        clear.payload_hash,
-        clear.endpoint_settings,
-        clear.event_authority,
-    ] {
+    let clear = sdk_clear_accounts(&endpoint, &cfg, HUB_EID, &sender, nonce);
+    for key in [clear[0], clear[1], clear[2], clear[3]] {
         plant(&mut ctx, key, endpoint);
     }
     let foreign = token_id_from_parts(NAMESPACE + 1, 5);
@@ -1221,11 +1261,11 @@ async fn gateway_production_receive_register_and_types_v2() {
             meta(owner.pubkey(), false, false),
             meta(endpoint, false, false),
             meta(cfg, false, true),
-            meta(clear.oapp_registry, false, false),
-            meta(clear.nonce, false, true),
-            meta(clear.payload_hash, false, true),
-            meta(clear.endpoint_settings, false, true),
-            meta(clear.event_authority, false, false),
+            meta(clear[0], false, false),
+            meta(clear[1], false, true),
+            meta(clear[2], false, true),
+            meta(clear[3], false, true),
+            meta(clear[4], false, false),
             meta(endpoint, false, false),
             meta(peer, false, false),
         ],

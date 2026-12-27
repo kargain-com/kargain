@@ -20,6 +20,9 @@
  */
 
 
+import fs from "node:fs";
+import path from "node:path";
+
 import { HARDHAT_NATIVE_SUITES } from "./hardhat-test-suites";
 
 export const VERIFY_SCRIPT_NAME = "test:verify" as const;
@@ -1449,5 +1452,58 @@ export function findToolchainDocsExcludeStepHoles(
       });
     }
   }
+  return holes;
+}
+
+const SVM_DOC_INCLUDE =
+  /\binclude_(?:str|bytes)!\s*\(\s*(?:concat!\s*\([^)]*\)|"([^"]+)")/g;
+
+export type SvmDocsIncludeHole = {
+  file: string;
+  includePath: string;
+};
+
+/**
+ * Rust under svm/ must not include a docs-area path. The svm CI job removes
+ * that area, and gates:pr cannot see the difference.
+ */
+export function findSvmDocsAreaIncludes(
+  root: string,
+  docsPaths: readonly string[] = AREA_GATE_MAP.docs.paths,
+): SvmDocsIncludeHole[] {
+  const holes: SvmDocsIncludeHole[] = [];
+  const svm = path.join(root, "svm");
+  const docsRoots = docsPaths.map((p) => p.replace(/\/\*\*$/, "").replace(/\\/g, "/"));
+  const walk = (dir: string) => {
+    if (!fs.existsSync(dir)) return;
+    for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) {
+        if (ent.name === "target" || ent.name === "node_modules") continue;
+        walk(full);
+        continue;
+      }
+      if (!ent.name.endsWith(".rs")) continue;
+      const src = fs.readFileSync(full, "utf8");
+      SVM_DOC_INCLUDE.lastIndex = 0;
+      let match: RegExpExecArray | null;
+      while ((match = SVM_DOC_INCLUDE.exec(src))) {
+        const includePath = match[1];
+        if (includePath == null) continue;
+        const resolved = path.resolve(path.dirname(full), includePath);
+        const rel = path.relative(root, resolved).replace(/\\/g, "/");
+        const hitsDocs = docsRoots.some(
+          (docs) => rel === docs || rel.startsWith(`${docs}/`) || includePath.includes("docs/"),
+        );
+        if (hitsDocs) {
+          holes.push({
+            file: path.relative(root, full).replace(/\\/g, "/"),
+            includePath,
+          });
+        }
+      }
+    }
+  };
+  walk(svm);
   return holes;
 }

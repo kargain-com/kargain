@@ -8,7 +8,8 @@ use kar_pro_staking::instruction::StakingIx;
 use kar_pro_staking::seeds::{config_pda, stake_pda};
 use kargain_binding_table::adr::{adr_instructions, adr_rows, manifest_instructions};
 use kargain_binding_table::harness::{
-    add_core, assert_err_contains, meta, prove_rows, refuse_stranger, send, system_meta,
+    add_core, assert_err_contains, meta, prove_mapped_rows, prove_rows, refuse_stranger, send,
+    system_meta,
 };
 use solana_keypair::Keypair;
 use solana_program::instruction::Instruction;
@@ -161,46 +162,24 @@ async fn pass_binding_table_every_row() {
         Some("IncorrectProgramId"),
         Some("IncorrectProgramId"),
         None,
-        None,
+        Some("IncorrectProgramId"),
         Some("IncorrectProgramId"),
         None,
         None,
         None,
         None,
     ];
-    let mint_rows: Vec<_> = adr_rows("kar-pro-pass")
-        .into_iter()
-        .filter(|r| r.ix == "Mint")
-        .collect();
-    assert_eq!(mint_rows.len(), mint_on_join.len());
-    for (i, row) in mint_rows.iter().enumerate() {
-        if row.any_key() && !row.proof.contains("signer") {
-            continue;
-        }
-        let mut ix = join.clone();
-        let idx = mint_on_join[i];
-        kargain_binding_table::harness::expect_wrong_key(
-            &mut ctx,
-            ix.clone(),
-            idx,
-            &[&verifier],
-            mint_key[i],
-            &format!("Mint {} wrong key ({})", row.account, row.proof),
-        )
-        .await;
-        if let Some(needle) = mint_program[i] {
-            ix = join.clone();
-            kargain_binding_table::harness::expect_wrong_program(
-                &mut ctx,
-                ix,
-                join.accounts[idx].pubkey,
-                &[&verifier],
-                needle,
-                &format!("Mint {} wrong program ({})", row.account, row.proof),
-            )
-            .await;
-        }
-    }
+    prove_mapped_rows(
+        &mut ctx,
+        "kar-pro-pass",
+        "Mint",
+        &join,
+        &[&verifier],
+        &mint_on_join,
+        &mint_key,
+        &mint_program,
+    )
+    .await;
     let stranger = Keypair::new();
     send(
         &mut ctx,
@@ -283,7 +262,7 @@ async fn pass_binding_table_every_row() {
         "InvalidSeeds",
         "InvalidSeeds",
         "InvalidSeeds",
-        "",
+        "NotEnoughSigners",
         "",
         "NotEnoughSigners",
         "IncorrectProgramId",
@@ -301,37 +280,17 @@ async fn pass_binding_table_every_row() {
         None,
         None,
     ];
-    let close_rows: Vec<_> = adr_rows("kar-pro-pass")
-        .into_iter()
-        .filter(|r| r.ix == "ClosePass")
-        .collect();
-    assert_eq!(close_rows.len(), close_on_join.len());
-    for (i, row) in close_rows.iter().enumerate() {
-        if row.any_key() && !row.proof.contains("signer") {
-            continue;
-        }
-        let idx = close_on_join[i];
-        kargain_binding_table::harness::expect_wrong_key(
-            &mut ctx,
-            close.clone(),
-            idx,
-            &[&verifier],
-            close_key[i],
-            &format!("ClosePass {} wrong key ({})", row.account, row.proof),
-        )
-        .await;
-        if let Some(needle) = close_program[i] {
-            kargain_binding_table::harness::expect_wrong_program(
-                &mut ctx,
-                close.clone(),
-                close.accounts[idx].pubkey,
-                &[&verifier],
-                needle,
-                &format!("ClosePass {} wrong program ({})", row.account, row.proof),
-            )
-            .await;
-        }
-    }
+    prove_mapped_rows(
+        &mut ctx,
+        "kar-pro-pass",
+        "ClosePass",
+        &close,
+        &[&verifier],
+        &close_on_join,
+        &close_key,
+        &close_program,
+    )
+    .await;
     let close_pass = Instruction {
         program_id: pass_id(),
         accounts: close_on_join

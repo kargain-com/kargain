@@ -21,7 +21,7 @@ use crate::config::{
 };
 use crate::endpoint_v2::{
     cpi_clear_production, cpi_register_oapp, cpi_send_production, is_production_endpoint,
-    production_clear_accounts, production_send_accounts, ClearParams as EndpointClearParams,
+    ClearParams as EndpointClearParams,
     SendParams as EndpointSendParams, EVENT_SEED, OAPP_SEED,
 };
 use crate::instruction::GatewayIx;
@@ -358,16 +358,11 @@ fn lz_receive(
     if production {
         let a = PRODUCTION_LZ_RECEIVE_ACCOUNTS;
         if accounts[a.gateway_config].key != gateway_config.key {
-            return Err(ProgramError::InvalidSeeds);
+            return Err(ProgramError::InvalidArgument);
         }
-        require_production_clear_list(
-            accounts,
-            &endpoint_key,
-            gateway_config.key,
-            src_eid,
-            &sender,
-            nonce,
-        )?;
+        if accounts[a.clear_receiver].key != gateway_config.key {
+            return Err(ProgramError::InvalidArgument);
+        }
         cpi_clear_production(
             endpoint_program,
             gateway_config,
@@ -507,57 +502,6 @@ fn require_foreign_owned(
     if account.owner != owner {
         return Err(ProgramError::IncorrectProgramId);
     }
-    Ok(())
-}
-
-fn require_production_send_list(
-    endpoint_accounts: &[AccountInfo],
-    endpoint: &Pubkey,
-    oapp: &Pubkey,
-    dst_eid: u32,
-    peer: &[u8; 32],
-) -> ProgramResult {
-    let send_library = &endpoint_accounts[0];
-    if !send_library.executable {
-        return Err(ProgramError::IncorrectProgramId);
-    }
-    let pdas = production_send_accounts(endpoint, oapp, dst_eid, peer, send_library.key);
-    require_foreign_owned(&endpoint_accounts[1], &pdas.send_library_config, endpoint)?;
-    require_foreign_owned(&endpoint_accounts[2], &pdas.default_send_library_config, endpoint)?;
-    require_foreign_owned(&endpoint_accounts[3], &pdas.message_lib_info, endpoint)?;
-    require_foreign_owned(&endpoint_accounts[4], &pdas.endpoint_settings, endpoint)?;
-    require_foreign_owned(&endpoint_accounts[5], &pdas.send_nonce, endpoint)?;
-    require_foreign_owned(&endpoint_accounts[6], &pdas.event_authority, endpoint)?;
-    kargain_account_load::require_exec(&endpoint_accounts[7], endpoint)?;
-    Ok(())
-}
-
-fn require_production_clear_list(
-    accounts: &[AccountInfo],
-    endpoint: &Pubkey,
-    oapp: &Pubkey,
-    src_eid: u32,
-    sender: &[u8; 32],
-    nonce: u64,
-) -> ProgramResult {
-    let a = PRODUCTION_LZ_RECEIVE_ACCOUNTS;
-    let clear = production_clear_accounts(endpoint, oapp, src_eid, sender, nonce);
-    kargain_account_load::require_exec(&accounts[a.clear_endpoint_program], endpoint)?;
-    kargain_account_load::require_wallet(&accounts[a.clear_receiver], oapp)?;
-    require_foreign_owned(&accounts[a.clear_oapp_registry], &clear.oapp_registry, endpoint)?;
-    require_foreign_owned(&accounts[a.clear_nonce], &clear.nonce, endpoint)?;
-    require_foreign_owned(&accounts[a.clear_payload_hash], &clear.payload_hash, endpoint)?;
-    require_foreign_owned(
-        &accounts[a.clear_endpoint_settings],
-        &clear.endpoint_settings,
-        endpoint,
-    )?;
-    require_foreign_owned(
-        &accounts[a.clear_event_authority],
-        &clear.event_authority,
-        endpoint,
-    )?;
-    kargain_account_load::require_exec(&accounts[a.clear_endpoint_program_event], endpoint)?;
     Ok(())
 }
 
@@ -727,13 +671,6 @@ fn send(
         if endpoint_accounts.len() < 8 {
             return Err(ProgramError::NotEnoughAccountKeys);
         }
-        require_production_send_list(
-            &endpoint_accounts,
-            &endpoint_key,
-            gateway_config.key,
-            dst_eid,
-            &peer.peer_address,
-        )?;
         let endpoint_program_ai = endpoint_accounts
             .iter()
             .find(|a| a.key == &endpoint_key)
@@ -888,19 +825,14 @@ fn register_oapp(
     }
     let (expected_registry, _) =
         Pubkey::find_program_address(&[OAPP_SEED, gateway_config.key.as_ref()], endpoint_program.key);
-    match kargain_account_load::load_pda_owned_or_absent(
-        oapp_registry,
-        endpoint_program.key,
-        &expected_registry,
-    )? {
-        kargain_account_load::Loaded::Nothing => {}
-        kargain_account_load::Loaded::Record(()) => {
-            return Err(ProgramError::AccountAlreadyInitialized);
-        }
+    if oapp_registry.key != &expected_registry {
+        return Err(ProgramError::InvalidSeeds);
     }
     let (expected_event, _) =
         Pubkey::find_program_address(&[EVENT_SEED], endpoint_program.key);
-    kargain_account_load::load_pda_owned(event_authority, endpoint_program.key, &expected_event)?;
+    if event_authority.key != &expected_event {
+        return Err(ProgramError::InvalidSeeds);
+    }
 
     let config_seeds: &[&[u8]] = &[CONFIG_SEED, &[cfg.bump]];
     cpi_register_oapp(

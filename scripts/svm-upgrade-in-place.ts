@@ -282,9 +282,6 @@ function payerBalanceLamports(deployerKp: string, rpc: string): number {
 async function mainSix(): Promise<void> {
   const dryRun = hasFlag("--dry-run");
   const rollback = hasFlag("--rollback");
-  if (hasFlag("--stand")) {
-    throw new Error(`${CALLER}: --stand removed — the stand uses its own upgrade tooling`);
-  }
   const rpc = arg("--rpc");
   const deployerKp = arg("--deployer-keypair");
   const modeAuthorityKp = arg("--mode-authority-keypair");
@@ -431,6 +428,7 @@ async function mainSix(): Promise<void> {
     store,
     guardian,
     afterCheck: writeEvidenceFromShipping,
+    afterRollback: writeEvidenceFromSaved,
   });
   for (const step of result.log) {
     console.log(`==> ${step.action} ${step.key}`);

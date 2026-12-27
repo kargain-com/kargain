@@ -9,6 +9,10 @@ use solana_sdk_ids::bpf_loader;
 use solana_signer::Signer;
 use solana_transaction::Transaction;
 use std::convert::TryFrom;
+use std::fs::OpenOptions;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::Mutex;
 
 /// Which optional rows of the binding table belong to this valid list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +151,88 @@ fn kargain_error_name(code: u32) -> Option<&'static str> {
     })
 }
 
+static RECORD_LOCK: Mutex<()> = Mutex::new(());
+
+/// Record one replacement the harness ran. The comparison at the end of the
+/// run reads this file against the binding table.
+fn record_file_for_process() -> PathBuf {
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("binding"));
+    let stem = exe
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("binding");
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("../../target/binding-record-{stem}.jsonl"))
+}
+
+pub fn record_replacement(program: &str, ix: &str, account: &str, key: &str, kind: &str) {
+    let _guard = RECORD_LOCK.lock().unwrap();
+    let path = record_file_for_process();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&path)
+        .unwrap_or_else(|e| panic!("binding record {}: {e}", path.display()));
+    writeln!(
+        file,
+        "{{\"program\":{},\"ix\":{},\"account\":{},\"key\":{},\"kind\":{}}}",
+        json_str(program),
+        json_str(ix),
+        json_str(account),
+        json_str(key),
+        json_str(kind),
+    )
+    .unwrap();
+}
+
+fn require_row_needles(
+    name: &str,
+    row: &crate::adr::AdrRow,
+    key_needle: &str,
+    program_needle: Option<&str>,
+) {
+    if row.unread() || row.endpoint_proves() {
+        return;
+    }
+    if row.any_key() {
+        if !row.proof.contains("signer") {
+            assert!(
+                key_needle.is_empty(),
+                "{name} {} is any; a different key is still valid",
+                row.account
+            );
+        }
+        return;
+    }
+    assert!(
+        !key_needle.is_empty(),
+        "{name} {} has an empty expected name",
+        row.account
+    );
+    if row.named_owner() && !row.payout() && program_needle.is_none() && !row.wrong_program_reason() {
+        panic!(
+            "{name} {} names owner {} and has no wrong-program case",
+            row.account, row.owner
+        );
+    }
+}
+
+fn json_str(value: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            _ => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
 pub fn assert_err_contains(result: Result<(), String>, needle: &str, label: &str) {
     match result {
         Ok(()) => panic!("{label}: expected refusal containing {needle}, got Ok"),
@@ -200,17 +286,16 @@ fn token_only(row: &crate::adr::AdrRow) -> bool {
 }
 
 fn refund_row(row: &crate::adr::AdrRow) -> bool {
-    matches!(
-        row.account.as_str(),
-        "prev_bidder" | "prev_ata" | "prev_claim" | "prev_claim_ata"
-    ) || row.account.starts_with("T-bid-refund")
+    row.ix == "Bid"
+        && matches!(
+            row.account.as_str(),
+            "prev_bidder" | "prev_ata" | "claim" | "claim_ata"
+        )
+        || row.account.starts_with("T-bid-refund")
 }
 
 fn spl_refund_row(row: &crate::adr::AdrRow) -> bool {
-    matches!(
-        row.account.as_str(),
-        "prev_ata" | "prev_claim" | "prev_claim_ata"
-    )
+    row.ix == "Bid" && matches!(row.account.as_str(), "prev_ata" | "claim" | "claim_ata")
 }
 
 fn payout_row(row: &crate::adr::AdrRow) -> bool {
@@ -285,17 +370,21 @@ pub async fn prove_rows_form(
     assert_eq!(key_needles.len(), rows.len(), "{name} key needles");
     assert_eq!(program_needles.len(), rows.len(), "{name} program needles");
     for (i, row) in rows.iter().enumerate() {
+        require_row_needles(name, row, key_needles[i], program_needles[i]);
         if row.unread() {
             expect_unread(ctx, ix.clone(), i, extra, &format!("{name} {} unread", row.account))
                 .await;
+            record_replacement(program_heading, name, &row.account, &row.key, "unread");
+            continue;
+        }
+        if row.endpoint_proves() {
+            expect_endpoint_passes(ctx, ix.clone(), i, extra, &format!("{name} {}", row.account))
+                .await;
+            record_replacement(program_heading, name, &row.account, &row.key, "endpoint");
             continue;
         }
         if row.any_key() && !row.proof.contains("signer") {
-            assert!(
-                key_needles[i].is_empty(),
-                "{name} {} is any; a different key is still valid",
-                row.account
-            );
+            record_replacement(program_heading, name, &row.account, &row.key, "any");
         } else {
             expect_wrong_key(
                 ctx,
@@ -306,6 +395,7 @@ pub async fn prove_rows_form(
                 &format!("{name} {} wrong key ({})", row.account, row.proof),
             )
             .await;
+            record_replacement(program_heading, name, &row.account, &row.key, "wrong_key");
         }
         if row.payout() {
             expect_payout_unreceivable(
@@ -316,6 +406,7 @@ pub async fn prove_rows_form(
                 &format!("{name} {} unreceivable at the derived address", row.account),
             )
             .await;
+            record_replacement(program_heading, name, &row.account, &row.key, "payout");
         } else if let Some(needle) = program_needles[i] {
             expect_wrong_program(
                 ctx,
@@ -326,6 +417,7 @@ pub async fn prove_rows_form(
                 &format!("{name} {} wrong program ({})", row.account, row.proof),
             )
             .await;
+            record_replacement(program_heading, name, &row.account, &row.key, "wrong_program");
         }
     }
 }
@@ -387,12 +479,9 @@ pub async fn prove_mapped_rows(
     assert_eq!(program_needles.len(), rows.len(), "{name} program needles");
     for (i, row) in rows.iter().enumerate() {
         let index = index_map[i];
+        require_row_needles(name, row, key_needles[i], program_needles[i]);
         if row.any_key() && !row.proof.contains("signer") {
-            assert!(
-                key_needles[i].is_empty(),
-                "{name} {} is any; a different key is still valid",
-                row.account
-            );
+            record_replacement(program_heading, name, &row.account, &row.key, "any");
         } else {
             expect_wrong_key(
                 ctx,
@@ -403,6 +492,7 @@ pub async fn prove_mapped_rows(
                 &format!("{name} {} wrong key ({})", row.account, row.proof),
             )
             .await;
+            record_replacement(program_heading, name, &row.account, &row.key, "wrong_key");
         }
         if let Some(needle) = program_needles[i] {
             expect_wrong_program(
@@ -414,6 +504,7 @@ pub async fn prove_mapped_rows(
                 &format!("{name} {} wrong program ({})", row.account, row.proof),
             )
             .await;
+            record_replacement(program_heading, name, &row.account, &row.key, "wrong_program");
         }
     }
 }
@@ -427,6 +518,7 @@ pub async fn prove_retired(
     label: &str,
 ) {
     assert_err_contains(send(ctx, ix, extra).await, needle, label);
+    record_replacement("", label, "—", "", "retired");
 }
 
 /// Another signer in the named role is refused, from the same valid list.
@@ -498,6 +590,24 @@ async fn snapshot_eq(
             "{label}: state of {key} changed"
         );
     }
+}
+
+/// Endpoint-proven row: the gateway passes the account on. Another key still reaches the endpoint.
+pub async fn expect_endpoint_passes(
+    ctx: &mut ProgramTestContext,
+    mut ix: Instruction,
+    index: usize,
+    extra: &[&solana_keypair::Keypair],
+    label: &str,
+) {
+    let before = snapshot_writables(ctx, &ix).await;
+    let writable = ix.accounts[index].is_writable;
+    let signer = ix.accounts[index].is_signer;
+    ix.accounts[index] = meta(Pubkey::new_unique(), signer, writable);
+    send(ctx, ix, extra)
+        .await
+        .unwrap_or_else(|e| panic!("{label}: the gateway must pass this account to the endpoint, got {e}"));
+    restore_writables(ctx, &before).await;
 }
 
 /// Unread row: another key and another program leave the result and the state unchanged.

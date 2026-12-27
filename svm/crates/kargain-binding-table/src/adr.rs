@@ -1,6 +1,7 @@
-//! Parse ADR 0026 §g tables. The tested rows are compared with this parse.
+//! Parse ADR 0026 §g tables from the crate copy. The always-on policy compares
+//! that copy with the ADR.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AdrRow {
@@ -26,14 +27,187 @@ impl AdrRow {
     pub fn payout(&self) -> bool {
         self.proof == "payout"
     }
+
+    /// The gateway passes this account to the endpoint; the endpoint proves it.
+    pub fn endpoint_proves(&self) -> bool {
+        self.owner == "endpoint proves"
+    }
+
+    /// Named owner program: a wrong-program case is required unless the table
+    /// gives the reason.
+    pub fn named_owner(&self) -> bool {
+        !self.owner.is_empty() && self.owner != "—"
+    }
+
+    /// The table states why this named-owner row has no wrong-program case.
+    pub fn wrong_program_reason(&self) -> bool {
+        self.proof.contains("no wrong-program:")
+    }
+}
+
+fn table_source() -> &'static str {
+    include_str!("../adr-0026-g.md")
+}
+
+fn parse_table_row(line: &str) -> Option<Vec<String>> {
+    if !line.starts_with('|') || line.contains("| Ix |") || line.contains("| Account |") || line.contains("|---|")
+    {
+        return None;
+    }
+    let cols: Vec<String> = line
+        .split('|')
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty())
+        .collect();
+    if cols.len() < 4 {
+        None
+    } else {
+        Some(cols)
+    }
+}
+
+fn named_tails() -> BTreeMap<String, Vec<AdrRow>> {
+    let mut tails = BTreeMap::new();
+    let mut current: Option<String> = None;
+    for line in table_source().lines() {
+        if let Some(name) = tail_name(line) {
+            current = Some(name);
+            tails.entry(current.clone().unwrap()).or_insert_with(Vec::new);
+            continue;
+        }
+        if line.starts_with("#### ") || line.starts_with("### ") {
+            current = None;
+            continue;
+        }
+        let Some(name) = current.as_ref() else {
+            continue;
+        };
+        let Some(cols) = parse_table_row(line) else {
+            continue;
+        };
+        if cols.len() < 4 {
+            continue;
+        }
+        tails.get_mut(name).unwrap().push(AdrRow {
+            ix: String::new(),
+            account: cols[0].clone(),
+            key: cols[1].clone(),
+            owner: cols[2].clone(),
+            proof: cols[3].clone(),
+        });
+    }
+    tails
+}
+
+fn tail_name(line: &str) -> Option<String> {
+    let start = line.find("(`")?;
+    let rest = &line[start + 2..];
+    let end = rest.find("`)")?;
+    let name = &rest[..end];
+    if name.starts_with("T-") {
+        Some(name.to_string())
+    } else {
+        None
+    }
+}
+
+fn row(ix: &str, account: &str, key: &str, owner: &str, proof: &str) -> AdrRow {
+    AdrRow {
+        ix: ix.to_string(),
+        account: account.to_string(),
+        key: key.to_string(),
+        owner: owner.to_string(),
+        proof: proof.to_string(),
+    }
+}
+
+fn leg_rows(ix: &str, leg: &str, tails: &BTreeMap<String, Vec<AdrRow>>) -> Vec<AdrRow> {
+    tails
+        .get("T-leg")
+        .into_iter()
+        .flatten()
+        .map(|r| {
+            let account = match r.account.as_str() {
+                "recipient_ata" => format!("{leg}_ata"),
+                "claim" => format!("{leg}_claim"),
+                "claim_ata" => format!("{leg}_claim_ata"),
+                other => other.to_string(),
+            };
+            row(ix, &account, &r.key, &r.owner, &r.proof)
+        })
+        .collect()
+}
+
+fn expand_tail(r: AdrRow, tails: &BTreeMap<String, Vec<AdrRow>>) -> Vec<AdrRow> {
+    let ix = r.ix.as_str();
+    match r.account.as_str() {
+        "T-buy-payout" => ["platform", "seller", "agent"]
+            .into_iter()
+            .flat_map(|leg| leg_rows(ix, leg, tails))
+            .collect(),
+        "T-auction-payout" => {
+            let mut out = tails
+                .get("T-auction-payout")
+                .into_iter()
+                .flatten()
+                .filter(|t| !t.account.contains("[i]"))
+                .map(|t| row(ix, &t.account, &t.key, &t.owner, &t.proof))
+                .collect::<Vec<_>>();
+            for leg in ["platform", "seller", "agent"] {
+                out.extend(leg_rows(ix, leg, tails));
+            }
+            out
+        }
+        name if name.starts_with("T-") => tails
+            .get(name)
+            .into_iter()
+            .flatten()
+            .filter(|t| !t.account.contains("[i]"))
+                .map(|t| row(ix, &t.account, &t.key, &t.owner, &t.proof))
+            .collect(),
+        _ => vec![r],
+    }
+}
+
+fn adr_rows_raw(program_heading: &str) -> Vec<AdrRow> {
+    let mut rows = Vec::new();
+    let mut in_section = false;
+    for line in table_source().lines() {
+        if line.starts_with("#### ") {
+            in_section = line.contains(program_heading);
+            continue;
+        }
+        if line.starts_with("### ") {
+            in_section = false;
+            continue;
+        }
+        if !in_section {
+            continue;
+        }
+        let Some(cols) = parse_table_row(line) else {
+            continue;
+        };
+        if cols.len() < 5 {
+            continue;
+        }
+        rows.push(AdrRow {
+            ix: cols[0].clone(),
+            account: cols[1].clone(),
+            key: cols[2].clone(),
+            owner: cols[3].clone(),
+            proof: cols[4].clone(),
+        });
+    }
+    rows
 }
 
 pub fn adr_rows(program_heading: &str) -> Vec<AdrRow> {
+    let tails = named_tails();
     adr_rows_raw(program_heading)
         .into_iter()
         .flat_map(|r| {
             let form = r.key.clone();
-            expand_tail(r)
+            expand_tail(r, &tails)
                 .into_iter()
                 .map(|mut expanded| {
                     if form.contains("token lots only")
@@ -48,226 +222,6 @@ pub fn adr_rows(program_heading: &str) -> Vec<AdrRow> {
                 .collect::<Vec<_>>()
         })
         .collect()
-}
-
-fn adr_rows_raw(program_heading: &str) -> Vec<AdrRow> {
-    let raw = include_str!("../../../../docs/adr/0026-svm-account-loading.md");
-    let mut rows = Vec::new();
-    let mut in_section = false;
-    for line in raw.lines() {
-        if line.starts_with("#### ") {
-            in_section = line.contains(program_heading);
-            continue;
-        }
-        if line.starts_with("### ") {
-            in_section = false;
-            continue;
-        }
-        if !in_section {
-            continue;
-        }
-        if !line.starts_with('|') || line.contains("| Ix |") || line.contains("|---|") {
-            continue;
-        }
-        let cols: Vec<&str> = line
-            .split('|')
-            .map(|c| c.trim())
-            .filter(|c| !c.is_empty())
-            .collect();
-        if cols.len() < 5 {
-            continue;
-        }
-        rows.push(AdrRow {
-            ix: cols[0].to_string(),
-            account: cols[1].to_string(),
-            key: cols[2].to_string(),
-            owner: cols[3].to_string(),
-            proof: cols[4].to_string(),
-        });
-    }
-    rows
-}
-
-fn row(ix: &str, account: &str, key: &str, owner: &str, proof: &str) -> AdrRow {
-    AdrRow {
-        ix: ix.to_string(),
-        account: account.to_string(),
-        key: key.to_string(),
-        owner: owner.to_string(),
-        proof: proof.to_string(),
-    }
-}
-
-fn expand_tail(r: AdrRow) -> Vec<AdrRow> {
-    let ix = r.ix.as_str();
-    match r.account.as_str() {
-        "T-open-answers" | "T-settle-answers" => vec![
-            row(ix, "answer_leave", "token_id + LeaveChain", &r.owner, "create"),
-            row(
-                ix,
-                "answer_open",
-                "token_id + OpenConsignment",
-                &r.owner,
-                "create",
-            ),
-        ],
-        "T-close-answers" => vec![
-            row(ix, "answer_leave", "token_id + LeaveChain", &r.owner, "answer"),
-            row(
-                ix,
-                "answer_open",
-                "token_id + OpenConsignment",
-                &r.owner,
-                "answer",
-            ),
-            row(ix, "answer_funder", "recorded funder of both answers", "—", "wallet"),
-        ],
-        "T-send" => vec![
-            row(ix, "send_library", "send-library program of this OApp", "—", "exec"),
-            row(
-                ix,
-                "send_library_config",
-                "[SendLibraryConfig, gateway config, dst_eid]",
-                "endpoint",
-                "foreign",
-            ),
-            row(
-                ix,
-                "default_send_library_config",
-                "[SendLibraryConfig, dst_eid]",
-                "endpoint",
-                "foreign",
-            ),
-            row(
-                ix,
-                "message_lib_info",
-                "[MessageLib, send library]",
-                "endpoint",
-                "foreign",
-            ),
-            row(ix, "endpoint_settings", "[Endpoint]", "endpoint", "foreign"),
-            row(
-                ix,
-                "send_nonce",
-                "[Nonce, gateway config, dst_eid, peer]",
-                "endpoint",
-                "foreign",
-            ),
-            row(
-                ix,
-                "event_authority",
-                "[__event_authority]",
-                "endpoint",
-                "foreign",
-            ),
-            row(ix, "endpoint_program", "config.endpoint_program", "—", "exec"),
-        ],
-        "T-clear" => vec![
-            row(ix, "clear_endpoint_program", "config.endpoint_program", "—", "exec"),
-            row(ix, "clear_receiver", "gateway config", "kar-gateway", "wallet"),
-            row(ix, "clear_oapp_registry", "[OApp, gateway config]", "endpoint", "foreign"),
-            row(
-                ix,
-                "clear_nonce",
-                "[Nonce, gateway config, src_eid, sender]",
-                "endpoint",
-                "foreign",
-            ),
-            row(
-                ix,
-                "clear_payload_hash",
-                "[PayloadHash, gateway config, src_eid, sender, nonce]",
-                "endpoint",
-                "foreign",
-            ),
-            row(ix, "clear_endpoint_settings", "[Endpoint]", "endpoint", "foreign"),
-            row(
-                ix,
-                "clear_event_authority",
-                "[__event_authority]",
-                "endpoint",
-                "foreign",
-            ),
-            row(
-                ix,
-                "clear_endpoint_program_event",
-                "config.endpoint_program",
-                "—",
-                "exec",
-            ),
-        ],
-        "T-buy-pull" => vec![
-            row(ix, "buyer_ata", "buyer + lot mint", "mint’s token program", "token"),
-            row(ix, "escrow_ata", "escrow PDA + lot mint", "mint’s token program", "escrow-token"),
-            row(ix, "mint", "lot mint", "Token or Token-2022", "mint"),
-            row(ix, "token_program", "mint.owner", "—", "exec"),
-        ],
-        "T-buy-payout" | "T-auction-payout" => {
-            let mut out = Vec::new();
-            if r.account == "T-auction-payout" {
-                out.push(row(
-                    ix,
-                    "escrow_ata",
-                    "escrow PDA + lot mint",
-                    "mint’s token program",
-                    "escrow-token",
-                ));
-                out.push(row(ix, "mint", "lot mint", "Token or Token-2022", "mint"));
-                out.push(row(ix, "token_program", "mint.owner", "—", "exec"));
-            }
-            for leg in ["platform", "seller", "agent"] {
-                out.push(row(
-                    ix,
-                    &format!("{leg}_ata"),
-                    "recipient + lot mint",
-                    "mint’s token program",
-                    "payout",
-                ));
-                out.push(row(
-                    ix,
-                    &format!("{leg}_claim"),
-                    "[claim, recipient, mint]",
-                    "this mode",
-                    "load-or-absent / create",
-                ));
-                out.push(row(
-                    ix,
-                    &format!("{leg}_claim_ata"),
-                    "[claim-ata, recipient, mint]",
-                    "mint’s token program",
-                    "load-or-absent / create",
-                ));
-            }
-            out
-        }
-        "T-bid-refund" => vec![
-            row(ix, "prev_bidder", "auction.highest_bidder", "—", "wallet"),
-            row(ix, "prev_ata", "previous bidder + lot mint", "mint’s token program", "payout"),
-            row(ix, "prev_claim", "[claim, previous bidder, mint]", "kar-ascending", "load-or-absent / create"),
-            row(
-                ix,
-                "prev_claim_ata",
-                "[claim-ata, previous bidder, mint]",
-                "mint’s token program",
-                "load-or-absent / create",
-            ),
-        ],
-        "T-reversal-refund" => vec![
-            row(ix, "buyer_ata", "hold.buyer + lot mint", "mint’s token program", "payout"),
-            row(ix, "escrow_ata", "escrow PDA + lot mint", "mint’s token program", "escrow-token"),
-            row(ix, "mint", "lot mint", "Token or Token-2022", "mint"),
-            row(ix, "token_program", "mint.owner", "—", "exec"),
-            row(ix, "claim", "[claim, hold.buyer, mint]", "kar-ascending", "load-or-absent / create"),
-            row(
-                ix,
-                "claim_ata",
-                "[claim-ata, hold.buyer, mint]",
-                "mint’s token program",
-                "load-or-absent / create",
-            ),
-        ],
-        _ => vec![r],
-    }
 }
 
 impl AdrRow {
