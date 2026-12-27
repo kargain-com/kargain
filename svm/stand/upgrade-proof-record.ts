@@ -2,7 +2,6 @@
  * Stand upgrade proof helpers: seed evidence, compare the record to chain
  * dumps, export a throwaway deployer secret as base58 without logging it.
  */
-import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -10,7 +9,10 @@ import { requireSvmCommercialActive } from "../../lib/web3/commercial-active.ts"
 import { namespaceFromLayerZeroEid } from "../../lib/web3/kargain-namespace.ts";
 import { SVM_COMMERCIAL_PROGRAM_CENSUS } from "../../lib/svm/ingest-config.ts";
 import { mergeAndWriteSvmDevnetEvidence } from "../../scripts/lib/svm-devnet-evidence-write.ts";
-import { artifactDigestFromSo } from "../../scripts/lib/svm-devnet-evidence-write.ts";
+import {
+  artifactDigestFromElfBytes,
+  artifactDigestFromSo,
+} from "../../scripts/lib/svm-devnet-evidence-write.ts";
 import { encodeBytesBase58 } from "../../scripts/lib/svm-materialize-deployer.ts";
 
 function arg(name: string): string {
@@ -32,10 +34,6 @@ function registryIds(): Record<string, string> {
     out[row.evidenceKey] = id;
   }
   return out;
-}
-
-function sha256File(path: string): string {
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
 }
 
 function seed(args: {
@@ -98,7 +96,7 @@ function recordEqualsChain(args: {
     if (dump.byteLength < rec.soBytes) {
       throw new Error(`${row.evidenceKey} dump shorter than evidence soBytes`);
     }
-    const measured = createHash("sha256").update(dump.subarray(0, rec.soBytes)).digest("hex");
+    const measured = artifactDigestFromElfBytes(dump.subarray(0, rec.soBytes)).soSha256;
     if (measured !== rec.soSha256) {
       throw new Error(
         `${row.evidenceKey} record ${rec.soSha256} ≠ chain ${measured}`,
@@ -119,7 +117,7 @@ function main(): void {
     return;
   }
   if (cmd === "sha256") {
-    process.stdout.write(`${sha256File(arg("--file"))}\n`);
+    process.stdout.write(`${artifactDigestFromSo(arg("--file")).soSha256}\n`);
     return;
   }
   if (cmd === "seed") {

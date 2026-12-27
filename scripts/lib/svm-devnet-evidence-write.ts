@@ -108,15 +108,21 @@ export type MergeSvmDevnetEvidenceArgs = {
 const SHA256_HEX = /^[a-f0-9]{64}$/;
 const GIT_HEAD_HEX = /^[a-f0-9]{7,40}$/;
 
-export function artifactDigestFromSo(soPath: string): {
+export function artifactDigestFromElfBytes(buf: Uint8Array): {
   soSha256: string;
   soBytes: number;
 } {
-  const buf = readFileSync(soPath);
   return {
     soSha256: createHash("sha256").update(buf).digest("hex"),
     soBytes: buf.byteLength,
   };
+}
+
+export function artifactDigestFromSo(soPath: string): {
+  soSha256: string;
+  soBytes: number;
+} {
+  return artifactDigestFromElfBytes(readFileSync(soPath));
 }
 
 /** Options for tests — inject porcelain / HEAD without touching the real tree. */
