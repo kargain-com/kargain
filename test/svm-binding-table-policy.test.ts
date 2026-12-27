@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ADR = path.join(ROOT, "docs/adr/0026-svm-account-loading.md");
-const TABLE = path.join(ROOT, "svm/crates/kargain-binding-table/adr-0026-g.md");
+const TABLE = path.join(ROOT, "svm/crates/kargain-binding-table/adr-0026-g.txt");
 
 export function bindingTableSection(adr: string): string {
   const start = adr.indexOf("### g. Binding table");

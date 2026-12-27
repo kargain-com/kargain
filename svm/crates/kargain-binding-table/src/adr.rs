@@ -46,7 +46,7 @@ impl AdrRow {
 }
 
 fn table_source() -> &'static str {
-    include_str!("../adr-0026-g.md")
+    include_str!("../adr-0026-g.txt")
 }
 
 fn parse_table_row(line: &str) -> Option<Vec<String>> {

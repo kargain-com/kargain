@@ -95,6 +95,12 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: ["svm-account-load-policy.test.ts"],
   },
   {
+    id: "svm-binding-table",
+    owner: "svm/crates/kargain-binding-table",
+    rule: "ADR 0026 §g: the binding-table crate reads its table from a file inside svm/; the always-on policy compares that file with the ADR section, tails included, in both directions",
+    guardTests: ["svm-binding-table-policy.test.ts"],
+  },
+  {
     id: "svm-write-adapter",
     owner:
       "lib/web3/svm-write-adapter.ts · lib/web3/svm-sign-and-send-port.ts · lib/web3/svm-rpc.ts · lib/web3/commercial-active.ts · lib/web3/svm-write-owner-refusal.ts · lib/web3/tx-refusal.ts",
