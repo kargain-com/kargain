@@ -45,6 +45,11 @@ function loadBs58(): {
   };
 }
 
+/** Encode bytes with the repository bs58 loader. */
+export function encodeBytesBase58(bytes: Uint8Array): string {
+  return loadBs58().encode(bytes);
+}
+
 function loadKeypair(): {
   Keypair: {
     fromSecretKey: (s: Uint8Array) => {

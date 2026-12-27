@@ -3,7 +3,6 @@
  * dumps, export a throwaway deployer secret as base58 without logging it.
  */
 import { createHash } from "node:crypto";
-import { createRequire } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -12,8 +11,7 @@ import { namespaceFromLayerZeroEid } from "../../lib/web3/kargain-namespace.ts";
 import { SVM_COMMERCIAL_PROGRAM_CENSUS } from "../../lib/svm/ingest-config.ts";
 import { mergeAndWriteSvmDevnetEvidence } from "../../scripts/lib/svm-devnet-evidence-write.ts";
 import { artifactDigestFromSo } from "../../scripts/lib/svm-devnet-evidence-write.ts";
-
-const require = createRequire(import.meta.url);
+import { encodeBytesBase58 } from "../../scripts/lib/svm-materialize-deployer.ts";
 
 function arg(name: string): string {
   const i = process.argv.indexOf(name);
@@ -21,24 +19,6 @@ function arg(name: string): string {
     throw new Error(`missing ${name}`);
   }
   return process.argv[i + 1]!;
-}
-
-function loadBs58(): { encode: (b: Uint8Array) => string } {
-  const { readdirSync } = require("node:fs") as typeof import("node:fs");
-  const { join } = require("node:path") as typeof import("node:path");
-  const root = join(process.cwd(), "node_modules/.pnpm");
-  const hit = readdirSync(root)
-    .filter((d) => d.startsWith("bs58@"))
-    .sort()
-    .at(-1);
-  if (hit == null) throw new Error("bs58 not found");
-  const loaded = require(join(root, hit, "node_modules/bs58")) as {
-    encode?: (b: Uint8Array) => string;
-    default?: { encode: (b: Uint8Array) => string };
-  };
-  const bs58 = loaded.encode != null ? loaded : loaded.default;
-  if (bs58?.encode == null) throw new Error("bs58 encode missing");
-  return bs58;
 }
 
 function registryIds(): Record<string, string> {
@@ -135,7 +115,7 @@ function main(): void {
   }
   if (cmd === "secret-base58") {
     const kp = JSON.parse(readFileSync(arg("--keypair"), "utf8")) as number[];
-    process.stdout.write(loadBs58().encode(Uint8Array.from(kp)));
+    process.stdout.write(encodeBytesBase58(Uint8Array.from(kp)));
     return;
   }
   if (cmd === "sha256") {
