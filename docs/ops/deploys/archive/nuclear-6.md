@@ -120,7 +120,7 @@ Does **not** apply — no unexplained executable-body divergence after immutable
 
 ### B4 — missing gate (describe only; not implemented)
 
-[`test/verify-constructor-args.test.ts`](../../../test/verify-constructor-args.test.ts) asserts Passport/Staking/Gateway **arg tuples** from builders, but imports **only** `FixedPriceConsignmentAbi` / `AscendingConsignmentAbi` to decode proxy `initialize`. It never:
+[`test/verify-constructor-args.test.ts`](../../../../test/verify-constructor-args.test.ts) asserts Passport/Staking/Gateway **arg tuples** from builders, but imports **only** `FixedPriceConsignmentAbi` / `AscendingConsignmentAbi` to decode proxy `initialize`. It never:
 
 1. Checks Passport/Staking/Gateway builder arity/types against the **compiled artifact** `constructor.inputs`.
 2. Asserts the deploy script’s Hardhat artifact `deployedBytecode` is the one just compiled (digest / no-recompile-between-compile-and-deploy).
@@ -165,7 +165,7 @@ Explorer source for those three remains red until a future nuclear deploy preser
 
 ## Preserve compile evidence (N6-9 V3)
 
-**Owner:** [`scripts/lib/deployment-build-info.ts`](../../../scripts/lib/deployment-build-info.ts) under `deploymentsDirectory()` / `KARGAIN_DEPLOYMENTS_DIR`.
+**Owner:** [`scripts/lib/deployment-build-info.ts`](../../../../scripts/lib/deployment-build-info.ts) under `deploymentsDirectory()` / `KARGAIN_DEPLOYMENTS_DIR`.
 
 | File | Role |
 |------|------|
@@ -185,7 +185,7 @@ Manifest fields: `buildInfoId`, `buildInfoSha256` (SHA-256 of the stored build-i
 |------|----------------|---------|
 | **V4.1** Argument shape | `test/verify-constructor-abi-shape.test.ts` (`test:verify`) | Builder arity/types ≠ artifact `constructor.inputs` (every `VERIFY_TARGETS` entry) |
 | **V4.2** Build identity | `scripts/deploy.ts` live path | Dirty git tree; `deployedBytecode` digest drift mid-deploy; records `artifactDigests` + `deployGitHead` on manifest |
-| **V4.3** On-chain identity | `pnpm verify:bytecode-identity` ([`scripts/assert-on-chain-bytecode.ts`](../../../scripts/assert-on-chain-bytecode.ts)) | Any CBOR-stripped body ≠ immutable-filled (+ library-linked) local artifact. Read-only; safe any time. |
+| **V4.3** On-chain identity | `pnpm verify:bytecode-identity` ([`scripts/assert-on-chain-bytecode.ts`](../../../../scripts/assert-on-chain-bytecode.ts)) | Any CBOR-stripped body ≠ immutable-filled (+ library-linked) local artifact. Read-only; safe any time. |
 
 **Runbook order after every future nuclear deploy:** clean tree → deploy → `pnpm verify:bytecode-identity` (+ `--eth`) → `pnpm verify:sepolia` (uses stored build-info).
 

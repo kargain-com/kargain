@@ -139,7 +139,7 @@ pnpm smoke:bridge --token-id <id>
 2. Cut over `COMMERCIAL_ACTIVE` + denylist Nuclear #3 addresses + SPEC I.9.  
 3. Close PENDING Nuclear #4 entry.  
 4. `pnpm ponder:config` (sanity).  
-5. VPS: pull → set new `indexFromBlock` values → rebuild ponder → **full reindex** ([OPERATIONS.md](../../indexer/OPERATIONS.md)) — **done**.  
+5. VPS: pull → set new `indexFromBlock` values → rebuild ponder → **full reindex** ([OPERATIONS.md](../../../indexer/OPERATIONS.md)) — **done**.  
 6. Smoke: `/ready`, `/status`, `/consignments`, obligations, notifications — **done**.  
 7. Deploy app — **done**.  
 8. Phase F live matrix: **spot-check done on 84532** (`scripts/nuclear-4-live-proof.ts` — FixedPrice UNVERIFIED open; Ascending → `PassportNotVerified`). Optional remainder: grant UNVERIFIED → verify → ascending open; VERIFIED bridge consent → list OK; never-verified return → no reset banner.

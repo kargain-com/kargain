@@ -450,7 +450,6 @@ export const PROVIDER_HOST_DEBT: readonly { file: string; base: string }[] = [
   { file: "lib/web3/sepolia-addresses.ts", base: "https://ethereum-sepolia-rpc.publicnode.com" },
   { file: "scripts/assert-on-chain-bytecode.ts", base: "https://ethereum-sepolia-rpc.publicnode.com" },
   { file: "scripts/assert-on-chain-bytecode.ts", base: "https://sepolia.base.org" },
-  { file: "scripts/assert-svm-upgrade-authority.ts", base: "https://api.devnet.solana.com" },
   { file: "scripts/lib/deployer-viem.ts", base: "https://ethereum-sepolia-rpc.publicnode.com" },
   { file: "scripts/lib/deployer-viem.ts", base: "https://sepolia.base.org" },
   { file: "scripts/lib/on-chain-bytecode-identity.ts", base: "https://ethereum-sepolia-rpc.publicnode.com" },
