@@ -165,8 +165,22 @@ describe("svm-stand live Core CPI round trip", () => {
       assert.equal(result.homeStatusAfterUnlock, 0, "UNVERIFIED after unlock");
       assert.equal(result.uriTravelled, true);
       assert.ok(
-        result.foreignMintCu == null || result.foreignMintCu > 0,
-        "receive-shaped CU should be measured when available",
+        result.receiveBaseCu != null && result.receiveBaseCu > 0,
+        "receive base CU with no extra PDA try should be measured",
+      );
+      assert.ok(result.receiveAssetExtraCu != null && result.receiveStateExtraCu != null);
+      const assetExtraCost = result.receiveAssetExtraCu! - result.receiveBaseCu!;
+      const stateExtraCost = result.receiveStateExtraCu! - result.receiveBaseCu!;
+      console.warn(
+        `[svm-stand] receive base=${result.receiveBaseCu} assetExtra=${result.receiveAssetExtraCu} stateExtra=${result.receiveStateExtraCu} assetTry=${assetExtraCost} stateTry=${stateExtraCost}`,
+      );
+      assert.ok(
+        assetExtraCost <= 2_000,
+        `one extra asset try cost ${assetExtraCost} CU, more than one derivation`,
+      );
+      assert.ok(
+        stateExtraCost <= 2_000,
+        `one extra state try cost ${stateExtraCost} CU, more than one derivation`,
       );
       assert.ok(
         result.foreignMintTxSize != null && result.foreignMintTxSize > 0,

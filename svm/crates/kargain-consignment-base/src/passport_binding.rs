@@ -10,7 +10,6 @@ use solana_program::{
     account_info::AccountInfo,
     program_error::ProgramError,
     pubkey::Pubkey,
-    system_program,
 };
 
 /// Seed under the mode program id for the one-shot passport binding PDA.
@@ -105,6 +104,7 @@ pub fn require_binding_uninitialised(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use solana_program::system_program;
 
     #[test]
     fn space_is_exact() {

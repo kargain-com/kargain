@@ -1455,13 +1455,38 @@ export function findToolchainDocsExcludeStepHoles(
   return holes;
 }
 
-const SVM_DOC_INCLUDE =
-  /\binclude_(?:str|bytes)!\s*\(\s*(?:concat!\s*\([^)]*\)|"([^"]+)")/g;
+const SVM_DOC_INCLUDE = /\binclude_(?:str|bytes)!\s*\(/g;
 
 export type SvmDocsIncludeHole = {
   file: string;
   includePath: string;
 };
+
+function matchingCloseParen(src: string, open: number): number {
+  let depth = 0;
+  let quote = false;
+  for (let i = open; i < src.length; i++) {
+    const c = src[i]!;
+    if (quote) {
+      if (c === "\\") {
+        i += 1;
+        continue;
+      }
+      if (c === '"') quote = false;
+      continue;
+    }
+    if (c === '"') {
+      quote = true;
+      continue;
+    }
+    if (c === "(") depth += 1;
+    else if (c === ")") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
 
 /**
  * Rust under svm/ must not include a docs-area path. The svm CI job removes
@@ -1488,18 +1513,26 @@ export function findSvmDocsAreaIncludes(
       SVM_DOC_INCLUDE.lastIndex = 0;
       let match: RegExpExecArray | null;
       while ((match = SVM_DOC_INCLUDE.exec(src))) {
-        const includePath = match[1];
-        if (includePath == null) continue;
-        const resolved = path.resolve(path.dirname(full), includePath);
-        const rel = path.relative(root, resolved).replace(/\\/g, "/");
-        const hitsDocs = docsRoots.some(
-          (docs) => rel === docs || rel.startsWith(`${docs}/`) || includePath.includes("docs/"),
-        );
-        if (hitsDocs) {
-          holes.push({
-            file: path.relative(root, full).replace(/\\/g, "/"),
-            includePath,
-          });
+        const open = match.index + match[0].length - 1;
+        const close = matchingCloseParen(src, open);
+        if (close < 0) continue;
+        const arg = src.slice(open + 1, close);
+        const parts = [...arg.matchAll(/"((?:\\.|[^"\\])*)"/g)].map((part) => part[1]!);
+        if (parts.length === 0) continue;
+        const candidates = parts.length === 1 ? parts : [...parts, parts.join("")];
+        for (const includePath of candidates) {
+          const resolved = path.resolve(path.dirname(full), includePath);
+          const rel = path.relative(root, resolved).replace(/\\/g, "/");
+          const hitsDocs = docsRoots.some(
+            (docs) => rel === docs || rel.startsWith(`${docs}/`) || includePath.includes("docs/"),
+          );
+          if (hitsDocs) {
+            holes.push({
+              file: path.relative(root, full).replace(/\\/g, "/"),
+              includePath,
+            });
+            break;
+          }
         }
       }
     }

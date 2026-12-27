@@ -7,7 +7,6 @@ use kargain_bonded_challenge::{
 };
 use kargain_bonded_challenge::emit::{emit_challenge, ChallengeEmitter};
 use kargain_errors::KargainError;
-use kargain_events::passport_terminal::{emit_verification_lapsed, emit_verification_stood};
 use kar_pro_staking::prove_active_verifier;
 use solana_program::{account_info::AccountInfo, pubkey::Pubkey};
 

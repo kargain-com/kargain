@@ -149,12 +149,18 @@ export async function runSixProgramUpgrade(args: {
       log.push({ key, action: "check" });
       upgraded.push(key);
     } catch (err) {
-      const rolled = await rollbackSixProgramUpgrade({
-        chain: args.chain,
-        store: args.store,
-        afterRollback: args.afterRollback,
-      });
-      log.push(...rolled);
+      try {
+        const rolled = await rollbackSixProgramUpgrade({
+          chain: args.chain,
+          store: args.store,
+          afterRollback: args.afterRollback,
+        });
+        log.push(...rolled);
+      } catch (rollbackErr) {
+        const started = err instanceof Error ? err.message : String(err);
+        const rollback = rollbackErr instanceof Error ? rollbackErr.message : String(rollbackErr);
+        throw new Error(`${started}; rollback failed: ${rollback}`);
+      }
       throw err;
     }
     if (args.afterCheck != null) {

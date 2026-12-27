@@ -2,7 +2,6 @@
 
 #![cfg(test)]
 
-use borsh::BorshSerialize;
 use kargain_consignment_base::{
     config_pda, consignment_pda, passport_binding_pda, CommerceConfig, Compensation,
     ConsignmentRecord, Denomination, DenominationKind, PassportBinding, Phase,
@@ -288,7 +287,6 @@ fn run_buy(
             },
         })
         .collect();
-    let before = slots[0].lamports;
     let data = borsh::to_vec(&FixedPriceIx::BuyWithLimit {
         token_id: token(),
         settlement_asset: settlement,

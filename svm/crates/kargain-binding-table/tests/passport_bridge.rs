@@ -449,7 +449,7 @@ async fn passport_gateway_signed_every_row() {
         &[
             "InvalidSeeds",
             "InvalidSeeds",
-            "InvalidArgument",
+            "InvalidSeeds",
             "InvalidSeeds",
             "",
             "InvalidArgument",

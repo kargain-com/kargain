@@ -13,7 +13,7 @@ use solana_program::{
 };
 
 use crate::core_asset::is_live_core_asset;
-use crate::seeds::{asset_pda, config_pda, state_pda};
+use crate::seeds::{config_pda, state_pda};
 use crate::state::{
     PassportConfig, PassportState, Status, PASSPORT_CONFIG_DISCRIMINATOR,
     PASSPORT_STATE_DISCRIMINATOR,

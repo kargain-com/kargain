@@ -78,6 +78,12 @@ const EP_CLEAR_SEED = Buffer.from("ep_clear");
 export type LiveRoundTripResult = {
   foreignMintCu: number | null;
   foreignMintSignature: string | null;
+  /** Receive CU with no extra PDA try, lamports present, URI at the ceiling. */
+  receiveBaseCu: number | null;
+  /** Receive CU with one extra try on the asset address only. */
+  receiveAssetExtraCu: number | null;
+  /** Receive CU with one extra try on the state address only. */
+  receiveStateExtraCu: number | null;
   homeUnlockCu: number | null;
   /** Serialized foreign-mint tx byte length (mock 13-meta list + CU ix). */
   foreignMintTxSize: number | null;
@@ -102,6 +108,58 @@ function programIdFromDeploy(name: string): StandPublicKey {
 
 function pda(seeds: Buffer[], programId: StandPublicKey): [StandPublicKey, number] {
   return PublicKey.findProgramAddressSync(seeds, programId);
+}
+
+/** Extra `find_program_address` tries beyond the first bump, 255. */
+function extraPdaTries(bump: number): number {
+  return 255 - bump;
+}
+
+function findTokenForExtraTries(
+  passportProgram: StandPublicKey,
+  assetExtra: number,
+  stateExtra: number,
+): { tokenId: Uint8Array; assetBump: number; stateBump: number } {
+  for (let seq = 100n; seq < 20_000n; seq++) {
+    const tokenId = tokenIdFromParts(STAND_EVM_NAMESPACE, seq);
+    const tokenBuf = Buffer.from(tokenId);
+    const [, assetBump] = pda([ASSET_SEED, tokenBuf], passportProgram);
+    const [, stateBump] = pda([STATE_SEED, tokenBuf], passportProgram);
+    if (extraPdaTries(assetBump) === assetExtra && extraPdaTries(stateBump) === stateExtra) {
+      return { tokenId, assetBump, stateBump };
+    }
+  }
+  throw new Error(
+    `no token id with ${assetExtra} extra asset tries and ${stateExtra} extra state tries`,
+  );
+}
+
+function clearReceipt(
+  endpointProgram: StandPublicKey,
+  srcEid: number,
+  sender: Uint8Array,
+  nonce: bigint,
+): [StandPublicKey, number] {
+  const eid = Buffer.alloc(4);
+  eid.writeUInt32LE(srcEid, 0);
+  const nonceBytes = Buffer.alloc(8);
+  nonceBytes.writeBigUInt64LE(nonce, 0);
+  return pda([EP_CLEAR_SEED, eid, Buffer.from(sender), nonceBytes], endpointProgram);
+}
+
+/** Mock clear derives the receipt, so its bump tries must not move between cases. */
+function nonceWithReceiptBump(
+  endpointProgram: StandPublicKey,
+  srcEid: number,
+  sender: Uint8Array,
+  bump: number,
+  start: bigint,
+): bigint {
+  for (let nonce = start; nonce < start + 1_000n; nonce++) {
+    const [, receiptBump] = clearReceipt(endpointProgram, srcEid, sender, nonce);
+    if (receiptBump === bump) return nonce;
+  }
+  throw new Error(`no clear nonce with receipt bump ${bump}`);
 }
 
 function encodeU128Le(n: bigint): Buffer {
@@ -387,6 +445,120 @@ export async function runLiveSvmRoundTrip(): Promise<LiveRoundTripResult> {
 
   // ========== Direction A: EVM-shaped ONFT → SVM foreign mint ==========
   const liveUri = standLiveUri();
+  if (liveUri.length !== 160) {
+    throw new Error(`receive measurement URI must be 160 bytes, got ${liveUri.length}`);
+  }
+
+  const measureSender = new Uint8Array(32).fill(0x11);
+  let nextMeasureNonce = 11n;
+  async function measureReceive(
+    assetExtra: number,
+    stateExtra: number,
+    label: string,
+  ): Promise<number> {
+    const nonce = nonceWithReceiptBump(
+      endpointProgram,
+      STAND_EVM_EID,
+      measureSender,
+      255,
+      nextMeasureNonce,
+    );
+    nextMeasureNonce = nonce + 1n;
+    const found = findTokenForExtraTries(passportProgram, assetExtra, stateExtra);
+    const [asset] = pda([ASSET_SEED, Buffer.from(found.tokenId)], passportProgram);
+    const [state] = pda([STATE_SEED, Buffer.from(found.tokenId)], passportProgram);
+    const { message } = encodeOnftMessage(
+      payer.publicKey.toBytes(),
+      found.tokenId,
+      abiEncodeString(liveUri),
+    );
+    const [receipt, receiptBump] = clearReceipt(
+      endpointProgram,
+      STAND_EVM_EID,
+      measureSender,
+      nonce,
+    );
+    if (receiptBump !== 255) {
+      throw new Error(`${label} receipt bump ${receiptBump} is not 255`);
+    }
+    await sendAndConfirmTransaction(
+      connection,
+      new Transaction().add(
+        SystemProgram.transfer({
+          fromPubkey: payer.publicKey,
+          toPubkey: asset,
+          lamports: 1_000_000,
+        }),
+        SystemProgram.transfer({
+          fromPubkey: payer.publicKey,
+          toPubkey: state,
+          lamports: 1_000_000,
+        }),
+      ),
+      [payer],
+    );
+    const sent = await sendIx(
+      connection,
+      payer,
+      [
+        new TransactionInstruction({
+          programId: gatewayProgram,
+          keys: [
+            { pubkey: gatewayConfig, isSigner: false, isWritable: true },
+            { pubkey: payer.publicKey, isSigner: true, isWritable: true },
+            { pubkey: endpointProgram, isSigner: false, isWritable: false },
+            { pubkey: endpointConfig, isSigner: false, isWritable: false },
+            { pubkey: receipt, isSigner: false, isWritable: true },
+            { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+            { pubkey: passportProgram, isSigner: false, isWritable: false },
+            { pubkey: passportConfig, isSigner: false, isWritable: true },
+            { pubkey: asset, isSigner: false, isWritable: true },
+            { pubkey: state, isSigner: false, isWritable: true },
+            { pubkey: freezePda, isSigner: false, isWritable: false },
+            { pubkey: CORE_ID, isSigner: false, isWritable: false },
+            { pubkey: payer.publicKey, isSigner: false, isWritable: true },
+          ],
+          data: gatewayLzReceiveData({
+            srcEid: STAND_EVM_EID,
+            sender: measureSender,
+            nonce,
+            guid: new Uint8Array(32).fill(Number(nonce) & 0xff),
+            message,
+          }),
+        }),
+      ],
+      label,
+    );
+    if (sent.cu == null) {
+      throw new Error(`${label} did not report compute units`);
+    }
+    const stateInfo = await connection.getAccountInfo(state);
+    const storedStateBump = stateInfo ? Buffer.from(stateInfo.data)[87] : null;
+    if (storedStateBump !== found.stateBump) {
+      throw new Error(
+        `${label} stored state bump ${storedStateBump} != searched ${found.stateBump}`,
+      );
+    }
+    console.log(
+      `[svm-stand measure] ${label} nonce=${nonce} receiptBump=${receiptBump} assetBump=${found.assetBump} stateBump=${found.stateBump} extraAsset=${assetExtra} extraState=${stateExtra} cu=${sent.cu}`,
+    );
+    return sent.cu;
+  }
+
+  const receiveBaseCu = await measureReceive(0, 0, "receive no extra try");
+  const receiveAssetExtraCu = await measureReceive(1, 0, "receive one extra asset try");
+  const receiveStateExtraCu = await measureReceive(0, 1, "receive one extra state try");
+  const assetExtraCost = receiveAssetExtraCu - receiveBaseCu;
+  const stateExtraCost = receiveStateExtraCu - receiveBaseCu;
+  // One find_program_address try is about 1 500 CU. An extra try that is paid
+  // more than once costs more than one derivation.
+  const oneDerivationCu = 2_000;
+  if (assetExtraCost > oneDerivationCu || stateExtraCost > oneDerivationCu) {
+    throw new Error(
+      `extra PDA try cost exceeds one derivation: asset ${assetExtraCost} state ${stateExtraCost} base ${receiveBaseCu}`,
+    );
+  }
+
   const foreignTokenId = tokenIdFromParts(STAND_EVM_NAMESPACE, 42n);
   const sendTo = payer.publicKey.toBytes();
   const composeInner = abiEncodeString(liveUri);
@@ -517,7 +689,7 @@ export async function runLiveSvmRoundTrip(): Promise<LiveRoundTripResult> {
       );
     }
     console.log(
-      `[svm-stand measure] uri=${liveUri.length}B foreignMintCu=${foreignMint.cu} foreignMintTxSize=${foreignMint.serializedLen} (mock 13-meta; production 18-meta @160 computed 1208 margin +24)`,
+      `[svm-stand measure] uri=${liveUri.length}B receiveBaseCu=${receiveBaseCu} foreignMintTxSize=${foreignMint.serializedLen} (mock 13-meta; production 18-meta @160 computed 1208 margin +24)`,
     );
   }
 
@@ -681,8 +853,11 @@ export async function runLiveSvmRoundTrip(): Promise<LiveRoundTripResult> {
   void ROOT;
 
   return withStandArtifactBindings({
-    foreignMintCu: foreignMint.cu,
+    foreignMintCu: receiveBaseCu,
     foreignMintSignature: foreignMint.signature,
+    receiveBaseCu,
+    receiveAssetExtraCu,
+    receiveStateExtraCu,
     homeUnlockCu: unlock.cu,
     foreignMintTxSize: foreignMint.serializedLen,
     foreignAssetLive,

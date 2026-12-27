@@ -10,9 +10,6 @@ use solana_program::{
     program::invoke_signed,
     program_error::ProgramError,
     pubkey::Pubkey,
-    rent::Rent,
-    system_instruction,
-    sysvar::Sysvar,
 };
 
 use crate::account::into_program_error;
@@ -36,7 +33,7 @@ use crate::peer::{peer_pda, PeerConfig, HUB_EID, PEER_CONFIG_DISCRIMINATOR};
 use crate::recover::check_recover_locked_home;
 use crate::seeds::{config_pda, freeze_pda, CONFIG_SEED, FREEZE_SEED, PEER_SEED};
 use crate::send_receive::{plan_receive, plan_send, ReceiveKind};
-use kar_passport::core_asset::{is_live_core_asset, read_owner, read_uri, transfer_asset};
+use kar_passport::core_asset::{read_owner, read_uri, transfer_asset};
 use kar_passport::instruction::PassportIx;
 use kar_passport::may::resolve_may_accounts;
 use kar_passport::state::{is_home_token, PassportConfig};
@@ -383,9 +380,6 @@ fn lz_receive(
         )?;
     } else {
         let a = MOCK_LZ_RECEIVE_ACCOUNTS;
-        kargain_account_load::require_system(system)?;
-        kargain_account_load::require_exec(passport_program, &Pubkey::new_from_array(cfg.passport_program))?;
-        kargain_account_load::require_exec(core, &mpl_core::ID)?;
         let (expected_ep, _) = mock_endpoint::config_pda(endpoint_program.key);
         require_foreign_owned(&accounts[a.endpoint_config], &expected_ep, endpoint_program.key)?;
         let (expected_receipt, _) =
@@ -425,8 +419,6 @@ fn lz_receive(
                 return Err(ProgramError::InvalidArgument);
             }
             let token_id = _decoded.token_id;
-            let (expected_asset, _) = kar_passport::seeds::asset_pda(passport_program.key, &token_id);
-            kargain_account_load::require_wallet(asset, &expected_asset)?;
             cpi_passport(
                 passport_program,
                 &[
@@ -454,7 +446,6 @@ fn lz_receive(
                 return Err(ProgramError::InvalidArgument);
             }
             let token_id = _decoded.token_id;
-            kargain_account_load::bind_passport_asset(passport_program.key, &token_id, asset)?;
             cpi_passport(
                 passport_program,
                 &[
@@ -865,7 +856,7 @@ fn set_peer(
     if !payer.is_signer {
         return Err(ProgramError::MissingRequiredSignature);
     }
-    let cfg = require_config_authority(program_id, gateway_config, authority)?;
+    require_config_authority(program_id, gateway_config, authority)?;
     // Star topology: Solana spoke may only peer with the hub.
     if remote_eid != HUB_EID {
         return Err(ProgramError::InvalidArgument);

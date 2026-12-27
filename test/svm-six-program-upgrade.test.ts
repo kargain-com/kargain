@@ -200,6 +200,22 @@ describe("svm-six-program-upgrade", () => {
     }
   });
 
+  it("a failed rollback still reports the error that started it", async () => {
+    const chain = simulatedChain({ failOn: "kar_pro_staking" });
+    chain.rollback = async () => {
+      throw new Error("planted rollback fail");
+    };
+    await assert.rejects(
+      () => runSixProgramUpgrade({ chain, store: memoryStore(), guardian: GUARDIAN }),
+      (err: unknown) => {
+        assert.ok(err instanceof Error);
+        assert.match(err.message, /planted fail kar_pro_staking/);
+        assert.match(err.message, /planted rollback fail/);
+        return true;
+      },
+    );
+  });
+
   it("guardian command takes a public key, never a path", async () => {
     const chain = simulatedChain();
     const store = memoryStore();

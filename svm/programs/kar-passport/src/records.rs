@@ -1,18 +1,13 @@
 //! Rich passport records — append-only PDAs (SPEC §12.8 / D-10).
 
-use borsh::BorshSerialize;
 use kargain_errors::KargainError;
 use kargain_events::generated;
 use solana_program::{
     account_info::AccountInfo,
     entrypoint::ProgramResult,
-    program::invoke_signed,
     program_error::ProgramError,
     pubkey::Pubkey,
-    rent::Rent,
-    system_instruction,
     system_program,
-    sysvar::Sysvar,
 };
 
 use crate::account::into_program_error;

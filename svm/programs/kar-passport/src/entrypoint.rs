@@ -370,10 +370,19 @@ fn load_state(
     token_id: &[u8; 32],
 ) -> Result<PassportState, ProgramError> {
     let (expected, _) = state_pda(program_id, token_id);
+    load_state_at(program_id, state, &expected, token_id)
+}
+
+fn load_state_at(
+    program_id: &Pubkey,
+    state: &AccountInfo,
+    expected: &Pubkey,
+    token_id: &[u8; 32],
+) -> Result<PassportState, ProgramError> {
     kargain_account_load::load_padded(
         state,
         program_id,
-        &expected,
+        expected,
         &crate::state::PASSPORT_STATE_DISCRIMINATOR,
         |st: &PassportState| &st.token_id == token_id,
     )
@@ -494,10 +503,10 @@ fn create_state_account<'info>(
     payer: &AccountInfo<'info>,
     system: &AccountInfo<'info>,
     token_id: &[u8; 32],
+    state_key: &Pubkey,
     state_bump: u8,
 ) -> ProgramResult {
-    let (expected, _) = state_pda(program_id, token_id);
-    if state.key != &expected {
+    if state.key != state_key {
         return Err(ProgramError::InvalidSeeds);
     }
     if system.key != &system_program::ID {
@@ -509,7 +518,7 @@ fn create_state_account<'info>(
         state,
         system,
         PASSPORT_STATE_SPACE,
-        &expected,
+        state_key,
         &[STATE_SEED, token_id, &[state_bump]],
     )
 }
@@ -546,7 +555,6 @@ fn mint_passport(program_id: &Pubkey, accounts: &[AccountInfo], uri: String) -> 
     let uri_for_event = uri.clone();
 
     create_asset_with_freeze(
-        program_id,
         asset,
         payer,
         owner,
@@ -557,6 +565,7 @@ fn mint_passport(program_id: &Pubkey, accounts: &[AccountInfo], uri: String) -> 
         &plan.token_id,
         uri,
         false,
+        &plan.asset_key,
         plan.asset_bump,
         cfg.bump,
     )?;
@@ -566,6 +575,7 @@ fn mint_passport(program_id: &Pubkey, accounts: &[AccountInfo], uri: String) -> 
         payer,
         system,
         &plan.token_id,
+        &plan.state_key,
         plan.state_bump,
     )?;
     let st = PassportState::new_unverified(plan.token_id, plan.state_bump);
@@ -728,7 +738,6 @@ fn bridge_mint(
     let (state_key, state_bump) = state_pda(program_id, &token_id);
 
     create_asset_with_freeze(
-        program_id,
         asset,
         payer,
         owner,
@@ -739,6 +748,7 @@ fn bridge_mint(
         &token_id,
         uri.clone(),
         false,
+        &asset_key,
         asset_bump,
         cfg.bump,
     )?;
@@ -747,11 +757,19 @@ fn bridge_mint(
     // prefunded nothing. After foreign burn, state may remain as tombstone —
     // reuse it (D-17).
     if kargain_account_load::is_nothing_at(state, &state_key) {
-        create_state_account(program_id, state, payer, system, &token_id, state_bump)?;
+        create_state_account(
+            program_id,
+            state,
+            payer,
+            system,
+            &token_id,
+            &state_key,
+            state_bump,
+        )?;
         let st = PassportState::new_unverified(token_id, state_bump);
         save_state(state, &st)?;
     } else {
-        let mut st = load_state(program_id, state, &token_id)?;
+        let mut st = load_state_at(program_id, state, &state_key, &token_id)?;
         st.status = Status::Unverified;
         st.verifier = [0u8; 32];
         st.verified_at = 0;

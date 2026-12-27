@@ -16,12 +16,9 @@ use kargain_errors::KargainError;
 use solana_program::{
     account_info::AccountInfo,
     entrypoint::ProgramResult,
-    program::invoke_signed,
     program_error::ProgramError,
     pubkey::Pubkey,
-    rent::Rent,
-    system_instruction, system_program,
-    sysvar::Sysvar,
+    system_program,
 };
 
 /// Max registered sources (matches EVM / passport `MAX_ENCUMBRANCE_SOURCES`).

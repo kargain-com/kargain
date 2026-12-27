@@ -4,7 +4,7 @@ use kar_passport::challenge::challenge_pda_for;
 use kar_passport::instruction::PassportIx;
 use kar_passport::seeds::{asset_pda, config_pda, record_pda, state_pda};
 use kar_passport::state::token_id_from_parts;
-use kargain_binding_table::adr::{adr_instructions, adr_rows, manifest_instructions};
+use kargain_binding_table::adr::{adr_instructions, manifest_instructions};
 use kargain_binding_table::harness::{add_core, meta, prove_rows, refuse_stranger, send, system_meta};
 use kar_gateway::seeds::freeze_pda;
 use solana_keypair::Keypair;

@@ -11,13 +11,10 @@ use solana_program::{
     program::set_return_data,
     program_error::ProgramError,
     pubkey::Pubkey,
-    rent::Rent,
-    system_instruction,
-    sysvar::Sysvar,
 };
 
 use crate::account::into_program_error;
-use crate::config::{require_config_authority, GatewayConfig};
+use crate::config::require_config_authority;
 use crate::lz_receive_types::{lz_receive_types, LzReceiveAccountList};
 use crate::seeds::config_pda;
 

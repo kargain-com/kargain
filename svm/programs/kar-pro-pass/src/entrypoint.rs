@@ -8,13 +8,12 @@ use solana_program::{
     msg,
     program_error::ProgramError,
     pubkey::Pubkey,
-    rent::Rent,
-    system_instruction, system_program,
+    system_program,
     sysvar::Sysvar,
 };
 
 use crate::account::into_program_error;
-use crate::core_asset::{create_pass_asset, is_live_core_asset, thaw_and_burn};
+use crate::core_asset::{create_pass_asset, thaw_and_burn};
 use crate::instruction::PassIx;
 use crate::seeds::{
     config_pda, freeze_pda, pass_asset_pda, pass_meta_pda, CONFIG_SEED, PASS_META_SEED,

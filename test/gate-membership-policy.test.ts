@@ -6,6 +6,7 @@
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -850,6 +851,36 @@ describe("gate membership policy", () => {
 
   it("svm Rust sources do not include a docs-area path", () => {
     assert.deepEqual(findSvmDocsAreaIncludes(ROOT), []);
+  });
+
+  it("a planted literal docs include and a planted concat docs include are both red", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-docs-include-"));
+    try {
+      fs.mkdirSync(path.join(root, "svm/plant/src"), { recursive: true });
+      fs.mkdirSync(path.join(root, "docs/adr"), { recursive: true });
+      fs.writeFileSync(path.join(root, "docs/adr/plant.md"), "plant\n");
+      fs.writeFileSync(
+        path.join(root, "svm/plant/src/literal.rs"),
+        'const _: &str = include_str!("../../../docs/adr/plant.md");\n',
+      );
+      fs.writeFileSync(
+        path.join(root, "svm/plant/src/concat.rs"),
+        'const _: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../../../docs/adr/plant.md"));\n',
+      );
+      const holes = findSvmDocsAreaIncludes(root);
+      assert.equal(
+        holes.some((hole) => hole.file === "svm/plant/src/literal.rs"),
+        true,
+        "literal docs include must be red",
+      );
+      assert.equal(
+        holes.some((hole) => hole.file === "svm/plant/src/concat.rs"),
+        true,
+        "concat docs include must be red",
+      );
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
   });
 
 });

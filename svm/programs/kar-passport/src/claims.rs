@@ -1,6 +1,6 @@
 //! Native claim withdraw — asset `[0u8; 32]` mirrors EVM `address(0)`.
 
-use borsh::{BorshDeserialize, BorshSerialize};
+use borsh::BorshSerialize;
 use kargain_claimable_payouts::{
     claim_pda, withdraw_claim, withdraw_claim_prepare, ClaimAccount,
 };

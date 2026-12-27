@@ -31,7 +31,6 @@ pub fn read_owner(asset: &AccountInfo) -> Result<Pubkey, ProgramError> {
 /// Core `CreateV1` requires the update-authority account to sign when set — that is the
 /// passport config PDA, so we `invoke_signed` with both asset and config seeds.
 pub fn create_asset_with_freeze<'info>(
-    program_id: &Pubkey,
     asset: &AccountInfo<'info>,
     payer: &AccountInfo<'info>,
     owner: &AccountInfo<'info>,
@@ -42,6 +41,7 @@ pub fn create_asset_with_freeze<'info>(
     token_id: &[u8; 32],
     uri: String,
     frozen: bool,
+    asset_key: &Pubkey,
     asset_bump: u8,
     config_bump: u8,
 ) -> ProgramResult {
@@ -51,9 +51,8 @@ pub fn create_asset_with_freeze<'info>(
     if system.key != &system_program::ID {
         return Err(ProgramError::IncorrectProgramId);
     }
-    let (expected, _) = crate::seeds::asset_pda(program_id, token_id);
     let asset_seeds: &[&[u8]] = &[ASSET_SEED, token_id, &[asset_bump]];
-    kargain_account_load::prepare_core_create(asset, &expected, payer, system, asset_seeds)?;
+    kargain_account_load::prepare_core_create(asset, asset_key, payer, system, asset_seeds)?;
 
     let plugins = vec![PluginAuthorityPair {
         plugin: Plugin::PermanentFreezeDelegate(PermanentFreezeDelegate { frozen }),
