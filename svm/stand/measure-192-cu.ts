@@ -307,7 +307,7 @@ async function main(): Promise<void> {
         custody: fpCustody,
         platform: platform.publicKey,
         seller: seller.publicKey,
-        agent: seller.publicKey,
+        agent: SystemProgram.programId,
         recall,
         payer: payer.publicKey,
         escrow,
