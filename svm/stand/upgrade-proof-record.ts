@@ -24,11 +24,21 @@ function arg(name: string): string {
 }
 
 function loadBs58(): { encode: (b: Uint8Array) => string } {
-  try {
-    return require("bs58");
-  } catch {
-    throw new Error("bs58 not found");
-  }
+  const { readdirSync } = require("node:fs") as typeof import("node:fs");
+  const { join } = require("node:path") as typeof import("node:path");
+  const root = join(process.cwd(), "node_modules/.pnpm");
+  const hit = readdirSync(root)
+    .filter((d) => d.startsWith("bs58@"))
+    .sort()
+    .at(-1);
+  if (hit == null) throw new Error("bs58 not found");
+  const loaded = require(join(root, hit, "node_modules/bs58")) as {
+    encode?: (b: Uint8Array) => string;
+    default?: { encode: (b: Uint8Array) => string };
+  };
+  const bs58 = loaded.encode != null ? loaded : loaded.default;
+  if (bs58?.encode == null) throw new Error("bs58 encode missing");
+  return bs58;
 }
 
 function registryIds(): Record<string, string> {

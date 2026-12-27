@@ -13,15 +13,36 @@ import { resolveSolanaDeployerPrivateKey } from "./svm-deploy-plan.js";
 
 const require = createRequire(import.meta.url);
 
-function loadBs58(): { decode: (s: string) => Uint8Array | number[] } {
-  try {
-    return require("bs58");
-  } catch {
-    const root = join(process.cwd(), "node_modules/.pnpm");
-    const hit = readdirSync(root).find((d) => d.startsWith("bs58@"));
-    if (!hit) throw new Error("bs58 not found");
-    return require(join(root, hit, "node_modules/bs58"));
+function pnpmPackageDir(prefix: string): string {
+  const root = join(process.cwd(), "node_modules/.pnpm");
+  const hits = readdirSync(root)
+    .filter((d) => d.startsWith(prefix))
+    .sort();
+  const hit = hits.at(-1);
+  if (hit == null) throw new Error(`${prefix} not found`);
+  return join(root, hit, "node_modules");
+}
+
+function loadBs58(): {
+  decode: (s: string) => Uint8Array | number[];
+  encode: (b: Uint8Array) => string;
+} {
+  const raw = require(join(pnpmPackageDir("bs58@"), "bs58")) as {
+    decode?: (s: string) => Uint8Array | number[];
+    encode?: (b: Uint8Array) => string;
+    default?: {
+      decode: (s: string) => Uint8Array | number[];
+      encode: (b: Uint8Array) => string;
+    };
+  };
+  const loaded = typeof raw.decode === "function" ? raw : raw.default;
+  if (loaded == null || typeof loaded.decode !== "function" || typeof loaded.encode !== "function") {
+    throw new Error("bs58 decode/encode missing");
   }
+  return {
+    decode: loaded.decode,
+    encode: loaded.encode,
+  };
 }
 
 function loadKeypair(): {
@@ -36,14 +57,9 @@ function loadKeypair(): {
     };
   };
 } {
-  try {
-    return require("@solana/web3.js");
-  } catch {
-    const root = join(process.cwd(), "node_modules/.pnpm");
-    const hit = readdirSync(root).find((d) => d.startsWith("@solana+web3.js@"));
-    if (!hit) throw new Error("@solana/web3.js not found");
-    return require(join(root, hit, "node_modules/@solana/web3.js"));
-  }
+  return require(
+    join(pnpmPackageDir("@solana+web3.js@1.98.4"), "@solana/web3.js"),
+  );
 }
 
 export type MaterializedDeployer = {

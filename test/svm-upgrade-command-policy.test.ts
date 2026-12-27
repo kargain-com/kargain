@@ -46,4 +46,11 @@ describe("svm-upgrade-command-policy", () => {
     assert.match(src, /solanaDeployerPubkeyFromEnv/);
     assert.doesNotMatch(src, /materializeSolanaDeployer/);
   });
+
+  it("deployer materialize loads repo bs58 even when NODE_PATH points at the lab", () => {
+    const src = readFileSync(join(ROOT, "scripts/lib/svm-materialize-deployer.ts"), "utf8");
+    assert.match(src, /node_modules\/\.pnpm/);
+    assert.doesNotMatch(src, /require\("bs58"\)/);
+    assert.doesNotMatch(src, /require\("@solana\/web3\.js"\)/);
+  });
 });
