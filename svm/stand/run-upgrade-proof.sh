@@ -202,14 +202,11 @@ solana airdrop 100 "$AUTH" -u "$RPC" --keypair "$WORK/deployer.json" >/dev/null
 seed_evidence
 run_upgrade "$WORK/prev-six" | filter_cli
 assert_record
-buffers_text | grep -q "Buffer Address" && {
-  leftover="$(buffers_text | awk 'NR>1 && NF>0 {print}' )"
-  if [[ -n "$leftover" ]]; then
-    echo "ERROR: finished run left buffers:" >&2
-    buffers_text >&2
-    exit 1
-  fi
-}
+if buffers_text | grep -qE '^[1-9A-HJ-NP-Za-km-z]{32,}'; then
+  echo "ERROR: finished run left buffers:" >&2
+  buffers_text >&2
+  exit 1
+fi
 echo "    all six ok"
 
 echo "==> killed run, leftover buffer, rerun"
