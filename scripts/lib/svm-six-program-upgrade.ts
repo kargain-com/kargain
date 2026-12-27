@@ -207,21 +207,21 @@ export async function runSixProgramUpgrade(args: {
   for (const plan of inspected.plans) {
     const key = plan.key;
     const before = await args.chain.snapshot(key);
-    const shipping = await args.chain.shippingDigest(key);
-    const bytes = await args.chain.shippingBytes(key);
-    if (bytes > before.capacityBytes) {
-      throw new Error(
-        `svm-six-program-upgrade: ${key} artifact ${bytes} exceeds capacity ${before.capacityBytes}`,
-      );
-    }
-    if (before.digest === shipping) {
-      log.push({ key, action: "skip_already" });
-      if (args.afterCheck != null) {
-        await args.afterCheck(key);
-      }
-      continue;
-    }
     try {
+      const shipping = await args.chain.shippingDigest(key);
+      const bytes = await args.chain.shippingBytes(key);
+      if (bytes > before.capacityBytes) {
+        throw new Error(
+          `svm-six-program-upgrade: ${key} artifact ${bytes} exceeds capacity ${before.capacityBytes}`,
+        );
+      }
+      if (before.digest === shipping) {
+        log.push({ key, action: "skip_already" });
+        if (args.afterCheck != null) {
+          await args.afterCheck(key);
+        }
+        continue;
+      }
       await args.chain.upgrade(key);
       log.push({ key, action: "upgrade" });
       const after = await args.chain.snapshot(key);
