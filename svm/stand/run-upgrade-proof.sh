@@ -319,6 +319,9 @@ if buffers_text | grep -qE '^[1-9A-HJ-NP-Za-km-z]{32,}'; then
   buffers_text >&2
   exit 1
 fi
+assert_no_solana_deploy
+# SIGKILL cannot run the shred handler. Later signal proofs own the key-folder check.
+rm -rf "$TMPDIR"/kargain-svm-deploy-*
 echo "    green ok: rerun closed buffers and record equals chain"
 
 echo "==> failure with automatic rollback"
