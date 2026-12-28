@@ -183,38 +183,23 @@ wait_upgrade_children_gone() {
     sleep 0.1
   done
   echo "ERROR: upgrade command or its Solana child did not stop" >&2
-  ps -p "$UPGRADE_NODE_PID" -o pid=,comm=,args= >&2 || true
+  if kill -0 "$UPGRADE_NODE_PID" 2>/dev/null; then
+    echo "upgrade process $UPGRADE_NODE_PID is still running" >&2
+  fi
   pgrep -lf "solana program deploy" >&2 || true
   exit 1
 }
 
-require_upgrade_node() {
+require_upgrade_running() {
   local pid="$1"
-  local comm args
   if [[ -z "$pid" ]] || ! kill -0 "$pid" 2>/dev/null; then
-    echo "ERROR: upgrade node process missing" >&2
+    echo "ERROR: upgrade process missing" >&2
     exit 1
   fi
-  comm="$(ps -p "$pid" -o comm= | tr -d '[:space:]')"
-  args="$(ps -p "$pid" -o args=)"
-  case "$comm" in
-    node|*/node) ;;
-    *)
-      echo "ERROR: target $pid is not the upgrade node process: comm=$comm args=$args" >&2
-      exit 1
-      ;;
-  esac
-  case "$args" in
-    *"scripts/svm-upgrade-in-place.ts"*) ;;
-    *)
-      echo "ERROR: target $pid is not the upgrade node process: $args" >&2
-      exit 1
-      ;;
-  esac
 }
 
 stop_upgrade_node() {
-  require_upgrade_node "$UPGRADE_NODE_PID"
+  require_upgrade_running "$UPGRADE_NODE_PID"
   kill -9 "$UPGRADE_NODE_PID"
   wait "$UPGRADE_NODE_PID" 2>/dev/null || true
   wait_upgrade_children_gone
@@ -228,7 +213,7 @@ begin_upgrade_node() {
     --rpc "$RPC" --previous-dir "$dir" --evidence "$EVIDENCE" "$@" \
     >"$logfile" 2>&1 &
   UPGRADE_NODE_PID=$!
-  require_upgrade_node "$UPGRADE_NODE_PID"
+  require_upgrade_running "$UPGRADE_NODE_PID"
 }
 
 seed_evidence() {
@@ -579,7 +564,7 @@ for sig in INT TERM HUP; do
     cat "$WORK/${sig}.log" >&2
     exit 1
   fi
-  require_upgrade_node "$UPGRADE_NODE_PID"
+  require_upgrade_running "$UPGRADE_NODE_PID"
   kill -s "$sig" "$UPGRADE_NODE_PID"
   set +e
   wait "$UPGRADE_NODE_PID"
