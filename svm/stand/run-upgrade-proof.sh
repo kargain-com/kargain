@@ -17,6 +17,7 @@ DUMP="$WORK/dump"
 mkdir -p "$TMPDIR" "$EVIDENCE_DIR" "$PREV_GENESIS" "$SHIP_BAK" "$DUMP"
 EVIDENCE="$EVIDENCE_DIR/svm-40168.json"
 VAL_PID=""
+UPGRADE_NODE_PID=""
 
 filter_cli() {
   grep -E -v -i \
@@ -175,31 +176,59 @@ assert_no_solana_deploy() {
 wait_upgrade_children_gone() {
   local i
   for i in $(seq 1 50); do
-    if ! pgrep -f "solana program deploy" >/dev/null \
-      && ! pgrep -f "scripts/svm-upgrade-in-place.ts" >/dev/null; then
+    if ! kill -0 "$UPGRADE_NODE_PID" 2>/dev/null \
+      && ! pgrep -f "solana program deploy" >/dev/null; then
       return 0
     fi
     sleep 0.1
   done
   echo "ERROR: upgrade command or its Solana child did not stop" >&2
-  pgrep -lf "svm-upgrade-in-place|solana program deploy" >&2 || true
+  ps -p "$UPGRADE_NODE_PID" -o pid=,comm=,args= >&2 || true
+  pgrep -lf "solana program deploy" >&2 || true
   exit 1
 }
 
-stop_upgrade_node() {
-  local node_pid
-  node_pid="$(upgrade_node_pid)"
-  if [[ -z "$node_pid" ]]; then
+require_upgrade_node() {
+  local pid="$1"
+  local comm args
+  if [[ -z "$pid" ]] || ! kill -0 "$pid" 2>/dev/null; then
     echo "ERROR: upgrade node process missing" >&2
     exit 1
   fi
-  kill -9 "$node_pid"
-  wait "$UP_PID" 2>/dev/null || true
+  comm="$(ps -p "$pid" -o comm= | tr -d '[:space:]')"
+  args="$(ps -p "$pid" -o args=)"
+  case "$comm" in
+    node|*/node) ;;
+    *)
+      echo "ERROR: target $pid is not the upgrade node process: comm=$comm args=$args" >&2
+      exit 1
+      ;;
+  esac
+  case "$args" in
+    *"scripts/svm-upgrade-in-place.ts"*) ;;
+    *)
+      echo "ERROR: target $pid is not the upgrade node process: $args" >&2
+      exit 1
+      ;;
+  esac
+}
+
+stop_upgrade_node() {
+  require_upgrade_node "$UPGRADE_NODE_PID"
+  kill -9 "$UPGRADE_NODE_PID"
+  wait "$UPGRADE_NODE_PID" 2>/dev/null || true
   wait_upgrade_children_gone
 }
 
-upgrade_node_pid() {
-  pgrep -f "scripts/svm-upgrade-in-place.ts" | head -n 1 || true
+begin_upgrade_node() {
+  local logfile="$1"
+  local dir="$2"
+  shift 2
+  node --import tsx scripts/svm-upgrade-in-place.ts \
+    --rpc "$RPC" --previous-dir "$dir" --evidence "$EVIDENCE" "$@" \
+    >"$logfile" 2>&1 &
+  UPGRADE_NODE_PID=$!
+  require_upgrade_node "$UPGRADE_NODE_PID"
 }
 
 seed_evidence() {
@@ -285,15 +314,14 @@ echo "==> killed run, leftover buffer, rerun"
 start_validator
 solana airdrop 100 "$AUTH" -u "$RPC" --keypair "$WORK/deployer.json" >/dev/null
 seed_evidence
-run_upgrade "$WORK/prev-kill" >"$WORK/kill.log" 2>&1 &
-UP_PID=$!
+begin_upgrade_node "$WORK/kill.log" "$WORK/prev-kill"
 saw_buffer=0
 for i in $(seq 1 120); do
   if buffers_text | grep -qE '^[1-9A-HJ-NP-Za-km-z]{32,}'; then
     saw_buffer=1
     break
   fi
-  if ! kill -0 "$UP_PID" 2>/dev/null; then
+  if ! kill -0 "$UPGRADE_NODE_PID" 2>/dev/null; then
     break
   fi
   sleep 0.2
@@ -302,7 +330,7 @@ if [[ "$saw_buffer" -eq 1 ]]; then
   echo "    red ok: buffer left by in-flight run"
   stop_upgrade_node
 else
-  wait "$UP_PID" 2>/dev/null || true
+  wait "$UPGRADE_NODE_PID" 2>/dev/null || true
   echo "ERROR: killed-run proof never observed an upload buffer" >&2
   cat "$WORK/kill.log" >&2
   exit 1
@@ -381,6 +409,46 @@ start_validator
 solana airdrop 100 "$AUTH" -u "$RPC" --keypair "$WORK/deployer.json" >/dev/null
 seed_evidence
 run_upgrade "$WORK/prev-rb" | filter_cli
+dump_chain
+cp "$EVIDENCE" "$WORK/evidence-before-rollback-dry.json"
+for stem in kar_pro_pass kar_pro_staking kar_passport kar_gateway kar_fixed_price kar_ascending; do
+  cp "$DUMP/${stem}.so" "$DUMP/${stem}.before-rollback-dry.so"
+done
+RB_DRY="$(run_upgrade "$WORK/prev-rb" --rollback --dry-run)"
+echo "$RB_DRY" | filter_cli
+echo "$RB_DRY" | grep -q "would restore" || {
+  echo "ERROR: rollback dry-run did not name a program and digest to restore:" >&2
+  echo "$RB_DRY" >&2
+  exit 1
+}
+if ! cmp -s "$EVIDENCE" "$WORK/evidence-before-rollback-dry.json"; then
+  echo "ERROR: rollback dry-run changed the record" >&2
+  exit 1
+fi
+dump_chain
+for stem in kar_pro_pass kar_pro_staking kar_passport kar_gateway kar_fixed_price kar_ascending; do
+  if ! cmp -s "$DUMP/${stem}.so" "$DUMP/${stem}.before-rollback-dry.so"; then
+    echo "ERROR: rollback dry-run changed $stem on chain" >&2
+    exit 1
+  fi
+done
+echo "    rollback dry-run left chain and record unchanged"
+mkdir -p "$WORK/prev-empty"
+set +e
+EMPTY_RB="$(run_upgrade "$WORK/prev-empty" --rollback --dry-run 2>&1)"
+EMPTY_RB_RC=$?
+set -e
+if [[ "$EMPTY_RB_RC" -eq 0 ]]; then
+  echo "ERROR: rollback dry-run accepted an empty previous-dir" >&2
+  echo "$EMPTY_RB" >&2
+  exit 1
+fi
+echo "$EMPTY_RB" | grep -q "no saved previous binaries to roll back" || {
+  echo "ERROR: empty previous-dir did not refuse by name:" >&2
+  echo "$EMPTY_RB" >&2
+  exit 1
+}
+echo "    rollback dry-run refused an empty previous-dir"
 run_upgrade "$WORK/prev-rb" --rollback | filter_cli
 assert_previous_binaries
 assert_record
@@ -494,15 +562,14 @@ for sig in INT TERM HUP; do
   start_validator
   solana airdrop 100 "$AUTH" -u "$RPC" --keypair "$WORK/deployer.json" >/dev/null
   seed_evidence
-  run_upgrade "$WORK/prev-${sig}" >"$WORK/${sig}.log" 2>&1 &
-  UP_PID=$!
+  begin_upgrade_node "$WORK/${sig}.log" "$WORK/prev-${sig}"
   saw_buffer=0
   for i in $(seq 1 120); do
     if buffers_text | grep -qE '^[1-9A-HJ-NP-Za-km-z]{32,}'; then
       saw_buffer=1
       break
     fi
-    if ! kill -0 "$UP_PID" 2>/dev/null; then
+    if ! kill -0 "$UPGRADE_NODE_PID" 2>/dev/null; then
       break
     fi
     sleep 0.2
@@ -512,14 +579,10 @@ for sig in INT TERM HUP; do
     cat "$WORK/${sig}.log" >&2
     exit 1
   fi
-  NODE_PID="$(upgrade_node_pid)"
-  if [[ -z "$NODE_PID" ]]; then
-    echo "ERROR: upgrade node process missing before ${sig}" >&2
-    exit 1
-  fi
-  kill -s "$sig" "$NODE_PID"
+  require_upgrade_node "$UPGRADE_NODE_PID"
+  kill -s "$sig" "$UPGRADE_NODE_PID"
   set +e
-  wait "$UP_PID"
+  wait "$UPGRADE_NODE_PID"
   SIG_RC=$?
   set -e
   if grep -q "upgrade complete" "$WORK/${sig}.log"; then

@@ -7,7 +7,8 @@
  *   pnpm svm:upgrade -- --rpc <url> --previous-dir <durable-dir> [--programs a,b] [--dry-run] [--rollback]
  *
  * The command materializes the deployer key through svm-materialize-deployer and
- * deletes the folder on every exit. Artifacts come from deploy-v3 only.
+ * deletes the folder on every exit. Forward upgrade artifacts come from deploy-v3 only.
+ * Rollback reads the saved previous binaries and the record from before the upgrade.
  * Dry-run reads authority, capacity, SOL for the largest buffer, tree, and artifacts.
  * Live upgrades pass --no-auto-extend. SOLANA_UPGRADE_AUTHORITY is required and
  * must equal the deployer pubkey.
@@ -478,6 +479,37 @@ async function main(): Promise<void> {
       });
     }
 
+    const evidenceBefore = join(previousDir, "evidence-before.json");
+    if (rollback) {
+      const previous = await inspectStore.load();
+      if (previous == null) {
+        throw new Error("svm-six-program-upgrade: no saved previous binaries to roll back");
+      }
+      if (!existsSync(evidenceBefore)) {
+        throw new Error(
+          `${CALLER}: no record from before the upgrade`,
+        );
+      }
+      if (dryRun) {
+        for (const key of [...programs].reverse()) {
+          const prior = previous.get(key);
+          if (prior == null) {
+            continue;
+          }
+          const now = await inspectChain.snapshot(key);
+          if (now.digest !== prior.digest) {
+            console.log(`==> would restore ${key} sha256=${prior.digest}`);
+          } else {
+            console.log(`==> already at saved ${key} sha256=${prior.digest}`);
+          }
+        }
+        console.log(
+          "==> DRY-RUN complete — no transactions, no evidence write; deploySlot unchanged",
+        );
+        return;
+      }
+    }
+
     if (dryRun) {
       console.log(formatUpgradeProgramStatusTable(statusRows));
       console.log(
@@ -494,8 +526,7 @@ async function main(): Promise<void> {
       return;
     }
 
-    const evidenceBefore = join(previousDir, "evidence-before.json");
-    if (!existsSync(evidenceBefore) && existsSync(evidencePath)) {
+    if (!rollback && !existsSync(evidenceBefore) && existsSync(evidencePath)) {
       copyFileSync(evidencePath, evidenceBefore);
     }
 
@@ -526,9 +557,7 @@ async function main(): Promise<void> {
 
     const writeEvidenceFromSaved = async (key: SixProgramKey) => {
       if (!existsSync(evidenceBefore)) {
-        throw new Error(
-          `${CALLER}: evidence-before.json missing; cannot correct evidence after rollback`,
-        );
+        throw new Error(`${CALLER}: no record from before the upgrade`);
       }
       const priorDoc = JSON.parse(readFileSync(evidenceBefore, "utf8")) as {
         programs?: Record<

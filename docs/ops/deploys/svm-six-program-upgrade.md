@@ -36,7 +36,10 @@ a selected program is neither the saved previous nor the new binary. A rerun
 after an interruption skips a program whose digest already matches the
 shipping ELF and writes the evidence for that program. `--rollback` re-upgrades
 the saved binaries, checks the chain, and restores the evidence. Rollback does
-not read `svm/target/deploy-v3`.
+not read `svm/target/deploy-v3`. `--rollback --dry-run` reads the chain and the
+saved previous binaries, refuses when those binaries or the record from before
+the upgrade are missing, and prints each program that would be restored and the
+digest it would restore. It sends no transaction and writes no record.
 
 The command reads program ids from the commercial registry. It materializes
 the deployer key from `SOLANA_DEPLOYER_PRIVATE_KEY` and deletes that folder on
@@ -94,6 +97,18 @@ pnpm svm:upgrade -- \
 ```
 
 ## Rollback
+
+A dry run of the rollback reads the chain and the saved previous binaries. It
+refuses when `--previous-dir` has no saved binaries, or when the record from
+before the upgrade is missing. It prints the programs that would be restored
+and the digest of each saved binary. It sends no transaction, writes no
+record, and does not read `svm/target/deploy-v3`.
+
+```bash
+pnpm svm:upgrade -- --rollback --dry-run \
+  --rpc https://api.devnet.solana.com \
+  --previous-dir <durable-previous-binaries-dir>
+```
 
 ```bash
 pnpm svm:upgrade -- --rollback \
