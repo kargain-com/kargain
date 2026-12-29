@@ -454,7 +454,7 @@ export function requireSvmGatewayProgramId(evidence: SvmDevnetEvidence): string 
 }
 
 /**
- * Require the passport programId by name.
+ * Tools that read passport (y4 / y5 / s5): require passport programId by name.
  */
 export function requireSvmPassportProgramId(evidence: SvmDevnetEvidence): string {
   const id = evidence.programs.kar_passport?.programId?.trim();
