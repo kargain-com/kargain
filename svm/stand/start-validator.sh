@@ -13,7 +13,7 @@ STAND="$(cd "$(dirname "$0")" && pwd)"
 FIXTURES="$ROOT/lab/fixtures"
 # Preload default = stand v0 dir; upgradeable run-stand exports stand-v3.
 DEPLOY="${KARGAIN_SVM_STAND_DEPLOY_DIR:-$ROOT/target/deploy}"
-export PATH="${HOME}/.local/share/solana/install/active_release/bin:${PATH}"
+export PATH="${HOME}/.local/share/solana/install/active_release/bin:${HOME}/.cargo/bin:${PATH}"
 
 LOAD="${KARGAIN_SVM_STAND_LOAD:-preload}"
 

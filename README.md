@@ -37,7 +37,7 @@ UI layout: **[docs/design-spec.md](docs/design-spec.md)**.
 | Contracts, metadata, deploy addresses | [docs/contracts/SPEC.md](docs/contracts/SPEC.md) |
 | Ponder indexer (API, ops, v2 reference) | [docs/indexer/README.md](docs/indexer/README.md) |
 | VPS reindex runbook | [docs/indexer/OPERATIONS.md](docs/indexer/OPERATIONS.md) |
-| Active commercial stacks | [SPEC I.9](docs/contracts/SPEC.md#i91-active-deployment-base-sepolia-84532) (N7 EVM + Solana) · historical [nuclear-4.md](docs/ops/deploys/nuclear-4.md) |
+| Active commercial stacks | [SPEC I.9](docs/contracts/SPEC.md#i91-active-deployment-base-sepolia-84532) (N7 EVM + Solana) · historical [nuclear-4.md](docs/ops/deploys/archive/nuclear-4.md) |
 | Addresses (active) | [SPEC I.9.1](docs/contracts/SPEC.md#i91-active-deployment-base-sepolia-84532) · [I.9.2](docs/contracts/SPEC.md#i92-active-deployment-ethereum-sepolia-11155111) · [I.9.3](docs/contracts/SPEC.md#i93-active-deployment-solana-devnet-2000040168) |
 | Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) |
 

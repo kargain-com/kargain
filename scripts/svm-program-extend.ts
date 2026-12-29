@@ -5,14 +5,26 @@
  * Usage:
  *   pnpm svm:extend -- --programs kar_passport,kar_gateway,... \
  *     --rpc <url> \
- *     --deployer-keypair <path> \
  *     [--dry-run]
+ *
+ * The deployer key is materialized and shredded on every exit.
  *
  * Artifacts from svm-deploy-artifact shipping dir (deploy-v3) only — no --so-dir.
  * `--programs` may list any commercial census evidence key (six).
  */
 
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+
+import { withMaterializedSolanaDeployer } from "./lib/svm-materialize-deployer.js";
+import { assertAgaveCliReady } from "./lib/svm-agave-cli.js";
+
+const requireEnv = createRequire(import.meta.url);
+try {
+  requireEnv("dotenv").config({ path: ".env.local" });
+} catch {
+  /* optional */
+}
 
 import {
   requireSvmCommercialActive,
@@ -158,11 +170,13 @@ function programShow(args: {
 }
 
 async function main(): Promise<void> {
+  assertAgaveCliReady({ needBuild: false });
   const dryRun = hasFlag("--dry-run");
   const programsCsv = arg("--programs");
   const rpc = arg("--rpc");
-  const deployerKp = arg("--deployer-keypair");
   const eid = 40168;
+  await withMaterializedSolanaDeployer(async (mat) => {
+  const deployerKp = mat.keypairPath;
 
   if (process.argv.includes("--so-dir")) {
     throw new Error(
@@ -179,11 +193,7 @@ async function main(): Promise<void> {
   const namespace = namespaceFromLayerZeroEid(eid);
   const stack = requireSvmCommercialActive(namespace);
 
-  const showDeployer = runSolana(["address", "-k", deployerKp]);
-  if (showDeployer.status !== 0) {
-    throw new Error(`${CALLER}: cannot read deployer address from keypair path`);
-  }
-  const deployerPub = showDeployer.stdout.trim();
+  const deployerPub = mat.pubkey;
   assertSolanaUpgradeAuthorityMatchesDeployer(deployerPub);
 
   const planRows: ExtendPlanReportRow[] = [];
@@ -348,6 +358,7 @@ async function main(): Promise<void> {
 
   console.log(formatUpgradeProgramStatusTable(statusRows));
   console.log("==> extend complete — re-run upgrade-in-place --dry-run before Phase 2");
+  });
 }
 
 function isExecutedAsCli(): boolean {

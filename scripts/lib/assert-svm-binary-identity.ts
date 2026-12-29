@@ -188,6 +188,21 @@ export function sliceElfFromProgramDataAccount(data: Uint8Array):
   };
 }
 
+/** Upgrade authority pubkey from ProgramData, or null when the Option is None. */
+export function upgradeAuthorityFromProgramDataAccount(
+  data: Uint8Array,
+): { ok: true; authority: string | null } | { ok: false; message: string } {
+  const sliced = sliceElfFromProgramDataAccount(data);
+  if (!sliced.ok) return sliced;
+  if (data[12] === 0) {
+    return { ok: true, authority: null };
+  }
+  return {
+    ok: true,
+    authority: encodeSvmPubkeyBytes(data.subarray(13, 45)),
+  };
+}
+
 /**
  * Read ProgramData address from an upgradeable Program account (36 bytes).
  */

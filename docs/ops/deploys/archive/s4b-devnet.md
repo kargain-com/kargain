@@ -2,7 +2,7 @@
 
 **Status: COMPLETE (S5-recover-R5 re-close)** (August 30, 2026). Live bidirectional RT proven on **new** passport/gateway under **deployer** UA. Y5-frozen `FsDmjkr…` / `EZNVaX7X…` abandoned (see below). Receive CU/rent pins unchanged. No Solana `COMMERCIAL_ACTIVE` row. App still serves Nuclear #4.
 
-**Standing UA policy:** [svm-devnet.md](./svm-devnet.md) — S4–S8 deployer retains upgrade authority; no skip-signer; `pnpm verify:svm-authority`.
+**Standing UA policy:** [svm-devnet.md](../svm-devnet.md) — S4–S8 deployer retains upgrade authority; no skip-signer; `pnpm verify:svm-authority`.
 
 **Hub gateway (N7, not commercial):** `0x7324046854342587999984683c4833852FA81827` (EID 40245).
 

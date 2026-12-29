@@ -1,6 +1,6 @@
 # Nuclear #3 — full commercial redeploy (84532 + 11155111)
 
-> **HISTORICAL.** Superseded by **Nuclear #4** (August 2, 2026). Live stack + ops: [nuclear-4.md](../nuclear-4.md) · SPEC I.9. Do not use addresses or start blocks in this file for production.
+> **HISTORICAL.** Superseded by **Nuclear #4** (August 2, 2026). Live stack + ops: [nuclear-4.md](./nuclear-4.md) · SPEC I.9. Do not use addresses or start blocks in this file for production.
 
 **Status: COMPLETE August 1, 2026** (then superseded by Nuclear #4). Nuclear #2 manifests remain under `docs/ops/deploys/archive/nuclear-2-*.json`.
 

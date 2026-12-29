@@ -94,15 +94,15 @@ for i in $(seq 1 90); do
   sleep 1
 done
 
-solana config set --url "$RPC" --keypair "$WORK/payer.json" >/dev/null
-solana airdrop 100 >/dev/null
+solana airdrop 100 -u "$RPC" --keypair "$WORK/payer.json" >/dev/null
 
 echo "==> solana program deploy (upgradeable loader, --upgrade-authority A)"
 set +e
 DEPLOY_OUT="$(solana program deploy "$SO" \
   --program-id "$WORK/program.json" \
   --upgrade-authority "$WORK/authority-a.json" \
-  --keypair "$WORK/payer.json" 2>&1)"
+  --keypair "$WORK/payer.json" \
+  -u "$RPC" 2>&1)"
 DEPLOY_RC=$?
 set -e
 echo "$DEPLOY_OUT" | filter_cli
@@ -111,7 +111,7 @@ if [[ "$DEPLOY_RC" -ne 0 ]]; then
   exit 1
 fi
 
-SHOW_AFTER_DEPLOY="$(solana program show "$PROG" -u "$RPC")"
+SHOW_AFTER_DEPLOY="$(solana program show "$PROG" -u "$RPC" --keypair "$WORK/payer.json")"
 echo "$SHOW_AFTER_DEPLOY"
 if ! echo "$SHOW_AFTER_DEPLOY" | grep -q "Authority: $AUTH_A"; then
   echo "FAIL: expected Authority $AUTH_A after deploy" >&2
@@ -123,9 +123,10 @@ echo "==> solana program set-upgrade-authority A → B"
 solana program set-upgrade-authority "$PROG" \
   --new-upgrade-authority "$WORK/authority-b.json" \
   --upgrade-authority "$WORK/authority-a.json" \
-  --keypair "$WORK/payer.json" >/dev/null
+  --keypair "$WORK/payer.json" \
+  -u "$RPC" >/dev/null
 
-SHOW_AFTER_MOVE="$(solana program show "$PROG" -u "$RPC")"
+SHOW_AFTER_MOVE="$(solana program show "$PROG" -u "$RPC" --keypair "$WORK/payer.json")"
 echo "$SHOW_AFTER_MOVE"
 if ! echo "$SHOW_AFTER_MOVE" | grep -q "Authority: $AUTH_B"; then
   echo "FAIL: expected Authority $AUTH_B after set-upgrade-authority" >&2

@@ -156,10 +156,10 @@ export type PayerUpgradeCostResult =
     };
 
 /**
- * Cost basis: sum of rent-exempt minima for temporary upgrade buffers sized to
- * each artifact (`solana rent <DATA_LENGTH> --lamports`). Sequential upgrades
- * reclaim buffer rent after each close; summing still bounds capital the payer
- * must be able to hold. No invented fee constant.
+ * Cost basis: rent-exempt minimum of the largest temporary upgrade buffer
+ * (`solana rent <DATA_LENGTH> --lamports`). Sequential upgrades reclaim buffer
+ * rent after each close, so the payer must hold the largest buffer. No invented
+ * fee constant.
  */
 export function evaluatePayerCoversUpgradeCost(args: {
   payerLamports: number;

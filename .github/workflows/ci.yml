@@ -292,10 +292,11 @@ jobs:
           AGAVE_URL: ${{ steps.agave.outputs.url }}
         run: |
           set -euo pipefail
-          curl -sSL -o "$AGAVE_ARCHIVE" "$AGAVE_URL"
-          echo "${AGAVE_SHA256}  ${AGAVE_ARCHIVE}" | sha256sum -c -
+          ARCHIVE_PATH="${RUNNER_TEMP}/${AGAVE_ARCHIVE}"
+          curl -sSL -o "$ARCHIVE_PATH" "$AGAVE_URL"
+          echo "${AGAVE_SHA256}  ${ARCHIVE_PATH}" | sha256sum -c -
           mkdir -p "$HOME/.local/share/solana/install"
-          tar -xjf "$AGAVE_ARCHIVE" -C "$HOME/.local/share/solana/install"
+          tar -xjf "$ARCHIVE_PATH" -C "$HOME/.local/share/solana/install"
           # Archive extracts to solana-release/; link as active_release for PATH convention.
           ln -sfn "$HOME/.local/share/solana/install/solana-release" \
             "$HOME/.local/share/solana/install/active_release"

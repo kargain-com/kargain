@@ -1,7 +1,7 @@
 /**
  * Ban `--skip-new-upgrade-authority-signer-check` in executable trees.
  * Env UA ≡ deployer: one owner (`assertSolanaUpgradeAuthorityMatchesDeployer`);
- * refuse any read of `SOLANA_UPGRADE_AUTHORITY` outside the owner module and its CLI
+ * refuse any read of `SOLANA_UPGRADE_AUTHORITY` outside the owner module
  * (docs/engineering/enforcement.md — pin the rule, not a spelling; no allowlist).
  */
 import assert from "node:assert/strict";
@@ -17,9 +17,7 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SKIP_FLAG = "--skip-new-upgrade-authority-signer-check";
 const OWNER_MODULE = path.join(ROOT, "scripts/lib/svm-deploy-plan.ts");
-const OWNER_CLI = path.join(ROOT, "scripts/assert-solana-ua-matches-deployer.ts");
 const OWNER_SYMBOL = "assertSolanaUpgradeAuthorityMatchesDeployer";
-const OWNER_CLI_INVOKE = "assert-solana-ua-matches-deployer";
 
 const SCAN_ROOTS = [
   path.join(ROOT, "scripts"),
@@ -132,33 +130,26 @@ describe("svm upgrade-authority policy", () => {
 
   it("owner exists and is reached from dry-run, CLI, prove, and both live bash scripts", () => {
     assert.ok(fs.existsSync(OWNER_MODULE), "owner module missing");
-    assert.ok(fs.existsSync(OWNER_CLI), "owner CLI missing");
 
     const ownerText = fs.readFileSync(OWNER_MODULE, "utf8");
     assert.match(ownerText, new RegExp(`export function ${OWNER_SYMBOL}`));
 
-    const cliText = fs.readFileSync(OWNER_CLI, "utf8");
-    assert.ok(
-      cliText.includes(OWNER_SYMBOL),
-      "CLI must call assertSolanaUpgradeAuthorityMatchesDeployer",
-    );
-
     const consumers: { file: string; needle: string }[] = [
       {
-        file: path.join(ROOT, "scripts/svm-deploy.ts"),
+        file: path.join(ROOT, "scripts/svm-upgrade-in-place.ts"),
         needle: OWNER_SYMBOL,
       },
       {
-        file: path.join(ROOT, "scripts/svm-s5-init-and-prove.ts"),
+        file: path.join(ROOT, "scripts/svm-s5-init.ts"),
         needle: OWNER_SYMBOL,
       },
       {
-        file: path.join(ROOT, "svm/scripts/deploy-devnet.sh"),
-        needle: OWNER_CLI_INVOKE,
+        file: path.join(ROOT, "scripts/svm-devnet-init.ts"),
+        needle: OWNER_SYMBOL,
       },
       {
-        file: path.join(ROOT, "svm/scripts/deploy-s5-staking.sh"),
-        needle: OWNER_CLI_INVOKE,
+        file: path.join(ROOT, "scripts/svm-program-extend.ts"),
+        needle: OWNER_SYMBOL,
       },
     ];
     for (const { file, needle } of consumers) {
@@ -170,8 +161,8 @@ describe("svm upgrade-authority policy", () => {
     }
   });
 
-  it("refuses any SOLANA_UPGRADE_AUTHORITY env read outside owner module and CLI", () => {
-    const allowed = new Set([OWNER_MODULE, OWNER_CLI]);
+  it("refuses any SOLANA_UPGRADE_AUTHORITY env read outside owner module", () => {
+    const allowed = new Set([OWNER_MODULE]);
     const hits: string[] = [];
     for (const root of SCAN_ROOTS) {
       for (const file of listExecutableFiles(root)) {

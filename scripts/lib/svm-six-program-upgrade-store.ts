@@ -1,13 +1,15 @@
 /**
  * Durable previous-binary store for ADR 0026 §f. Saved once, outside temporary
- * folders. A later run never replaces the files.
+ * folders. A later run never replaces the files. Identity of each saved binary
+ * is recomputed from the stored ELF image.
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { programBinaryDigest } from "./svm-program-binary-identity.ts";
 import {
-  SIX_PROGRAM_ORDER,
+  isSixProgramKey,
   type PreviousBinaryStore,
   type SixProgramKey,
   type UpgradeProgramSnapshot,
@@ -36,20 +38,23 @@ export function createDirectoryPreviousStore(dir: string): PreviousBinaryStore {
       if (!existsSync(indexPath)) return null;
       const index = JSON.parse(readFileSync(indexPath, "utf8")) as IndexFile;
       const out = new Map<SixProgramKey, UpgradeProgramSnapshot>();
-      for (const key of SIX_PROGRAM_ORDER) {
-        const row = index.programs[key];
-        if (row == null) {
-          throw new Error(`svm-six-program-upgrade-store: index missing ${key}`);
+      for (const [rawKey, row] of Object.entries(index.programs)) {
+        if (!isSixProgramKey(rawKey)) {
+          throw new Error(`svm-six-program-upgrade-store: unknown key ${rawKey}`);
         }
-        const elf = readFileSync(elfPath(key));
-        if (elf.byteLength !== row.soBytes) {
-          throw new Error(`svm-six-program-upgrade-store: ${key} saved length changed`);
+        const elf = readFileSync(elfPath(rawKey));
+        const measured = programBinaryDigest(elf);
+        if (measured.bytes !== row.soBytes) {
+          throw new Error(`svm-six-program-upgrade-store: ${rawKey} saved length changed`);
         }
-        out.set(key, {
+        if (measured.digest !== row.digest) {
+          throw new Error(`svm-six-program-upgrade-store: ${rawKey} saved digest changed`);
+        }
+        out.set(rawKey, {
           programId: row.programId,
-          digest: row.digest,
+          digest: measured.digest,
           capacityBytes: row.capacityBytes,
-          previousElf: Uint8Array.from(elf),
+          previousElf: Uint8Array.from(measured.image),
         });
       }
       return out;
@@ -60,17 +65,14 @@ export function createDirectoryPreviousStore(dir: string): PreviousBinaryStore {
       }
       mkdirSync(dir, { recursive: true });
       const programs: Record<string, IndexRow> = {};
-      for (const key of SIX_PROGRAM_ORDER) {
-        const row = previous.get(key);
-        if (row == null) {
-          throw new Error(`svm-six-program-upgrade-store: missing ${key}`);
-        }
-        writeFileSync(elfPath(key), row.previousElf);
+      for (const [key, row] of previous.entries()) {
+        const measured = programBinaryDigest(row.previousElf);
+        writeFileSync(elfPath(key), measured.image);
         programs[key] = {
           programId: row.programId,
-          digest: row.digest,
+          digest: measured.digest,
           capacityBytes: row.capacityBytes,
-          soBytes: row.previousElf.byteLength,
+          soBytes: measured.bytes,
         };
       }
       writeFileSync(indexPath, `${JSON.stringify({ programs }, null, 2)}\n`);

@@ -4,7 +4,7 @@
 >
 > N6 treated explorer verify as deferrable: between deploy and verify there was neither a recompile ban nor retained compile input. That is why explorers stay red and Nuclear #7 exists.
 
-**Status: HISTORICAL / NEVER CUT OVER** (August 29, 2026). Parallel stack beside then-live Nuclear #4 (and Nuclear #5); **superseded by Nuclear #7 / S9-A**. Do **not** edit `COMMERCIAL_ACTIVE` toward N6. App / indexer serve Nuclear #7 + Solana. See [nuclear-7.md](./nuclear-7.md).
+**Status: HISTORICAL / NEVER CUT OVER** (August 29, 2026). Parallel stack beside then-live Nuclear #4 (and Nuclear #5); **superseded by Nuclear #7 / S9-A**. Do **not** edit `COMMERCIAL_ACTIVE` toward N6. App / indexer serve Nuclear #7 + Solana. See [nuclear-7.md](../nuclear-7.md).
 
 **Local only.** Empty-testnet full redeploy (same class as Nuclear #5). Manifests: `deployments/84532.json` · `deployments/11155111.json` (gitignored). N5 manifests were local-only (not tracked under `docs/ops/deploys/archive/`).
 
@@ -120,7 +120,7 @@ Does **not** apply — no unexplained executable-body divergence after immutable
 
 ### B4 — missing gate (describe only; not implemented)
 
-[`test/verify-constructor-args.test.ts`](../../../test/verify-constructor-args.test.ts) asserts Passport/Staking/Gateway **arg tuples** from builders, but imports **only** `FixedPriceConsignmentAbi` / `AscendingConsignmentAbi` to decode proxy `initialize`. It never:
+[`test/verify-constructor-args.test.ts`](../../../../test/verify-constructor-args.test.ts) asserts Passport/Staking/Gateway **arg tuples** from builders, but imports **only** `FixedPriceConsignmentAbi` / `AscendingConsignmentAbi` to decode proxy `initialize`. It never:
 
 1. Checks Passport/Staking/Gateway builder arity/types against the **compiled artifact** `constructor.inputs`.
 2. Asserts the deploy script’s Hardhat artifact `deployedBytecode` is the one just compiled (digest / no-recompile-between-compile-and-deploy).
@@ -165,7 +165,7 @@ Explorer source for those three remains red until a future nuclear deploy preser
 
 ## Preserve compile evidence (N6-9 V3)
 
-**Owner:** [`scripts/lib/deployment-build-info.ts`](../../../scripts/lib/deployment-build-info.ts) under `deploymentsDirectory()` / `KARGAIN_DEPLOYMENTS_DIR`.
+**Owner:** [`scripts/lib/deployment-build-info.ts`](../../../../scripts/lib/deployment-build-info.ts) under `deploymentsDirectory()` / `KARGAIN_DEPLOYMENTS_DIR`.
 
 | File | Role |
 |------|------|
@@ -185,7 +185,7 @@ Manifest fields: `buildInfoId`, `buildInfoSha256` (SHA-256 of the stored build-i
 |------|----------------|---------|
 | **V4.1** Argument shape | `test/verify-constructor-abi-shape.test.ts` (`test:verify`) | Builder arity/types ≠ artifact `constructor.inputs` (every `VERIFY_TARGETS` entry) |
 | **V4.2** Build identity | `scripts/deploy.ts` live path | Dirty git tree; `deployedBytecode` digest drift mid-deploy; records `artifactDigests` + `deployGitHead` on manifest |
-| **V4.3** On-chain identity | `pnpm verify:bytecode-identity` ([`scripts/assert-on-chain-bytecode.ts`](../../../scripts/assert-on-chain-bytecode.ts)) | Any CBOR-stripped body ≠ immutable-filled (+ library-linked) local artifact. Read-only; safe any time. |
+| **V4.3** On-chain identity | `pnpm verify:bytecode-identity` ([`scripts/assert-on-chain-bytecode.ts`](../../../../scripts/assert-on-chain-bytecode.ts)) | Any CBOR-stripped body ≠ immutable-filled (+ library-linked) local artifact. Read-only; safe any time. |
 
 **Runbook order after every future nuclear deploy:** clean tree → deploy → `pnpm verify:bytecode-identity` (+ `--eth`) → `pnpm verify:sepolia` (uses stored build-info).
 
@@ -249,7 +249,7 @@ Does **not** apply to Sourcify (accepted). Applies to **Basescan/Etherscan** as 
 
 **Basescan and Etherscan remain red** for the three ctor+non-proxy contracts, so Nuclear #6 **cannot** be the stack that goes live under the public-explorer bar — even though Sourcify Match and `verify:bytecode-identity` both succeed.
 
-**Do not wire S4b against N6.** No LayerZero pathway (including **40245↔40168**) is wired to hub gateway `0xFA4FcEf7…DB29`. Same rule as not wiring N5. S4b waits for **Nuclear #7** explorer-green hub gateway — see [nuclear-7.md](./nuclear-7.md).
+**Do not wire S4b against N6.** No LayerZero pathway (including **40245↔40168**) is wired to hub gateway `0xFA4FcEf7…DB29`. Same rule as not wiring N5. S4b waits for **Nuclear #7** explorer-green hub gateway — see [nuclear-7.md](../nuclear-7.md).
 
 Sourcify Match remains a **first-class** public audit route for this parallel stack (table below) even while explorers stay red.
 
@@ -282,7 +282,7 @@ SVM mirrors the same ceiling (write / send); receive never length-rejects.
 | N6-8 bytecode identity (diagnosis) | August 29 | **Done** — executable match |
 | N6-9 V1–V4 (verifiable deploys) | August 29 | **Done** — gates in tree; N6 has no stored build-info (V2) |
 | N6-10 partial match / public verify | August 29 | **Done** — Sourcify Match ×6; Basescan/Etherscan still red |
-| N7-0 runbook + evidence guard | August 29 | **Done** — [nuclear-7.md](./nuclear-7.md); **do not** wire S4b against N6 |
+| N7-0 runbook + evidence guard | August 29 | **Done** — [nuclear-7.md](../nuclear-7.md); **do not** wire S4b against N6 |
 | Wire 40245↔40161 on N6 gateways | — | **Skipped** — N6 is not an S4 peer; N4 pathway stays for live app |
 | Wire 40245↔40168 (Solana) | **S4b** against **Nuclear #7** hub only | Blocked until N7 explorer-green |
 | `COMMERCIAL_ACTIVE` + SPEC I.9 + VPS reindex + Vercel + merge | **S9 once** | Not started |

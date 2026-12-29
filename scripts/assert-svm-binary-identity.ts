@@ -142,7 +142,7 @@ async function main() {
   try {
     evidence = requireSvmDevnetEvidence(eid);
   } catch {
-    console.error(`Missing ${svmDevnetEvidencePath(eid)} — run deploy:svm first`);
+    console.error(`Missing ${svmDevnetEvidencePath(eid)} — evidence file required`);
     process.exit(1);
   }
 

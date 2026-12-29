@@ -2,7 +2,7 @@
 
 **Status: READY (code)** — maintainer runs live deploy before S9-A / S9-B.
 
-Standing UA: [svm-devnet.md](./svm-devnet.md) — S4–S9 deployer retains upgrade authority.
+Standing UA: [svm-devnet.md](../svm-devnet.md) — S4–S9 deployer retains upgrade authority.
 
 **This unit does not enable ingest, does not touch VPS, and does not add a Solana `COMMERCIAL_ACTIVE` row.** Enabling svm-ingest is **S9-B** after the registry row (S9-A).
 

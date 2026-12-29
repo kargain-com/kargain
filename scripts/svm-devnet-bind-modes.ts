@@ -17,9 +17,10 @@
  *   pnpm svm:bind-modes -- \
  *     --eid 40168 \
  *     --rpc <url> \
- *     --authority-keypair <path> \
- *     --payer-keypair <path> \
  *     [--dry-run | --live]
+ *
+ * The deployer key is materialized through svm-materialize-deployer and shredded
+ * on every exit.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -27,6 +28,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 import { requireSvmCommercialActive } from "../lib/web3/commercial-active.ts";
+import { withMaterializedSolanaDeployer } from "./lib/svm-materialize-deployer.ts";
+import { assertSolanaUpgradeAuthorityMatchesDeployer } from "./lib/svm-deploy-plan.ts";
 import { namespaceFromLayerZeroEid } from "../lib/web3/kargain-namespace.ts";
 import { encodeSvmInstruction } from "../lib/svm/encode-instruction.ts";
 import { deriveSvmPda } from "../lib/svm/derive-pda.ts";
@@ -56,6 +59,11 @@ const {
   TransactionInstruction,
   sendAndConfirmTransaction,
 } = require("@solana/web3.js") as typeof import("@solana/web3.js");
+try {
+  require("dotenv").config({ path: ".env.local" });
+} catch {
+  /* optional */
+}
 
 /** Fixed answer seed prefixes for registry entries (fp-ans / asc-ans). */
 export const FIXED_PRICE_SEED_PREFIX = "fp-ans" as const;
@@ -966,8 +974,10 @@ async function main(): Promise<void> {
     throw new Error(`invalid --eid ${eid}`);
   }
   const rpc = arg("--rpc");
-  const authority = loadKp(arg("--authority-keypair"));
-  const payer = loadKp(arg("--payer-keypair"));
+  await withMaterializedSolanaDeployer(async (mat) => {
+  assertSolanaUpgradeAuthorityMatchesDeployer(mat.pubkey);
+  const authority = loadKp(mat.keypairPath);
+  const payer = authority;
   const live = hasFlag("--live");
   // Dry-run by default; --dry-run is an explicit affirm.
   const dryRun = !live;
@@ -1300,6 +1310,7 @@ async function main(): Promise<void> {
     passportConfigAddress: pdas.passportConfig,
   });
   console.log("readback ok — both bindings + both sources with expected prefixes");
+  });
 }
 
 const invokedAsCli =

@@ -108,15 +108,21 @@ export type MergeSvmDevnetEvidenceArgs = {
 const SHA256_HEX = /^[a-f0-9]{64}$/;
 const GIT_HEAD_HEX = /^[a-f0-9]{7,40}$/;
 
-export function artifactDigestFromSo(soPath: string): {
+export function artifactDigestFromElfBytes(buf: Uint8Array): {
   soSha256: string;
   soBytes: number;
 } {
-  const buf = readFileSync(soPath);
   return {
     soSha256: createHash("sha256").update(buf).digest("hex"),
     soBytes: buf.byteLength,
   };
+}
+
+export function artifactDigestFromSo(soPath: string): {
+  soSha256: string;
+  soBytes: number;
+} {
+  return artifactDigestFromElfBytes(readFileSync(soPath));
 }
 
 /** Options for tests — inject porcelain / HEAD without touching the real tree. */
@@ -445,7 +451,7 @@ export function mergeAndWriteSvmDevnetEvidence(
   return merged;
 }
 
-/** Bridge-wire pathway peers write — exercised by policy tests. */
+/** Bridge-wire pathway peers write. */
 export function writeSvmBridgePathwayEvidence(args: {
   path: string;
   prior: SvmDevnetEvidence;
@@ -462,21 +468,6 @@ export function writeSvmBridgePathwayEvidence(args: {
       pathwayConfigHash: args.pathwayConfigHash,
       oapp: args.oapp,
       note: args.note,
-    },
-  });
-}
-
-/** Y4 prove annotation write — exercised by policy tests. */
-export function writeSvmY4ProveEvidence(args: {
-  path: string;
-  prior: SvmDevnetEvidence;
-  y4: Record<string, unknown>;
-}): SvmDevnetEvidence {
-  return mergeAndWriteSvmDevnetEvidence(args.path, {
-    caller: "svm-devnet-y4-prove.ts",
-    prior: args.prior,
-    annotations: {
-      y4: args.y4,
     },
   });
 }

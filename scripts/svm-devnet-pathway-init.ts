@@ -6,7 +6,7 @@
  */
 
 import { createRequire } from "node:module";
-import { readFileSync, rmSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -19,7 +19,7 @@ import { getAddress } from "viem";
 import { protocolAddressToBytes32 } from "../lib/web3/protocol-address.ts";
 import { loadLayerZeroMetadataSnapshot, isSvmLayerZeroChain } from "./lib/layerzero-metadata.ts";
 import { requireSvmDevnetEvidence, requireSvmGatewayProgramId } from "./lib/load-deployment.ts";
-import { materializeSolanaDeployer } from "./lib/svm-materialize-deployer.ts";
+import { withMaterializedSolanaDeployer } from "./lib/svm-materialize-deployer.ts";
 import { asLzSdkConnection } from "./lib/solana-lz-connection.ts";
 
 const require = createRequire(import.meta.url);
@@ -110,20 +110,7 @@ async function main(): Promise<void> {
   if (hubPeer == null) throw new Error("hub peer bytes32 failed");
   const remoteOapp = Buffer.from(hubPeer.slice(2), "hex");
 
-  const mat = materializeSolanaDeployer();
-  let shredded = false;
-  const shred = () => {
-    if (!shredded) {
-      try {
-        rmSync(mat.workDir, { recursive: true, force: true });
-      } catch {
-        /* ignore */
-      }
-      shredded = true;
-    }
-  };
-
-  try {
+  await withMaterializedSolanaDeployer(async (mat) => {
     const secret = Uint8Array.from(
       JSON.parse(readFileSync(mat.keypairPath, "utf8")) as number[],
     );
@@ -284,9 +271,7 @@ async function main(): Promise<void> {
     }
 
     console.log("==> pathway init PASS");
-  } finally {
-    shred();
-  }
+  });
 }
 
 main().catch((err) => {

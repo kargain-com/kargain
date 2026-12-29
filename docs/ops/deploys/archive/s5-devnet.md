@@ -2,7 +2,7 @@
 
 **Status: COMPLETE** (August 30, 2026 — S5-recover-R6). Local stand + Devnet prove PASS. Passport/gateway from R5 under deployer UA; staking/pass retained; no UA handoff.
 
-**Standing UA policy:** [svm-devnet.md](./svm-devnet.md) — S4–S8 deployer retains upgrade authority; `SOLANA_UPGRADE_AUTHORITY` ≡ deployer pubkey; `pnpm verify:svm-authority`.
+**Standing UA policy:** [svm-devnet.md](../svm-devnet.md) — S4–S8 deployer retains upgrade authority; `SOLANA_UPGRADE_AUTHORITY` ≡ deployer pubkey; `pnpm verify:svm-authority`.
 
 ### Devnet program ids (live)
 

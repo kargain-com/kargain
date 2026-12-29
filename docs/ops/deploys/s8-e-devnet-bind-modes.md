@@ -66,12 +66,11 @@ account is created when an obligation starts and closed when it ends.
 Both were chosen by the init script rather than by a decision, and both collapse roles the platform
 otherwise keeps apart: fee income versus forfeited bonds, and the pause role versus the admin role.
 
-**Neither can be changed on this cluster today.** The config PDA has no close path, so every
-`InitConfig` value is sticky for the life of the account. Status by field:
+The config PDA has no close path. Status by field:
 
 | Value | Status |
 |---|---|
-| guardian | sticky on this cluster until a later upgrade ships `SetGuardian` (EVM has `setGuardian`; SVM crate already holds `set_guardian`) |
+| guardian | settable (`SetGuardian`); on this cluster it remains the deployer `65Qmw9zhpkjxJApmFngx3dxmGo2KiZ4kyJycLsWh4gU9` |
 | platform recipient | sticky forever — InitConfig-only on **both** VMs (EVM has no setter either; not an owed parity gap) |
 | platform fee bps, challenge window, forfeit recipient, staking program | sticky — InitConfig-only |
 | challenge bond | settable (`SetChallengeBond`) |

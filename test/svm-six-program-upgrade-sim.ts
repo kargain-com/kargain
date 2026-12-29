@@ -6,6 +6,8 @@
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 
+import { synthesizeElf64WithEFlags } from "../scripts/lib/svm-deploy-artifact.ts";
+import { programBinaryDigest } from "../scripts/lib/svm-program-binary-identity.ts";
 import {
   rollbackSixProgramUpgrade,
   runSixProgramUpgrade,
@@ -16,12 +18,16 @@ import {
 } from "../scripts/lib/svm-six-program-upgrade.ts";
 import { createDirectoryPreviousStore } from "../scripts/lib/svm-six-program-upgrade-store.ts";
 
+const OLD_ELF = synthesizeElf64WithEFlags(0x1);
+const NEW_ELF = synthesizeElf64WithEFlags(0x3);
+const OLD_DIGEST = programBinaryDigest(OLD_ELF).digest;
+const NEW_DIGEST = programBinaryDigest(NEW_ELF).digest;
+
 type SimProgram = {
   programId: string;
   digest: string;
   capacityBytes: number;
   previousElf: number[];
-  guardian: string;
 };
 
 type SimChainFile = {
@@ -77,7 +83,11 @@ function writeEvidenceKey(evidencePath: string, chainDir: string, key: SixProgra
   writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`);
 }
 
-function fileChain(dir: string, opts: { failOn?: string; skipCheck?: string }): UpgradeChain {
+function fileChain(
+  dir: string,
+  evidencePath: string,
+  opts: { failOn?: string; skipCheck?: string },
+): UpgradeChain {
   return {
     async snapshot(key) {
       const row = readChain(dir).programs[key]!;
@@ -88,11 +98,18 @@ function fileChain(dir: string, opts: { failOn?: string; skipCheck?: string }): 
         previousElf: Uint8Array.from(row.previousElf),
       } satisfies UpgradeProgramSnapshot;
     },
-    async shippingDigest(key) {
-      return `new-${key}`;
+    async shippingDigest() {
+      return NEW_DIGEST;
     },
     async shippingBytes() {
-      return 800;
+      return NEW_ELF.byteLength;
+    },
+    async recordDigest(key) {
+      if (!existsSync(evidencePath)) return OLD_DIGEST;
+      const evidence = JSON.parse(readFileSync(evidencePath, "utf8")) as {
+        programs?: Record<string, { digest?: string }>;
+      };
+      return evidence.programs?.[key]?.digest ?? null;
     },
     async upgrade(key) {
       if (opts.failOn === key) {
@@ -101,25 +118,17 @@ function fileChain(dir: string, opts: { failOn?: string; skipCheck?: string }): 
       const chain = readChain(dir);
       const row = chain.programs[key]!;
       if (opts.skipCheck !== key) {
-        row.digest = `new-${key}`;
-        row.previousElf = [9, 9, 9];
+        row.digest = NEW_DIGEST;
+        row.previousElf = [...NEW_ELF];
       }
       writeChain(dir, chain);
     },
     async rollback(key, previousElf) {
       const chain = readChain(dir);
       const row = chain.programs[key]!;
-      row.digest = `old-${key}`;
+      row.digest = programBinaryDigest(previousElf).digest;
       row.previousElf = [...previousElf];
       writeChain(dir, chain);
-    },
-    async setGuardian(saleKey, guardian) {
-      const chain = readChain(dir);
-      chain.programs[saleKey]!.guardian = guardian;
-      writeChain(dir, chain);
-    },
-    async guardianOf(saleKey) {
-      return readChain(dir).programs[saleKey]!.guardian;
     },
   };
 }
@@ -129,13 +138,13 @@ async function main(): Promise<void> {
   const savedDir = arg("--saved-dir");
   const evidencePath = arg("--evidence");
   mkdirSync(chainDir, { recursive: true });
-  const chain = fileChain(chainDir, {
+  const chain = fileChain(chainDir, evidencePath, {
     failOn: optionalArg("--fail-on"),
     skipCheck: optionalArg("--skip-check"),
   });
   const store = createDirectoryPreviousStore(savedDir);
   const crashBeforeEvidence = hasFlag("--crash-before-evidence");
-  const stopAfter = optionalArg("--stop-after") as SixProgramKey | "set_guardian" | undefined;
+  const stopAfter = optionalArg("--stop-after") as SixProgramKey | undefined;
   const afterRollback = async (key: SixProgramKey) => {
     writeEvidenceKey(evidencePath, chainDir, key);
   };
@@ -152,7 +161,6 @@ async function main(): Promise<void> {
   await runSixProgramUpgrade({
     chain,
     store,
-    guardian: arg("--guardian"),
     stopAfter,
     afterCheck: async (key) => {
       if (crashBeforeEvidence && stopAfter === key) {

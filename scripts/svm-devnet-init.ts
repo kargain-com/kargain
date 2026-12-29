@@ -1,16 +1,25 @@
 /**
- * S4b X3 — init passport + gateway on Devnet after upgradeable deploy.
- * Env (set by deploy-devnet.sh):
- *   SVM_X3_PASSPORT_PROGRAM, SVM_X3_GATEWAY_PROGRAM, SVM_X3_STAKING_PROGRAM
- *   SVM_X3_DEPLOYER_KEYPAIR, SOLANA_RPC_URL, SOLANA_LZ_ENDPOINT, SOLANA_FORFEIT_RECIPIENT
- * Never logs key material.
+ * Init passport + gateway on a network after the programs exist.
+ * Program ids from COMMERCIAL_ACTIVE. Deployer key is materialized and shredded.
+ *
+ *   pnpm svm:init -- --rpc <url>
  */
 
 import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { requireSvmCommercialActive } from "../lib/web3/commercial-active.js";
+import { namespaceFromLayerZeroEid } from "../lib/web3/kargain-namespace.js";
+import { withMaterializedSolanaDeployer } from "./lib/svm-materialize-deployer.js";
+import { assertSolanaUpgradeAuthorityMatchesDeployer } from "./lib/svm-deploy-plan.js";
+
 const require = createRequire(import.meta.url);
+try {
+  require("dotenv").config({ path: ".env.local" });
+} catch {
+  /* optional */
+}
 
 function loadWeb3(): typeof import("@solana/web3.js") {
   try {
@@ -96,6 +105,14 @@ function pda(seeds: (Buffer | Uint8Array)[], programId: InstanceType<typeof Publ
   return PublicKey.findProgramAddressSync(seeds, programId)[0];
 }
 
+function arg(name: string): string {
+  const i = process.argv.indexOf(name);
+  if (i < 0 || i + 1 >= process.argv.length) {
+    throw new Error(`missing ${name}`);
+  }
+  return process.argv[i + 1]!;
+}
+
 function requireEnv(name: string): string {
   const v = process.env[name]?.trim();
   if (!v) throw new Error(`${name} required`);
@@ -103,84 +120,92 @@ function requireEnv(name: string): string {
 }
 
 async function main(): Promise<void> {
-  const rpc = requireEnv("SOLANA_RPC_URL");
-  const passportId = new PublicKey(requireEnv("SVM_X3_PASSPORT_PROGRAM"));
-  const gatewayId = new PublicKey(requireEnv("SVM_X3_GATEWAY_PROGRAM"));
-  const stakingId = new PublicKey(requireEnv("SVM_X3_STAKING_PROGRAM"));
+  const rpc = arg("--rpc");
+  const stack = requireSvmCommercialActive(namespaceFromLayerZeroEid(EID));
+  const passportId = new PublicKey(stack.karPassport);
+  const gatewayId = new PublicKey(stack.bridgeGateway);
+  const stakingId = new PublicKey(stack.karProStaking);
   const endpointId = new PublicKey(requireEnv("SOLANA_LZ_ENDPOINT"));
   const forfeit = new PublicKey(requireEnv("SOLANA_FORFEIT_RECIPIENT"));
-  const kpPath = requireEnv("SVM_X3_DEPLOYER_KEYPAIR");
-  const secret = Uint8Array.from(JSON.parse(readFileSync(kpPath, "utf8")) as number[]);
-  const payer = Keypair.fromSecretKey(secret);
 
-  const connection = new Connection(rpc, "confirmed");
-  const passportConfig = pda([Buffer.from("config")], passportId);
-  const gatewayConfig = pda([Buffer.from("config")], gatewayId);
+  await withMaterializedSolanaDeployer(async (mat) => {
+    assertSolanaUpgradeAuthorityMatchesDeployer(mat.pubkey);
+    const secret = Uint8Array.from(JSON.parse(readFileSync(mat.keypairPath, "utf8")) as number[]);
+    const payer = Keypair.fromSecretKey(secret);
 
-  const send = async (label: string, ix: InstanceType<typeof TransactionInstruction>) => {
-    const tx = new Transaction().add(ix);
-    const sig = await sendAndConfirmTransaction(connection, tx, [payer], {
-      commitment: "confirmed",
-    });
-    console.log(`  ${label} ok sig=${sig.slice(0, 12)}…`);
-  };
+    const connection = new Connection(rpc, "confirmed");
+    const passportConfig = pda([Buffer.from("config")], passportId);
+    const gatewayConfig = pda([Buffer.from("config")], gatewayId);
 
-  console.log("  init passport config…");
-  await send(
-    "passport.Initialize",
-    new TransactionInstruction({
-      programId: passportId,
-      keys: [
-        { pubkey: passportConfig, isSigner: false, isWritable: true },
-        { pubkey: payer.publicKey, isSigner: true, isWritable: true },
-        { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-      ],
-      data: passportInitializeData({
-        namespace: NAMESPACE,
-        localEid: EID,
-        endpoint: endpointId,
-        disputeDeposit: DISPUTE_DEPOSIT,
-        staking: stakingId,
-        forfeit,
+    const send = async (label: string, ix: InstanceType<typeof TransactionInstruction>) => {
+      const tx = new Transaction().add(ix);
+      const sig = await sendAndConfirmTransaction(connection, tx, [payer], {
+        commitment: "confirmed",
+      });
+      console.log(`  ${label} ok sig=${sig.slice(0, 12)}…`);
+    };
+
+    if (!(await connection.getAccountInfo(passportConfig))) {
+      console.log("  init passport config…");
+      await send(
+        "passport.Initialize",
+        new TransactionInstruction({
+          programId: passportId,
+          keys: [
+            { pubkey: passportConfig, isSigner: false, isWritable: true },
+            { pubkey: payer.publicKey, isSigner: true, isWritable: true },
+            { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+          ],
+          data: passportInitializeData({
+            namespace: NAMESPACE,
+            localEid: EID,
+            endpoint: endpointId,
+            disputeDeposit: DISPUTE_DEPOSIT,
+            staking: stakingId,
+            forfeit,
+          }),
+        }),
+      );
+    }
+
+    if (!(await connection.getAccountInfo(gatewayConfig))) {
+      console.log("  init gateway config…");
+      await send(
+        "gateway.Initialize",
+        new TransactionInstruction({
+          programId: gatewayId,
+          keys: [
+            { pubkey: gatewayConfig, isSigner: false, isWritable: true },
+            { pubkey: payer.publicKey, isSigner: true, isWritable: true },
+            { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+          ],
+          data: gatewayInitializeData({
+            localEid: EID,
+            endpoint: endpointId,
+            passport: passportId,
+            namespace: NAMESPACE,
+          }),
+        }),
+      );
+    }
+
+    console.log("  setBridgeGateway…");
+    await send(
+      "passport.SetBridgeGateway",
+      new TransactionInstruction({
+        programId: passportId,
+        keys: [
+          { pubkey: passportConfig, isSigner: false, isWritable: true },
+          { pubkey: payer.publicKey, isSigner: true, isWritable: false },
+        ],
+        data: passportSetGatewayData(gatewayConfig),
       }),
-    }),
-  );
+    );
 
-  console.log("  init gateway config…");
-  await send(
-    "gateway.Initialize",
-    new TransactionInstruction({
-      programId: gatewayId,
-      keys: [
-        { pubkey: gatewayConfig, isSigner: false, isWritable: true },
-        { pubkey: payer.publicKey, isSigner: true, isWritable: true },
-        { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
-      ],
-      data: gatewayInitializeData({
-        localEid: EID,
-        endpoint: endpointId,
-        passport: passportId,
-        namespace: NAMESPACE,
-      }),
-    }),
-  );
-
-  console.log("  setBridgeGateway…");
-  await send(
-    "passport.SetBridgeGateway",
-    new TransactionInstruction({
-      programId: passportId,
-      keys: [
-        { pubkey: passportConfig, isSigner: false, isWritable: true },
-        { pubkey: payer.publicKey, isSigner: true, isWritable: false },
-      ],
-      data: passportSetGatewayData(gatewayConfig),
-    }),
-  );
-
-  console.log("  init complete");
-  console.log(`  passportConfig=${passportConfig.toBase58()}`);
-  console.log(`  gatewayConfig=${gatewayConfig.toBase58()}`);
+    console.log("  init complete");
+    console.log(`  passportConfig=${passportConfig.toBase58()}`);
+    console.log(`  gatewayConfig=${gatewayConfig.toBase58()}`);
+  });
 }
 
 main().catch((err) => {

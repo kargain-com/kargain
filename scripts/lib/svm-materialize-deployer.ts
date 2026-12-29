@@ -4,24 +4,51 @@
  */
 
 import { createRequire } from "node:module";
-import { mkdirSync, writeFileSync, readdirSync } from "node:fs";
+import { mkdirSync, writeFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 
 import { resolveSolanaDeployerPrivateKey } from "./svm-deploy-plan.js";
+import { killTrackedSolanaCli } from "./svm-solana-cli.js";
 
 const require = createRequire(import.meta.url);
 
-function loadBs58(): { decode: (s: string) => Uint8Array | number[] } {
-  try {
-    return require("bs58");
-  } catch {
-    const root = join(process.cwd(), "node_modules/.pnpm");
-    const hit = readdirSync(root).find((d) => d.startsWith("bs58@"));
-    if (!hit) throw new Error("bs58 not found");
-    return require(join(root, hit, "node_modules/bs58"));
+function pnpmPackageDir(prefix: string): string {
+  const root = join(process.cwd(), "node_modules/.pnpm");
+  const hits = readdirSync(root)
+    .filter((d) => d.startsWith(prefix))
+    .sort();
+  const hit = hits.at(-1);
+  if (hit == null) throw new Error(`${prefix} not found`);
+  return join(root, hit, "node_modules");
+}
+
+function loadBs58(): {
+  decode: (s: string) => Uint8Array | number[];
+  encode: (b: Uint8Array) => string;
+} {
+  const raw = require(join(pnpmPackageDir("bs58@"), "bs58")) as {
+    decode?: (s: string) => Uint8Array | number[];
+    encode?: (b: Uint8Array) => string;
+    default?: {
+      decode: (s: string) => Uint8Array | number[];
+      encode: (b: Uint8Array) => string;
+    };
+  };
+  const loaded = typeof raw.decode === "function" ? raw : raw.default;
+  if (loaded == null || typeof loaded.decode !== "function" || typeof loaded.encode !== "function") {
+    throw new Error("bs58 decode/encode missing");
   }
+  return {
+    decode: loaded.decode,
+    encode: loaded.encode,
+  };
+}
+
+/** Encode bytes with the repository bs58 loader. */
+export function encodeBytesBase58(bytes: Uint8Array): string {
+  return loadBs58().encode(bytes);
 }
 
 function loadKeypair(): {
@@ -36,14 +63,9 @@ function loadKeypair(): {
     };
   };
 } {
-  try {
-    return require("@solana/web3.js");
-  } catch {
-    const root = join(process.cwd(), "node_modules/.pnpm");
-    const hit = readdirSync(root).find((d) => d.startsWith("@solana+web3.js@"));
-    if (!hit) throw new Error("@solana/web3.js not found");
-    return require(join(root, hit, "node_modules/@solana/web3.js"));
-  }
+  return require(
+    join(pnpmPackageDir("@solana+web3.js@1.98.4"), "@solana/web3.js"),
+  );
 }
 
 export type MaterializedDeployer = {
@@ -117,4 +139,36 @@ export function materializeSolanaDeployer(
     mode: 0o600,
   });
   return { pubkey: kp.publicKey.toBase58(), keypairPath, workDir };
+}
+
+const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+/** Materialize, run `fn`, and delete the work dir on every exit, including signals. */
+export async function withMaterializedSolanaDeployer<T>(
+  fn: (mat: MaterializedDeployer) => Promise<T>,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<T> {
+  const mat = materializeSolanaDeployer(env);
+  const shred = () => {
+    rmSync(mat.workDir, { recursive: true, force: true });
+  };
+  const onStop = (signal: (typeof STOP_SIGNALS)[number]) => {
+    killTrackedSolanaCli();
+    shred();
+    const code = signal === "SIGINT" ? 130 : signal === "SIGHUP" ? 129 : 143;
+    process.exit(code);
+  };
+  process.on("exit", shred);
+  for (const signal of STOP_SIGNALS) {
+    process.on(signal, onStop);
+  }
+  try {
+    return await fn(mat);
+  } finally {
+    shred();
+    process.off("exit", shred);
+    for (const signal of STOP_SIGNALS) {
+      process.off(signal, onStop);
+    }
+  }
 }

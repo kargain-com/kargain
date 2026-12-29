@@ -123,6 +123,8 @@ After each step: program id unchanged, binary identity of that program matches t
 
 `--no-auto-extend` stays. If a new artifact does not fit, extension is a separate maintainer-approved step at 125 % of that artifact.
 
+27 December 2026: §f is done on Solana Devnet ([record](../ops/deploys/svm-adr0026-devnet-upgrade.md)). The guardian of both sale programs did not change.
+
 Later auction instructions and later gateway receive changes add rows to the binding table and keep this owner, the receive account list, and the receive compute pin.
 
 ### g. Binding table
@@ -1100,8 +1102,8 @@ Live program-data capacity, public Devnet RPC `https://api.devnet.solana.com` `g
 
 | Program | Capacity | Last shipped ELF | Headroom |
 |---|---:|---:|---:|
-| kar-passport | 327 520 | 277 304 ([s8 mint admission](../ops/deploys/s8-mint-admission-devnet-upgrade.md)) | 50 216 |
-| kar-gateway | 279 880 | 245 696 ([s8-e](../ops/deploys/s8-e-devnet-upgrade.md), 23 Sep 2026) | 34 184 |
+| kar-passport | 327 520 | 277 304 ([s8 mint admission](../ops/deploys/archive/s8-mint-admission-devnet-upgrade.md)) | 50 216 |
+| kar-gateway | 279 880 | 245 696 ([s8-e](../ops/deploys/archive/s8-e-devnet-upgrade.md), 23 Sep 2026) | 34 184 |
 | kar-pro-staking | 134 480 | 108 584 (s8-e) | 25 896 |
 | kar-pro-pass | 185 680 | 148 184 (s8-e) | 37 496 |
 | kar-fixed-price | 465 990 | 372 792 (s8-e) | 93 198 |

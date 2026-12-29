@@ -1,6 +1,6 @@
 # Nuclear #5 — S3.5 (84532 + 11155111)
 
-**Status: HISTORICAL / NEVER CUT OVER** (deployed August 29, 2026). Parallel stack beside then-live Nuclear #4; **superseded by Nuclear #7 / S9-A**. Do **not** edit `COMMERCIAL_ACTIVE` toward N5. App / indexer serve Nuclear #7 + Solana. See [nuclear-7.md](./nuclear-7.md).
+**Status: HISTORICAL / NEVER CUT OVER** (deployed August 29, 2026). Parallel stack beside then-live Nuclear #4; **superseded by Nuclear #7 / S9-A**. Do **not** edit `COMMERCIAL_ACTIVE` toward N5. App / indexer serve Nuclear #7 + Solana. See [nuclear-7.md](../nuclear-7.md).
 
 **Local only.** Empty-testnet full redeploy (same class as Nuclear #4). Manifests: `deployments/84532.json` · `deployments/11155111.json` (gitignored).
 
