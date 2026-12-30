@@ -234,7 +234,8 @@ describe("listing asking display policy", () => {
       "utf8",
     );
     assert.match(chrome, /askingSettlementDisclosure/);
-    assert.match(chrome, /toAskingDisplaySource/);
+    assert.match(chrome, /toListingAskingDisplaySource/);
+    assert.match(chrome, /deriveListingAskingPriceForDisplay/);
     assert.match(chrome, /convertPrice/);
 
     const buy = readFileSync(
@@ -242,7 +243,7 @@ describe("listing asking display policy", () => {
       "utf8",
     );
     assert.doesNotMatch(buy, /Checkout settles/);
-    assert.match(buy, /formatListingAssetAsking/);
+    assert.match(buy, /formatListingSettlementAmount/);
     assert.match(buy, /ListingDisplayPrice/);
   });
 });
