@@ -19,7 +19,12 @@ import { executeFixedPriceBuy, planFixedPriceBuy } from "../../lib/commerce/fixe
 import { executeFixedPriceOwnerWithdraw } from "../../lib/commerce/fixed-price-owner-withdraw.ts";
 import { executeOpenFixedPriceConsignment } from "../../lib/commerce/open-fixed-price-consignment.ts";
 import { SVM_NATIVE_SETTLEMENT_ASSET } from "../../lib/commerce/listing-settlement-display.ts";
-import { decodeCommerceConfig, decodeConsignmentRecord } from "../../lib/svm/decode-account-state.ts";
+import { sellerShareFromLotFee } from "../../lib/commerce/listing-seller-share.ts";
+import {
+  decodeCommerceConfig,
+  decodeConsignmentRecord,
+  decodeEncumbranceAnswer,
+} from "../../lib/svm/decode-account-state.ts";
 import { deriveSvmPdaForProgram } from "../../lib/svm/derive-pda.ts";
 import { tokenIdFromBytes32 } from "../../lib/svm/event-payload-decode.ts";
 import { RPC_MAX_SUPPORTED_TRANSACTION_VERSION } from "../../lib/svm/rpc-max-supported-transaction-version.ts";
@@ -46,6 +51,9 @@ import {
 import {
   airdrop,
   addTransferDelegateToCustody,
+  answerPdas,
+  assertAnswersClosed,
+  assertAnswersOpen,
   coreOwner,
   hasTransferDelegateAddress,
   ENCUMBRANCE_SEED_PREFIX,
@@ -90,6 +98,8 @@ export type LiveProductFixedPriceProof = {
     coreOwner: string;
     sellerLamports: bigint;
     funderLamports: bigint;
+    leaveLamportsBefore: bigint;
+    openLamportsBefore: bigint;
     computeUnits: bigint;
     bytes: bigint;
   };
@@ -97,12 +107,20 @@ export type LiveProductFixedPriceProof = {
     coreOwner: string;
     buyerDelta: bigint;
     disclosureTotal: bigint;
+    sellerLamports: bigint;
+    platformLamports: bigint;
+    funderLamports: bigint;
+    escrowLamports: bigint;
     computeUnits: bigint;
     bytes: bigint;
   };
   secondBuy: {
     coreOwner: string;
+    buyerDelta: bigint;
+    sellerLamports: bigint;
+    platformLamports: bigint;
     escrowLamportsBefore: bigint;
+    escrowLamportsAfter: bigint;
     escrowRent: bigint;
     computeUnits: bigint;
     bytes: bigint;
@@ -290,6 +308,46 @@ async function coreOwnerOf(conn: Conn, asset: InstanceType<typeof PublicKey>) {
   return coreOwner(info!.data as Buffer).toBase58();
 }
 
+async function balanceOf(conn: Conn, account: InstanceType<typeof PublicKey>) {
+  const lamports = BigInt(await conn.getBalance(account, "confirmed"));
+  return lamports;
+}
+
+async function accountLamports(
+  conn: Conn,
+  account: InstanceType<typeof PublicKey>,
+) {
+  const info = await conn.getAccountInfo(account, "confirmed");
+  const lamports = BigInt(info?.lamports ?? 0);
+  return lamports;
+}
+
+async function answerFunderOf(
+  conn: Conn,
+  leave: InstanceType<typeof PublicKey>,
+) {
+  const info = await conn.getAccountInfo(leave, "confirmed");
+  assert.ok(info, "leave answer missing");
+  const decoded = decodeEncumbranceAnswer(new Uint8Array(info!.data));
+  assert.equal(
+    decoded.ok,
+    true,
+    decoded.ok ? "answer decode" : `${decoded.cause}:${decoded.detail}`,
+  );
+  if (!decoded.ok) throw new Error("answer decode failed");
+  const funder = decoded.value.funder;
+  return funder;
+}
+
+function lotSplit(price: bigint, platformFeeBps: number) {
+  const share = sellerShareFromLotFee({ price, platformFeeBps });
+  assert.equal(share.status, "known");
+  if (share.status !== "known") throw new Error("lot fee missing");
+  const sellerShare = share.amount;
+  const platformShare = price - sellerShare;
+  return { sellerShare, platformShare };
+}
+
 async function lotOf(
   conn: Conn,
   consign: InstanceType<typeof PublicKey>,
@@ -389,14 +447,27 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
     return confirmSubmission(conn, svmStack, sent);
   };
 
+  const answers = answerPdas(programId, minted.tokenId);
+  const platformPk = new PublicKey(configDecoded.value.platformRecipient);
+
   await openLot(seller);
   const afterOpenOwner = await coreOwnerOf(conn, minted.asset);
   assert.equal(afterOpenOwner, custodyPda.toBase58());
-
-  const funderBefore = BigInt(
-    await conn.getBalance(seller.publicKey, "confirmed"),
+  await assertAnswersOpen(
+    conn,
+    answers.leave,
+    answers.open,
+    programId,
+    "after first product open",
   );
-  const sellerBeforeWithdraw = funderBefore;
+  const withdrawFunderB58 = await answerFunderOf(conn, answers.leave);
+  const withdrawFunderPk = new PublicKey(withdrawFunderB58);
+  const sellerBeforeWithdraw = await balanceOf(conn, seller.publicKey);
+  const funderBeforeWithdraw = await balanceOf(conn, withdrawFunderPk);
+  const leaveLamportsBefore = await accountLamports(conn, answers.leave);
+  const openLamportsBefore = await accountLamports(conn, answers.open);
+  assert.ok(leaveLamportsBefore > 0n, "leave answer holds rent");
+  assert.ok(openLamportsBefore > 0n, "open answer holds rent");
   const withdrawSent = await executeFixedPriceOwnerWithdraw({
     account: sellerAccount,
     chainId: NS,
@@ -421,11 +492,29 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
   assertComputeHeadroom("OwnerWithdraw", withdrawMeasure.computeUnits, WITHDRAW_EXTRA_TRIES);
   const withdrawOwner = await coreOwnerOf(conn, minted.asset);
   assert.equal(withdrawOwner, seller.publicKey.toBase58());
-  const sellerLamportsAfterWithdraw = BigInt(
-    await conn.getBalance(seller.publicKey, "confirmed"),
+  await assertAnswersClosed(
+    conn,
+    answers.leave,
+    answers.open,
+    "after product withdraw",
   );
-  const funderLamportsAfterWithdraw = sellerLamportsAfterWithdraw;
-  void sellerBeforeWithdraw;
+  const sellerLamportsAfterWithdraw = await balanceOf(conn, seller.publicKey);
+  const funderLamportsAfterWithdraw = await balanceOf(conn, withdrawFunderPk);
+  if (withdrawFunderPk.equals(seller.publicKey)) {
+    assert.ok(
+      funderLamportsAfterWithdraw > funderBeforeWithdraw,
+      "seller-funder receives answer rent net of the withdraw fee",
+    );
+  } else {
+    assert.ok(
+      funderLamportsAfterWithdraw > funderBeforeWithdraw,
+      "recorded funder receives answer rent",
+    );
+    assert.ok(
+      sellerLamportsAfterWithdraw < sellerBeforeWithdraw,
+      "seller pays the withdraw fee",
+    );
+  }
 
   await openLot(seller);
 
@@ -673,7 +762,24 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
   );
   if (!buyPlan.ok || buyPlan.vm !== "svm") throw new Error("buy plan");
   const disclosureTotal = buyPlan.disclosure.total;
-  const buyerBefore = BigInt(await conn.getBalance(buyer.publicKey, "confirmed"));
+  const buyLot = await lotOf(conn, consignPda);
+  const buySplit = lotSplit(buyLot.price, buyLot.platformFeeBps);
+  await assertAnswersOpen(
+    conn,
+    answers.leave,
+    answers.open,
+    programId,
+    "before product buy",
+  );
+  const buyFunderB58 = await answerFunderOf(conn, answers.leave);
+  const buyFunderPk = new PublicKey(buyFunderB58);
+  const buyerBefore = await balanceOf(conn, buyer.publicKey);
+  const sellerBeforeBuy = await balanceOf(conn, seller.publicKey);
+  const platformBeforeBuy = await balanceOf(conn, platformPk);
+  const funderBeforeBuy = await balanceOf(conn, buyFunderPk);
+  const buyLeaveRent = await accountLamports(conn, answers.leave);
+  const buyOpenRent = await accountLamports(conn, answers.open);
+  const buyAnswerRent = buyLeaveRent + buyOpenRent;
   const buySent = await executeFixedPriceBuy({
     account: buyerAccount,
     chainId: NS,
@@ -701,15 +807,33 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
   const buySub = await confirmSubmission(conn, svmStack, buySent);
   const buyMeasure = await measureTx(conn, buySub.signature);
   assertComputeHeadroom("BuyWithLimit", buyMeasure.computeUnits, BUY_EXTRA_TRIES);
-  const buyerAfter = BigInt(await conn.getBalance(buyer.publicKey, "confirmed"));
+  const buyerAfter = await balanceOf(conn, buyer.publicKey);
   const buyerDelta = buyerBefore - buyerAfter;
   assert.equal(buyerDelta, disclosureTotal);
   const buyOwner = await coreOwnerOf(conn, minted.asset);
   assert.equal(buyOwner, buyer.publicKey.toBase58());
+  const sellerLamportsAfterBuy = await balanceOf(conn, seller.publicKey);
+  const platformLamportsAfterBuy = await balanceOf(conn, platformPk);
+  const funderLamportsAfterBuy = await balanceOf(conn, buyFunderPk);
+  const escrowLamportsAfterBuy = await accountLamports(conn, escrowPda);
+  const sellerBuyCredit =
+    buySplit.sellerShare +
+    (buyFunderPk.equals(seller.publicKey) ? buyAnswerRent : 0n);
+  const platformBuyCredit =
+    buySplit.platformShare +
+    (buyFunderPk.equals(platformPk) ? buyAnswerRent : 0n);
+  assert.equal(sellerLamportsAfterBuy - sellerBeforeBuy, sellerBuyCredit);
+  assert.equal(platformLamportsAfterBuy - platformBeforeBuy, platformBuyCredit);
+  assert.ok(escrowLamportsAfterBuy > 0n, "buy creates or keeps the escrow vault");
+  assert.equal(funderLamportsAfterBuy - funderBeforeBuy, buyFunderPk.equals(seller.publicKey)
+    ? sellerBuyCredit
+    : buyFunderPk.equals(platformPk)
+      ? platformBuyCredit
+      : buyAnswerRent);
+  await assertAnswersClosed(conn, answers.leave, answers.open, "after product buy");
 
   await openLot(buyer);
-  const escrowBeforeSecond = await conn.getAccountInfo(escrowPda, "confirmed");
-  const escrowLamportsBefore = BigInt(escrowBeforeSecond?.lamports ?? 0);
+  const escrowLamportsBefore = await accountLamports(conn, escrowPda);
   assert.ok(escrowLamportsBefore > 0n, "escrow vault must already exist");
 
   const secondPlan = await planFixedPriceBuy({
@@ -735,6 +859,24 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
   if (!secondPlan.ok || secondPlan.vm !== "svm") throw new Error("second buy plan");
   const escrowRent = secondPlan.disclosure.escrowRent;
   assert.equal(escrowRent, 0n);
+  const secondLot = await lotOf(conn, consignPda);
+  const secondSplit = lotSplit(secondLot.price, secondLot.platformFeeBps);
+  await assertAnswersOpen(
+    conn,
+    answers.leave,
+    answers.open,
+    programId,
+    "before second product buy",
+  );
+  const secondFunderB58 = await answerFunderOf(conn, answers.leave);
+  const secondFunderPk = new PublicKey(secondFunderB58);
+  const secondAnswerRent =
+    (await accountLamports(conn, answers.leave)) +
+    (await accountLamports(conn, answers.open));
+  const secondBuyerBefore = await balanceOf(conn, secondBuyer.publicKey);
+  const sellerBeforeSecond = await balanceOf(conn, buyer.publicKey);
+  const platformBeforeSecond = await balanceOf(conn, platformPk);
+  const funderBeforeSecond = await balanceOf(conn, secondFunderPk);
 
   const secondSent = await executeFixedPriceBuy({
     account: secondBuyerAccount,
@@ -765,12 +907,50 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
   assertComputeHeadroom("BuyWithLimit second", secondMeasure.computeUnits, BUY_EXTRA_TRIES);
   const secondOwner = await coreOwnerOf(conn, minted.asset);
   assert.equal(secondOwner, secondBuyer.publicKey.toBase58());
+  const secondBuyerAfter = await balanceOf(conn, secondBuyer.publicKey);
+  const secondBuyerDelta = secondBuyerBefore - secondBuyerAfter;
+  assert.equal(secondBuyerDelta, secondPlan.disclosure.total);
+  const sellerLamportsAfterSecond = await balanceOf(conn, buyer.publicKey);
+  const platformLamportsAfterSecond = await balanceOf(conn, platformPk);
+  const escrowLamportsAfter = await accountLamports(conn, escrowPda);
+  const sellerSecondCredit =
+    secondSplit.sellerShare +
+    (secondFunderPk.equals(buyer.publicKey) ? secondAnswerRent : 0n);
+  const platformSecondCredit =
+    secondSplit.platformShare +
+    (secondFunderPk.equals(platformPk) ? secondAnswerRent : 0n);
+  assert.equal(
+    sellerLamportsAfterSecond - sellerBeforeSecond,
+    sellerSecondCredit,
+  );
+  assert.equal(
+    platformLamportsAfterSecond - platformBeforeSecond,
+    platformSecondCredit,
+  );
+  const funderLamportsAfterSecond = await balanceOf(conn, secondFunderPk);
+  assert.equal(
+    funderLamportsAfterSecond - funderBeforeSecond,
+    secondFunderPk.equals(buyer.publicKey)
+      ? sellerSecondCredit
+      : secondFunderPk.equals(platformPk)
+        ? platformSecondCredit
+        : secondAnswerRent,
+  );
+  assert.equal(escrowLamportsAfter, escrowLamportsBefore);
+  await assertAnswersClosed(
+    conn,
+    answers.leave,
+    answers.open,
+    "after second product buy",
+  );
 
   return withStandArtifactBindings({
     withdraw: {
       coreOwner: withdrawOwner,
       sellerLamports: sellerLamportsAfterWithdraw,
       funderLamports: funderLamportsAfterWithdraw,
+      leaveLamportsBefore,
+      openLamportsBefore,
       computeUnits: withdrawMeasure.computeUnits,
       bytes: withdrawMeasure.bytes,
     },
@@ -778,12 +958,20 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
       coreOwner: buyOwner,
       buyerDelta,
       disclosureTotal,
+      sellerLamports: sellerLamportsAfterBuy,
+      platformLamports: platformLamportsAfterBuy,
+      funderLamports: funderLamportsAfterBuy,
+      escrowLamports: escrowLamportsAfterBuy,
       computeUnits: buyMeasure.computeUnits,
       bytes: buyMeasure.bytes,
     },
     secondBuy: {
       coreOwner: secondOwner,
+      buyerDelta: secondBuyerDelta,
+      sellerLamports: sellerLamportsAfterSecond,
+      platformLamports: platformLamportsAfterSecond,
       escrowLamportsBefore,
+      escrowLamportsAfter,
       escrowRent,
       computeUnits: secondMeasure.computeUnits,
       bytes: secondMeasure.bytes,

@@ -383,9 +383,32 @@ describe("fixed-price-buy policy", () => {
     assert.equal(metas[0]!.address, BUYER);
     assert.equal(metas[0]!.role, AccountRole.WRITABLE_SIGNER);
     assert.equal(metas[8]!.address, SELLER);
+    assert.equal(metas[7]!.address, PLATFORM);
     assert.equal(metas[12]!.address, BUYER);
     assert.equal(metas[12]!.role, AccountRole.WRITABLE_SIGNER);
     assert.equal(metas[17]!.address, FUNDER);
+    const planted = assembleFixedPriceBuyAccounts({
+      buyer: BUYER,
+      config: "Config111111111111111111111111111111111",
+      consignment: "Consign1111111111111111111111111111111",
+      binding: "Binding1111111111111111111111111111111",
+      passportConfig: "PassCfg1111111111111111111111111111111",
+      asset: "Asset1111111111111111111111111111111111",
+      custody: "Custody111111111111111111111111111111",
+      platform: SELLER,
+      seller: PLATFORM,
+      agent: SVM_NATIVE_SETTLEMENT_ASSET,
+      recall: "Recall11111111111111111111111111111111",
+      system: systemProgramId(),
+      payer: BUYER,
+      escrow: "Escrow11111111111111111111111111111111",
+      core: mplCoreProgramId(),
+      answerLeave: "Leave111111111111111111111111111111111",
+      answerOpen: "Open1111111111111111111111111111111111",
+      answerFunder: FUNDER,
+    });
+    assert.notEqual(planted[7]!.address, PLATFORM);
+    assert.notEqual(planted[8]!.address, SELLER);
   });
 
   it("SVM plan encodes BuyWithLimit with the on-screen spending limit", async () => {

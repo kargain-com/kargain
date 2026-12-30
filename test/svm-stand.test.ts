@@ -478,8 +478,15 @@ describe("svm-stand live Core CPI round trip", () => {
       assert.ok(productFp.buy.computeUnits > 0n);
       assert.ok(productFp.secondBuy.computeUnits > 0n);
       assert.equal(productFp.buy.buyerDelta, productFp.buy.disclosureTotal);
+      assert.ok(productFp.withdraw.leaveLamportsBefore > 0n);
+      assert.ok(productFp.withdraw.openLamportsBefore > 0n);
+      assert.ok(productFp.buy.escrowLamports > 0n);
       assert.equal(productFp.secondBuy.escrowRent, 0n);
       assert.ok(productFp.secondBuy.escrowLamportsBefore > 0n);
+      assert.equal(
+        productFp.secondBuy.escrowLamportsAfter,
+        productFp.secondBuy.escrowLamportsBefore,
+      );
       assert.equal(productFp.closedBuy.phase, 3);
       assert.equal(productFp.raisedAfterSign.custom, 147);
       const buyProjected =
