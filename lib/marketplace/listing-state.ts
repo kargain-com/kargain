@@ -54,6 +54,12 @@ export type ListingStateInput = {
   readonly chainRow: OnChainListingRow | null;
   readonly ponderListing: PonderListing;
   readonly live: CommerceFact<boolean>;
+  /**
+   * SVM lot details from the commerce-facts batch. Omitted on EVM (chain read
+   * owns details). When the live fact is true and this is known, the lot is
+   * listed with details.
+   */
+  readonly svmLot?: CommerceFact<ActiveEffectiveListing | null>;
 };
 
 function listedFromChainOrPonder(
@@ -115,20 +121,33 @@ export function resolveListingState(input: ListingStateInput): ListingState {
     return { status: "refused", cause: "evm_call_failed" };
   }
 
-  // No EVM chain read on this namespace — live fact is the lot truth.
+  // No EVM chain read on this namespace — live fact + SVM lot details.
   if (input.live.status === "pending") {
     return { status: "pending" };
   }
   if (input.live.status === "refused") {
     return { status: "refused", cause: input.live.cause };
   }
-  if (input.live.value) {
+  if (!input.live.value) {
+    return { status: "not_listed" };
+  }
+  const lot = input.svmLot;
+  if (lot == null || lot.status === "pending") {
+    return { status: "pending" };
+  }
+  if (lot.status === "refused") {
     return {
       status: "listed_details_unreadable",
-      cause: "product_owner_owed",
+      cause: lot.cause,
     };
   }
-  return { status: "not_listed" };
+  if (lot.value != null) {
+    return { status: "listed_with_details", listing: lot.value };
+  }
+  return {
+    status: "listed_details_unreadable",
+    cause: "malformed_response",
+  };
 }
 
 /** Chrome sentence for a listing state. Never empty. */

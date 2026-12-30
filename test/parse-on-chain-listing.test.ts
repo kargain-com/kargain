@@ -69,6 +69,23 @@ describe("parseOnChainListing", () => {
     assert.equal(isListingRowActive(false, SELLER, 100n), false);
     assert.equal(isListingRowActive(true, SELLER, 100n), true);
   });
+
+  it("keeps a base58 seller and native SOL asset active", () => {
+    const seller = "SellerPubkey1111111111111111111111111111111";
+    const native = "11111111111111111111111111111111";
+    const row = buildOnChainListing({
+      phase: 1,
+      seller,
+      price: 1_000_000_000n,
+      currencyCode: "0x" + "0".repeat(64),
+      denominationKind: DENOMINATION_KIND.Asset,
+      asset: native,
+    });
+    assert.ok(row);
+    assert.equal(row.active, true);
+    assert.equal(row.seller, seller);
+    assert.equal(row.asset, native);
+  });
 });
 
 describe("buildOnChainListing", () => {

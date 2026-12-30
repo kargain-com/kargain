@@ -42,8 +42,10 @@ import {
   type EncumbranceRegistry,
 } from "@/lib/passport/encumbrance-registry";
 import { type CustodyLockRead } from "@/lib/passport/presence";
+import { parseDenominationKind, type DenominationKind } from "@/lib/commerce/denomination";
 import {
   decodeChallengeAccount,
+  decodeCommerceConfig,
   decodeConsignmentRecord,
   decodeMandateRecord,
   decodePassportConfig,
@@ -70,6 +72,7 @@ export const PASSPORT_STATE_KEY = "passportState" as const;
 export const PASSPORT_CONFIG_KEY = "passportConfig" as const;
 export const CHALLENGE_ACCOUNT_KEY = "challenge" as const;
 export const FP_CONSIGNMENT_KEY = "fp.consignment" as const;
+export const FP_CONFIG_KEY = "fp.config" as const;
 export const FP_MANDATE_KEY = "fp.mandate" as const;
 export const ASC_CONSIGNMENT_KEY = "asc.consignment" as const;
 export const ASC_MANDATE_KEY = "asc.mandate" as const;
@@ -101,9 +104,28 @@ export type CommerceModeFacts = {
   mandate: CommerceFact<MandateSnapshot | null>;
 };
 
+/** Lot details decoded from the FixedPrice consignment account (SVM). */
+export type FixedPriceLotDetails = {
+  seller: string;
+  agent: string;
+  asset: string;
+  denominationKind: DenominationKind;
+  currencyCode: string;
+  price: bigint;
+  platformFeeBps: number;
+  phase: number;
+};
+
 export type PassportCommerceFacts = {
   fixedPrice: CommerceModeFacts;
   ascending: CommerceModeFacts;
+  /**
+   * SVM FixedPrice lot details from the same batch as the live fact.
+   * EVM listing chrome uses the EVM chain listing read — this stays pending.
+   */
+  fixedPriceLot: CommerceFact<FixedPriceLotDetails | null>;
+  /** SVM CommerceConfig.paused from the same batch. EVM stays pending. */
+  fixedPricePaused: CommerceFact<boolean>;
   /** `may(tokenId, OpenConsignment)` — available | blocked with named cause. */
   openConsignmentPermission: EncumbrancePermissionGate;
   /** `may(tokenId, LeaveChain)` — available | blocked with named cause. */
@@ -391,6 +413,14 @@ async function planSvmCommerceReads(
         return { ok: false, cause: "pda_failed", detail: r.detail };
       }
     }
+    const configPush = await push(
+      FP_CONFIG_KEY,
+      "kargain-consignment-base/config",
+      mode,
+    );
+    if (!configPush.ok) {
+      return { ok: false, cause: "pda_failed", detail: configPush.detail };
+    }
   }
 
   if (ascendingMode.status === "configured") {
@@ -496,6 +526,8 @@ function svmPlanningFacts(
   return {
     fixedPrice,
     ascending,
+    fixedPriceLot: commerceFactPending(),
+    fixedPricePaused: commerceFactPending(),
     openConsignmentPermission: { status: "blocked", cause: "reads_unresolved" },
     leaveChainPermission: { status: "blocked", cause: "reads_unresolved" },
     encumbranceRegistry: commerceFactPending(),
@@ -509,6 +541,84 @@ function svmPlanningFacts(
 
 function bytes32CurrencyHex(bytes: Uint8Array): `0x${string}` {
   return toHex(bytes, { size: 32 });
+}
+
+function lotFactFromConsignmentEntry(
+  entry: KeyedEntry | undefined,
+  opts?: { batchPending?: boolean },
+): CommerceFact<FixedPriceLotDetails | null> {
+  if (opts?.batchPending || entry == null) {
+    return commerceFactPending();
+  }
+  switch (entry.status) {
+    case "pending":
+      return commerceFactPending();
+    case "refused":
+      if (entry.cause === "account_not_found") {
+        return commerceFactKnown(null);
+      }
+      return commerceFactRefused(entry.cause);
+    case "success": {
+      if (!isSvmAccountData(entry.result)) {
+        return commerceFactRefused("malformed_response");
+      }
+      const decoded = decodeConsignmentRecord(entry.result.data);
+      if (!decoded.ok) {
+        return commerceFactRefused("malformed_response");
+      }
+      const kind = parseDenominationKind(decoded.value.kind);
+      if (kind == null) {
+        return commerceFactRefused("malformed_response");
+      }
+      const phase = parseConsignmentPhase(decoded.value.phase);
+      if (phase == null) {
+        return commerceFactRefused("malformed_response");
+      }
+      return commerceFactKnown({
+        seller: decoded.value.seller,
+        agent: decoded.value.agent,
+        asset: decoded.value.asset,
+        denominationKind: kind,
+        currencyCode: bytes32CurrencyHex(decoded.value.currencyCode),
+        price: decoded.value.price,
+        platformFeeBps: decoded.value.platformFeeBps,
+        phase,
+      });
+    }
+    default: {
+      const _exhaustive: never = entry;
+      return _exhaustive;
+    }
+  }
+}
+
+function pausedFactFromConfigEntry(
+  entry: KeyedEntry | undefined,
+  opts?: { batchPending?: boolean },
+): CommerceFact<boolean> {
+  if (opts?.batchPending || entry == null) {
+    return commerceFactPending();
+  }
+  switch (entry.status) {
+    case "pending":
+      return commerceFactPending();
+    case "refused":
+      return commerceFactRefused(entry.cause);
+    case "success": {
+      if (!isSvmAccountData(entry.result)) {
+        return commerceFactRefused("malformed_response");
+      }
+      const decoded = decodeCommerceConfig(entry.result.data);
+      if (!decoded.ok) {
+        return commerceFactRefused("malformed_response");
+      }
+      return commerceFactKnown(decoded.value.paused);
+    }
+    default: {
+      const _exhaustive: never = entry;
+      return _exhaustive;
+    }
+  }
 }
 
 /**
@@ -746,6 +856,15 @@ function resolveSvmCommerceFacts(args: {
     args.entry(PASSPORT_STATE_KEY),
     { batchPending },
   );
+  const fixedPriceLot: CommerceFact<FixedPriceLotDetails | null> =
+    plan.fixedPriceConfigured
+      ? lotFactFromConsignmentEntry(args.entry(FP_CONSIGNMENT_KEY), {
+          batchPending,
+        })
+      : commerceFactKnown(null);
+  const fixedPricePaused: CommerceFact<boolean> = plan.fixedPriceConfigured
+    ? pausedFactFromConfigEntry(args.entry(FP_CONFIG_KEY), { batchPending })
+    : commerceFactKnown(false);
 
   const unreadMay: EncumbrancePermissionGate = {
     status: "blocked",
@@ -755,6 +874,8 @@ function resolveSvmCommerceFacts(args: {
   return {
     fixedPrice,
     ascending,
+    fixedPriceLot,
+    fixedPricePaused,
     openConsignmentPermission:
       args.mayPermissions?.openConsignmentPermission ?? unreadMay,
     leaveChainPermission:
@@ -986,6 +1107,8 @@ export function resolvePassportCommerceFacts(args: {
     return {
       fixedPrice: unconfiguredModeFacts(),
       ascending: unconfiguredModeFacts(),
+      fixedPriceLot: commerceFactPending(),
+      fixedPricePaused: commerceFactPending(),
       openConsignmentPermission: unreadPermission,
       leaveChainPermission: unreadPermission,
       encumbranceRegistry: unreadRegistry,
@@ -1046,6 +1169,8 @@ export function resolvePassportCommerceFacts(args: {
   return {
     fixedPrice: fixedPriceFacts,
     ascending: ascendingFacts,
+    fixedPriceLot: commerceFactPending(),
+    fixedPricePaused: commerceFactPending(),
     openConsignmentPermission: deriveEncumbrancePermission(mayOpenEntry, {
       namespace,
     }),

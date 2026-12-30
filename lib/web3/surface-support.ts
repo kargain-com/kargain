@@ -336,8 +336,8 @@ export const SURFACE_SUPPORT_TABLE: Readonly<
 
   fixed_price_set_price: productOwnerOwed(),
   fixed_price_set_settlement_note: productOwnerOwed(),
-  fixed_price_buy: productOwnerOwed(),
-  fixed_price_owner_withdraw: productOwnerOwed(),
+  fixed_price_buy: dualVmOwner(),
+  fixed_price_owner_withdraw: dualVmOwner(),
   fixed_price_agent_withdraw: productOwnerOwed(),
   fixed_price_confirm_external_payment: productOwnerOwed(),
   fixed_price_grant_mandate: productOwnerOwed(),
@@ -368,19 +368,19 @@ export const SURFACE_SUPPORT_TABLE: Readonly<
   ascending_confirm_receipt: productOwnerOwed(),
   ascending_release_funds: productOwnerOwed(),
   ascending_abandon_reversal: productOwnerOwed(),
-  // Native / SPL transfer — chain action, not a Kargain ix (product reader owed)
+  // Native / SPL transfer — chain action, not a Kargain ix
   pay_verification_fee: productOwnerOwed(),
   kar_pro_join: productOwnerOwed(),
   kar_pro_leave: productOwnerOwed(),
   passport_withdraw_claim: productOwnerOwed(),
   // ClaimStake exists on SVM; staking has no WithdrawClaim instruction.
   staking_withdraw_claim: notInProgramOnSvm(),
-  listing_quote_buy: productOwnerOwed(),
+  listing_quote_buy: dualVmOwner(),
   fixed_price_consignment_phase: dualVmOwner(),
   ascending_consignment_phase: dualVmOwner(),
   auction_rules: productOwnerOwed(),
   mandate_snapshot: dualVmOwner(),
-  fixed_price_paused: productOwnerOwed(),
+  fixed_price_paused: dualVmOwner(),
   ascending_paused: productOwnerOwed(),
   fixed_price_platform_fee_bps: productOwnerOwed(),
   ascending_platform_fee_bps: productOwnerOwed(),
@@ -393,7 +393,7 @@ export const SURFACE_SUPPORT_TABLE: Readonly<
   // Chain facts readable on Solana — product reader owed
   erc20_balance: productOwnerOwed(),
   erc20_approve: productOwnerOwed(),
-  native_balance: productOwnerOwed(),
+  native_balance: dualVmOwner(),
   spl_mint_decimals: productOwnerOwed(),
   // D-07: fiat price via kargain-price / Pyth — product reader owed
   fiat_price_feed: productOwnerOwed(),

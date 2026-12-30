@@ -260,6 +260,104 @@ async function assembleSignAndSendSvmInstruction(args: {
   return { ok: true, submission };
 }
 
+export type CompileSvmInstructionResult =
+  | { ok: true; messageBytes: Uint8Array; wireBytes: Uint8Array }
+  | {
+      ok: false;
+      cause: Exclude<SendSvmInstructionCause, "wallet_send_failed" | "wallet_rejected" | "wallet_returned_no_signature" | "signature_not_64_bytes">;
+      detail: string;
+    };
+
+/**
+ * Assemble one commercial instruction and return compiled message bytes.
+ * Fee estimates consume this; {@link sendSvmInstruction} is the send door.
+ */
+export async function compileSvmInstructionMessage(args: {
+  stack: SvmCommercialActiveStack;
+  programId: string;
+  data: Uint8Array;
+  accounts: readonly SvmWriteAccountMeta[];
+  feePayer: string;
+  fetchBlockhash?: () => Promise<FetchSvmLatestBlockhashResult>;
+}): Promise<CompileSvmInstructionResult> {
+  if (!isRegisteredProgramOnStack(args.stack, args.programId)) {
+    return { ok: false, cause: "unregistered_program", detail: args.programId };
+  }
+  if (args.data.byteLength === 0) {
+    return { ok: false, cause: "empty_instruction_data", detail: "instruction data is empty" };
+  }
+  if (!args.feePayer || args.feePayer.trim().length === 0) {
+    return { ok: false, cause: "no_connected_account", detail: "fee payer address is empty" };
+  }
+  const chainResult = walletStandardChainOf(args.stack);
+  if (!chainResult.ok) {
+    return { ok: false, cause: "missing_wallet_standard_chain", detail: chainResult.detail };
+  }
+  const fetchBlockhash =
+    args.fetchBlockhash ?? (() => fetchProductSvmLatestBlockhash());
+  const blockhashResult = await fetchBlockhash();
+  if (!blockhashResult.ok) {
+    return { ok: false, cause: blockhashResult.cause, detail: blockhashResult.detail };
+  }
+  let feePayer: Address;
+  let programAddress: Address;
+  try {
+    feePayer = address(args.feePayer);
+    programAddress = address(args.programId);
+  } catch (err) {
+    return {
+      ok: false,
+      cause: "unregistered_program",
+      detail: err instanceof Error ? err.message : String(err),
+    };
+  }
+  const accountMetas: { address: Address; role: AccountRole }[] = [];
+  for (const meta of args.accounts) {
+    try {
+      accountMetas.push({ address: address(meta.address), role: meta.role });
+    } catch (err) {
+      return {
+        ok: false,
+        cause: "unregistered_program",
+        detail: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+  let lifetimeBlockhash;
+  try {
+    lifetimeBlockhash = assertBlockhash(blockhashResult.value.blockhash);
+  } catch (err) {
+    return {
+      ok: false,
+      cause: "blockhash_unavailable",
+      detail: err instanceof Error ? err.message : String(err),
+    };
+  }
+  const message = pipe(
+    createTransactionMessage({ version: 0 }),
+    (m) => setTransactionMessageFeePayer(feePayer, m),
+    (m) =>
+      setTransactionMessageLifetimeUsingBlockhash(
+        {
+          blockhash: lifetimeBlockhash,
+          lastValidBlockHeight: blockhashResult.value.lastValidBlockHeight,
+        },
+        m,
+      ),
+    (m) =>
+      appendTransactionMessageInstruction(
+        { programAddress, accounts: accountMetas, data: args.data },
+        m,
+      ),
+  );
+  const compiled = compileTransaction(message);
+  return {
+    ok: true,
+    messageBytes: new Uint8Array(compiled.messageBytes),
+    wireBytes: new Uint8Array(getTransactionEncoder().encode(compiled)),
+  };
+}
+
 /**
  * Assemble one commercial Kargain instruction into a transaction, sign-and-send
  * via the port, return the base58 signature expected by {@link runSvmWriteLifecycle}.

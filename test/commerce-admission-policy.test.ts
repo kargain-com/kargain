@@ -123,6 +123,15 @@ function capabilitiesFromSource(
   if (/\bopenFixedPriceConsignment\b/.test(source)) {
     caps.add("fixed_price_open_direct");
   }
+  if (/\bfixedPriceBuy\b/.test(source) || /\buseFixedPriceBuy\b/.test(source)) {
+    caps.add("fixed_price_buy");
+  }
+  if (
+    /\bfixedPriceOwnerWithdraw\b/.test(source) ||
+    /\buseFixedPriceOwnerWithdraw\b/.test(source)
+  ) {
+    caps.add("fixed_price_owner_withdraw");
+  }
   return [...caps].sort();
 }
 
@@ -333,7 +342,14 @@ function commerceWriteAddressMiss(
       }
     }
   }
-  if (commerceWrites === 0 && /\bopenFixedPriceConsignment\b/.test(source)) {
+  if (
+    commerceWrites === 0 &&
+    (/\bopenFixedPriceConsignment\b/.test(source) ||
+      /\bfixedPriceBuy\b/.test(source) ||
+      /\buseFixedPriceBuy\b/.test(source) ||
+      /\bfixedPriceOwnerWithdraw\b/.test(source) ||
+      /\buseFixedPriceOwnerWithdraw\b/.test(source))
+  ) {
     return false;
   }
   return false;

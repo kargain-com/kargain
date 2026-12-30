@@ -79,6 +79,8 @@ export const NON_INDEXER_QUERY_KEY_PREFIXES = [
   "vincent-registry-publishers",
   "commons-confirmation-attested-pubkeys",
   "commons-review-attested-pubkeys",
+  "svm-keyed-reads",
+  "svm-native-balance",
 ] as const;
 
 /** Non-indexer prefixes that still embed a commercial namespace at `[1]`. */

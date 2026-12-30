@@ -639,6 +639,7 @@ export async function executeOpenFixedPriceConsignment(input: {
   registry?: CommercialRegistry;
   encumbranceSeedPrefix?: Uint8Array;
   fetchAccountData?: FetchSvmAccountDataFn;
+  derivePda?: OpenFixedPriceDerivePda;
   svmPort?: SvmSignAndSendPort;
   fetchBlockhash?: Parameters<typeof sendSvmInstruction>[0]["fetchBlockhash"];
 }): Promise<WriteSubmission> {
@@ -653,6 +654,7 @@ export async function executeOpenFixedPriceConsignment(input: {
     registry: input.registry,
     encumbranceSeedPrefix: input.encumbranceSeedPrefix,
     fetchAccountData: input.fetchAccountData,
+    derivePda: input.derivePda,
   });
   if (!planned.ok) {
     throw new SvmWriteOwnerRefusal({

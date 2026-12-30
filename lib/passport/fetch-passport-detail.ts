@@ -417,7 +417,7 @@ export const fetchPassportDetailCached = cache(fetchPassportDetail);
 
 export type FixedPriceListingDetailProp = {
   active: boolean;
-  seller: `0x${string}`;
+  seller: string;
   price: string;
   denominationKind: number;
   asset: string;
@@ -428,6 +428,8 @@ export type FixedPriceListingDetailProp = {
   agent?: string;
   returnRequestedAt?: string | number;
   externalPaymentConfirmedAt?: string | number;
+  /** Indexed lot-snapshot fee when the Ponder row carries it. */
+  platformFeeBps?: number;
 };
 
 /**
@@ -466,6 +468,9 @@ export async function fetchListingDetail(
       returnRequestedAt: mapped.returnRequestedAt ?? undefined,
       externalPaymentConfirmedAt:
         mapped.externalPaymentConfirmedAt ?? undefined,
+      ...(typeof row.platformFeeBps === "number"
+        ? { platformFeeBps: row.platformFeeBps }
+        : {}),
     };
   } catch {
     return null;

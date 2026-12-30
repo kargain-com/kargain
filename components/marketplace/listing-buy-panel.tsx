@@ -1,15 +1,16 @@
 "use client";
 
-import { useActiveAccount, evmSwitchChainAvailability } from "@/hooks/use-active-account";
+import { useActiveAccount, connectedAddress, evmSwitchChainAvailability } from "@/hooks/use-active-account";
 import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 import { useListingSaleQuote } from "@/hooks/use-listing-sale-quote";
 import { useListingBuyFunds } from "@/hooks/use-listing-buy-funds";
+import { useFixedPriceBuy } from "@/hooks/use-fixed-price-buy";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
-import { erc20Abi, isAddressEqual, zeroAddress } from "viem";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { erc20Abi } from "viem";
 import { useSimulateContract } from "wagmi";
 
 import { BuyRiskModal } from "@/components/marketplace/buy-risk-modal";
@@ -22,10 +23,17 @@ import { useClaimAssetMeta } from "@/hooks/use-claim-asset-meta";
 import { useCommerceModePaused } from "@/hooks/use-commerce-mode-paused";
 import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import {
-  deriveListingAskingPrice,
-  formatListingAssetAsking,
-  toAskingDisplaySource,
-} from "@/lib/commerce/listing-price-display";
+  deriveListingAskingPriceForDisplay,
+  formatListingSettlementAmount,
+  isNativeSettlementAsset,
+  toListingAskingDisplaySource,
+} from "@/lib/commerce/listing-settlement-display";
+import {
+  SELLER_RECEIVES_AFTER_FEES,
+  SELLER_RECEIVES_BEFORE_FEES,
+  sellerShareFromLotFee,
+} from "@/lib/commerce/listing-seller-share";
+import { planFixedPriceBuy, type FixedPriceBuyDisclosure } from "@/lib/commerce/fixed-price-buy";
 import {
   commerceAdmissionEvmPacked,
   isCommerceAdmissionAvailable,
@@ -37,11 +45,17 @@ import type { ActiveEffectiveListing } from "@/lib/marketplace/effective-listing
 import { useDisplayCurrency } from "@/lib/marketplace/display-currency-context";
 import { FIXED_PRICE_R1_DISCLOSURE } from "@/lib/marketplace/fixed-price-r1-disclosure";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
+import { isOnChainNftOwner } from "@/lib/passport/passport-holder";
+import { isEvmHexAddress } from "@/lib/passport/passport-owner";
 import { needsBuyRiskAck } from "@/lib/passport/trust-signals";
 import type { PassportStatus } from "@/lib/types/ponder";
 import { commercialNetworkLabel } from "@/lib/web3/chain-selector-state";
 import { cn } from "@/lib/utils";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
+import {
+  SvmWriteOwnerRefusal,
+  svmWriteOwnerRefusalCopy,
+} from "@/lib/web3/svm-write-owner-refusal";
 import type { VinCheck } from "@/lib/passport/vin-check";
 
 type Props = {
@@ -80,8 +94,8 @@ function DisclosureRow({
 
 /**
  * Buyer checkout for a fixed-price consignment. The settlement asset is fixed
- * when the sale opens: native when the asset is the zero address, otherwise an
- * approved ERC-20.
+ * when the sale opens: native when the asset is the zero address or the
+ * all-zero Solana key, otherwise an approved ERC-20.
  */
 export function ListingBuyPanel({
   chainId,
@@ -95,14 +109,20 @@ export function ListingBuyPanel({
   const { account, switchChain } = useActiveAccount();
   const buyAdmission = useCommerceAdmission("fixed_price_buy", chainId);
   const packed = commerceAdmissionEvmPacked(buyAdmission);
-  const address = packed?.sessionAddress;
+  const address = connectedAddress(account);
   const walletChain = packed?.chainId;
   const switchAvail = evmSwitchChainAvailability(account);
 
   const router = useRouter();
-  const { writeContractAsync, isPending } = useEvmWriteContract();
+  const { writeContractAsync, isPending: approvePending } = useEvmWriteContract();
+  const { fixedPriceBuy, isPending: buyPending } = useFixedPriceBuy();
+  const isPending = approvePending || buyPending;
   const [riskOpen, setRiskOpen] = useState(false);
   const [txError, setTxError] = useState<string | null>(null);
+  const [svmDisclosure, setSvmDisclosure] = useState<FixedPriceBuyDisclosure | null>(
+    null,
+  );
+  const [svmPlanError, setSvmPlanError] = useState<string | null>(null);
   const { runTx, awaitReceipt, phase, error, syncLagged } = useTxSync(chainId);
 
   const wagmi = evmWagmiChain(chainId);
@@ -122,10 +142,11 @@ export function ListingBuyPanel({
     isLoading: isQuoteLoading,
     quoteUnavailable,
   } = useListingSaleQuote({ chainId, tokenId });
-  const isNative = asset != null && isAddressEqual(asset, zeroAddress);
+  const settlementAsset = asset ?? listing.asset;
+  const isNative = isNativeSettlementAsset(chainId, settlementAsset);
   const assetMeta = useClaimAssetMeta({
     chainId,
-    asset: asset ?? zeroAddress,
+    asset: settlementAsset,
     isNative: asset == null || isNative,
   });
   const {
@@ -134,10 +155,10 @@ export function ListingBuyPanel({
     refetchAllowance,
     erc20Balance,
     nativeBalance,
-  } = useListingBuyFunds({ chainId, asset, isNative });
+  } = useListingBuyFunds({ chainId, asset: settlementAsset, isNative });
 
   const { convertPrice, ethUsd } = useDisplayCurrency();
-  const asking = deriveListingAskingPrice({
+  const asking = deriveListingAskingPriceForDisplay({
     denominationKind: listing.denominationKind,
     price: listing.price,
     currencyCode: listing.currencyCode,
@@ -145,38 +166,58 @@ export function ListingBuyPanel({
     chainId,
     erc20Decimals: assetMeta.decimals,
   });
-  const askingDisplay = toAskingDisplaySource(asking, {
+  const askingDisplay = toListingAskingDisplaySource(asking, chainId, {
     ethUsd1e8: ethUsd ?? null,
   });
-  // Asset: settlement units (payout truth). Fiat: nav display currency.
-  const sellerReceives =
-    asking.status === "asset"
-      ? formatListingAssetAsking(
-          asking.amount,
-          asking.decimals,
-          asking.unitLabel,
-        )
-      : askingDisplay != null
-        ? convertPrice(askingDisplay.amount1e8, askingDisplay.listingCurrency)
-        : "—";
-  const isSeller = Boolean(
-    address &&
-      listing.seller &&
-      address.toLowerCase() === listing.seller.toLowerCase(),
-  );
+  let listingPrice: bigint | null = null;
+  try {
+    listingPrice = BigInt(listing.price);
+  } catch {
+    listingPrice = null;
+  }
+  const share =
+    listingPrice != null
+      ? sellerShareFromLotFee({
+          price: listingPrice,
+          platformFeeBps: listing.platformFeeBps,
+        })
+      : null;
+  const sellerReceives = (() => {
+    if (share == null) return "—";
+    if (asking.status === "asset") {
+      return formatListingSettlementAmount(
+        chainId,
+        share.amount,
+        asking.decimals,
+        asking.unitLabel,
+      );
+    }
+    if (askingDisplay != null) {
+      return convertPrice(askingDisplay.amount1e8, askingDisplay.listingCurrency);
+    }
+    return "—";
+  })();
+  const sellerReceivesNote =
+    share?.status === "known"
+      ? SELLER_RECEIVES_AFTER_FEES
+      : SELLER_RECEIVES_BEFORE_FEES;
+  const isSeller = isOnChainNftOwner(address, listing.seller, chainId);
 
   const needsApproval = useMemo(() => {
-    if (isNative || allowance == null || quote == null) return false;
+    if (packed == null || isNative || allowance == null || quote == null) {
+      return false;
+    }
     return allowance < quote;
-  }, [isNative, allowance, quote]);
+  }, [packed, isNative, allowance, quote]);
 
   const insufficientBalance = useMemo(() => {
     if (quote == null) return false;
     if (isNative) {
-      return nativeBalance != null && nativeBalance.value < quote;
+      const need = svmDisclosure?.total ?? quote;
+      return nativeBalance != null && nativeBalance.value < need;
     }
     return erc20Balance != null && erc20Balance < quote;
-  }, [quote, isNative, nativeBalance, erc20Balance]);
+  }, [quote, isNative, nativeBalance, erc20Balance, svmDisclosure]);
 
   const canSimulate = Boolean(
     packed &&
@@ -196,9 +237,69 @@ export function ListingBuyPanel({
     query: { enabled: canSimulate && wc != null },
   });
 
+  useEffect(() => {
+    if (
+      packed != null ||
+      !isCommerceAdmissionAvailable(buyAdmission) ||
+      quote == null ||
+      address == null ||
+      isSeller
+    ) {
+      setSvmDisclosure(null);
+      setSvmPlanError(null);
+      return;
+    }
+    let cancelled = false;
+    void planFixedPriceBuy({
+      account,
+      chainId,
+      tokenId,
+      shownPrice: quote,
+      shownSeller: listing.seller,
+      shownAsset: listing.asset,
+    }).then((planned) => {
+      if (cancelled) return;
+      if (!planned.ok) {
+        setSvmDisclosure(null);
+        setSvmPlanError(
+          svmWriteOwnerRefusalCopy(
+            new SvmWriteOwnerRefusal({
+              owner: "fixedPriceBuy",
+              cause: planned.cause,
+              price: planned.price,
+              namespace: chainId,
+            }),
+          ),
+        );
+        return;
+      }
+      if (!("disclosure" in planned)) {
+        setSvmDisclosure(null);
+        setSvmPlanError(null);
+        return;
+      }
+      setSvmDisclosure(planned.disclosure);
+      setSvmPlanError(null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    packed,
+    buyAdmission,
+    quote,
+    address,
+    isSeller,
+    account,
+    chainId,
+    tokenId,
+    listing.seller,
+    listing.asset,
+  ]);
+
   const executeBuy = useCallback(async () => {
     setTxError(null);
-    if (!packed || quote == null) return;
+    if (quote == null) return;
     try {
       if (wrongChain) {
         if (!switchAvail.available) throw new Error(`switchChain unavailable: ${switchAvail.cause}`);
@@ -207,9 +308,15 @@ export function ListingBuyPanel({
         await switchChain(eip155);
       }
 
-      if (!isNative && asset && (allowance ?? 0n) < quote) {
+      if (
+        packed != null &&
+        !isNative &&
+        settlementAsset &&
+        isEvmHexAddress(settlementAsset) &&
+        (allowance ?? 0n) < quote
+      ) {
         const hash = await writeContractAsync({
-          address: asset,
+          address: settlementAsset,
           abi: erc20Abi,
           functionName: "approve",
           args: [packed.modeAddress, quote],
@@ -219,18 +326,19 @@ export function ListingBuyPanel({
         return;
       }
 
-      if (simulateError) {
+      if (packed != null && simulateError) {
         setTxError(txErrorMessage(simulateError));
         return;
       }
 
       const result = await runTx(() =>
-        writeContractAsync({
-          address: packed.modeAddress,
-          abi: FixedPriceConsignmentAbi,
-          functionName: "buy",
-          args: [tid],
-          value: isNative ? quote : 0n,
+        fixedPriceBuy({
+          chainId,
+          tokenId,
+          shownPrice: quote,
+          shownSeller: listing.seller,
+          shownAsset: listing.asset,
+          evmValue: isNative ? quote : 0n,
         }),
       );
       if (result.ok) {
@@ -246,17 +354,22 @@ export function ListingBuyPanel({
     switchChain,
     wc,
     isNative,
-    asset,
+    settlementAsset,
     allowance,
     writeContractAsync,
     awaitReceipt,
     refetchAllowance,
     simulateError,
     runTx,
-    tid,
-    router,
+    fixedPriceBuy,
+    chainId,
     tokenId,
-    chainId, switchAvail, eip155]);
+    listing.seller,
+    listing.asset,
+    router,
+    switchAvail,
+    eip155,
+  ]);
 
   const handleBuyClick = () => {
     if (requiresRiskAck) {
@@ -270,10 +383,19 @@ export function ListingBuyPanel({
   const youPay = (() => {
     if (isQuoteLoading) return "—";
     if (quoteUnavailable || quote == null) return "Unavailable";
-    if (assetMeta.decimals == null) return "Unavailable";
+    if (assetMeta.decimals == null && asking.status !== "asset") return "Unavailable";
+    if (asking.status === "asset") {
+      return formatListingSettlementAmount(
+        chainId,
+        quote,
+        asking.decimals,
+        asking.unitLabel,
+      );
+    }
     const decimals = assetMeta.decimals;
+    if (decimals == null) return "Unavailable";
     const symbol = assetMeta.symbol ?? assetMeta.nativeSymbol;
-    return formatListingAssetAsking(quote, decimals, symbol);
+    return formatListingSettlementAmount(chainId, quote, decimals, symbol);
   })();
 
   const buyDisabled =
@@ -283,7 +405,8 @@ export function ListingBuyPanel({
     quote == null ||
     quoteUnavailable ||
     insufficientBalance ||
-    (!isNative && isAllowanceLoading);
+    svmPlanError != null ||
+    (!isNative && packed != null && isAllowanceLoading);
 
   const buyLabel =
     phase !== "idle"
@@ -310,6 +433,11 @@ export function ListingBuyPanel({
     </div>
   );
 
+  const pauseBlock =
+    modePaused === true ? (
+      <CommercePausedNotice mode="fixedPrice" chainId={chainId} />
+    ) : null;
+
   const directPaymentBlock =
     directPaymentNote.length > 0 ? (
       <DirectPaymentNote
@@ -328,6 +456,7 @@ export function ListingBuyPanel({
     return (
       <div className="space-y-3">
         {priceBlock}
+        {pauseBlock}
         {directPaymentBlock}
         {isCommerceAdmissionRefusal(buyAdmission) ? (
           <CommerceWriteRefusal
@@ -345,6 +474,7 @@ export function ListingBuyPanel({
     return (
       <div className="space-y-3">
         {priceBlock}
+        {pauseBlock}
         <p className="text-sm text-text-secondary">You listed this vehicle.</p>
         {directPaymentBlock ? (
           <>
@@ -363,6 +493,7 @@ export function ListingBuyPanel({
     return (
       <div className="space-y-3">
         {priceBlock}
+        {pauseBlock}
         <div className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4">
           <p className="text-sm text-text-secondary">
             {named.ok
@@ -403,9 +534,7 @@ export function ListingBuyPanel({
 
         {directPaymentBlock}
 
-        {modePaused === true ? (
-          <CommercePausedNotice mode="fixedPrice" />
-        ) : null}
+        {pauseBlock}
 
         <div className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4">
           <DisclosureRow label="Seller receives" value={sellerReceives} />
@@ -414,20 +543,42 @@ export function ListingBuyPanel({
             value={youPay}
             valueClassName="text-xs text-text-secondary"
           />
-          <DisclosureRow
-            label="Rate at settlement"
-            value={
-              isQuoteLoading
-                ? "—"
-                : quoteUnavailable
-                  ? "Unavailable"
-                  : "Locked at transaction time"
-            }
-            valueClassName="text-xs text-text-secondary"
-          />
+          {svmDisclosure != null ? (
+            <>
+              <DisclosureRow
+                label="Escrow rent"
+                value={svmDisclosure.escrowRentLabel}
+                valueClassName="text-xs text-text-secondary"
+              />
+              <DisclosureRow
+                label="Network fee"
+                value={svmDisclosure.messageFeeLabel}
+                valueClassName="text-xs text-text-secondary"
+              />
+              <DisclosureRow
+                label="Total"
+                value={svmDisclosure.totalLabel}
+                valueClassName="text-xs text-text-secondary"
+              />
+              <p className="font-sans text-xs text-text-tertiary">
+                {svmDisclosure.priorityFeeNote}
+              </p>
+            </>
+          ) : (
+            <DisclosureRow
+              label="Rate at settlement"
+              value={
+                isQuoteLoading
+                  ? "—"
+                  : quoteUnavailable
+                    ? "Unavailable"
+                    : "The lot price in the settlement asset"
+              }
+              valueClassName="text-xs text-text-secondary"
+            />
+          )}
           <p className="font-sans text-xs text-text-tertiary">
-            Seller receives is after the platform fee (and any agent share)
-            snapshotted when the sale opened.
+            {sellerReceivesNote}
           </p>
         </div>
 
@@ -448,9 +599,9 @@ export function ListingBuyPanel({
             Insufficient {assetMeta.symbol ?? assetMeta.nativeSymbol} balance.
           </p>
         )}
-        {(txError ?? error) && (
+        {(txError ?? svmPlanError ?? error) && (
           <p className="text-sm text-status-error" role="alert">
-            {txError ?? error}
+            {txError ?? svmPlanError ?? error}
           </p>
         )}
         {syncLagged && (

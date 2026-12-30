@@ -13,7 +13,8 @@ import {
 
 /**
  * Per-request bound for product Solana JSON-RPC reads (getLatestBlockhash,
- * getBlockHeight, getMultipleAccounts, getAccountInfo, getSignatureStatuses,
+ * getBlockHeight, getMultipleAccounts, getAccountInfo, getBalance,
+ * getMinimumBalanceForRentExemption, getFeeForMessage, getSignatureStatuses,
  * getTransaction).
  *
  * Bound rule: max(3_000, ceil_to_second(max(10 × p95, 3 × max))).
@@ -627,4 +628,160 @@ export async function fetchSvmTransactionStructuredPayloads(args: {
     followedPrograms: followedProgramsFromStack(args.stack),
   });
   return parsed.payloads;
+}
+
+export type FetchSvmLamportsCause = "rpc_unavailable" | "malformed_response";
+
+export type FetchSvmLamportsResult =
+  | { ok: true; lamports: bigint }
+  | { ok: false; cause: FetchSvmLamportsCause; detail: string };
+
+/** Product `getBalance` — lamports of one account. Missing account is 0. */
+export async function fetchProductSvmBalance(
+  account: string,
+): Promise<FetchSvmLamportsResult> {
+  const rpcUrl = productSvmRpcUrl();
+  if (!rpcUrl) {
+    return {
+      ok: false,
+      cause: "rpc_unavailable",
+      detail: productSvmRpcUrlRefusalCopy(),
+    };
+  }
+  try {
+    const result = await postSolanaJsonRpc<{ value?: unknown }>(
+      rpcUrl,
+      "getBalance",
+      [account, { commitment: "confirmed" }],
+      SVM_PRODUCT_RPC_TIMEOUT_MS,
+    );
+    const raw = result?.value;
+    if (typeof raw !== "number" && typeof raw !== "string" && typeof raw !== "bigint") {
+      return {
+        ok: false,
+        cause: "malformed_response",
+        detail: "getBalance returned no value",
+      };
+    }
+    return { ok: true, lamports: BigInt(raw) };
+  } catch (err) {
+    return {
+      ok: false,
+      cause: "rpc_unavailable",
+      detail: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export type FetchSvmRentCause = "rpc_unavailable" | "malformed_response";
+
+export type FetchSvmRentResult =
+  | { ok: true; lamports: bigint }
+  | { ok: false; cause: FetchSvmRentCause; detail: string };
+
+/** Product `getMinimumBalanceForRentExemption` for a given account space. */
+export async function fetchProductSvmRentExemption(
+  space: number,
+): Promise<FetchSvmRentResult> {
+  const rpcUrl = productSvmRpcUrl();
+  if (!rpcUrl) {
+    return {
+      ok: false,
+      cause: "rpc_unavailable",
+      detail: productSvmRpcUrlRefusalCopy(),
+    };
+  }
+  if (!Number.isInteger(space) || space < 0) {
+    return {
+      ok: false,
+      cause: "malformed_response",
+      detail: "rent space must be a non-negative integer",
+    };
+  }
+  try {
+    const result = await postSolanaJsonRpc<unknown>(
+      rpcUrl,
+      "getMinimumBalanceForRentExemption",
+      [space],
+      SVM_PRODUCT_RPC_TIMEOUT_MS,
+    );
+    if (
+      typeof result !== "number" &&
+      typeof result !== "string" &&
+      typeof result !== "bigint"
+    ) {
+      return {
+        ok: false,
+        cause: "malformed_response",
+        detail: "getMinimumBalanceForRentExemption returned no lamports",
+      };
+    }
+    return { ok: true, lamports: BigInt(result) };
+  } catch (err) {
+    return {
+      ok: false,
+      cause: "rpc_unavailable",
+      detail: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export type FetchSvmFeeCause = "rpc_unavailable" | "malformed_response";
+
+export type FetchSvmFeeResult =
+  | { ok: true; lamports: bigint }
+  | { ok: false; cause: FetchSvmFeeCause; detail: string };
+
+/**
+ * Product `getFeeForMessage`. `messageBase64` is the compiled message bytes,
+ * base64-encoded — never a constant fee.
+ */
+export async function fetchProductSvmFeeForMessage(
+  messageBase64: string,
+): Promise<FetchSvmFeeResult> {
+  const rpcUrl = productSvmRpcUrl();
+  if (!rpcUrl) {
+    return {
+      ok: false,
+      cause: "rpc_unavailable",
+      detail: productSvmRpcUrlRefusalCopy(),
+    };
+  }
+  if (messageBase64.trim().length === 0) {
+    return {
+      ok: false,
+      cause: "malformed_response",
+      detail: "fee message is empty",
+    };
+  }
+  try {
+    const result = await postSolanaJsonRpc<{ value?: unknown }>(
+      rpcUrl,
+      "getFeeForMessage",
+      [messageBase64, { commitment: "confirmed" }],
+      SVM_PRODUCT_RPC_TIMEOUT_MS,
+    );
+    const raw = result?.value;
+    if (raw == null) {
+      return {
+        ok: false,
+        cause: "malformed_response",
+        detail: "getFeeForMessage returned no fee",
+      };
+    }
+    if (typeof raw !== "number" && typeof raw !== "string" && typeof raw !== "bigint") {
+      return {
+        ok: false,
+        cause: "malformed_response",
+        detail: "getFeeForMessage returned a non-numeric fee",
+      };
+    }
+    return { ok: true, lamports: BigInt(raw) };
+  } catch (err) {
+    return {
+      ok: false,
+      cause: "rpc_unavailable",
+      detail: err instanceof Error ? err.message : String(err),
+    };
+  }
 }

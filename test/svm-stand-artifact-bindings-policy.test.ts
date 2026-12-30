@@ -38,6 +38,7 @@ const LIVE_PROOF_EXPORTS = [
   "runLiveMoneyPayoutProof",
   "runLiveConsignmentAutomaton",
   "runLiveFixedPrice",
+  "runLiveProductFixedPrice",
   "runLiveAscending",
 ] as const;
 

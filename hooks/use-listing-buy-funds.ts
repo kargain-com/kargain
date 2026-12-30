@@ -6,6 +6,7 @@
  */
 
 import { useActiveAccount, connectedAddress } from "@/hooks/use-active-account";
+import { useQuery } from "@tanstack/react-query";
 import { erc20Abi } from "viem";
 import { useBalance, useReadContract } from "wagmi";
 
@@ -13,10 +14,11 @@ import { commerceModeEvmAddress } from "@/lib/commerce/mode";
 import { isEvmHexAddress } from "@/lib/passport/passport-owner";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
+import { fetchProductSvmBalance } from "@/lib/web3/svm-rpc";
 
 export function useListingBuyFunds(input: {
   chainId: number;
-  asset: `0x${string}` | undefined;
+  asset: string | undefined;
   isNative: boolean;
 }): {
   allowance: bigint | undefined;
@@ -28,35 +30,59 @@ export function useListingBuyFunds(input: {
   const { chainId, asset, isNative } = input;
   const { account } = useActiveAccount();
   const connected = connectedAddress(account);
-  const address =
+  const evmAddress =
     connected != null && isEvmHexAddress(connected) ? connected : undefined;
+  const address = evmAddress;
+  const evmAsset = asset != null && isEvmHexAddress(asset) ? asset : undefined;
   const market = commerceModeEvmAddress("fixedPrice", chainId);
   const wagmi = evmWagmiChain(chainId);
   const wc = wagmiWriteUnionId(wagmi);
+  const svmNativeEnabled = Boolean(
+    connected != null && isNative && wc == null && !isEvmHexAddress(connected),
+  );
+  const svmBalance = useQuery({
+    queryKey: ["svm-native-balance", chainId, connected ?? ""],
+    queryFn: async () => {
+      if (connected == null) return undefined;
+      const result = await fetchProductSvmBalance(connected);
+      if (!result.ok) return undefined;
+      return result.lamports;
+    },
+    enabled: svmNativeEnabled,
+  });
 
   const {
     data: allowance,
     isLoading: isAllowanceLoading,
     refetch: refetchAllowance,
   } = useReadContract({
-    address: asset,
+    address: evmAsset,
     abi: erc20Abi,
     functionName: "allowance",
     args: address && market ? [address, market] : undefined,
     chainId: wc,
     query: {
-      enabled: Boolean(asset && !isNative && address && market && wc != null),
+      enabled: Boolean(
+        asset &&
+          isEvmHexAddress(asset) &&
+          !isNative &&
+          address &&
+          market &&
+          wc != null,
+      ),
     },
   });
 
   const { data: erc20Balance } = useReadContract({
-    address: asset,
+    address: evmAsset,
     abi: erc20Abi,
     functionName: "balanceOf",
     args: address ? [address] : undefined,
     chainId: wc,
     query: {
-      enabled: Boolean(asset && !isNative && address && wc != null),
+      enabled: Boolean(
+        asset && isEvmHexAddress(asset) && !isNative && address && wc != null,
+      ),
     },
   });
 
@@ -66,11 +92,14 @@ export function useListingBuyFunds(input: {
     query: { enabled: Boolean(address && isNative && wc != null) },
   });
 
+  const svmNative =
+    svmBalance.data != null ? { value: svmBalance.data } : undefined;
+
   return {
     allowance,
     isAllowanceLoading,
     refetchAllowance,
     erc20Balance,
-    nativeBalance,
+    nativeBalance: nativeBalance ?? svmNative,
   };
 }

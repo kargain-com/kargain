@@ -91,7 +91,7 @@ type Props = {
   disputeOpenedAt: string;
   vinCheck: VinCheck;
   listingActive?: boolean;
-  listingSeller?: `0x${string}`;
+  listingSeller?: string;
   tokenUri: string;
   currentMetadata: PassportMetadata | null;
   uriHistory: PonderUriHistoryEntry[];

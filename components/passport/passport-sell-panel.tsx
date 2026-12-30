@@ -265,7 +265,7 @@ export function PassportSellPanel({
       <p className="font-sans text-sm text-text-secondary">{SELL_DESCRIPTION}</p>
 
       {fixedPricePaused === true || ascendingPaused === true ? (
-        <CommercePausedNotice />
+        <CommercePausedNotice chainId={chainId} />
       ) : null}
 
       {surface.showFixedPriceOpen && fixedPricePaused !== true ? (

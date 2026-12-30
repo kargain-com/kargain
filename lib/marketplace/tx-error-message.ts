@@ -193,6 +193,11 @@ export const REVERT_COPY: Readonly<Record<string, string>> = {
   PassportNotVerified:
     "Auction sales require a verified passport. Verify first, then open the auction.",
   NotOffered: "This lot is not open for bidding or withdrawal.",
+  BuyRetired: "This purchase path is retired. Refresh and try again.",
+  WrongSettlementAsset:
+    "The settlement asset does not match this lot. Refresh and try again.",
+  PurchaseLimitExceeded:
+    "The asking price is above the amount shown. Refresh and try again.",
   NotDirectConsignment:
     "Only a direct (unagented) seller can withdraw immediately — use recall when an agent is appointed.",
   BelowFloor:

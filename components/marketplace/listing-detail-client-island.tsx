@@ -147,25 +147,20 @@ export function ListingDetailClientIsland({
   })();
 
   const isSeller = Boolean(
-    listingActive &&
-    address &&
-    listingSeller &&
-    address.toLowerCase() === listingSeller.toLowerCase(),
+    listingActive && isOnChainNftOwner(address, listingSeller, chainId),
   );
 
-  const agentAddress = chainAgent ?? (listing?.agent as `0x${string}` | undefined);
+  const agentAddress = chainAgent ?? listing?.agent;
   const listingHasAgent = hasListingAgent(agentAddress);
 
   const isAgent = Boolean(
-    address &&
-      listingHasAgent &&
-      address.toLowerCase() === agentAddress!.toLowerCase(),
+    listingHasAgent && isOnChainNftOwner(address, agentAddress, chainId),
   );
 
   const isOwner = isOnChainNftOwner(address, effectiveOwner, chainId);
 
   useEffect(() => {
-    if (!listingSeller) return;
+    if (!listingSeller || !isEvmHexAddress(listingSeller)) return;
     const seller = listingSeller;
     let cancelled = false;
     void attestedPubkeyForAddress(seller, { pool: getNostrPool() }).then((pubkey) => {
@@ -280,7 +275,11 @@ export function ListingDetailClientIsland({
         </div>
       )}
 
-      {!locationBlocksWrites && listingActive && hasDirectPayment && listingSeller && (
+      {!locationBlocksWrites &&
+        listingActive &&
+        hasDirectPayment &&
+        listingSeller &&
+        isEvmHexAddress(listingSeller) && (
         <ListingMakeOfferButton
           tokenId={tokenId}
           sellerAddress={listingSeller}
@@ -289,7 +288,7 @@ export function ListingDetailClientIsland({
         />
       )}
 
-      {listingActive && listingHasAgent && agentAddress && (
+      {listingActive && listingHasAgent && agentAddress && isEvmHexAddress(agentAddress) && (
         <ListingAgentBuyerAttribution
           agentAddress={agentAddress}
           chainId={chainId}

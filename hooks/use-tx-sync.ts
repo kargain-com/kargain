@@ -172,6 +172,8 @@ export function useTxSync(chainId: number) {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["readContract"] }),
       queryClient.invalidateQueries({ queryKey: ["readContracts"] }),
+      queryClient.invalidateQueries({ queryKey: ["svm-keyed-reads"] }),
+      queryClient.invalidateQueries({ queryKey: ["svm-native-balance"] }),
       invalidateIndexerQueries(queryClient),
     ]);
     router.refresh();

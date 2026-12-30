@@ -258,7 +258,7 @@ export function AgentCreateAuctionPanel({
 
   return (
     <div className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
-      {modePaused === true ? <CommercePausedNotice mode="ascending" /> : null}
+      {modePaused === true ? <CommercePausedNotice mode="ascending" chainId={chainId} /> : null}
 
       <div>
         <p className="font-sans text-xs font-medium uppercase tracking-[0.12em] text-text-tertiary">

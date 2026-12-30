@@ -50,6 +50,7 @@ import {
   probeValidator as probeFixedPriceValidator,
   runLiveFixedPrice,
 } from "../svm/stand/live-fixed-price.ts";
+import { runLiveProductFixedPrice } from "../svm/stand/live-product-fixed-price.ts";
 import {
   probeValidator as probeAscendingValidator,
   runLiveAscending,
@@ -465,6 +466,39 @@ describe("svm-stand live Core CPI round trip", () => {
       }
       console.warn(
         `\n[svm-stand] fixed-price PASS native / fiat gates+fresh / agented D-27 / external / pause / soft-revoke / admit / delivery / TransferFee / May LeaveChain / Revoke+delegate / corrects unbound·rebind·frozen·registry·retired / ixBudget\n`,
+      );
+
+      const productFp = await runLiveProductFixedPrice();
+      assertStandArtifactBindings(productFp.artifacts);
+      assert.equal(
+        productFp.artifacts.programs.kar_fixed_price.sha256,
+        result.artifacts.programs.kar_fixed_price.sha256,
+      );
+      assert.ok(productFp.withdraw.computeUnits > 0n);
+      assert.ok(productFp.buy.computeUnits > 0n);
+      assert.ok(productFp.secondBuy.computeUnits > 0n);
+      assert.equal(productFp.buy.buyerDelta, productFp.buy.disclosureTotal);
+      assert.equal(productFp.secondBuy.escrowRent, 0n);
+      assert.ok(productFp.secondBuy.escrowLamportsBefore > 0n);
+      assert.equal(productFp.closedBuy.phase, 3);
+      assert.equal(productFp.raisedAfterSign.custom, 147);
+      const buyProjected =
+        Number(productFp.buy.computeUnits) + 42 * 1500;
+      const withdrawProjected =
+        Number(productFp.withdraw.computeUnits) + 25 * 1500;
+      assert.ok(
+        buyProjected <= 200_000,
+        `BuyWithLimit CU ${productFp.buy.computeUnits} + 42×1500 exceeds 200000`,
+      );
+      assert.ok(
+        withdrawProjected <= 200_000,
+        `OwnerWithdraw CU ${productFp.withdraw.computeUnits} + 25×1500 exceeds 200000`,
+      );
+      console.warn(
+        `\n[svm-stand] product fixed-price PASS withdraw CU=${productFp.withdraw.computeUnits} bytes=${productFp.withdraw.bytes}` +
+          ` buy CU=${productFp.buy.computeUnits} bytes=${productFp.buy.bytes}` +
+          ` second-buy CU=${productFp.secondBuy.computeUnits} bytes=${productFp.secondBuy.bytes}` +
+          ` buyerDelta=${productFp.buy.buyerDelta}\n`,
       );
 
       const ascReady = await probeAscendingValidator("http://127.0.0.1:8899");

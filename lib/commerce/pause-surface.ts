@@ -4,6 +4,7 @@ import {
   commerceModeLabel,
   type CommerceMode,
 } from "@/lib/commerce/mode";
+import { commercialActive } from "@/lib/web3/commercial-active";
 
 export type GuardianPauseRole = "guardian" | "owner" | "other" | "disconnected";
 
@@ -74,6 +75,14 @@ export function formatPauseBlockedClause(mode: CommerceMode): string {
   return `${head}, and ${actions[actions.length - 1]}`;
 }
 
+function pauseUnpauseClause(chainId?: number): string {
+  const stack = chainId != null ? commercialActive(chainId) : null;
+  if (stack?.vm === "svm") {
+    return "until the owner unpauses";
+  }
+  return "until the timelock owner unpauses";
+}
+
 export type PauseConfirmCopy = {
   title: string;
   body: string;
@@ -101,13 +110,21 @@ export function pauseConfirmCopy(input: {
 export const COMMERCE_PAUSED_ANNOUNCEMENT =
   "This mode is paused. Opening, bidding, and buying are unavailable until the timelock owner unpauses. Settlement, claims, and challenges are unaffected.";
 
+export function commercePausedAnnouncement(chainId?: number): string {
+  return `This mode is paused. Opening, bidding, and buying are unavailable ${pauseUnpauseClause(chainId)}. Settlement, claims, and challenges are unaffected.`;
+}
+
 /** Shorter panel line when the surface is buy-only or bid-only. */
-export function commercePausedAnnouncementForMode(mode: CommerceMode): string {
+export function commercePausedAnnouncementForMode(
+  mode: CommerceMode,
+  chainId?: number,
+): string {
+  const until = pauseUnpauseClause(chainId);
   switch (mode) {
     case "fixedPrice":
-      return "This mode is paused. Opening and buying are unavailable until the timelock owner unpauses. Settlement, claims, and challenges are unaffected.";
+      return `This mode is paused. Opening and buying are unavailable ${until}. Settlement, claims, and challenges are unaffected.`;
     case "ascending":
-      return "This mode is paused. Opening and bidding are unavailable until the timelock owner unpauses. Settlement, claims, and challenges are unaffected.";
+      return `This mode is paused. Opening and bidding are unavailable ${until}. Settlement, claims, and challenges are unaffected.`;
     default: {
       const _exhaustive: never = mode;
       return _exhaustive;
