@@ -37,7 +37,7 @@ type SvmOkPlan = Extract<PassportCommerceReadPlan, { ok: true; vm: "svm" }>;
 function success(data: Uint8Array): KeyedEntry {
   return {
     status: "success",
-    result: { data, owner: "11111111111111111111111111111111" },
+    result: { data, owner: "11111111111111111111111111111111" , lamports: 0n },
   };
 }
 

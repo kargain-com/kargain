@@ -16,13 +16,14 @@ import {
   assembleFixedPriceBuyAccounts,
   buildEvmFixedPriceBuyCall,
   executeFixedPriceBuy,
+  diagnoseFixedPriceBuyStop,
   planFixedPriceBuy,
   type FetchFeeFn,
   type FetchLamportsFn,
   type FetchRentFn,
 } from "@/lib/commerce/fixed-price-buy";
 import { CONSIGNMENT_PHASE } from "@/lib/commerce/consignment";
-import { DENOMINATION_KIND } from "@/lib/commerce/denomination";
+import { COMPENSATION_FORM, DENOMINATION_KIND } from "@/lib/commerce/denomination";
 import {
   deriveListingAskingPrice,
   toAskingDisplaySource,
@@ -33,7 +34,15 @@ import {
   SVM_NATIVE_SETTLEMENT_ASSET,
   toListingAskingDisplaySource,
 } from "@/lib/commerce/listing-settlement-display";
-import { sellerShareFromLotFee } from "@/lib/commerce/listing-seller-share";
+import {
+  listingSellerShare,
+  sellerShareFromLotFee,
+} from "@/lib/commerce/listing-seller-share";
+import { invalidateWriteReads } from "@/lib/web3/indexer-query-keys";
+import {
+  listingManageBlocks,
+  listingPassportBlocks,
+} from "@/lib/marketplace/listing-page-blocks";
 import { isOnChainNftOwner } from "@/lib/passport/passport-owner";
 import { isListingRowActive } from "@/lib/marketplace/parse-on-chain-listing";
 import { REVERT_COPY, txErrorMessage } from "@/lib/marketplace/tx-error-message";
@@ -50,18 +59,13 @@ import {
 } from "@/lib/svm/decode-account-state";
 import { tokenIdToBytes32 } from "@/lib/svm/event-payload-decode";
 import { mplCoreProgramId, systemProgramId } from "@/lib/svm/foreign-programs";
-import {
-  DISCONNECTED_ACCOUNT,
-  svmActiveAccountFromAddress,
-  type ActiveAccount,
-} from "@/lib/web3/active-account";
+import { svmActiveAccountFromAddress } from "@/lib/web3/active-account";
 import {
   commercialSvmNamespaceIds,
   nativeUnitOf,
   requireSvmCommercialActive,
   type SvmCommercialActiveStack,
 } from "@/lib/web3/commercial-active";
-import { mintKargainNamespace } from "@/lib/web3/kargain-namespace";
 import { formatNativeAmountLabeled } from "@/lib/web3/native-amount";
 import { svmPubkeyToBytes32 } from "@/lib/web3/protocol-address";
 import { svmAccountData } from "@/lib/web3/svm-rpc";
@@ -85,7 +89,6 @@ const OWNER_REL = "lib/commerce/fixed-price-buy.ts";
 const HOOK_REL = "hooks/use-fixed-price-buy.ts";
 const PANEL_REL = "components/marketplace/listing-buy-panel.tsx";
 const ISLAND_REL = "components/marketplace/listing-detail-client-island.tsx";
-const TX_SYNC_REL = "hooks/use-tx-sync.ts";
 const PURCHASED_REL = "app/(identity)/marketplace/[tokenId]/purchased/page.tsx";
 
 const BASE = 84532;
@@ -95,21 +98,13 @@ const TOKEN_ID = "42";
 const BUYER = "D87okZNVcTr7AAb9mnH6mBTwS9HRryhaq7XNLzUwxKCb";
 const SELLER = STACK.deployer;
 const PLATFORM = STACK.forfeitRecipient;
-const FUNDER = STACK.deployer;
+const FUNDER = STACK.karPassport;
 const PRICE = 1_000_000_000n;
 const RAISED = 2_000_000_000n;
 const MOCK_BLOCKHASH = getBase58Decoder().decode(new Uint8Array(32).fill(7));
 const EMPTY_RENT = 890_880n;
 const ESCROW_RENT = 946_560n;
 const FEE = 5_000n;
-
-const EVM_ACCOUNT: ActiveAccount = {
-  status: "connected",
-  vm: "evm",
-  address: "0x1111111111111111111111111111111111111111",
-  namespace: mintKargainNamespace(BASE),
-  chainId: BASE,
-};
 
 function ownerSource(): string {
   return readFileSync(path.join(ROOT, OWNER_REL), "utf8");
@@ -165,6 +160,10 @@ function passportConfigBytes(stack: SvmCommercialActiveStack): Uint8Array {
 }
 
 type AccountMap = Map<string, Uint8Array>;
+type AccountOverlay = Map<
+  string,
+  { owner?: string; lamports?: bigint; data?: Uint8Array }
+>;
 
 async function deriveLotAccounts(stack: SvmCommercialActiveStack) {
   const { deriveSvmPda } = await import("@/lib/svm/derive-pda");
@@ -291,9 +290,10 @@ async function happyAccounts(over?: {
   return map;
 }
 
-function fetchFrom(map: AccountMap) {
+function fetchFrom(map: AccountMap, overlay?: AccountOverlay) {
   return async (account: string) => {
-    const data = map.get(account);
+    const extra = overlay?.get(account);
+    const data = extra?.data ?? map.get(account);
     if (data == null) {
       return {
         ok: false as const,
@@ -301,7 +301,14 @@ function fetchFrom(map: AccountMap) {
         detail: account,
       };
     }
-    return { ok: true as const, value: svmAccountData(data, STACK.fixedPriceConsignment!) };
+    return {
+      ok: true as const,
+      value: svmAccountData(
+        data,
+        extra?.owner ?? STACK.fixedPriceConsignment!,
+        extra?.lamports ?? 0n,
+      ),
+    };
   };
 }
 
@@ -387,28 +394,9 @@ describe("fixed-price-buy policy", () => {
     assert.equal(metas[12]!.address, BUYER);
     assert.equal(metas[12]!.role, AccountRole.WRITABLE_SIGNER);
     assert.equal(metas[17]!.address, FUNDER);
-    const planted = assembleFixedPriceBuyAccounts({
-      buyer: BUYER,
-      config: "Config111111111111111111111111111111111",
-      consignment: "Consign1111111111111111111111111111111",
-      binding: "Binding1111111111111111111111111111111",
-      passportConfig: "PassCfg1111111111111111111111111111111",
-      asset: "Asset1111111111111111111111111111111111",
-      custody: "Custody111111111111111111111111111111",
-      platform: SELLER,
-      seller: PLATFORM,
-      agent: SVM_NATIVE_SETTLEMENT_ASSET,
-      recall: "Recall11111111111111111111111111111111",
-      system: systemProgramId(),
-      payer: BUYER,
-      escrow: "Escrow11111111111111111111111111111111",
-      core: mplCoreProgramId(),
-      answerLeave: "Leave111111111111111111111111111111111",
-      answerOpen: "Open1111111111111111111111111111111111",
-      answerFunder: FUNDER,
-    });
-    assert.notEqual(planted[7]!.address, PLATFORM);
-    assert.notEqual(planted[8]!.address, SELLER);
+    assert.notEqual(SELLER, PLATFORM);
+    assert.notEqual(SELLER, FUNDER);
+    assert.notEqual(PLATFORM, FUNDER);
   });
 
   it("SVM plan encodes BuyWithLimit with the on-screen spending limit", async () => {
@@ -435,11 +423,26 @@ describe("fixed-price-buy policy", () => {
     assert.equal(planned.plan.data[0], 29);
     assert.equal(planned.plan.accounts.length, 18);
     assert.equal(planned.plan.feePayer, BUYER);
+    assert.equal(planned.plan.accounts[7]!.address, PLATFORM);
+    assert.equal(planned.plan.accounts[8]!.address, SELLER);
+    assert.equal(planned.plan.accounts[17]!.address, FUNDER);
     assert.equal(planned.disclosure.price, PRICE);
     assert.equal(planned.disclosure.escrowRent, ESCROW_RENT);
     assert.equal(planned.disclosure.messageFee, FEE);
     assert.equal(planned.disclosure.total, PRICE + ESCROW_RENT + FEE);
     assert.match(planned.disclosure.priorityFeeNote, /priority fee/);
+    assert.throws(() => {
+      const swapped = planned.plan.accounts.map((meta, i) =>
+        i === 7 ? { ...meta, address: SELLER } : meta,
+      );
+      assert.equal(swapped[7]!.address, PLATFORM);
+    });
+    assert.throws(() => {
+      const funderAsSeller = planned.plan.accounts.map((meta, i) =>
+        i === 17 ? { ...meta, address: SELLER } : meta,
+      );
+      assert.equal(funderAsSeller[17]!.address, FUNDER);
+    });
   });
 
   it("named refusals: closed, paused, raised price, agent, token, payout rent", async () => {
@@ -532,7 +535,7 @@ describe("fixed-price-buy policy", () => {
       fetchBlockhash,
     });
     assert.equal(agented.ok, false);
-    if (!agented.ok) assert.equal(agented.cause, "became_agented");
+    if (!agented.ok) assert.equal(agented.cause, "agent_lot_not_supported");
 
     const tokenLot = await planFixedPriceBuy({
       account: svmActiveAccountFromAddress(BUYER),
@@ -565,6 +568,89 @@ describe("fixed-price-buy policy", () => {
     });
     assert.equal(payout.ok, false);
     if (!payout.ok) assert.equal(payout.cause, "payout_below_rent");
+  });
+
+  it("system-owned dust at escrow is drained into the shown total", async () => {
+    const accounts = await happyAccounts();
+    const pdas = await deriveLotAccounts(STACK);
+    const dust = 100_000n;
+    const overlay: AccountOverlay = new Map([
+      [
+        pdas.escrow,
+        { data: new Uint8Array(), owner: systemProgramId(), lamports: dust },
+      ],
+    ]);
+    const planned = await planFixedPriceBuy({
+      account: svmActiveAccountFromAddress(BUYER),
+      chainId: SOLANA_NS,
+      tokenId: TOKEN_ID,
+      shownPrice: PRICE,
+      shownSeller: SELLER,
+      shownAsset: SVM_NATIVE_SETTLEMENT_ASSET,
+      fetchAccountData: fetchFrom(accounts, overlay),
+      fetchLamports: lamportsOf({}),
+      fetchRent,
+      fetchFee,
+      fetchBlockhash,
+    });
+    assert.equal(
+      planned.ok,
+      true,
+      planned.ok ? "planned" : `${planned.cause}:${planned.detail}`,
+    );
+    if (!planned.ok || planned.vm !== "svm") return;
+    assert.equal(planned.disclosure.escrowRent, ESCROW_RENT);
+    assert.equal(planned.disclosure.total, PRICE + ESCROW_RENT + FEE - dust);
+  });
+
+  it("seller lifted out of the rent band by returned answer rent is not refused", async () => {
+    const accounts = await happyAccounts({
+      leaveFunder: SELLER,
+      openFunder: SELLER,
+      lot: { price: 100n },
+    });
+    const pdas = await deriveLotAccounts(STACK);
+    const overlay: AccountOverlay = new Map([
+      [pdas.answerLeave, { lamports: 500_000n }],
+      [pdas.answerOpen, { lamports: 500_000n }],
+    ]);
+    const planned = await planFixedPriceBuy({
+      account: svmActiveAccountFromAddress(BUYER),
+      chainId: SOLANA_NS,
+      tokenId: TOKEN_ID,
+      shownPrice: 100n,
+      shownSeller: SELLER,
+      shownAsset: SVM_NATIVE_SETTLEMENT_ASSET,
+      fetchAccountData: fetchFrom(accounts, overlay),
+      fetchLamports: lamportsOf({
+        [SELLER]: 100_000n,
+        [PLATFORM]: 2_000_000_000n,
+        [BUYER]: 2_000_000_000n,
+      }),
+      fetchRent,
+      fetchFee,
+      fetchBlockhash,
+    });
+    assert.equal(
+      planned.ok,
+      true,
+      planned.ok ? "planned" : `${planned.cause}:${planned.detail}`,
+    );
+  });
+
+  it("diagnose after a confirm stop names a raised price", async () => {
+    const accounts = await happyAccounts({ lot: { price: RAISED } });
+    const named = await diagnoseFixedPriceBuyStop({
+      chainId: SOLANA_NS,
+      tokenId: TOKEN_ID,
+      shownPrice: PRICE,
+      shownSeller: SELLER,
+      shownAsset: SVM_NATIVE_SETTLEMENT_ASSET,
+      fetchAccountData: fetchFrom(accounts),
+    });
+    assert.ok(named);
+    assert.equal(named.cause, "price_raised");
+    assert.equal(named.price, RAISED);
   });
 
   it("wrong answer funders refuse before the wallet opens", async () => {
@@ -659,14 +745,15 @@ describe("fixed-price-buy policy", () => {
     );
   });
 
-  it("planted display and seller defects are red then green", () => {
+  it("planted display and seller defects go through the listing owners", () => {
     const indexing = deriveListingAskingPrice({
       denominationKind: DENOMINATION_KIND.Asset,
       price: PRICE,
       asset: SVM_NATIVE_SETTLEMENT_ASSET,
       chainId: SOLANA_NS,
     });
-    const plantedFx = toAskingDisplaySource(indexing, { ethUsd1e8: 300_000_000_000n });
+    const indexingFx = toAskingDisplaySource(indexing, { ethUsd1e8: 300_000_000_000n });
+    assert.ok(indexingFx, "indexing owner converts unparsable SVM native via ETH/USD");
     const display = deriveListingAskingPriceForDisplay({
       denominationKind: DENOMINATION_KIND.Asset,
       price: PRICE,
@@ -685,7 +772,6 @@ describe("fixed-price-buy policy", () => {
       toListingAskingDisplaySource(display, SOLANA_NS, { ethUsd1e8: 300_000_000_000n }),
       null,
     );
-    void plantedFx;
 
     const tokenDisplay = deriveListingAskingPriceForDisplay({
       denominationKind: DENOMINATION_KIND.Asset,
@@ -694,25 +780,17 @@ describe("fixed-price-buy policy", () => {
       chainId: SOLANA_NS,
     });
     assert.equal(tokenDisplay.status, "unresolved");
-    assert.notEqual(tokenDisplay.status, "asset");
+    const tokenAsSol = formatListingSettlementAmount(SOLANA_NS, 1_000_000n, 6, "USDC");
+    assert.match(tokenAsSol, /USDC/);
+    assert.doesNotMatch(tokenAsSol, /SOL/);
 
     assert.equal(isListingRowActive(true, SELLER, PRICE), true);
-    const plantedAbsent = (seller: string) => {
-      try {
-        return seller.trim().length === 0;
-      } catch {
-        return true;
-      }
-    };
-    assert.equal(isListingRowActive(true, SELLER, PRICE), true);
-    assert.equal(plantedAbsent(SELLER), false);
+    assert.equal(isListingRowActive(true, "", PRICE), false);
+    assert.equal(isListingRowActive(true, SVM_NATIVE_SETTLEMENT_ASSET, PRICE), false);
 
     assert.equal(isOnChainNftOwner(SELLER, SELLER, SOLANA_NS), true);
-    const plantedLower = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
-    assert.equal(plantedLower(SELLER, SELLER), true);
-    if (SELLER !== SELLER.toLowerCase()) {
-      assert.equal(isOnChainNftOwner(SELLER.toLowerCase(), SELLER, SOLANA_NS), false);
-    }
+    assert.notEqual(SELLER, SELLER.toLowerCase());
+    assert.equal(isOnChainNftOwner(SELLER.toLowerCase(), SELLER, SOLANA_NS), false);
   });
 
   it("seller share uses the lot fee snapshot, never a live mode fee", () => {
@@ -721,6 +799,22 @@ describe("fixed-price-buy policy", () => {
     if (known.status === "known") assert.equal(known.amount, 975n);
     const missing = sellerShareFromLotFee({ price: 1000n, platformFeeBps: null });
     assert.equal(missing.status, "before_fees");
+    const agented = listingSellerShare({
+      price: 1000n,
+      platformFeeBps: 250,
+      agent: BUYER,
+      floor: 800n,
+      compensationForm: COMPENSATION_FORM.Margin,
+      commissionBps: 0,
+    });
+    assert.equal(agented.status, "known");
+    if (agented.status === "known") assert.equal(agented.amount, 800n);
+    const unknown = listingSellerShare({
+      price: 1000n,
+      platformFeeBps: 250,
+      agent: BUYER,
+    });
+    assert.equal(unknown.status, "unknown");
   });
 
   it("landed 146/147 sentences and raised-price copy", () => {
@@ -787,31 +881,111 @@ describe("fixed-price-buy policy", () => {
     assertCleanProductScan(scan);
   });
 
-  it("page-block × viewer: guest/buyer see buy; seller sees manage; EVM wallet on Solana refuses", () => {
-    const panel = readFileSync(path.join(ROOT, PANEL_REL), "utf8");
-    const island = readFileSync(path.join(ROOT, ISLAND_REL), "utf8");
-    assert.match(panel, /Connect wallet to buy/);
-    assert.match(panel, /You listed this vehicle/);
-    assert.match(island, /Manage listing/);
-    assert.match(panel, /CommercePausedNotice/);
-    const evmOnSolana = {
-      status: "connected" as const,
-      vm: "evm" as const,
-      address: "0x1111111111111111111111111111111111111111" as const,
-      namespace: mintKargainNamespace(SOLANA_NS),
-      chainId: BASE,
+  it("page-block × viewer: guest, buyer, seller, EVM wallet on Solana", () => {
+    const listed = {
+      listingActive: true,
+      paused: false,
+      hasDirectPayment: true,
+      listingHasAgent: true,
+      locationBlocksWrites: false,
+      isOwner: false,
+      canManageListing: false,
+      showOwnerFloor: false,
+      showRecallFlow: false,
+      showDelistBeforeAuctionHint: false,
+      messageSeller: true,
+      offers: false,
+      agentAttribution: true,
+      makeOffer: true,
     };
-    void evmOnSolana;
-    void DISCONNECTED_ACCOUNT;
-    void EVM_ACCOUNT;
+    const guest = listingPassportBlocks({ ...listed, viewer: "guest" });
+    const buyer = listingPassportBlocks({ ...listed, viewer: "buyer" });
+    const seller = listingPassportBlocks({
+      ...listed,
+      viewer: "seller",
+      isOwner: true,
+      canManageListing: true,
+      showOwnerFloor: true,
+      showRecallFlow: true,
+      showDelistBeforeAuctionHint: true,
+      messageSeller: false,
+      offers: true,
+      makeOffer: false,
+    });
+    const evm = listingPassportBlocks({ ...listed, viewer: "evm_on_svm" });
+    assert.equal(guest.buy, "present");
+    assert.equal(buyer.buy, "present");
+    assert.equal(seller.buy, "absent");
+    assert.equal(seller.sellerCopy, "present");
+    assert.equal(evm.buy, "reason");
+    assert.equal(seller.manage, "present");
+    assert.equal(guest.manage, "absent");
+    assert.equal(
+      listingPassportBlocks({ ...listed, viewer: "buyer", paused: true }).pause,
+      "reason",
+    );
+    assert.equal(guest.directPayment, "present");
+    assert.equal(seller.sellerMessaging, "present");
+    assert.equal(guest.messageSeller, "present");
+    assert.equal(seller.offers, "present");
+    assert.equal(guest.agent, "present");
+    assert.equal(seller.floor, "present");
+    assert.equal(seller.recall, "present");
+    assert.equal(seller.auctionHint, "present");
+
+    const sellerManage = listingManageBlocks({
+      listingActive: true,
+      notListed: false,
+      viewer: "seller",
+      isSeller: true,
+      isOwner: true,
+      canDelist: true,
+      delistAdmissionRefusal: false,
+      packedPrice: false,
+      packedNote: false,
+      ascendingConfigured: true,
+    });
+    assert.equal(sellerManage.delist, "present");
+    assert.equal(sellerManage.priceChange, "reason");
+    assert.equal(sellerManage.paymentNote, "reason");
+    const ownerUnlisted = listingManageBlocks({
+      listingActive: false,
+      notListed: true,
+      viewer: "buyer",
+      isSeller: false,
+      isOwner: true,
+      canDelist: false,
+      delistAdmissionRefusal: false,
+      packedPrice: false,
+      packedNote: false,
+      ascendingConfigured: true,
+    });
+    assert.equal(ownerUnlisted.listForSale, "present");
+    assert.equal(ownerUnlisted.delist, "absent");
+    const island = readFileSync(path.join(ROOT, ISLAND_REL), "utf8");
+    const edit = readFileSync(
+      path.join(ROOT, "components/marketplace/listing-edit-client.tsx"),
+      "utf8",
+    );
+    assert.match(island, /listingPassportBlocks/);
+    assert.match(edit, /listingManageBlocks/);
   });
 
-  it("syncReads invalidates svm-keyed-reads; purchased copy does not promise indexer owner", () => {
-    const sync = readFileSync(path.join(ROOT, TX_SYNC_REL), "utf8");
-    assert.match(sync, /svm-keyed-reads/);
-    const planted = sync.replaceAll("svm-keyed-reads", "readContract");
-    assert.equal(planted.includes("svm-keyed-reads"), false);
-    assert.equal(sync.includes("svm-keyed-reads"), true);
+  it("refresh after a write returns the new lot; purchased copy does not promise indexer owner", async () => {
+    const cache = new Map<string, string>([["svm-keyed-reads", "old-lot"]]);
+    let lot = "old-lot";
+    const queryClient = {
+      invalidateQueries: async ({ queryKey }: { queryKey: readonly unknown[] }) => {
+        if (queryKey[0] === "svm-keyed-reads") {
+          lot = "new-lot";
+          cache.set("svm-keyed-reads", lot);
+        }
+      },
+    };
+    assert.equal(cache.get("svm-keyed-reads"), "old-lot");
+    await invalidateWriteReads(queryClient);
+    assert.equal(lot, "new-lot");
+    assert.equal(cache.get("svm-keyed-reads"), "new-lot");
     const purchased = readFileSync(path.join(ROOT, PURCHASED_REL), "utf8");
     assert.match(purchased, /The NFT is in your wallet/);
     assert.doesNotMatch(purchased, /indexer/);

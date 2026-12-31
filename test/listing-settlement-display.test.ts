@@ -84,6 +84,12 @@ describe("listing settlement display", () => {
     assert.equal(isNativeSettlementAsset(SOLANA, SVM_NATIVE_SETTLEMENT_ASSET), true);
   });
 
+  it("formats a non-SOL SVM unit as that unit, never SOL", () => {
+    const formatted = formatListingSettlementAmount(SOLANA, 1_000_000n, 6, "USDC");
+    assert.match(formatted, /USDC/);
+    assert.doesNotMatch(formatted, /SOL/);
+  });
+
   it("EVM native still converts through ETH/USD", () => {
     const asking = deriveListingAskingPriceForDisplay({
       denominationKind: DENOMINATION_KIND.Asset,

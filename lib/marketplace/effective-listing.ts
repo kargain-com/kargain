@@ -2,7 +2,9 @@ import { zeroAddress } from "viem";
 
 import {
   DENOMINATION_KIND,
+  type CompensationForm,
   type DenominationKind,
+  parseCompensationForm,
   parseDenominationKind,
 } from "@/lib/commerce/denomination";
 import { normalizeListingFiatCurrency } from "@/lib/marketplace/price-normalize";
@@ -25,6 +27,11 @@ export type ActiveEffectiveListing = {
   fiatCurrency: number;
   /** Lot-snapshot platform fee when known; omitted when the chain cannot read it. */
   platformFeeBps?: number;
+  /** Listing agent when known. Native / zero means a direct lot. */
+  agent?: string;
+  floor?: bigint;
+  compensationForm?: CompensationForm;
+  commissionBps?: number;
 };
 
 type PonderListing = {
@@ -37,6 +44,7 @@ type PonderListing = {
   currencyCode?: string;
   fiatCurrency: number;
   platformFeeBps?: number;
+  agent?: string;
 };
 
 function activeChainListing(
@@ -83,6 +91,9 @@ function activePonderListing(
     ...(listing.platformFeeBps != null
       ? { platformFeeBps: listing.platformFeeBps }
       : {}),
+    ...(listing.agent != null && listing.agent.length > 0
+      ? { agent: listing.agent }
+      : {}),
   };
 }
 
@@ -121,6 +132,10 @@ export function activeListingFromSvmLot(
     currencyCode: lot.currencyCode,
     fiatCurrency: 0,
     platformFeeBps: lot.platformFeeBps,
+    agent: lot.agent,
+    floor: lot.floor,
+    compensationForm: parseCompensationForm(lot.form) ?? undefined,
+    commissionBps: lot.commissionBps,
   };
 }
 

@@ -1,23 +1,18 @@
 /**
  * Dual-VM fixed-price sale quote. EVM: quoteBuy + consignmentAssetOf.
- * SVM: lot price and settlement asset from the consignment account.
- * Native SOL quote equals the lot price.
+ * SVM checkout uses the listing lot price from the commerce-facts batch —
+ * this owner does not fetch the lot a second time.
  */
 
 import { commerceModeEvmAddress, resolveCommerceMode } from "@/lib/commerce/mode";
 import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
-import { decodeConsignmentRecord } from "@/lib/svm/decode-account-state";
-import { deriveSvmPda } from "@/lib/svm/derive-pda";
-import { tokenIdToBytes32 } from "@/lib/svm/event-payload-decode";
 import { commercialActive, type CommercialRegistry } from "@/lib/web3/commercial-active";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
 import type { KeyedContract, KeyedEntry } from "@/lib/web3/keyed-multicall";
-import { isSvmAccountData } from "@/lib/web3/svm-rpc";
 
 export const LISTING_QUOTE_KEY = "quoteBuy" as const;
 export const LISTING_QUOTE_ASSET_KEY = "consignmentAssetOf" as const;
-export const LISTING_QUOTE_SVM_LOT_KEY = "svm.quote.lot" as const;
 
 export type ListingSaleQuotePlan =
   | { ok: true; vm: "evm" | "svm"; contracts: readonly KeyedContract[] }
@@ -90,29 +85,29 @@ export async function planListingSaleQuoteReads(args: {
   if (mode.status !== "configured") {
     return { ok: true, vm: null, contracts: [] };
   }
-  let tokenBytes: Uint8Array;
-  try {
-    tokenBytes = tokenIdToBytes32(args.tokenId);
-  } catch (err) {
-    return {
-      ok: false,
-      cause: "invalid_token_id",
-      detail: err instanceof Error ? err.message : String(err),
-    };
+  return { ok: true, vm: "svm", contracts: [] };
+}
+
+/**
+ * On-screen checkout amount. SVM uses the listed lot price (same batch as
+ * asking). EVM uses quoteBuy, which can differ from stored price on fiat lots.
+ */
+export function listingCheckoutAmount(args: {
+  chainId: number;
+  listingPrice: string;
+  evmQuote: bigint | undefined;
+  registry?: CommercialRegistry;
+}): bigint | undefined {
+  const stack = commercialActive(args.chainId, args.registry);
+  if (stack?.vm === "svm") {
+    try {
+      const price = BigInt(args.listingPrice);
+      return price > 0n ? price : undefined;
+    } catch {
+      return undefined;
+    }
   }
-  const pda = await deriveSvmPda({
-    recipe: "kargain-consignment-base/consignment",
-    programId: mode.address,
-    seeds: { token_id: tokenBytes },
-  });
-  if (!pda.ok) {
-    return { ok: false, cause: "pda_failed", detail: `${pda.cause}:${pda.detail}` };
-  }
-  return {
-    ok: true,
-    vm: "svm",
-    contracts: [{ key: LISTING_QUOTE_SVM_LOT_KEY, vm: "svm", account: pda.address }],
-  };
+  return args.evmQuote;
 }
 
 export function resolveListingSaleQuote(args: {
@@ -148,35 +143,9 @@ export function resolveListingSaleQuote(args: {
     return { quote, asset, quotePending, quoteUnavailable };
   }
 
-  const lotEntry = args.entry(LISTING_QUOTE_SVM_LOT_KEY);
-  if (lotEntry == null || lotEntry.status === "pending" || args.isPending) {
-    return {
-      quote: undefined,
-      asset: undefined,
-      quotePending: true,
-      quoteUnavailable: false,
-    };
-  }
-  if (lotEntry.status === "refused" || !isSvmAccountData(lotEntry.result)) {
-    return {
-      quote: undefined,
-      asset: undefined,
-      quotePending: false,
-      quoteUnavailable: true,
-    };
-  }
-  const decoded = decodeConsignmentRecord(lotEntry.result.data);
-  if (!decoded.ok || decoded.value.price <= 0n) {
-    return {
-      quote: undefined,
-      asset: undefined,
-      quotePending: false,
-      quoteUnavailable: true,
-    };
-  }
   return {
-    quote: decoded.value.price,
-    asset: decoded.value.asset,
+    quote: undefined,
+    asset: undefined,
     quotePending: false,
     quoteUnavailable: false,
   };

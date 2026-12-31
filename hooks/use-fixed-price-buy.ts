@@ -6,10 +6,14 @@
 "use client";
 
 import { useActiveAccount } from "@/hooks/use-active-account";
-import { executeFixedPriceBuy } from "@/lib/commerce/fixed-price-buy";
+import {
+  diagnoseFixedPriceBuyStop,
+  executeFixedPriceBuy,
+} from "@/lib/commerce/fixed-price-buy";
 import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
 import { createSvmSignAndSendPort } from "@/lib/web3/svm-sign-and-send-port";
 import type { SvmSignAndSendPort } from "@/lib/web3/svm-write-adapter";
+import type { SvmWriteOwnerRefusal } from "@/lib/web3/svm-write-owner-refusal";
 import type { WriteSubmission } from "@/lib/web3/write-outcome";
 
 export function useFixedPriceBuy(): {
@@ -21,6 +25,13 @@ export function useFixedPriceBuy(): {
     shownAsset: string;
     evmValue?: bigint;
   }) => Promise<WriteSubmission>;
+  nameBuyStop: (args: {
+    chainId: number;
+    tokenId: string;
+    shownPrice: bigint;
+    shownSeller: string;
+    shownAsset: string;
+  }) => Promise<SvmWriteOwnerRefusal | null>;
   isPending: boolean;
   reset: () => void;
 } {
@@ -53,6 +64,7 @@ export function useFixedPriceBuy(): {
         svmPort,
       });
     },
+    nameBuyStop: (args) => diagnoseFixedPriceBuyStop(args),
     isPending,
     reset,
   };

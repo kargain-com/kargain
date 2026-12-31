@@ -243,7 +243,7 @@ describe("passport-custody-lock-live-policy", () => {
   it("mapper still refuses malformed SVM payload", () => {
     const lock = custodyLockFromKeyedEntry({
       status: "success",
-      result: { data: new Uint8Array([1, 2, 3]), owner: "x" },
+      result: { data: new Uint8Array([1, 2, 3]), owner: "x" , lamports: 0n },
     });
     assert.equal(lock.status, "refused");
   });

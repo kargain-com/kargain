@@ -40,6 +40,7 @@ import {
   listingStateIsNotListed,
   listingStateListedDetails,
 } from "@/lib/marketplace/listing-state";
+import { listingManageBlocks } from "@/lib/marketplace/listing-page-blocks";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
 import {
   AUCTION_REQUIRES_VERIFICATION_HINT,
@@ -120,7 +121,7 @@ export function ListingEditClient({
   const modeResolved = resolveCommerceMode("fixedPrice", chainId);
   const modeConfigured = modeResolved.status === "configured";
 
-  const { state: listingState, commerce } = useListingState({
+  const { state: listingState, commerce, paused } = useListingState({
     chainId,
     tokenId,
     ponderListing: null,
@@ -525,6 +526,22 @@ export function ListingEditClient({
     );
   }
 
+  const manageViewer =
+    isSeller ? "seller" : isOwner ? "buyer" : "guest";
+  const manageBlocks = listingManageBlocks({
+    listingActive: active,
+    notListed,
+    viewer: manageViewer,
+    isSeller,
+    isOwner,
+    canDelist,
+    delistAdmissionRefusal: isCommerceAdmissionRefusal(delistAdmission),
+    packedPrice: packedPrice != null,
+    packedNote: packedNote != null,
+    ascendingConfigured:
+      resolveCommerceMode("ascending", chainId).status === "configured",
+  });
+
   const panelShared = {
     openOptions,
     openOptionsPending,
@@ -577,12 +594,12 @@ export function ListingEditClient({
         )}
       </section>
 
-      {active && isSeller && <SellerMessagingBanner />}
+      {manageBlocks.sellerMessaging === "present" ? <SellerMessagingBanner /> : null}
 
-      {active && isSeller && canDelist && (
+      {manageBlocks.delist === "present" && (
         <section className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
           <h2 className="text-sm font-medium text-text-primary">Delist</h2>
-          {resolveCommerceMode("ascending", chainId).status === "configured" ? (
+          {manageBlocks.auctionHint === "present" ? (
             <p className="font-sans text-sm text-text-secondary" role="status">
               {auctionHint}
             </p>
@@ -599,7 +616,7 @@ export function ListingEditClient({
         </section>
       )}
 
-      {active && isSeller && !canDelist && isCommerceAdmissionRefusal(delistAdmission) ? (
+      {manageBlocks.delistRefusal === "present" ? (
         <CommerceWriteRefusal
           admission={delistAdmission}
           disconnectedTitle="Connect wallet to manage this listing."
@@ -608,7 +625,7 @@ export function ListingEditClient({
         />
       ) : null}
 
-      {active && isSeller && packedPrice != null && (
+      {manageBlocks.priceChange === "present" && packedPrice != null && (
         <section className="space-y-4 rounded-md border border-accent-warm/40 bg-bg-surface p-4">
           <h2 className="text-sm font-medium text-text-primary">Update asking price</h2>
           <p className="text-xs text-text-secondary">
@@ -635,7 +652,7 @@ export function ListingEditClient({
         </section>
       )}
 
-      {active && isSeller && packedPrice == null && (
+      {manageBlocks.priceChange === "reason" && (
         <section className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
           <h2 className="text-sm font-medium text-text-primary">Update asking price</h2>
           <p className="font-sans text-xs text-text-secondary" role="status">
@@ -644,7 +661,7 @@ export function ListingEditClient({
         </section>
       )}
 
-      {active && isSeller && packedNote != null && (
+      {manageBlocks.paymentNote === "present" && packedNote != null && (
         <section className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
           <h2 className="text-sm font-medium text-text-primary">Direct payment instructions</h2>
           <p className="text-xs text-text-secondary">
@@ -672,7 +689,7 @@ export function ListingEditClient({
         </section>
       )}
 
-      {active && isSeller && packedNote == null && (
+      {manageBlocks.paymentNote === "reason" && (
         <section className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
           <h2 className="text-sm font-medium text-text-primary">Direct payment instructions</h2>
           <p className="font-sans text-xs text-text-secondary" role="status">
@@ -681,17 +698,17 @@ export function ListingEditClient({
         </section>
       )}
 
-      {notListed && isOwner && (
+      {manageBlocks.listForSale === "present" && (
         <section className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
           <h2 className="text-sm font-medium text-text-primary">List for sale</h2>
-          {commerce.paused === true ? (
+          {paused === true ? (
             <CommercePausedNotice mode="fixedPrice" chainId={chainId} />
           ) : null}
           {packedOpen != null && isApproved !== true && (
             <Button
               type="button"
               variant="outline"
-              disabled={actionsPending || commerce.paused === true}
+              disabled={actionsPending || paused === true}
               onClick={() => void runApprove()}
             >
               {actionsPending ? "Confirming…" : "Approve fixed-price mode"}
@@ -713,7 +730,7 @@ export function ListingEditClient({
             onSettlementNoteChange={setSettlementNote}
             priceInputId="asking-price-new"
             showSettlementFields={evmListingPath}
-            disabled={actionsPending || commerce.paused === true}
+            disabled={actionsPending || paused === true}
           />
           {!evmListingPath && settlementNote.trim() ? (
             <p className="font-sans text-xs text-text-secondary" role="status">
@@ -725,7 +742,7 @@ export function ListingEditClient({
             disabled={
               actionsPending ||
               !approvalReady ||
-              commerce.paused === true ||
+              paused === true ||
               !openOptions.available ||
               (!evmListingPath && Boolean(settlementNote.trim()))
             }

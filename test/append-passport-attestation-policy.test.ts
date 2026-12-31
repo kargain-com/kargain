@@ -250,7 +250,7 @@ describe("appendPassportAttestation SVM freshness", () => {
     let fetchCount = 0;
     const fetchAccountData = async () => {
       fetchCount += 1;
-      return { ok: true as const, value: { data: stateBytesWithRecordCount(7), owner: "11111111111111111111111111111111" } };
+      return { ok: true as const, value: { data: stateBytesWithRecordCount(7), owner: "11111111111111111111111111111111" , lamports: 0n } };
     };
 
     const first = await planAppendPassportAttestation({
@@ -303,7 +303,7 @@ describe("appendPassportAttestation SVM freshness", () => {
       evidenceCid: "",
       fetchAccountData: async () => ({
         ok: true,
-        value: { data: stateBytesWithRecordCount(freshCount), owner: "11111111111111111111111111111111" },
+        value: { data: stateBytesWithRecordCount(freshCount), owner: "11111111111111111111111111111111" , lamports: 0n },
       }),
     });
     assert.equal(planned.ok, true);
@@ -361,7 +361,7 @@ describe("appendPassportAttestation SVM metas order", () => {
         fetchedAccounts.push(account);
         return {
           ok: true,
-          value: { data: stateBytesWithRecordCount(recordCount), owner: "11111111111111111111111111111111" },
+          value: { data: stateBytesWithRecordCount(recordCount), owner: "11111111111111111111111111111111" , lamports: 0n },
         };
       },
     });
@@ -486,7 +486,7 @@ describe("appendPassportAttestation SVM metas order", () => {
       svmPort: port,
       fetchAccountData: async () => ({
         ok: true,
-        value: { data: stateBytesWithRecordCount(0), owner: "11111111111111111111111111111111" },
+        value: { data: stateBytesWithRecordCount(0), owner: "11111111111111111111111111111111" , lamports: 0n },
       }),
       fetchBlockhash: async () =>
         ({

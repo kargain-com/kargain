@@ -113,6 +113,9 @@ export type FixedPriceLotDetails = {
   currencyCode: string;
   price: bigint;
   platformFeeBps: number;
+  floor: bigint;
+  form: number;
+  commissionBps: number;
   phase: number;
 };
 
@@ -582,6 +585,9 @@ function lotFactFromConsignmentEntry(
         currencyCode: bytes32CurrencyHex(decoded.value.currencyCode),
         price: decoded.value.price,
         platformFeeBps: decoded.value.platformFeeBps,
+        floor: decoded.value.floor,
+        form: decoded.value.form,
+        commissionBps: decoded.value.commissionBps,
         phase,
       });
     }

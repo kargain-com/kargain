@@ -134,7 +134,7 @@ describe("activeVerifierFact tri-state", () => {
       resolveActiveVerifierFact({
         entry: {
           status: "success",
-          result: { data: golden, owner: stakeOwner },
+          result: { data: golden, owner: stakeOwner , lamports: 0n },
         },
         sessionBound: true,
         vm: "svm",
@@ -149,7 +149,7 @@ describe("activeVerifierFact tri-state", () => {
       resolveActiveVerifierFact({
         entry: {
           status: "success",
-          result: { data: inactiveGolden, owner: stakeOwner },
+          result: { data: inactiveGolden, owner: stakeOwner , lamports: 0n },
         },
         sessionBound: true,
         vm: "svm",
@@ -187,6 +187,7 @@ describe("activeVerifierFact tri-state", () => {
           result: {
             data: new Uint8Array([1, 2, 3]),
             owner: stakeOwner,
+            lamports: 0n,
           },
         },
         sessionBound: true,

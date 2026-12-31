@@ -4,10 +4,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { COMPENSATION_FORM } from "../lib/commerce/denomination.ts";
 import {
+  listingSellerShare,
   sellerShareFromLotFee,
   SELLER_RECEIVES_AFTER_FEES,
   SELLER_RECEIVES_BEFORE_FEES,
+  SELLER_RECEIVES_UNKNOWN,
 } from "../lib/commerce/listing-seller-share.ts";
 
 describe("listing seller share", () => {
@@ -25,5 +28,29 @@ describe("listing seller share", () => {
     assert.equal(share.amount, 1_000n);
     assert.match(SELLER_RECEIVES_BEFORE_FEES, /before fees/);
     assert.match(SELLER_RECEIVES_AFTER_FEES, /snapshotted/);
+  });
+
+  it("agented lot uses the owner amount when terms are known", () => {
+    const share = listingSellerShare({
+      price: 1_000n,
+      platformFeeBps: 250,
+      agent: "D87okZNVcTr7AAb9mnH6mBTwS9HRryhaq7XNLzUwxKCb",
+      floor: 800n,
+      compensationForm: COMPENSATION_FORM.Margin,
+      commissionBps: 0,
+    });
+    assert.equal(share.status, "known");
+    if (share.status !== "known") return;
+    assert.equal(share.amount, 800n);
+  });
+
+  it("agented lot without terms is unknown, never the direct split", () => {
+    const share = listingSellerShare({
+      price: 1_000n,
+      platformFeeBps: 250,
+      agent: "D87okZNVcTr7AAb9mnH6mBTwS9HRryhaq7XNLzUwxKCb",
+    });
+    assert.equal(share.status, "unknown");
+    assert.match(SELLER_RECEIVES_UNKNOWN, /agent terms/);
   });
 });

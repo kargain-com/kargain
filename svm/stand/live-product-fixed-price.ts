@@ -157,6 +157,8 @@ function standRegistry(
   };
 }
 
+const WIRE_BYTES_BY_SIGNATURE = new Map<string, bigint>();
+
 function createStandSignAndSendPort(opts: {
   owner: Kp;
   connection: Conn;
@@ -172,10 +174,12 @@ function createStandSignAndSendPort(opts: {
       }
       const tx = VersionedTransaction.deserialize(Buffer.from(transaction));
       tx.sign([opts.owner]);
-      const signature = await opts.connection.sendRawTransaction(tx.serialize(), {
+      const wire = tx.serialize();
+      const signature = await opts.connection.sendRawTransaction(wire, {
         skipPreflight: opts.skipPreflight,
         preflightCommitment: "confirmed",
       });
+      WIRE_BYTES_BY_SIGNATURE.set(signature, BigInt(wire.length));
       return new Uint8Array(getBase58Encoder().encode(signature));
     },
   };
@@ -194,7 +198,7 @@ async function fetchAccountData(conn: Conn, account: string) {
   const owner = info.owner.toBase58();
   return {
     ok: true as const,
-    value: { data, owner },
+    value: { data, owner, lamports: BigInt(info.lamports) },
   };
 }
 
@@ -278,7 +282,8 @@ async function measureTx(conn: Conn, signature: string) {
   });
   assert.ok(tx, `missing tx ${signature}`);
   const computeUnits = BigInt(tx!.meta?.computeUnitsConsumed ?? 0);
-  const bytes = BigInt(tx!.transaction.message.serialize().length);
+  const bytes = WIRE_BYTES_BY_SIGNATURE.get(signature);
+  assert.ok(bytes != null, `missing wallet-received wire bytes for ${signature}`);
   return { computeUnits, bytes };
 }
 

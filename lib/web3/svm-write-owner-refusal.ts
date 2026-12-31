@@ -241,7 +241,9 @@ export function svmWriteOwnerRefusalCopy(
       return "The asking price rose. Refresh and try again.";
     }
     case "agent_lot_not_supported":
-      return "Agent lots cannot be bought on this network yet.";
+      return refusal.owner === "fixedPriceOwnerWithdraw"
+        ? "Agent lots cannot be taken back on this network yet."
+        : "Agent lots cannot be bought on this network yet.";
     case "token_lot_not_supported":
       return "Token settlement is not supported on this network yet.";
     case "usd_price_not_supported":

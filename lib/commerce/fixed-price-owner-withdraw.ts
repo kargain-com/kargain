@@ -10,7 +10,7 @@ import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import { commerceModeEvmAddress, resolveCommerceMode } from "@/lib/commerce/mode";
 import {
   readFixedPriceSvmLotSnapshot,
-  svmLotIsOffered,
+  svmLotWithdrawRefuseReason,
   type FetchSvmAccountDataFn,
   type FixedPriceSvmDerivePda,
 } from "@/lib/commerce/fixed-price-svm-lot";
@@ -63,6 +63,7 @@ export type FixedPriceOwnerWithdrawCause =
   | "mode_not_configured"
   | "invalid_token_id"
   | "lot_closed"
+  | "agent_lot_not_supported"
   | "seller_changed"
   | "not_seller"
   | "lot_unavailable"
@@ -230,8 +231,9 @@ export async function planFixedPriceOwnerWithdraw(input: {
     return { ok: false, cause: snapshotResult.cause, detail: snapshotResult.detail };
   }
   const snapshot = snapshotResult.snapshot;
-  if (!svmLotIsOffered(snapshot.lot)) {
-    return { ok: false, cause: "lot_closed", detail: "lot is not offered" };
+  const refuse = svmLotWithdrawRefuseReason(snapshot.lot);
+  if (refuse != null) {
+    return { ok: false, cause: refuse, detail: refuse };
   }
   const namespace = Number(stack.namespace);
   if (!protocolAddressesEqual(namespace, snapshot.lot.seller, input.shownSeller)) {

@@ -24,7 +24,9 @@ import {
 } from "@/lib/svm/decode-account-state";
 import { deriveSvmPda, type DeriveSvmPdaResult, type PdaSeedValue } from "@/lib/svm/derive-pda";
 import { tokenIdToBytes32 } from "@/lib/svm/event-payload-decode";
+import { systemProgramId } from "@/lib/svm/foreign-programs";
 import type { SvmCommercialActiveStack } from "@/lib/web3/commercial-active";
+import type { SvmAccountData } from "@/lib/web3/svm-rpc";
 import {
   fetchProductSvmAccountData,
   type FetchSvmAccountDataResult,
@@ -61,7 +63,12 @@ export type FixedPriceSvmLotSnapshot = {
   answerLeave: string;
   answerOpen: string;
   answerFunder: string;
+  /** True only when the mode program owns the escrow vault. */
   escrowExists: boolean;
+  /** Lamports at the escrow address when it is not yet a program vault. */
+  escrowDustLamports: bigint;
+  answerLeaveLamports: bigint;
+  answerOpenLamports: bigint;
 };
 
 export type ReadFixedPriceSvmLotCause =
@@ -273,6 +280,26 @@ export async function readFixedPriceSvmLotSnapshot(args: {
       detail: `${escrowFetch.cause}:${escrowFetch.detail}`,
     };
   }
+  const escrowAccount: SvmAccountData | null = escrowFetch.ok
+    ? escrowFetch.value
+    : null;
+  const escrowExists =
+    escrowAccount != null &&
+    escrowAccount.owner === mode &&
+    escrowAccount.data.byteLength > 0;
+  const escrowNothing =
+    escrowAccount == null ||
+    (escrowAccount.owner === systemProgramId() &&
+      escrowAccount.data.byteLength === 0);
+  if (!escrowExists && !escrowNothing) {
+    return {
+      ok: false,
+      cause: "lot_unavailable",
+      detail: "escrow address is occupied",
+    };
+  }
+  const escrowDustLamports =
+    escrowExists || escrowAccount == null ? 0n : escrowAccount.lamports;
   const leave = decodeEncumbranceAnswer(leaveFetch.value.data);
   const open = decodeEncumbranceAnswer(openFetch.value.data);
   if (!leave.ok) {
@@ -315,7 +342,10 @@ export async function readFixedPriceSvmLotSnapshot(args: {
       answerLeave: answerLeavePda.address,
       answerOpen: answerOpenPda.address,
       answerFunder: leave.value.funder,
-      escrowExists: escrowFetch.ok,
+      escrowExists,
+      escrowDustLamports,
+      answerLeaveLamports: leaveFetch.value.lamports,
+      answerOpenLamports: openFetch.value.lamports,
     },
   };
 }
@@ -324,7 +354,7 @@ export function svmLotIsOffered(lot: ConsignmentRecordDecoded): boolean {
   return parseConsignmentPhase(lot.phase) === CONSIGNMENT_PHASE.Offered;
 }
 
-export function svmLotRefuseReason(lot: ConsignmentRecordDecoded):
+export function svmLotBuyRefuseReason(lot: ConsignmentRecordDecoded):
   | "lot_closed"
   | "agent_lot_not_supported"
   | "token_lot_not_supported"
@@ -335,5 +365,15 @@ export function svmLotRefuseReason(lot: ConsignmentRecordDecoded):
   const kind = parseDenominationKind(lot.kind);
   if (kind === DENOMINATION_KIND.Fiat) return "usd_price_not_supported";
   if (!isSvmNativeSettlementAsset(lot.asset)) return "token_lot_not_supported";
+  return null;
+}
+
+/** Withdraw refuses a closed or agented lot. Token and USD lots stay withdrawable. */
+export function svmLotWithdrawRefuseReason(lot: ConsignmentRecordDecoded):
+  | "lot_closed"
+  | "agent_lot_not_supported"
+  | null {
+  if (!svmLotIsOffered(lot)) return "lot_closed";
+  if (!isSvmDirectAgent(lot.agent)) return "agent_lot_not_supported";
   return null;
 }

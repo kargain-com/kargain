@@ -162,7 +162,7 @@ async function fetchAccountData(conn: Conn, account: string) {
   const owner = info.owner.toBase58();
   return {
     ok: true as const,
-    value: { data, owner },
+    value: { data, owner, lamports: BigInt(info.lamports) },
   };
 }
 

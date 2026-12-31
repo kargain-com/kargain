@@ -180,6 +180,8 @@ export type FetchSvmAccountDataCause =
 export type SvmAccountData = {
   data: Uint8Array;
   owner: string;
+  /** Account lamports from the same `getAccountInfo` / `getMultipleAccounts` read. */
+  lamports: bigint;
 };
 
 /** Bytes from a fetch / keyed success value (never invents empty). */
@@ -190,16 +192,32 @@ export function svmAccountDataBytes(account: SvmAccountData): Uint8Array {
 /** Type guard for keyed-multicall SVM success payloads. */
 export function isSvmAccountData(value: unknown): value is SvmAccountData {
   if (value == null || typeof value !== "object") return false;
-  const v = value as { data?: unknown; owner?: unknown };
-  return v.data instanceof Uint8Array && typeof v.owner === "string";
+  const v = value as { data?: unknown; owner?: unknown; lamports?: unknown };
+  return (
+    v.data instanceof Uint8Array &&
+    typeof v.owner === "string" &&
+    typeof v.lamports === "bigint"
+  );
 }
 
 /** Wrap raw account bytes with a program owner (tests / injects). */
 export function svmAccountData(
   data: Uint8Array,
   owner: string,
+  lamports: bigint = 0n,
 ): SvmAccountData {
-  return { data, owner };
+  return { data, owner, lamports };
+}
+
+function lamportsFromWire(value: unknown): bigint | null {
+  if (typeof value === "bigint") return value >= 0n ? value : null;
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return BigInt(Math.trunc(value));
+  }
+  if (typeof value === "string" && /^\d+$/.test(value)) {
+    return BigInt(value);
+  }
+  return null;
 }
 
 export type FetchSvmAccountDataResult =
@@ -257,12 +275,20 @@ function decodeAccountInfoValue(
       detail: `account unexpected encoding: ${String(encoding)}`,
     };
   }
+  const lamports = lamportsFromWire(value.lamports);
+  if (lamports == null) {
+    return {
+      ok: false,
+      cause: "malformed_response",
+      detail: `account lamports missing for ${accountLabel}`,
+    };
+  }
   try {
     const binary =
       typeof atob === "function"
         ? Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
         : Uint8Array.from(Buffer.from(b64, "base64"));
-    return { ok: true, value: { data: binary, owner } };
+    return { ok: true, value: { data: binary, owner, lamports } };
   } catch (err) {
     return {
       ok: false,

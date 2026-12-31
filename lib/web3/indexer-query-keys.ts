@@ -114,3 +114,26 @@ export async function invalidateIndexerQueries(
     ),
   );
 }
+
+/** Query prefixes {@link invalidateWriteReads} refreshes after a product write. */
+export const WRITE_READ_QUERY_PREFIXES = [
+  "readContract",
+  "readContracts",
+  "svm-keyed-reads",
+  "svm-native-balance",
+] as const;
+
+/**
+ * Invalidate chain and SVM reads after a write (success or a non-rejection stop).
+ * Sole list consumed by `useTxSync.syncReads`.
+ */
+export async function invalidateWriteReads(
+  queryClient: IndexerQueryClient,
+): Promise<void> {
+  await Promise.all(
+    WRITE_READ_QUERY_PREFIXES.map((prefix) =>
+      queryClient.invalidateQueries({ queryKey: [prefix] }),
+    ),
+  );
+  await invalidateIndexerQueries(queryClient);
+}

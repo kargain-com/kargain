@@ -72,12 +72,16 @@ function pubkeyBytes(base58: string): Uint8Array {
 
 function patchConsignment(over: {
   seller?: string;
+  agent?: string;
+  asset?: string;
+  kind?: number;
   phase?: number;
 }): Uint8Array {
   const data = Uint8Array.from(hexToBytes(consignmentRecordLayout().goldenHex));
   data.set(pubkeyBytes(over.seller ?? SELLER), 40);
-  data.set(pubkeyBytes(SVM_NATIVE_SETTLEMENT_ASSET), 72);
-  data.set(pubkeyBytes(SVM_NATIVE_SETTLEMENT_ASSET), 104);
+  data.set(pubkeyBytes(over.agent ?? SVM_NATIVE_SETTLEMENT_ASSET), 72);
+  data.set(pubkeyBytes(over.asset ?? SVM_NATIVE_SETTLEMENT_ASSET), 104);
+  if (over.kind != null) data[136] = over.kind;
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   view.setBigUint64(182, PRICE, true);
   data[198] = over.phase ?? CONSIGNMENT_PHASE.Offered;
@@ -360,6 +364,29 @@ describe("fixed-price-owner-withdraw policy", () => {
     });
     assert.equal(funders.ok, false);
     if (!funders.ok) assert.equal(funders.cause, "funder_mismatch");
+
+    const agented = await planFixedPriceOwnerWithdraw({
+      account: svmActiveAccountFromAddress(SELLER),
+      chainId: SOLANA_NS,
+      tokenId: TOKEN_ID,
+      shownSeller: SELLER,
+      fetchAccountData: fetchFrom(
+        await happyAccounts({ lot: { agent: STRANGER } }),
+      ),
+    });
+    assert.equal(agented.ok, false);
+    if (!agented.ok) assert.equal(agented.cause, "agent_lot_not_supported");
+
+    const tokenLot = await planFixedPriceOwnerWithdraw({
+      account: svmActiveAccountFromAddress(SELLER),
+      chainId: SOLANA_NS,
+      tokenId: TOKEN_ID,
+      shownSeller: SELLER,
+      fetchAccountData: fetchFrom(
+        await happyAccounts({ lot: { asset: STACK.usdc } }),
+      ),
+    });
+    assert.equal(tokenLot.ok, true, JSON.stringify(tokenLot));
   });
 
   it("manage page admits delist via the withdraw owner; price and note stay named refusals", () => {

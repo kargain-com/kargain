@@ -131,7 +131,11 @@ export function toListingAskingDisplaySource(
   return toAskingDisplaySource(asking, opts);
 }
 
-/** Format a settlement amount for listing chrome. SOL uses the native-amount owner. */
+/**
+ * Format a settlement amount for listing chrome.
+ * SVM native SOL uses the native-amount owner. Any other unit is formatted
+ * as given — a non-SOL unit is never labelled SOL.
+ */
 export function formatListingSettlementAmount(
   chainId: number,
   amount: bigint,
@@ -140,7 +144,10 @@ export function formatListingSettlementAmount(
 ): string {
   const stack = commercialActive(chainId);
   if (stack?.vm === "svm") {
-    return formatNativeAmountLabeled(amount, nativeUnitOf(stack));
+    const unit = nativeUnitOf(stack);
+    if (unitLabel === unit.symbol && decimals === unit.decimals) {
+      return formatNativeAmountLabeled(amount, unit);
+    }
   }
   return formatListingAssetAsking(amount, decimals, unitLabel);
 }

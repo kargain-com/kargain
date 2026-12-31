@@ -34,6 +34,10 @@ import {
   listingStateListedDetails,
 } from "@/lib/marketplace/listing-state";
 import { hasListingAgent } from "@/lib/marketplace/listing-agent";
+import {
+  listingPageViewer,
+  listingPassportBlocks,
+} from "@/lib/marketplace/listing-page-blocks";
 import { attestedPubkeyForAddress } from "@/lib/nostr/resolve-attested-profile";
 import { getNostrPool } from "@/lib/nostr/nostr-client";
 import { usePassportHolder } from "@/hooks/use-passport-holder";
@@ -108,7 +112,7 @@ export function ListingDetailClientIsland({
   });
   const effectiveOwner = passportHolderOwnerAddress(passportHolder);
 
-  const { state: listingState, commerce } = useListingState({
+  const { state: listingState, commerce, paused } = useListingState({
     chainId,
     tokenId,
     ponderListing: listing,
@@ -150,7 +154,7 @@ export function ListingDetailClientIsland({
     listingActive && isOnChainNftOwner(address, listingSeller, chainId),
   );
 
-  const agentAddress = chainAgent ?? listing?.agent;
+  const agentAddress = chainAgent ?? effectiveListing?.agent ?? listing?.agent;
   const listingHasAgent = hasListingAgent(agentAddress);
 
   const isAgent = Boolean(
@@ -228,6 +232,44 @@ export function ListingDetailClientIsland({
 
   const externalPaymentDate = formatChainTimestamp(listing?.externalPaymentConfirmedAt);
 
+  const viewer = listingPageViewer({ account, chainId, isSeller });
+  const blocks = listingPassportBlocks({
+    listingActive,
+    viewer,
+    paused: paused === true,
+    hasDirectPayment,
+    listingHasAgent,
+    locationBlocksWrites,
+    isOwner,
+    canManageListing,
+    showOwnerFloor: Boolean(
+      showOwnerFloor && floorUnits && commerce.compensationForm != null,
+    ),
+    showRecallFlow,
+    showDelistBeforeAuctionHint,
+    messageSeller: Boolean(contactPeer && !holder && !isSeller),
+    offers: Boolean(
+      !locationBlocksWrites &&
+        listingActive &&
+        hasDirectPayment &&
+        (isSeller || isAgent) &&
+        sellerNostrPubkey,
+    ),
+    agentAttribution: Boolean(
+      listingActive &&
+        listingHasAgent &&
+        agentAddress &&
+        isEvmHexAddress(agentAddress),
+    ),
+    makeOffer: Boolean(
+      !locationBlocksWrites &&
+        listingActive &&
+        hasDirectPayment &&
+        listingSeller &&
+        isEvmHexAddress(listingSeller),
+    ),
+  });
+
   return (
     <div className="space-y-6">
       {locationBlocksWrites && (
@@ -236,7 +278,8 @@ export function ListingDetailClientIsland({
         </p>
       )}
 
-      {listingActive && effectiveListing ? (
+      {(blocks.buy !== "absent" || blocks.sellerCopy !== "absent") &&
+      effectiveListing ? (
         <ListingBuyPanel
           chainId={chainId}
           tokenId={tokenId}
@@ -245,6 +288,7 @@ export function ListingDetailClientIsland({
           vinCheck={vinCheck}
           hadDispute={hadDispute}
           directPaymentNote={directPaymentNote}
+          paused={paused}
         />
       ) : (
         <p className="rounded-md border border-border-default bg-bg-surface p-4 text-sm text-text-secondary">
@@ -275,42 +319,34 @@ export function ListingDetailClientIsland({
         </div>
       )}
 
-      {!locationBlocksWrites &&
-        listingActive &&
-        hasDirectPayment &&
-        listingSeller &&
-        isEvmHexAddress(listingSeller) && (
+      {blocks.makeOffer === "present" && listingSeller && isEvmHexAddress(listingSeller) ? (
         <ListingMakeOfferButton
           tokenId={tokenId}
           sellerAddress={listingSeller}
           sellerNostrPubkey={sellerNostrPubkey}
           agentAddress={agentAddress}
         />
-      )}
+      ) : null}
 
-      {listingActive && listingHasAgent && agentAddress && isEvmHexAddress(agentAddress) && (
+      {blocks.agent === "present" && agentAddress && isEvmHexAddress(agentAddress) ? (
         <ListingAgentBuyerAttribution
           agentAddress={agentAddress}
           chainId={chainId}
         />
-      )}
+      ) : null}
 
-      {isSeller && listingActive && <SellerMessagingBanner />}
+      {blocks.sellerMessaging === "present" ? <SellerMessagingBanner /> : null}
 
-      {!locationBlocksWrites &&
-        listingActive &&
-        hasDirectPayment &&
-        (isSeller || isAgent) &&
-        sellerNostrPubkey && (
+      {blocks.offers === "present" && sellerNostrPubkey ? (
           <ListingOffersPanel
             chainId={chainId}
             tokenId={tokenId}
             sellerNostrPubkey={sellerNostrPubkey}
             hasDirectPayment={hasDirectPayment}
           />
-        )}
+      ) : null}
 
-      {!locationBlocksWrites && showOwnerFloor && floorUnits && commerce.compensationForm != null && (
+      {blocks.floor === "present" && floorUnits && commerce.compensationForm != null ? (
         <OwnerLowerFloorPanel
           mode="fixedPrice"
           chainId={chainId}
@@ -323,9 +359,9 @@ export function ListingDetailClientIsland({
           compensationForm={commerce.compensationForm}
           onChanged={refetchChainReads}
         />
-      )}
+      ) : null}
 
-      {!locationBlocksWrites && showRecallFlow && (
+      {blocks.recall === "present" ? (
         <OwnerRecallPanel
           mode="fixedPrice"
           chainId={chainId}
@@ -334,22 +370,22 @@ export function ListingDetailClientIsland({
           hasAgent={listingHasAgent}
           onChanged={refetchChainReads}
         />
-      )}
+      ) : null}
 
-      {!locationBlocksWrites && canManageListing && (
+      {blocks.manage === "present" ? (
         <div className="space-y-2">
-          {showDelistBeforeAuctionHint && (
+          {blocks.auctionHint === "present" ? (
             <p className="font-sans text-sm text-text-secondary" role="status">
               {DELIST_BEFORE_AUCTION_HINT}
             </p>
-          )}
+          ) : null}
           <Button asChild variant="secondary" className="w-full">
             <Link href={editHref}>Manage listing</Link>
           </Button>
         </div>
-      )}
+      ) : null}
 
-      {contactPeer && !holder && !isSeller && (
+      {blocks.messageSeller === "present" && contactPeer ? (
         <div className="flex flex-wrap gap-2">
           {/* Entry point stays visible — the button names its own session cause. */}
           <SellerContactButton
@@ -358,7 +394,7 @@ export function ListingDetailClientIsland({
             listingTokenId={listingActive ? tokenId : null}
           />
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

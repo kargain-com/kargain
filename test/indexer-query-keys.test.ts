@@ -5,6 +5,7 @@ import {
   INDEXER_QUERY_KEY_PREFIXES,
   NON_INDEXER_QUERY_KEY_PREFIXES,
   invalidateIndexerQueries,
+  invalidateWriteReads,
   type IndexerQueryClient,
 } from "../lib/web3/indexer-query-keys.ts";
 
@@ -86,3 +87,23 @@ describe("invalidateIndexerQueries", () => {
     }
   });
 });
+
+describe("invalidateWriteReads", () => {
+  it("a write refreshes the cached lot so the next read returns the new value", async () => {
+    const cache = new Map<string, string>([["svm-keyed-reads", "old-lot"]]);
+    let lot = "old-lot";
+    const queryClient: IndexerQueryClient = {
+      invalidateQueries: async ({ queryKey }) => {
+        if (queryKey[0] === "svm-keyed-reads") {
+          lot = "new-lot";
+          cache.set("svm-keyed-reads", lot);
+        }
+      },
+    };
+    assert.equal(cache.get("svm-keyed-reads"), "old-lot");
+    await invalidateWriteReads(queryClient);
+    assert.equal(lot, "new-lot");
+    assert.equal(cache.get("svm-keyed-reads"), "new-lot");
+  });
+});
+

@@ -86,6 +86,7 @@ export const VM_BRANCH_ALLOWLIST = [
   "lib/commerce/listing-sale-quote.ts",
   "lib/commerce/commerce-mode-paused.ts",
   "lib/commerce/listing-settlement-display.ts",
+  "lib/marketplace/listing-page-blocks.ts",
   "lib/commerce/pause-surface.ts",
   // N2 claimable census — EVM stack fields + commerce/mode; SVM → empty.
   "lib/web3/claimable-contracts.ts",

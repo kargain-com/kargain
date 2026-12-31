@@ -27,6 +27,8 @@ type Props = {
   tokenId: string;
   onConfirm: () => void;
   isPending: boolean;
+  /** Amount captured when Buy now was pressed. */
+  amountLabel?: string;
 };
 
 export function BuyRiskModal({
@@ -38,6 +40,7 @@ export function BuyRiskModal({
   tokenId,
   onConfirm,
   isPending,
+  amountLabel,
 }: Props) {
   const [accepted, setAccepted] = useState(false);
 
@@ -56,6 +59,12 @@ export function BuyRiskModal({
             on-chain status as the new owner.
           </DialogDescription>
         </DialogHeader>
+
+        {amountLabel != null ? (
+          <p className="font-mono text-sm tabular-nums text-text-primary">
+            You pay {amountLabel}
+          </p>
+        ) : null}
 
         <ul className="space-y-2 text-sm text-text-secondary">
           {passportStatus === "UNVERIFIED" && (

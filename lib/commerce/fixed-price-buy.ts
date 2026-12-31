@@ -19,7 +19,7 @@ import {
   ESCROW_VAULT_SPACE,
   readFixedPriceSvmLotSnapshot,
   svmAddressBytes32,
-  svmLotRefuseReason,
+  svmLotBuyRefuseReason,
   type FetchSvmAccountDataFn,
   type FixedPriceSvmDerivePda,
   type FixedPriceSvmLotSnapshot,
@@ -256,7 +256,9 @@ async function estimateBuyDisclosure(args: {
     return { ok: false, cause: "fee_unavailable", detail: fee.detail };
   }
   const price = args.snapshot.lot.price;
-  const total = price + escrowRent + fee.lamports;
+  const gross = price + escrowRent + fee.lamports;
+  const drain = args.snapshot.escrowExists ? 0n : args.snapshot.escrowDustLamports;
+  const total = drain >= gross ? 0n : gross - drain;
   const empty = await args.fetchRent(EMPTY_ACCOUNT_SPACE);
   if (!empty.ok) {
     return { ok: false, cause: "rent_unavailable", detail: empty.detail };
@@ -314,20 +316,34 @@ async function assertBuyAffordability(args: {
     share.status === "known" ? args.snapshot.lot.price - share.amount : 0n;
   const sellerShare = share.status === "known" ? share.amount : args.snapshot.lot.price;
 
+  const answerRent =
+    args.snapshot.answerLeaveLamports + args.snapshot.answerOpenLamports;
   const payouts: Array<{ address: string; credit: bigint }> = [
     { address: args.snapshot.lot.seller, credit: sellerShare },
     { address: args.snapshot.config.platformRecipient, credit: platformShare },
+    { address: args.snapshot.answerFunder, credit: 0n },
   ];
+  const seen = new Set<string>();
   for (const payout of payouts) {
-    if (payout.credit === 0n) continue;
+    if (seen.has(payout.address)) continue;
+    seen.add(payout.address);
     if (protocolAddressesEqual(args.namespace, payout.address, args.buyer)) {
       continue;
     }
+    const funderCredit = protocolAddressesEqual(
+      args.namespace,
+      payout.address,
+      args.snapshot.answerFunder,
+    )
+      ? answerRent
+      : 0n;
+    const credit = payout.credit + funderCredit;
+    if (credit === 0n) continue;
     const bal = await args.fetchLamports(payout.address);
     if (!bal.ok) {
       return { ok: false, cause: "balance_unavailable", detail: bal.detail };
     }
-    const post = bal.lamports + payout.credit;
+    const post = bal.lamports + credit;
     if (remainderInRentBand(post, args.emptyRent)) {
       return {
         ok: false,
@@ -344,13 +360,14 @@ function expectedMismatch(
   expected: { seller: string; asset: string; price: bigint },
   namespace: number,
   pausedCheck: boolean,
+  agentCause: "agent_lot_not_supported" | "became_agented",
 ): { cause: FixedPriceBuyCause; detail: string; price?: bigint } | null {
-  const refuse = svmLotRefuseReason(snapshot.lot);
+  const refuse = svmLotBuyRefuseReason(snapshot.lot);
   if (refuse === "lot_closed") {
     return { cause: "lot_closed", detail: "lot is not offered" };
   }
   if (refuse === "agent_lot_not_supported") {
-    return { cause: "became_agented", detail: "lot is agented" };
+    return { cause: agentCause, detail: "lot is agented" };
   }
   if (refuse != null) {
     return { cause: refuse, detail: refuse };
@@ -480,6 +497,7 @@ export async function planFixedPriceBuy(input: {
     { seller: input.shownSeller, asset: input.shownAsset, price: input.shownPrice },
     Number(stack.namespace),
     true,
+    "agent_lot_not_supported",
   );
   if (mismatch != null) return { ok: false, ...mismatch };
 
@@ -625,46 +643,64 @@ export async function executeFixedPriceBuy(input: {
     if (sent.cause === "wallet_rejected") {
       throwSvmWriteSendRefusal("fixedPriceBuy", sent);
     }
-    const mode = resolveCommerceMode("fixedPrice", input.chainId, input.registry);
-    if (mode.status === "configured") {
-      const again = await readFixedPriceSvmLotSnapshot({
-        stack,
-        modeProgramId: mode.address,
-        tokenId: input.tokenId,
-        fetchAccountData: input.fetchAccountData,
-        derivePda: input.derivePda,
-      });
-      if (!again.ok && again.cause === "lot_closed") {
-        throw new SvmWriteOwnerRefusal({
-          owner: "fixedPriceBuy",
-          cause: "lot_closed",
-          detail: again.detail,
-          namespace: input.chainId,
-        });
-      }
-      if (again.ok) {
-        const mismatch = expectedMismatch(
-          again.snapshot,
-          {
-            seller: input.shownSeller,
-            asset: input.shownAsset,
-            price: input.shownPrice,
-          },
-          Number(stack.namespace),
-          true,
-        );
-        if (mismatch != null) {
-          throw new SvmWriteOwnerRefusal({
-            owner: "fixedPriceBuy",
-            cause: mismatch.cause === "price_above_shown" ? "price_raised" : mismatch.cause,
-            detail: mismatch.detail,
-            price: mismatch.price ?? again.snapshot.lot.price,
-            namespace: input.chainId,
-          });
-        }
-      }
-    }
+    const named = await diagnoseFixedPriceBuyStop(input);
+    if (named != null) throw named;
     throwSvmWriteSendRefusal("fixedPriceBuy", sent);
   }
   return sent.submission;
+}
+
+/**
+ * After a wallet or chain stop other than user rejection, re-read the lot
+ * and name the cause that read finds. One path for both stops.
+ */
+export async function diagnoseFixedPriceBuyStop(input: {
+  chainId: number;
+  tokenId: string;
+  shownPrice: bigint;
+  shownSeller: string;
+  shownAsset: string;
+  registry?: CommercialRegistry;
+  fetchAccountData?: FetchSvmAccountDataFn;
+  derivePda?: FixedPriceSvmDerivePda;
+}): Promise<SvmWriteOwnerRefusal | null> {
+  const stack = commercialActive(input.chainId, input.registry);
+  if (stack == null || stack.vm !== "svm") return null;
+  const mode = resolveCommerceMode("fixedPrice", input.chainId, input.registry);
+  if (mode.status !== "configured") return null;
+  const again = await readFixedPriceSvmLotSnapshot({
+    stack,
+    modeProgramId: mode.address,
+    tokenId: input.tokenId,
+    fetchAccountData: input.fetchAccountData,
+    derivePda: input.derivePda,
+  });
+  if (!again.ok && again.cause === "lot_closed") {
+    return new SvmWriteOwnerRefusal({
+      owner: "fixedPriceBuy",
+      cause: "lot_closed",
+      detail: again.detail,
+      namespace: input.chainId,
+    });
+  }
+  if (!again.ok) return null;
+  const mismatch = expectedMismatch(
+    again.snapshot,
+    {
+      seller: input.shownSeller,
+      asset: input.shownAsset,
+      price: input.shownPrice,
+    },
+    Number(stack.namespace),
+    true,
+    "became_agented",
+  );
+  if (mismatch == null) return null;
+  return new SvmWriteOwnerRefusal({
+    owner: "fixedPriceBuy",
+    cause: mismatch.cause === "price_above_shown" ? "price_raised" : mismatch.cause,
+    detail: mismatch.detail,
+    price: mismatch.price ?? again.snapshot.lot.price,
+    namespace: input.chainId,
+  });
 }
