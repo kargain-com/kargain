@@ -517,7 +517,7 @@ Primary CTAs come only from [`primaryActionFromSnapshot`](../lib/messaging/snaps
 
 | Account | User-facing line | Rule |
 |---------|------------------|------|
-| SVM account | Private messages need an Ethereum wallet. | Same class as the payer-side refusal ([SPEC §7.7](./contracts/SPEC.md#77-messaging-fee-payer-normative)): the messaging protocol has no identity space for this wallet family. Named at seller contact, verification request, inbox entry and messaging settings — the entry points stay visible with the reason, never removed |
+| SVM account | Private messages need an Ethereum wallet. | Same class as the payer-side refusal ([SPEC §7.7](./contracts/SPEC.md#77-messaging-fee-payer-normative)): the messaging protocol has no identity space for this wallet family. Named at seller contact when the seller can be reached, and at verification request, inbox entry and messaging settings — the entry points stay visible with the reason, never removed. When the seller cannot be messaged, seller contact names that first (§4.16) |
 
 No per-message sender label in the bubble list. Publish/network gaps surface inline on settings (`publishError`) or via setup card states.
 
@@ -674,7 +674,7 @@ Sentence case in UI copy. No `font-bold` / `font-semibold` on disclosure labels.
 | On-chain buy | Dual-VM [`fixed-price-buy.ts`](../lib/commerce/fixed-price-buy.ts): EVM optional ERC-20 `approve` then `buy(tokenId)` (native value when asset is zero); Solana `BuyWithLimit` with the amount shown at the press as the spending limit. Disabled when FixedPrice mode is paused or not deployed, and on Solana until the cost disclosure for the current price is ready. An agented lot is refused by name |
 | Buy errors | Inline `text-status-error` message under the buy button (`role="alert"`) on `approve` / buy failure, via shared [`tx-error-message.ts`](../lib/marketplace/tx-error-message.ts). An unknown status keeps “It may still land — check the explorer before submitting again.” A lot-derived cause is only for a known failure (wallet send refused, landed with an error, or expired). Either sentence stays visible when the lot has closed and the buy panel unmounts. If a later read shows this buyer now holds the passport, the purchase succeeded. Preflight balance check disables the button with a `text-text-secondary` hint before a doomed transaction is sent; `useSimulateContract` gates the EVM purchase call so most reverts surface before the wallet signature prompt |
 | Guest / buyer | `ListingBuyPanel` + `SellerContactButton` (XMTP) |
-| Message seller | `SellerContactButton` — peer reachability check; enables buyer messaging first if needed; passes `listingTokenId` on active listings so new DMs open with listing context (§4.12). On consignment listings the contact peer is the passport owner (on-chain `seller`), not the agent. On a Solana lot the entry stays visible and states [`surfaceClassCCauseCopy("messaging_session")`](../lib/web3/surface-support.ts) |
+| Message seller | `SellerContactButton` — peer reachability check; enables buyer messaging first if needed; passes `listingTokenId` on active listings so new DMs open with listing context (§4.12). On consignment listings the contact peer is the passport owner (on-chain `seller`), not the agent. When the seller cannot be messaged, the entry stays visible and states *This seller cannot receive messages.* for every viewer, before the viewer's own session is considered. The viewer's session refusal stays for a seller who can be reached |
 
 #### Direct payment and external settlement
 

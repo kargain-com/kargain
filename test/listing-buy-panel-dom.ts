@@ -1,6 +1,6 @@
 /**
- * Small document for mounting ListingBuyPanel in Node. The indexing identity
- * includes pnpm-lock.yaml, so the mount test does not add a DOM package.
+ * Small document for mounting listing surfaces in Node. The indexing identity
+ * includes pnpm-lock.yaml, so the mount tests do not add a DOM package.
  */
 
 type Listener = (event: MiniEvent) => void;
@@ -75,6 +75,12 @@ export class MiniNode {
     if (value.length > 0) {
       this.appendChild(this.ownerDocument.createTextNode(value));
     }
+  }
+  get nodeValue(): string | null {
+    return this.textContent;
+  }
+  set nodeValue(value: string | null) {
+    this.textContent = value ?? "";
   }
 
   appendChild<T extends MiniNode>(child: T): T {
@@ -165,6 +171,12 @@ export class MiniText extends MiniNode {
   }
   override set textContent(value: string) {
     this.data = value;
+  }
+  override get nodeValue(): string {
+    return this.data;
+  }
+  override set nodeValue(value: string | null) {
+    this.data = value ?? "";
   }
 }
 

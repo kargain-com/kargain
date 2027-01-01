@@ -210,6 +210,27 @@ function buyButton(): MiniElement {
   return found;
 }
 
+function buyAnywayButton(): MiniElement {
+  const buttons = [...doc.querySelectorAll("button")];
+  const found = buttons.find((button) => button.textContent === "Buy anyway");
+  if (found == null) throw new Error("Buy anyway missing");
+  return found;
+}
+
+async function confirmRiskDialog(): Promise<void> {
+  const accept = doc.querySelector("#buy-risk-accept");
+  if (accept == null) throw new Error("risk accept missing");
+  accept.click();
+  await waitFor(() => {
+    try {
+      return buyAnywayButton().disabled === false;
+    } catch {
+      return false;
+    }
+  });
+  buyAnywayButton().click();
+}
+
 describe("listing buy panel", () => {
   let root: Root | null = null;
   let host: MiniElement | null = null;
@@ -229,6 +250,7 @@ describe("listing buy panel", () => {
       passportStatus?: "UNVERIFIED" | "VERIFIED";
       disclosure?: boolean;
       outcome?: "ok" | "unknown" | "send_failed";
+      planDelayMs?: number;
     },
   ) {
     root?.unmount();
@@ -236,7 +258,7 @@ describe("listing buy panel", () => {
     planCalls = 0;
     buyCalls = [];
     diagnoseCalls = 0;
-    planDelayMs = 40;
+    planDelayMs = extras?.planDelayMs ?? 40;
     planHasDisclosure = extras?.disclosure ?? true;
     buyOutcome = extras?.outcome ?? "ok";
     client = new QueryClient({
@@ -264,7 +286,10 @@ describe("listing buy panel", () => {
     );
   }
 
-  async function remountListing(listing: ActiveEffectiveListing) {
+  async function remountListing(
+    listing: ActiveEffectiveListing,
+    extras?: { passportStatus?: "UNVERIFIED" | "VERIFIED" },
+  ) {
     root?.render(
       createElement(
         Providers,
@@ -273,7 +298,7 @@ describe("listing buy panel", () => {
           chainId: SOLANA,
           tokenId: TOKEN_ID,
           listing,
-          passportStatus: "UNVERIFIED",
+          passportStatus: extras?.passportStatus ?? "VERIFIED",
           vinCheck: "no_duplicate_found",
           hadDispute: false,
           directPaymentNote: "",
@@ -301,8 +326,28 @@ describe("listing buy panel", () => {
   });
 
   it("keeps Buy now disabled without a disclosure for the current price", async () => {
-    await mount(listingAt(PRICE), { disclosure: false });
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await mount(listingAt(PRICE), { planDelayMs: 400 });
+    await waitFor(() => {
+      try {
+        buyButton();
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    assert.equal(buyButton().disabled, true);
+    buyButton().click();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(buyCalls, []);
+    await waitFor(() => {
+      try {
+        return buyButton().disabled === false;
+      } catch {
+        return false;
+      }
+    });
+    await remountListing(listingAt(RAISED));
+    await waitFor(() => doc.body.textContent.includes("2 SOL"));
     assert.equal(buyButton().disabled, true);
     buyButton().click();
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -321,15 +366,25 @@ describe("listing buy panel", () => {
     buyButton().click();
     await waitFor(() => doc.body.textContent.includes("Review purchase risks"));
     assert.match(doc.body.textContent, /You pay 1 SOL/);
-    await remountListing(listingAt(RAISED));
+    await confirmRiskDialog();
+    await waitFor(() => buyCalls.length === 1);
+    assert.deepEqual(buyCalls, [PRICE]);
+
+    await mount(listingAt(PRICE), { passportStatus: "UNVERIFIED" });
+    await waitFor(() => {
+      try {
+        return buyButton().disabled === false;
+      } catch {
+        return false;
+      }
+    });
+    buyButton().click();
+    await waitFor(() => doc.body.textContent.includes("Review purchase risks"));
+    assert.match(doc.body.textContent, /You pay 1 SOL/);
+    await remountListing(listingAt(RAISED), { passportStatus: "UNVERIFIED" });
     await waitFor(() => doc.body.textContent.includes("Buy anyway"));
     assert.match(doc.body.textContent, /You pay 1 SOL/);
-    const accept = doc.querySelector("#buy-risk-accept");
-    accept?.click();
-    const confirm = [...doc.querySelectorAll("button")].find(
-      (button) => button.textContent === "Buy anyway",
-    );
-    confirm?.click();
+    await confirmRiskDialog();
     await new Promise((resolve) => setTimeout(resolve, 80));
     assert.deepEqual(buyCalls, []);
   });

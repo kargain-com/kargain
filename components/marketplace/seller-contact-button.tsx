@@ -54,6 +54,14 @@ export function SellerContactButton({ peerAddress, label, listingTokenId }: Prop
     return null;
   }
 
+  if (evmPeer == null || !isMessageablePeerOnCommercialChains(evmPeer)) {
+    return (
+      <p className="text-sm text-text-secondary" role="status">
+        This seller cannot receive messages.
+      </p>
+    );
+  }
+
   if (!evm.ok) {
     return (
       <div className="space-y-2">
@@ -64,22 +72,6 @@ export function SellerContactButton({ peerAddress, label, listingTokenId }: Prop
         </p>
         <WalletLoginButton />
       </div>
-    );
-  }
-
-  if (evmPeer == null) {
-    return (
-      <p className="text-sm text-text-secondary" role="status">
-        {SVM_MESSAGING_UNAVAILABLE}
-      </p>
-    );
-  }
-
-  if (!isMessageablePeerOnCommercialChains(evmPeer)) {
-    return (
-      <p className="text-sm text-text-secondary" role="status">
-        This seller cannot receive messages.
-      </p>
     );
   }
 
