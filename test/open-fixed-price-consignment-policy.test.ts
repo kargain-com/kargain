@@ -31,7 +31,6 @@ import {
 } from "@/lib/commerce/open-fixed-price-consignment";
 import { ENCUMBRANCE_INTENT } from "@/lib/commerce/consignment";
 import { commerceFactKnown } from "@/lib/passport/commerce-fact";
-import { deriveMayAnswerAccounts } from "@/lib/passport/may-answer-accounts";
 import { simulatePassportMay } from "@/lib/passport/simulate-passport-may";
 import { deriveSellSurface } from "@/lib/passport/sell-surface";
 import {
@@ -115,6 +114,29 @@ function sourceRow(
     programIdBytes: pubkeyBytes(programId),
     seedPrefixBytes: new TextEncoder().encode(prefix),
   };
+}
+
+async function expectedMayAnswers(
+  sources: readonly { programId: string; prefix: string }[],
+  intent: number,
+): Promise<string[]> {
+  const tokenBytes = tokenIdToBytes32(tokenId);
+  const answers: string[] = [];
+  for (const source of sources) {
+    const pda = await deriveSvmPda({
+      recipe: "kargain-encumbrance/answer",
+      programId: source.programId,
+      seeds: {
+        seed_prefix: new TextEncoder().encode(source.prefix),
+        token_id: tokenBytes,
+        intent,
+      },
+    });
+    assert.equal(pda.ok, true, JSON.stringify(pda));
+    if (!pda.ok) throw new Error(JSON.stringify(pda));
+    answers.push(pda.address);
+  }
+  return answers;
 }
 
 function decodedSource(programId: string, prefix: string): EncumbranceSourceDecoded {
@@ -531,18 +553,14 @@ describe("open-fixed-price-consignment policy", () => {
       assert.equal(planned.ok, true, JSON.stringify(planned));
       if (!planned.ok || planned.vm !== "svm") return;
 
-      const expected = await deriveMayAnswerAccounts({
-        tokenId,
-        intent: ENCUMBRANCE_INTENT.OpenConsignment,
-        sources: sourceSpecs.map((s) => decodedSource(s.programId, s.prefix)),
-        derivePda: deriveSvmPda,
-      });
-      assert.equal(expected.ok, true, JSON.stringify(expected));
-      if (!expected.ok) return;
+      const expectedAnswers = await expectedMayAnswers(
+        sourceSpecs,
+        ENCUMBRANCE_INTENT.OpenConsignment,
+      );
 
       assert.equal(planned.plan.accounts.length, 13 + n);
       for (let i = 0; i < n; i++) {
-        assert.equal(planned.plan.accounts[6 + i]!.address, expected.answers[i]);
+        assert.equal(planned.plan.accounts[6 + i]!.address, expectedAnswers[i]);
         assert.equal(planned.plan.accounts[6 + i]!.role, AccountRole.READONLY);
       }
 
@@ -573,7 +591,7 @@ describe("open-fixed-price-consignment policy", () => {
         await named("kargain-bonded-challenge/challenge", stack.karPassport, {
           subject_id: tokenBytes,
         }),
-        ...expected.answers,
+        ...expectedAnswers,
         await named("kargain-consignment-base/consignment", stack.fixedPriceConsignment!, {
           token_id: tokenBytes,
         }),
@@ -598,49 +616,6 @@ describe("open-fixed-price-consignment policy", () => {
       assert.deepEqual(
         planned.plan.accounts.map((meta) => meta.address),
         full,
-      );
-
-      const dropped = [
-        ...full.slice(0, 6),
-        ...expected.answers.slice(0, -1),
-        ...full.slice(6 + n),
-      ];
-      assert.notDeepEqual(
-        planned.plan.accounts.map((meta) => meta.address),
-        dropped,
-        "dropped source must change the full account list",
-      );
-      if (n >= 2) {
-        const swappedAnswers = [...expected.answers];
-        const first = swappedAnswers[0]!;
-        swappedAnswers[0] = swappedAnswers[1]!;
-        swappedAnswers[1] = first;
-        const swapped = [
-          ...full.slice(0, 6),
-          ...swappedAnswers,
-          ...full.slice(6 + n),
-        ];
-        assert.notDeepEqual(
-          planned.plan.accounts.map((meta) => meta.address),
-          swapped,
-        );
-      }
-      const wrongIntent = await deriveMayAnswerAccounts({
-        tokenId,
-        intent: ENCUMBRANCE_INTENT.LeaveChain,
-        sources: sourceSpecs.map((s) => decodedSource(s.programId, s.prefix)),
-        derivePda: deriveSvmPda,
-      });
-      assert.equal(wrongIntent.ok, true);
-      if (!wrongIntent.ok) return;
-      const wrongIntentList = [
-        ...full.slice(0, 6),
-        ...wrongIntent.answers,
-        ...full.slice(6 + n),
-      ];
-      assert.notDeepEqual(
-        planned.plan.accounts.map((meta) => meta.address),
-        wrongIntentList,
       );
     });
   }
@@ -690,6 +665,11 @@ describe("open-fixed-price-consignment policy", () => {
     const ix = decompiled.instructions[0];
     assert.ok(ix?.accounts, "May instruction accounts missing");
     const simulatedAnswers = ix!.accounts!.slice(3).map((meta) => meta.address);
+    const expectedAnswers = await expectedMayAnswers(
+      sourceSpecs,
+      ENCUMBRANCE_INTENT.OpenConsignment,
+    );
+    assert.deepEqual(simulatedAnswers, expectedAnswers);
 
     const fetchAccountData = await fetchPassportConfigFor(
       stack,
@@ -710,7 +690,7 @@ describe("open-fixed-price-consignment policy", () => {
     if (!planned.ok || planned.vm !== "svm") return;
     assert.deepEqual(
       planned.plan.accounts.slice(6, 8).map((m) => m.address),
-      simulatedAnswers,
+      expectedAnswers,
     );
   });
 

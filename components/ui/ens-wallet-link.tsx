@@ -31,8 +31,7 @@ export function EnsWalletLink({ address, href, externalHref, className }: Props)
     evm ? (full as Address) : undefined,
   );
   const short = shortAddress(full);
-  const hasEnsName =
-    evm && displayName.length > 0 && displayName !== short && !displayName.startsWith("0x");
+  const hasEnsName = evm && displayName.length > 0 && displayName !== short;
   const linkClassName = cn(monoLink, className);
 
   if (evm && isLoading) {

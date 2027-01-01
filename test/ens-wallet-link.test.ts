@@ -137,4 +137,17 @@ describe("EnsWalletLink", () => {
     assert.match(host.textContent, new RegExp(shortAddress(EVM)));
     assert.deepEqual(ensLookups, [EVM]);
   });
+
+  it("keeps an ENS name that starts with 0x", async () => {
+    ensLookups.length = 0;
+    ensName = "0xmaker.eth";
+    ensLoading = false;
+    await mount(EVM, () => host.querySelector("a")?.textContent === "0xmaker.eth");
+    const link = host.querySelector("a");
+    assert.ok(link);
+    assert.equal(link!.textContent, "0xmaker.eth");
+    assert.equal(link!.getAttribute("title"), EVM);
+    assert.match(host.textContent, new RegExp(shortAddress(EVM)));
+    assert.deepEqual(ensLookups, [EVM]);
+  });
 });

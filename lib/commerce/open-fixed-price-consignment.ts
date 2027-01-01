@@ -539,8 +539,7 @@ async function planSvmOpenFixedPriceConsignment(args: {
   if (!mayAnswers.ok) {
     return {
       ok: false,
-      cause:
-        mayAnswers.cause === "pda_failed" ? "pda_failed" : mayAnswers.cause,
+      cause: mayAnswers.cause,
       detail: mayAnswers.detail,
     };
   }
