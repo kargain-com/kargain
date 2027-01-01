@@ -39,7 +39,7 @@ describe("deriveOpenableTerms", () => {
       mode: "fixedPrice",
       modeAvailable: false,
       configResolved: true,
-      native: { label: "ETH", decimals: 18 },
+      native: { label: "ETH", decimals: 18, feed: FEED },
       paymentTokens: [
         {
           token: USDC,
@@ -63,7 +63,7 @@ describe("deriveOpenableTerms", () => {
       mode: "fixedPrice",
       modeAvailable: true,
       configResolved: false,
-      native: { label: "ETH", decimals: 18 },
+      native: { label: "ETH", decimals: 18, feed: FEED },
       paymentTokens: [],
       currencyFeeds: [],
     });
@@ -81,7 +81,7 @@ describe("deriveOpenableTerms", () => {
       mode: "fixedPrice",
       modeAvailable: true,
       configResolved: true,
-      native: { label: "ETH", decimals: 18 },
+      native: { label: "ETH", decimals: 18, feed: FEED },
       paymentTokens: [
         {
           token: USDC,
@@ -111,12 +111,38 @@ describe("deriveOpenableTerms", () => {
     );
   });
 
+  it("withholds native Fiat when the native asset has no measured feed", () => {
+    const opts = deriveOpenableTerms({
+      mode: "fixedPrice",
+      modeAvailable: true,
+      configResolved: true,
+      native: { label: "SOL", decimals: 9, feed: "" },
+      paymentTokens: [],
+      currencyFeeds: [],
+    });
+    assert.equal(opts.available, true);
+    assert.equal(opts.assets[0]?.fiatDenomination, false);
+    assert.equal(
+      opts.assets[0]?.fiatUnavailableReason,
+      FIAT_TOKEN_FEED_REQUIRED_REASON,
+    );
+    const planted = deriveOpenableTerms({
+      mode: "fixedPrice",
+      modeAvailable: true,
+      configResolved: true,
+      native: { label: "SOL", decimals: 9, feed: FEED },
+      paymentTokens: [],
+      currencyFeeds: [],
+    });
+    assert.equal(planted.assets[0]?.fiatDenomination, true);
+  });
+
   it("offers both compensation forms when terms are available", () => {
     const opts = deriveOpenableTerms({
       mode: "fixedPrice",
       modeAvailable: true,
       configResolved: true,
-      native: { label: "ETH", decimals: 18 },
+      native: { label: "ETH", decimals: 18, feed: FEED },
       paymentTokens: [],
       currencyFeeds: [],
     });
@@ -133,7 +159,7 @@ describe("deriveOpenableTerms", () => {
       mode: "ascending",
       modeAvailable: true,
       configResolved: true,
-      native: { label: "ETH", decimals: 18 },
+      native: { label: "ETH", decimals: 18, feed: FEED },
       paymentTokens: [
         {
           token: USDC,
@@ -166,7 +192,7 @@ describe("deriveOpenableTerms", () => {
       mode: "ascending",
       modeAvailable: false,
       configResolved: true,
-      native: { label: "ETH", decimals: 18 },
+      native: { label: "ETH", decimals: 18, feed: FEED },
       paymentTokens: [],
       currencyFeeds: [],
     });
@@ -178,7 +204,7 @@ describe("deriveOpenableTerms", () => {
       mode: "fixedPrice",
       modeAvailable: true,
       configResolved: true,
-      native: { label: "ETH", decimals: 18 },
+      native: { label: "ETH", decimals: 18, feed: FEED },
       paymentTokens: [],
       currencyFeeds: [
         { currencyCode: "eur", feed: FEED },
@@ -195,7 +221,7 @@ describe("deriveOpenableTerms", () => {
       mode: "fixedPrice",
       modeAvailable: true,
       configResolved: true,
-      native: { label: "ETH", decimals: 18 },
+      native: { label: "ETH", decimals: 18, feed: FEED },
       paymentTokens: [
         {
           token: USDC,
@@ -224,7 +250,7 @@ describe("gateOpenablePairing", () => {
     mode: "fixedPrice",
     modeAvailable: true,
     configResolved: true,
-    native: { label: "ETH", decimals: 18 },
+    native: { label: "ETH", decimals: 18, feed: FEED },
     paymentTokens: [
       {
         token: USDC,
@@ -262,7 +288,7 @@ describe("gateOpenablePairing", () => {
       mode: "ascending",
       modeAvailable: true,
       configResolved: true,
-      native: { label: "ETH", decimals: 18 },
+      native: { label: "ETH", decimals: 18, feed: FEED },
       paymentTokens: [],
       currencyFeeds: [],
     });
@@ -282,7 +308,7 @@ describe("gateOpenablePairing", () => {
       mode: "fixedPrice",
       modeAvailable: true,
       configResolved: false,
-      native: { label: "ETH", decimals: 18 },
+      native: { label: "ETH", decimals: 18, feed: FEED },
       paymentTokens: [],
       currencyFeeds: [],
     });

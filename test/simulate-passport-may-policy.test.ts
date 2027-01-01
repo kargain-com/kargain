@@ -258,6 +258,7 @@ describe("simulatePassportMay ownership policy", () => {
     assert.match(src, /postSolanaJsonRpc/);
     assert.match(src, /encodeSvmInstruction/);
     assert.match(src, /deriveSvmPda/);
+    assert.match(src, /deriveMayAnswerAccounts/);
     assert.match(src, /getBase64EncodedWireTransaction/);
     assert.match(src, /svmProgramErrorName/);
     assert.match(src, /"LeaveChainRefused"/);

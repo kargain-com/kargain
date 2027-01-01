@@ -22,6 +22,14 @@ import { getBase58Decoder } from "@solana/kit";
 import { executeOpenFixedPriceConsignment } from "@/lib/commerce/open-fixed-price-consignment";
 import { ZERO_ADDRESS } from "@/lib/commerce/consignment";
 import { DENOMINATION_KIND, ZERO_CURRENCY_CODE } from "@/lib/commerce/denomination";
+import {
+  encodePassportConfigWithSources,
+  hexToBytes,
+  passportConfigLayout,
+} from "@/lib/svm/decode-account-state";
+import { deriveSvmPda } from "@/lib/svm/derive-pda";
+import { svmPubkeyToBytes32 } from "@/lib/web3/protocol-address";
+import { svmAccountData } from "@/lib/web3/svm-rpc";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
 import { executeOpenChallenge } from "@/lib/passport/open-challenge";
 import {
@@ -277,6 +285,37 @@ describe("runTx family: SvmWriteOwnerRefusal → TxRefusal", () => {
 
   it("commerce open-fixed-price: wallet reject → wallet_rejected", async () => {
     const stack = requireSvmCommercialActive(ns);
+    const configPda = await deriveSvmPda({
+      recipe: "kar-passport/config",
+      programId: stack.karPassport,
+    });
+    if (!configPda.ok) {
+      throw new Error(`config pda: ${configPda.cause}`);
+    }
+    const configData = encodePassportConfigWithSources(
+      hexToBytes(passportConfigLayout().goldenHex),
+      [
+        {
+          programIdBytes: hexToBytes(
+            svmPubkeyToBytes32(stack.fixedPriceConsignment!).slice(2),
+          ),
+          seedPrefixBytes: new TextEncoder().encode("fp-ans"),
+        },
+      ],
+    );
+    const fetchAccountData = async (account: string) => {
+      if (account !== configPda.address) {
+        return {
+          ok: false as const,
+          cause: "account_not_found" as const,
+          detail: account,
+        };
+      }
+      return {
+        ok: true as const,
+        value: svmAccountData(configData, stack.karPassport),
+      };
+    };
     await assert.rejects(
       () =>
         executeOpenFixedPriceConsignment({
@@ -287,7 +326,7 @@ describe("runTx family: SvmWriteOwnerRefusal → TxRefusal", () => {
           currencyCode: ZERO_CURRENCY_CODE,
           settlementAsset: ZERO_ADDRESS,
           price: 2_000_000n,
-          encumbranceSeedPrefix: new TextEncoder().encode("fp-ans"),
+          fetchAccountData,
           writeEvmContract: async () => {
             throw new Error("evm must not run");
           },

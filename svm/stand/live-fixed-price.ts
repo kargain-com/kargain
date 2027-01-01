@@ -440,8 +440,26 @@ async function openDirectViaProductOwner(
     settlementAsset: ZERO_ADDRESS,
     price,
     registry,
-    encumbranceSeedPrefix: new Uint8Array(ENCUMBRANCE_SEED_PREFIX),
     derivePda: deriveSvmPdaForProgram,
+    fetchAccountData: async (account: string) => {
+      const info = await conn.getAccountInfo(new PublicKey(account), "confirmed");
+      if (info == null) {
+        return {
+          ok: false as const,
+          cause: "account_not_found" as const,
+          detail: account,
+        };
+      }
+      const owner = info.owner.toBase58();
+      return {
+        ok: true as const,
+        value: {
+          data: new Uint8Array(info.data),
+          owner,
+          lamports: BigInt(info.lamports),
+        },
+      };
+    },
   });
   assert.equal(planned.ok, true, `product OpenDirect plan: ${JSON.stringify(planned)}`);
   if (!planned.ok || planned.vm !== "svm") {

@@ -24,6 +24,7 @@ import {
 import { ENCUMBRANCE_INTENT } from "@/lib/commerce/consignment";
 import { AVAILABLE } from "@/lib/challenge/action-gate";
 import type { EncumbrancePermissionGate } from "@/lib/passport/encumbrance-permission";
+import { deriveMayAnswerAccounts } from "@/lib/passport/may-answer-accounts";
 import type { EncumbranceSourceDecoded } from "@/lib/svm/decode-account-state";
 import { encodeSvmInstruction } from "@/lib/svm/encode-instruction";
 import { deriveSvmPda, type DeriveSvmPdaResult } from "@/lib/svm/derive-pda";
@@ -235,20 +236,21 @@ async function buildMayWire(args: {
     { address: challengePda.address, role: readonly },
   ];
 
-  for (const source of args.sources) {
-    const answer = await derive({
-      recipe: "kargain-encumbrance/answer",
-      programId: source.programId,
-      seeds: {
-        seed_prefix: source.seedPrefix,
-        token_id: tokenBytes,
-        intent: args.intent,
-      },
-    });
-    if (!answer.ok) {
+  const mayAnswers = await deriveMayAnswerAccounts({
+    tokenId: args.tokenId,
+    intent: args.intent,
+    sources: args.sources,
+    derivePda: derive,
+  });
+  if (!mayAnswers.ok) {
+    return { ok: false, gate: { status: "blocked", cause: "construction" } };
+  }
+  for (const answer of mayAnswers.answers) {
+    try {
+      accounts.push({ address: address(answer), role: readonly });
+    } catch {
       return { ok: false, gate: { status: "blocked", cause: "construction" } };
     }
-    accounts.push({ address: answer.address, role: readonly });
   }
 
   let feePayerAddr: Address;

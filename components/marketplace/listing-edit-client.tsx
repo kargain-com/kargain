@@ -72,6 +72,43 @@ const SETTLEMENT_NOTE_SVM_REFUSAL =
 const PRICE_CHANGE_SVM_REFUSAL =
   "Changing the asking price is not available on this network yet.";
 
+type ManageSection = "list" | "delist" | "price" | "payment";
+
+function ManageSectionResult({
+  section,
+  pressedSection,
+  error,
+  note,
+}: {
+  section: ManageSection;
+  pressedSection: ManageSection | null;
+  error: string | null;
+  note: { section: ManageSection; role: "status" | "alert"; text: string } | null;
+}) {
+  if (pressedSection === section && error) {
+    return (
+      <p className="font-sans text-sm text-status-error" role="alert">
+        {error}
+      </p>
+    );
+  }
+  if (note?.section === section) {
+    return (
+      <p
+        className={
+          note.role === "alert"
+            ? "font-sans text-sm text-status-error"
+            : "text-sm text-text-secondary"
+        }
+        role={note.role}
+      >
+        {note.text}
+      </p>
+    );
+  }
+  return null;
+}
+
 type Props = {
   tokenId: string;
   chainId: number;
@@ -115,7 +152,14 @@ export function ListingEditClient({
     DENOMINATION_KIND.Fiat,
   );
   const [settlementNote, setSettlementNote] = useState("");
-  const [log, setLog] = useState<string | null>(null);
+  const [pressedSection, setPressedSection] = useState<
+    "list" | "delist" | "price" | "payment" | null
+  >(null);
+  const [sectionNote, setSectionNote] = useState<{
+    section: "list" | "delist" | "price" | "payment";
+    role: "status" | "alert";
+    text: string;
+  } | null>(null);
 
   const stack = commercialActive(chainId);
   const passportConfigured = stack?.karPassport != null;
@@ -259,7 +303,8 @@ export function ListingEditClient({
 
   const runDelist = useCallback(async () => {
     if (!canDelist || seller == null) return;
-    setLog("Delisting…");
+    setPressedSection("delist");
+    setSectionNote({ section: "delist", role: "status", text: "Delisting…" });
     const result = await runTx(() =>
       fixedPriceOwnerWithdraw({
         chainId,
@@ -269,7 +314,9 @@ export function ListingEditClient({
     );
     if (result.ok) {
       await refetchListing();
-      setLog("Delisted.");
+      setSectionNote({ section: "delist", role: "status", text: "Delisted." });
+    } else {
+      setSectionNote(null);
     }
   }, [
     canDelist,
@@ -290,12 +337,25 @@ export function ListingEditClient({
       if (eip155 == null) return;
         await switchChain(eip155);
     }
-    setLog("Approving marketplace…");
+    setPressedSection("list");
+    setSectionNote({
+      section: "list",
+      role: "status",
+      text: "Approving marketplace…",
+    });
     try {
       await approveToken(awaitReceipt);
-      setLog("Marketplace approved.");
+      setSectionNote({
+        section: "list",
+        role: "status",
+        text: "Marketplace approved.",
+      });
     } catch (err) {
-      setLog(txErrorMessage(err));
+      setSectionNote({
+        section: "list",
+        role: "alert",
+        text: txErrorMessage(err),
+      });
     }
   }, [
     address,
@@ -310,23 +370,36 @@ export function ListingEditClient({
 
   const runList = useCallback(async () => {
     await runFlow(async () => {
+      setPressedSection("list");
       if (!canList) return;
       if (!openOptions.available) {
-        setLog(openOptions.unavailableReason ?? "Cannot list on this chain.");
+        setSectionNote({
+          section: "list",
+          role: "alert",
+          text: openOptions.unavailableReason ?? "Cannot list on this chain.",
+        });
         return;
       }
       const asset = openOptions.assets.find(
         (a) => a.token.toLowerCase() === settlementAsset.toLowerCase(),
       );
       if (!asset) {
-        setLog("Select a settlement asset.");
+        setSectionNote({
+          section: "list",
+          role: "alert",
+          text: "Select a settlement asset.",
+        });
         return;
       }
       if (
         denominationKind === DENOMINATION_KIND.Fiat &&
         !asset.fiatDenomination
       ) {
-        setLog(asset.fiatUnavailableReason ?? FIAT_TOKEN_FEED_REQUIRED_REASON);
+        setSectionNote({
+          section: "list",
+          role: "alert",
+          text: asset.fiatUnavailableReason ?? FIAT_TOKEN_FEED_REQUIRED_REASON,
+        });
         return;
       }
       if (wrongChain) {
@@ -340,7 +413,11 @@ export function ListingEditClient({
         denominationKind === DENOMINATION_KIND.Asset ? asset.decimals : 8;
       const amount = parseUnits(priceInput || "0", decimals);
       if (amount <= 0n) {
-        setLog("Enter a valid asking price.");
+        setSectionNote({
+          section: "list",
+          role: "alert",
+          text: "Enter a valid asking price.",
+        });
         return;
       }
       const currencyCode =
@@ -350,11 +427,15 @@ export function ListingEditClient({
       const settlement = settlementAsset as `0x${string}`;
 
       if (!evmListingPath && settlementNote.trim()) {
-        setLog(SETTLEMENT_NOTE_SVM_REFUSAL);
+        setSectionNote({
+          section: "list",
+          role: "alert",
+          text: SETTLEMENT_NOTE_SVM_REFUSAL,
+        });
         return;
       }
 
-      setLog("Listing…");
+      setSectionNote({ section: "list", role: "status", text: "Listing…" });
       try {
         if (evmListingPath && settlementNote.trim() && packedOpen) {
           const hash = await openFixedPriceConsignment({
@@ -366,8 +447,15 @@ export function ListingEditClient({
             price: amount,
           });
           await awaitReceipt(hash as `0x${string}`);
-          setLog("Saving payment instructions…");
-          if (!(await saveSettlementNote(settlementNote))) return;
+          setSectionNote({
+            section: "list",
+            role: "status",
+            text: "Saving payment instructions…",
+          });
+          if (!(await saveSettlementNote(settlementNote))) {
+            setSectionNote(null);
+            return;
+          }
         } else {
           const result = await runTx(() =>
             openFixedPriceConsignment({
@@ -379,12 +467,19 @@ export function ListingEditClient({
               price: amount,
             }),
           );
-          if (!result.ok) return;
+          if (!result.ok) {
+            setSectionNote(null);
+            return;
+          }
         }
         await refetchListing();
-        setLog("Listed.");
+        setSectionNote({ section: "list", role: "status", text: "Listed." });
       } catch (err) {
-        setLog(txErrorMessage(err));
+        setSectionNote({
+          section: "list",
+          role: "alert",
+          text: txErrorMessage(err),
+        });
       }
     });
   }, [
@@ -413,6 +508,7 @@ export function ListingEditClient({
 
   const runUpdatePrice = useCallback(async () => {
     await runFlow(async () => {
+      setPressedSection("price");
       if (!canDelist || !packedPrice) return;
       if (priceDecimals == null) return;
       if (wrongChain) {
@@ -424,10 +520,18 @@ export function ListingEditClient({
       }
       const amount = parseUnits(priceInput || "0", priceDecimals);
       if (amount <= 0n) {
-        setLog("Enter a valid asking price.");
+        setSectionNote({
+          section: "price",
+          role: "alert",
+          text: "Enter a valid asking price.",
+        });
         return;
       }
-      setLog("Updating price…");
+      setSectionNote({
+        section: "price",
+        role: "status",
+        text: "Updating price…",
+      });
       try {
         const result = await runTx(() =>
           writeContractAsync({
@@ -437,15 +541,33 @@ export function ListingEditClient({
             args: [tid, amount],
           }),
         );
-        if (!result.ok) return;
+        if (!result.ok) {
+          setSectionNote(null);
+          return;
+        }
         if (settlementNote.trim()) {
-          setLog("Saving payment instructions…");
-          if (!(await saveSettlementNote(settlementNote))) return;
+          setSectionNote({
+            section: "price",
+            role: "status",
+            text: "Saving payment instructions…",
+          });
+          if (!(await saveSettlementNote(settlementNote))) {
+            setSectionNote(null);
+            return;
+          }
         }
         await refetchListing();
-        setLog("Price updated.");
+        setSectionNote({
+          section: "price",
+          role: "status",
+          text: "Price updated.",
+        });
       } catch (err) {
-        setLog(txErrorMessage(err));
+        setSectionNote({
+          section: "price",
+          role: "alert",
+          text: txErrorMessage(err),
+        });
       }
     });
   }, [
@@ -468,13 +590,28 @@ export function ListingEditClient({
 
   const runSaveSettlementNote = useCallback(async () => {
     if (!active || !isSeller || !packedNote) return;
+    setPressedSection("payment");
     if (!settlementNote.trim()) {
-      setLog("Enter direct payment instructions.");
+      setSectionNote({
+        section: "payment",
+        role: "alert",
+        text: "Enter direct payment instructions.",
+      });
       return;
     }
-    setLog("Saving payment instructions…");
+    setSectionNote({
+      section: "payment",
+      role: "status",
+      text: "Saving payment instructions…",
+    });
     if (await saveSettlementNote(settlementNote)) {
-      setLog("Payment instructions saved.");
+      setSectionNote({
+        section: "payment",
+        role: "status",
+        text: "Payment instructions saved.",
+      });
+    } else {
+      setSectionNote(null);
     }
   }, [active, isSeller, packedNote, settlementNote, saveSettlementNote]);
 
@@ -616,6 +753,12 @@ export function ListingEditClient({
           >
             {actionsPending ? "Confirming…" : "Delist"}
           </Button>
+          <ManageSectionResult
+            section="delist"
+            pressedSection={pressedSection}
+            error={error}
+            note={sectionNote}
+          />
         </section>
       )}
 
@@ -652,6 +795,12 @@ export function ListingEditClient({
           >
             {actionsPending ? "Confirming…" : "Update asking price"}
           </Button>
+          <ManageSectionResult
+            section="price"
+            pressedSection={pressedSection}
+            error={error}
+            note={sectionNote}
+          />
         </section>
       )}
 
@@ -689,6 +838,12 @@ export function ListingEditClient({
           >
             {actionsPending ? "Confirming…" : "Save payment instructions"}
           </Button>
+          <ManageSectionResult
+            section="payment"
+            pressedSection={pressedSection}
+            error={error}
+            note={sectionNote}
+          />
         </section>
       )}
 
@@ -753,14 +908,15 @@ export function ListingEditClient({
           >
             {actionsPending ? "Confirming…" : "List for sale"}
           </Button>
+          <ManageSectionResult
+            section="list"
+            pressedSection={pressedSection}
+            error={error}
+            note={sectionNote}
+          />
         </section>
       )}
 
-      {(error ?? log) && (
-        <p className="text-sm text-text-secondary" role="status">
-          {error ?? log}
-        </p>
-      )}
       {syncLagged && (
         <p role="status" className="font-sans text-xs text-text-tertiary">
           {TX_SYNC_LAG_ADVISORY}

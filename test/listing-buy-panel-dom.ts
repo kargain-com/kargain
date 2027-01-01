@@ -185,16 +185,51 @@ export class MiniElement extends MiniNode {
   nodeName: string;
   namespaceURI = "http://www.w3.org/1999/xhtml";
   attributes = new Map<string, string>();
-  style: Record<string, string> & { animationFillMode: string } = {
-    animationFillMode: "",
-  };
+  style: {
+    animationFillMode: string;
+    cssText: string;
+    setProperty: (name: string, value: string) => void;
+    removeProperty: (name: string) => string;
+    getPropertyValue: (name: string) => string;
+    [key: string]: unknown;
+  } = (() => {
+    const style: {
+      animationFillMode: string;
+      cssText: string;
+      setProperty: (name: string, value: string) => void;
+      removeProperty: (name: string) => string;
+      getPropertyValue: (name: string) => string;
+      [key: string]: unknown;
+    } = {
+      animationFillMode: "",
+      cssText: "",
+      setProperty(name: string, value: string) {
+        style[name] = value;
+      },
+      removeProperty(name: string) {
+        const prev = String(style[name] ?? "");
+        delete style[name];
+        return prev;
+      },
+      getPropertyValue(name: string) {
+        return String(style[name] ?? "");
+      },
+    };
+    return style;
+  })();
   className = "";
   disabled = false;
   hidden = false;
   checked = false;
-  value = "";
   type = "";
   tabIndex = -1;
+  private valueState = "";
+  get value(): string {
+    return this.valueState;
+  }
+  set value(next: string) {
+    this.valueState = next;
+  }
 
   constructor(ownerDocument: MiniDocument, tagName: string) {
     super(ownerDocument);
@@ -219,6 +254,15 @@ export class MiniElement extends MiniNode {
     if (name === "id") this.attributes.set("id", value);
     if (name === "disabled") this.disabled = true;
     if (name === "type") this.type = value;
+    if (name === "value") this.value = value;
+  }
+  get options(): MiniElement[] {
+    return this.querySelectorAll("option");
+  }
+  get selectedIndex(): number {
+    const opts = this.options;
+    const i = opts.findIndex((opt) => opt.value === this.value || opt.hasAttribute("selected"));
+    return i;
   }
   getAttribute(name: string): string | null {
     return this.attributes.has(name) ? this.attributes.get(name)! : null;
@@ -316,6 +360,17 @@ function matches(el: MiniElement, selector: string): boolean {
   return el.tagName === selector.toUpperCase();
 }
 
+export class MiniDocumentFragment extends MiniNode {
+  override nodeType = 11;
+  override nodeName = "#document-fragment";
+  constructor(ownerDocument?: MiniDocument) {
+    super(
+      ownerDocument ??
+        ((globalThis as unknown as { document: MiniDocument }).document),
+    );
+  }
+}
+
 export class MiniDocument extends MiniNode {
   nodeType = 9;
   nodeName = "#document";
@@ -324,6 +379,7 @@ export class MiniDocument extends MiniNode {
   body: MiniElement;
   defaultView: MiniWindow | null = null;
   activeElement: MiniElement;
+  oninput: null = null;
 
   constructor() {
     super(null as unknown as MiniDocument);
@@ -358,11 +414,8 @@ export class MiniDocument extends MiniNode {
     node.nodeName = "#comment";
     return node;
   }
-  createDocumentFragment(): MiniNode {
-    const frag = new MiniNode(this);
-    frag.nodeType = 11;
-    frag.nodeName = "#document-fragment";
-    return frag;
+  createDocumentFragment(): MiniDocumentFragment {
+    return new MiniDocumentFragment(this);
   }
   getElementById(id: string): MiniElement | null {
     return this.documentElement.querySelector(`#${id}`);
@@ -426,7 +479,7 @@ export class MiniWindow {
   HTMLFormElement = MiniElement;
   Comment = MiniText;
   Text = MiniText;
-  DocumentFragment = MiniNode;
+  DocumentFragment = MiniDocumentFragment;
   SVGElement = MiniElement;
   localStorage = memoryStorage();
   CSS = {
@@ -514,6 +567,7 @@ export function installListingBuyPanelDom(): MiniDocument {
   assign("HTMLIFrameElement", window.HTMLIFrameElement);
   assign("HTMLAnchorElement", MiniElement);
   assign("HTMLSelectElement", MiniElement);
+  assign("HTMLOptionElement", MiniElement);
   assign("HTMLTextAreaElement", MiniElement);
   assign("HTMLFormElement", MiniElement);
   assign("Comment", MiniText);
@@ -526,7 +580,7 @@ export function installListingBuyPanelDom(): MiniDocument {
   assign("Element", MiniElement);
   assign("Node", MiniNode);
   assign("Text", MiniText);
-  assign("DocumentFragment", MiniNode);
+  assign("DocumentFragment", MiniDocumentFragment);
   assign("Event", MiniEvent);
   assign("CustomEvent", MiniEvent);
   assign("MouseEvent", MiniEvent);

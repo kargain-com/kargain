@@ -10,7 +10,6 @@ import {
   isRegisteredEncumbranceSource,
   type EncumbranceRegistry,
 } from "@/lib/passport/encumbrance-registry";
-import { isEvmHexAddress } from "@/lib/passport/passport-owner";
 import { requireCommercialActive } from "@/lib/web3/commercial-active";
 import { explorerAddressUrl } from "@/lib/web3/network-explorer";
 import { cn } from "@/lib/utils";
@@ -75,22 +74,11 @@ export function PassportEncumbranceRegistry({
             const href = explorerAddressUrl(stack, source);
             return (
               <li key={source} className="space-y-0.5">
-                {isEvmHexAddress(source) ? (
-                  <EnsWalletLink
-                    address={source}
-                    externalHref={href}
-                    className="font-mono text-sm tabular-nums"
-                  />
-                ) : (
-                  <a
-                    href={href}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="font-mono text-sm tabular-nums text-text-primary underline-offset-2 hover:underline"
-                  >
-                    {source}
-                  </a>
-                )}
+                <EnsWalletLink
+                  address={source}
+                  externalHref={href}
+                  className="font-mono text-sm tabular-nums"
+                />
                 {isBroken ? (
                   <p className="text-sm text-text-secondary">
                     Could not answer a permission question.

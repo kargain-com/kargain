@@ -6,9 +6,20 @@
 
 import {
   requireCommercialActive,
+  walletStandardChainOf,
   type CommercialActiveStack,
 } from "@/lib/web3/commercial-active";
 import { normalizeProtocolAddressForVm } from "@/lib/web3/protocol-address";
+
+/** Solana Devnet explorer links need `?cluster=devnet`; mainnet omits it. */
+function explorerClusterQuery(stack: CommercialActiveStack): string {
+  if (stack.vm !== "svm") return "";
+  const chain = walletStandardChainOf(stack);
+  if (!chain.ok) {
+    throw new Error(`explorerClusterQuery: ${chain.cause}:${chain.detail}`);
+  }
+  return chain.chain === "solana:devnet" ? "?cluster=devnet" : "";
+}
 
 /**
  * Address page on the stack's explorer.
@@ -21,7 +32,7 @@ export function explorerAddressUrl(
   const base = stack.explorerBaseUrl;
   const normalized =
     normalizeProtocolAddressForVm(stack.vm, address) ?? address;
-  return `${base}/address/${normalized}`;
+  return `${base}/address/${normalized}${explorerClusterQuery(stack)}`;
 }
 
 /**
@@ -37,7 +48,7 @@ export function explorerTxUrl(
   if (id.length === 0) {
     throw new Error("explorerTxUrl: empty transaction id");
   }
-  return `${base}/tx/${id}`;
+  return `${base}/tx/${id}${explorerClusterQuery(stack)}`;
 }
 
 /**

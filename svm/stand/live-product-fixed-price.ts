@@ -3,8 +3,8 @@
  * open → buy of the same passport through the dual-VM owners and
  * `sendSvmInstruction`. Stand does not rebuild the product transaction.
  *
- * Requires local validator and a prior FixedPrice bind / encumbrance registry
- * (run after {@link runLiveFixedPrice}).
+ * Requires local validator, FixedPrice bind, and both encumbrance sources
+ * (run after {@link runLiveFixedPrice} and {@link runLiveAscending}).
  */
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
@@ -24,7 +24,9 @@ import {
   decodeCommerceConfig,
   decodeConsignmentRecord,
   decodeEncumbranceAnswer,
+  decodePassportConfig,
 } from "../../lib/svm/decode-account-state.ts";
+import { tokenIdToBytes32 } from "../../lib/svm/event-payload-decode.ts";
 import { deriveSvmPdaForProgram } from "../../lib/svm/derive-pda.ts";
 import { tokenIdFromBytes32 } from "../../lib/svm/event-payload-decode.ts";
 import { RPC_MAX_SUPPORTED_TRANSACTION_VERSION } from "../../lib/svm/rpc-max-supported-transaction-version.ts";
@@ -50,13 +52,10 @@ import {
 } from "./stand-artifact-bindings.ts";
 import {
   airdrop,
-  addTransferDelegateToCustody,
   answerPdas,
   assertAnswersClosed,
   assertAnswersOpen,
   coreOwner,
-  hasTransferDelegateAddress,
-  ENCUMBRANCE_SEED_PREFIX,
   encU64,
   ensurePassportCommerceStack,
   FP_IX,
@@ -100,6 +99,10 @@ export type LiveProductFixedPriceProof = {
     funderLamports: bigint;
     leaveLamportsBefore: bigint;
     openLamportsBefore: bigint;
+    computeUnits: bigint;
+    bytes: bigint;
+  };
+  open: {
     computeUnits: bigint;
     bytes: bigint;
   };
@@ -295,16 +298,49 @@ function assertComputeHeadroom(label: string, cu: bigint, extraTries: number) {
   );
 }
 
-async function ensureTransferDelegate(
-  conn: Conn,
-  owner: Kp,
-  asset: InstanceType<typeof PublicKey>,
-  custody: InstanceType<typeof PublicKey>,
-) {
-  const info = await conn.getAccountInfo(asset, "confirmed");
-  assert.ok(info, "asset missing");
-  if (hasTransferDelegateAddress(info!.data as Buffer, custody)) return;
-  await addTransferDelegateToCustody(conn, owner, owner, asset, custody);
+/** Worst extra find_program_address tries over passport ids 1..4000 for OpenDirect token PDAs. */
+function worstOpenExtraTries(args: {
+  passportProgram: InstanceType<typeof PublicKey>;
+  fixedPriceProgram: InstanceType<typeof PublicKey>;
+  sources: readonly { programId: string; seedPrefixBytes: Uint8Array }[];
+}): number {
+  const fpSource = args.sources.find(
+    (source) => source.programId === args.fixedPriceProgram.toBase58(),
+  );
+  assert.ok(fpSource, "FixedPrice must be a registered encumbrance source");
+  let worst = 0;
+  for (let id = 1; id <= 4000; id++) {
+    const token = Buffer.from(tokenIdToBytes32(String(id)));
+    let extra = 0;
+    extra += 255 - pda(args.passportProgram, [SEED.asset, token])[1];
+    extra += 255 - pda(args.passportProgram, [SEED.challenge, token])[1];
+    extra += 255 - pda(args.fixedPriceProgram, [SEED.consignment, token])[1];
+    for (const source of args.sources) {
+      extra +=
+        255 -
+        pda(new PublicKey(source.programId), [
+          Buffer.from(source.seedPrefixBytes),
+          token,
+          Buffer.from([1]),
+        ])[1];
+    }
+    extra +=
+      255 -
+      pda(args.fixedPriceProgram, [
+        Buffer.from(fpSource!.seedPrefixBytes),
+        token,
+        Buffer.from([0]),
+      ])[1];
+    extra +=
+      255 -
+      pda(args.fixedPriceProgram, [
+        Buffer.from(fpSource!.seedPrefixBytes),
+        token,
+        Buffer.from([1]),
+      ])[1];
+    if (extra > worst) worst = extra;
+  }
+  return worst;
 }
 
 async function coreOwnerOf(conn: Conn, asset: InstanceType<typeof PublicKey>) {
@@ -411,7 +447,32 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
   const [custodyPda] = pda(programId, [SEED.custody]);
   const [consignPda] = pda(programId, [SEED.consignment, minted.tokenId]);
   const [escrowPda] = pda(programId, [SEED.escrow, minted.tokenId]);
-  await ensureTransferDelegate(conn, seller, minted.asset, custodyPda);
+
+  const passportConfigInfo = await conn.getAccountInfo(
+    passportStack.passportConfig,
+    "confirmed",
+  );
+  assert.ok(passportConfigInfo, "PassportConfig missing");
+  const passportDecoded = decodePassportConfig(
+    new Uint8Array(passportConfigInfo!.data),
+  );
+  assert.equal(
+    passportDecoded.ok,
+    true,
+    passportDecoded.ok
+      ? "passport config decode"
+      : `${passportDecoded.cause}:${passportDecoded.detail}`,
+  );
+  if (!passportDecoded.ok) throw new Error("passport config decode failed");
+  assert.ok(
+    passportDecoded.value.encumbranceSources.length >= 2,
+    "product proof requires both encumbrance sources",
+  );
+  const openExtraTries = worstOpenExtraTries({
+    passportProgram: passportStack.passportProgram,
+    fixedPriceProgram: programId,
+    sources: passportDecoded.value.encumbranceSources,
+  });
 
   const fetchAccount = (account: string) => fetchAccountData(conn, account);
   const blockhash = () => fetchBlockhash(conn);
@@ -438,7 +499,6 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
         throw new Error("EVM write is not used on the stand SVM path");
       },
       registry,
-      encumbranceSeedPrefix: new Uint8Array(ENCUMBRANCE_SEED_PREFIX),
       fetchAccountData: fetchAccount,
       derivePda: deriveSvmPdaForProgram,
       svmPort: createStandSignAndSendPort({
@@ -455,7 +515,9 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
   const answers = answerPdas(programId, minted.tokenId);
   const platformPk = new PublicKey(configDecoded.value.platformRecipient);
 
-  await openLot(seller);
+  const firstOpen = await openLot(seller);
+  const openMeasure = await measureTx(conn, firstOpen.signature);
+  assertComputeHeadroom("OpenDirect", openMeasure.computeUnits, openExtraTries);
   const afterOpenOwner = await coreOwnerOf(conn, minted.asset);
   assert.equal(afterOpenOwner, custodyPda.toBase58());
   await assertAnswersOpen(
@@ -950,6 +1012,10 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
   );
 
   return withStandArtifactBindings({
+    open: {
+      computeUnits: openMeasure.computeUnits,
+      bytes: openMeasure.bytes,
+    },
     withdraw: {
       coreOwner: withdrawOwner,
       sellerLamports: sellerLamportsAfterWithdraw,

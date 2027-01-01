@@ -468,46 +468,6 @@ describe("svm-stand live Core CPI round trip", () => {
         `\n[svm-stand] fixed-price PASS native / fiat gates+fresh / agented D-27 / external / pause / soft-revoke / admit / delivery / TransferFee / May LeaveChain / Revoke+delegate / corrects unbound·rebind·frozen·registry·retired / ixBudget\n`,
       );
 
-      const productFp = await runLiveProductFixedPrice();
-      assertStandArtifactBindings(productFp.artifacts);
-      assert.equal(
-        productFp.artifacts.programs.kar_fixed_price.sha256,
-        result.artifacts.programs.kar_fixed_price.sha256,
-      );
-      assert.ok(productFp.withdraw.computeUnits > 0n);
-      assert.ok(productFp.buy.computeUnits > 0n);
-      assert.ok(productFp.secondBuy.computeUnits > 0n);
-      assert.equal(productFp.buy.buyerDelta, productFp.buy.disclosureTotal);
-      assert.ok(productFp.withdraw.leaveLamportsBefore > 0n);
-      assert.ok(productFp.withdraw.openLamportsBefore > 0n);
-      assert.ok(productFp.buy.escrowLamports > 0n);
-      assert.equal(productFp.secondBuy.escrowRent, 0n);
-      assert.ok(productFp.secondBuy.escrowLamportsBefore > 0n);
-      assert.equal(
-        productFp.secondBuy.escrowLamportsAfter,
-        productFp.secondBuy.escrowLamportsBefore,
-      );
-      assert.equal(productFp.closedBuy.phase, 3);
-      assert.equal(productFp.raisedAfterSign.custom, 147);
-      const buyProjected =
-        Number(productFp.buy.computeUnits) + 42 * 1500;
-      const withdrawProjected =
-        Number(productFp.withdraw.computeUnits) + 25 * 1500;
-      assert.ok(
-        buyProjected <= 200_000,
-        `BuyWithLimit CU ${productFp.buy.computeUnits} + 42×1500 exceeds 200000`,
-      );
-      assert.ok(
-        withdrawProjected <= 200_000,
-        `OwnerWithdraw CU ${productFp.withdraw.computeUnits} + 25×1500 exceeds 200000`,
-      );
-      console.warn(
-        `\n[svm-stand] product fixed-price PASS withdraw CU=${productFp.withdraw.computeUnits} bytes=${productFp.withdraw.bytes}` +
-          ` buy CU=${productFp.buy.computeUnits} bytes=${productFp.buy.bytes}` +
-          ` second-buy CU=${productFp.secondBuy.computeUnits} bytes=${productFp.secondBuy.bytes}` +
-          ` buyerDelta=${productFp.buy.buyerDelta}\n`,
-      );
-
       const ascReady = await probeAscendingValidator("http://127.0.0.1:8899");
       if (!ascReady) {
         throw new Error("validator lost health before Ascending proof");
@@ -547,6 +507,50 @@ describe("svm-stand live Core CPI round trip", () => {
       assert.equal(asc.platformRecipientFamily.wrongCode, 63);
       assert.equal(asc.platformRecipientFamily.moneyCrateMissingUnit, true);
       assert.equal(asc.negatives.WrongPlatformRecipient, 63);
+
+      const productFp = await runLiveProductFixedPrice();
+      assertStandArtifactBindings(productFp.artifacts);
+      assert.equal(
+        productFp.artifacts.programs.kar_fixed_price.sha256,
+        result.artifacts.programs.kar_fixed_price.sha256,
+      );
+      assert.ok(productFp.open.computeUnits > 0n);
+      assert.ok(productFp.open.bytes > 0n);
+      assert.ok(productFp.withdraw.computeUnits > 0n);
+      assert.ok(productFp.buy.computeUnits > 0n);
+      assert.ok(productFp.secondBuy.computeUnits > 0n);
+      assert.equal(productFp.buy.buyerDelta, productFp.buy.disclosureTotal);
+      assert.ok(productFp.withdraw.leaveLamportsBefore > 0n);
+      assert.ok(productFp.withdraw.openLamportsBefore > 0n);
+      assert.ok(productFp.buy.escrowLamports > 0n);
+      assert.equal(productFp.secondBuy.escrowRent, 0n);
+      assert.ok(productFp.secondBuy.escrowLamportsBefore > 0n);
+      assert.equal(
+        productFp.secondBuy.escrowLamportsAfter,
+        productFp.secondBuy.escrowLamportsBefore,
+      );
+      assert.equal(productFp.closedBuy.phase, 3);
+      assert.equal(productFp.raisedAfterSign.custom, 147);
+      const buyProjected =
+        Number(productFp.buy.computeUnits) + 42 * 1500;
+      const withdrawProjected =
+        Number(productFp.withdraw.computeUnits) + 25 * 1500;
+      assert.ok(
+        buyProjected <= 200_000,
+        `BuyWithLimit CU ${productFp.buy.computeUnits} + 42×1500 exceeds 200000`,
+      );
+      assert.ok(
+        withdrawProjected <= 200_000,
+        `OwnerWithdraw CU ${productFp.withdraw.computeUnits} + 25×1500 exceeds 200000`,
+      );
+      console.warn(
+        `\n[svm-stand] product fixed-price PASS open CU=${productFp.open.computeUnits} bytes=${productFp.open.bytes}` +
+          ` withdraw CU=${productFp.withdraw.computeUnits} bytes=${productFp.withdraw.bytes}` +
+          ` buy CU=${productFp.buy.computeUnits} bytes=${productFp.buy.bytes}` +
+          ` second-buy CU=${productFp.secondBuy.computeUnits} bytes=${productFp.secondBuy.bytes}` +
+          ` buyerDelta=${productFp.buy.buyerDelta}\n`,
+      );
+
       assert.equal(asc.challengeClock.frozenBefore, 0n);
       assert.equal(
         asc.challengeClock.protectionAfterOpen,

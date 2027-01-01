@@ -377,7 +377,7 @@ Implementation: [`components/identity/identity-header.tsx`](../components/identi
 | Shape | **Always round** (`rounded-full`) for all users — private and KarPro |
 | Container | `h-24 w-24` (96px), `border border-border-default`, `overflow-hidden` |
 | Layout | Horizontal identity row: `flex-col gap-6 sm:flex-row sm:items-start`; compact owner/guest actions top-right of name row (`min-h-9 h-9 px-3 py-1.5 text-xs`) |
-| Address row | `navShortAddress` + copy button in a `group` (`gap-1.5`); KarPro pill inline on same row when active verifier — parent `flex flex-wrap items-center gap-x-3 gap-y-1` |
+| Address row | `navShortAddress` + copy button in a `group` (`gap-1.5`); KarPro pill inline on same row when active verifier — parent `flex flex-wrap items-center gap-x-3 gap-y-1`. A linked address on either VM is the short form, with the full value in `title`; a name line appears only for an ENS name |
 | Copy visibility | Always visible on mobile; `sm:opacity-0 sm:group-hover:opacity-100` on desktop |
 | Guest actions | "Message" and **Request verification** only when visitor wallet is connected; disconnected guests see no header actions |
 | Personal copy | Nostr **about** and **website** render in `ProfileBio` on `profile-page.tsx` only — aligned with text column via `sm:pl-[8.5rem]`; not inside `IdentityHeader` |
@@ -750,12 +750,12 @@ Private portfolios share one lifecycle vocabulary ([`lib/consignment/lifecycle.t
 
 | Rule | Value |
 |------|-------|
-| Seller list UI | [`listing-seller-settlement-panel.tsx`](../components/marketplace/listing-seller-settlement-panel.tsx) + [`listing-edit-client.tsx`](../components/marketplace/listing-edit-client.tsx); FixedPrice **open** is dual-VM via [`open-fixed-price-consignment.ts`](../lib/commerce/open-fixed-price-consignment.ts) (EVM `openDirect`; SVM native OpenDirect only — fiat/SPL/settlement note refuse by name). Settlement asset labels from [`settlement-asset-meta.ts`](../lib/commerce/settlement-asset-meta.ts) (ETH / USDC / short address); Asset/Fiat denomination from [`deriveOpenableTerms`](../lib/commerce/openable-terms.ts) (`fixedPrice`) via Ponder `GET /commerce-payment-tokens` + `/commerce-currency-feeds` (never a static per-chain fiat map). Asking price input shows the unit (`USDC` / `ETH` / fiat code). Fiat is withheld with *Fiat pricing needs a measured price feed, which this network does not have* when the selected settlement asset has no measured feed; Asset denomination remains selectable. Mode unset → *Fixed-price selling is not available on this chain yet.* Config unread → *Settlement terms for this chain are not available yet.* (fail closed). |
+| Seller list UI | [`listing-seller-settlement-panel.tsx`](../components/marketplace/listing-seller-settlement-panel.tsx) + [`listing-edit-client.tsx`](../components/marketplace/listing-edit-client.tsx); FixedPrice **open** is dual-VM via [`open-fixed-price-consignment.ts`](../lib/commerce/open-fixed-price-consignment.ts) (EVM `openDirect`; SVM native OpenDirect only — fiat/SPL/settlement note refuse by name). Settlement asset labels from [`settlement-asset-meta.ts`](../lib/commerce/settlement-asset-meta.ts) (ETH / USDC / short address); Asset/Fiat denomination from [`deriveOpenableTerms`](../lib/commerce/openable-terms.ts) (`fixedPrice`) via Ponder `GET /commerce-payment-tokens` + `/commerce-currency-feeds` (never a static per-chain fiat map). Asking price input shows the unit (`USDC` / `ETH` / fiat code). Fiat is withheld with *Fiat pricing needs a measured price feed, which this network does not have* when the selected settlement asset has no measured feed, including the native asset when `nativeFeed` is empty; Asset denomination remains selectable. Mode unset → *Fixed-price selling is not available on this chain yet.* Config unread → *Settlement terms for this chain are not available yet.* (fail closed). On the manage page, progress and refusals appear in the section whose button was pressed, next to that button; a refusal is an alert. |
 | Owner list | Unified [`passport-sell-panel.tsx`](../components/passport/passport-sell-panel.tsx): **List for sale** → `/marketplace/{tokenId}/edit` when the connected viewer is confirmed by `ownerOf` and the chain listing is inactive |
 | Seller manage | **Manage listing** → same edit URL when viewer is listing seller (active listing) |
-| Seller delist | Handled on the edit page ([`listing-edit-client.tsx`](../components/marketplace/listing-edit-client.tsx)), not inline on listing detail; dual-VM [`fixed-price-owner-withdraw.ts`](../lib/commerce/fixed-price-owner-withdraw.ts); admission is `fixed_price_owner_withdraw`. Price change and payment instructions refuse by name on Solana. Same `txErrorMessage` error pattern |
+| Seller delist | Handled on the edit page ([`listing-edit-client.tsx`](../components/marketplace/listing-edit-client.tsx)), not inline on listing detail; dual-VM [`fixed-price-owner-withdraw.ts`](../lib/commerce/fixed-price-owner-withdraw.ts); admission is `fixed_price_owner_withdraw`. Price change and payment instructions refuse by name on Solana. Progress and refusals sit next to the pressed button (list, delist, price, payment) on both VMs; a refusal is an alert. |
 
-**Quote asymmetry is stated, not omitted.** Where fiat denomination is unavailable because the network has no measured payment-token feed, the denomination control names the reason — **Fiat pricing needs a measured price feed, which this network does not have** — instead of silently offering fewer options. This is already true between the two live EVM networks and must be visible rather than inferred from a missing control. Applies to fixed-price open, ascending create, and both mandate grant dialogs.
+**Quote asymmetry is stated, not omitted.** Where fiat denomination is unavailable because the network has no measured payment-token feed — including a native asset whose `nativeFeed` is empty — the denomination control names the reason — **Fiat pricing needs a measured price feed, which this network does not have** — instead of silently offering fewer options. This is already true between the two live EVM networks and must be visible rather than inferred from a missing control. Applies to fixed-price open, ascending create, and both mandate grant dialogs.
 
 ---
 
@@ -1199,7 +1199,7 @@ All on-chain and factual fields render in `font-mono` with `tabular-nums` on num
 |------------|----------|-------------------|
 | Token / chain identifiers | Passport token ID, ProPass token ID, chain suffix | Serial: `font-mono text-xs font-medium tracking-[0.18em] uppercase text-text-tertiary` (see §10.2) |
 | Transaction / block data | Tx hash, block number | `font-mono text-fluid-sm font-normal tabular-nums text-text-primary` (§3 Mono numeric) or `font-mono text-xs` in dense rows |
-| Wallet addresses | ENS name sub-line, `shortAddress`, `navShortAddress` | `font-mono text-xs text-text-secondary` or `font-mono text-sm text-text-secondary` |
+| Wallet addresses | ENS name sub-line, `shortAddress`, `navShortAddress`; `EnsWalletLink` on either VM is short, full address in `title`, name line only for an ENS name | `font-mono text-xs text-text-secondary` or `font-mono text-sm text-text-secondary` |
 | Timestamps | Record dates, notification times, message times | `font-mono tabular-nums` + `text-text-tertiary` or `text-text-secondary` (see §10.4) |
 | Browse / asking price | Listing card, detail sidebar | `font-mono text-lg font-medium tabular-nums text-text-primary` |
 | Fee lines | Verification fee, checkout disclosure amounts | `font-mono text-xs text-text-secondary` (compact contexts) or `font-mono text-sm text-text-secondary` (pro showroom hero, profile stats band) |
@@ -1231,7 +1231,7 @@ All on-chain and factual fields render in `font-mono` with `tabular-nums` on num
 | Passport token ID serial | No | `font-mono text-xs font-medium tracking-[0.18em] uppercase text-text-tertiary` |
 | KarPro **membership** badge (verified pro) | Yes | [`KarProBadge`](../components/ui/kar-pro-badge.tsx) / [`PassportStatusBadge`](../components/ui/passport-status-badge.tsx) VERIFIED: `border-accent-warm text-accent-warm` |
 | KarPro **category** (broker type, etc.) | No | `font-mono text-xs font-medium tracking-[0.18em] uppercase text-text-tertiary` |
-| Wallet / ENS / shortAddress links | Hover / focus only | Rest: `font-mono text-text-secondary`; `:hover` / `:focus-visible`: `text-accent-warm` |
+| Wallet / ENS / shortAddress links | Hover / focus only | Rest: `font-mono text-text-secondary`; `:hover` / `:focus-visible`: `text-accent-warm`. `EnsWalletLink` shows the short address on either VM; ENS is asked only for an EVM address |
 | DISPUTED labels / badges | No | `status-error` only — see §10.3 |
 | Nav / control focus rings | Yes (non-decorative) | `--focus-ring`, input focus `border-accent-warm` per §4 |
 
@@ -1528,7 +1528,7 @@ rg -n 'text-accent-warm|hover:border-accent-warm' components app --glob '*.tsx' 
 |-----------|------|
 | `EmptyState` `action` / `ctaLink` | Accent at rest allowed; hover → `text-text-primary` |
 | Nav / filter / tab **active** slot | `border-accent-warm` + optional `text-accent-warm` on **current route or selected value** only |
-| `EnsWalletLink` / `InstrumentLink` / `monoLink` / `sansLink` | Rest `text-text-secondary`; accent hover/focus only |
+| `EnsWalletLink` / `InstrumentLink` / `monoLink` / `sansLink` | Rest `text-text-secondary`; accent hover/focus only. A linked address on either VM is short, with the full value in `title`, and a name line only for an ENS name |
 | Trust badges / VERIFIED cards | `listing-card`, `passport-status-badge`, `kar-pro-badge`, log verified border |
 | KarPro membership stamp | `kar-pro-identity-strip` ✓ KarPro line; Overview `✓ Active KarPro` readout |
 | Unread feed | `notification-row` left border when unread |
