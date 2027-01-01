@@ -851,7 +851,7 @@ describe("fixed-price-buy policy", () => {
     const island = readFileSync(path.join(ROOT, ISLAND_REL), "utf8");
     const hook = readFileSync(path.join(ROOT, HOOK_REL), "utf8");
     assert.match(panel, /useFixedPriceBuy/);
-    assert.match(panel, /planFixedPriceBuy/);
+    assert.match(panel, /useFixedPriceBuyPlan/);
     assert.match(panel, /isOnChainNftOwner/);
     assert.match(panel, /Rate at settlement/);
     assert.match(island, /isOnChainNftOwner/);
@@ -882,37 +882,43 @@ describe("fixed-price-buy policy", () => {
   });
 
   it("page-block × viewer: guest, buyer, seller, EVM wallet on Solana", () => {
-    const listed = {
+    const lot = {
+      chainId: SOLANA_NS,
       listingActive: true,
+      seller: SELLER,
+      agent: SVM_NATIVE_SETTLEMENT_ASSET,
+      passportOwner: SELLER,
+      settlementNote: "",
       paused: false,
-      hasDirectPayment: true,
-      listingHasAgent: true,
       locationBlocksWrites: false,
-      isOwner: false,
-      canManageListing: false,
-      showOwnerFloor: false,
-      showRecallFlow: false,
-      showDelistBeforeAuctionHint: false,
-      messageSeller: true,
-      offers: false,
-      agentAttribution: true,
-      makeOffer: true,
+      sellerNostrPubkey: null,
+      isPassportHolder: false,
+      compensationFormKnown: false,
+      floorUnitsKnown: false,
     };
-    const guest = listingPassportBlocks({ ...listed, viewer: "guest" });
-    const buyer = listingPassportBlocks({ ...listed, viewer: "buyer" });
-    const seller = listingPassportBlocks({
-      ...listed,
-      viewer: "seller",
-      isOwner: true,
-      canManageListing: true,
-      showOwnerFloor: true,
-      showRecallFlow: true,
-      showDelistBeforeAuctionHint: true,
-      messageSeller: false,
-      offers: true,
-      makeOffer: false,
+    const guest = listingPassportBlocks({
+      ...lot,
+      account: { status: "disconnected" },
     });
-    const evm = listingPassportBlocks({ ...listed, viewer: "evm_on_svm" });
+    const buyer = listingPassportBlocks({
+      ...lot,
+      account: { status: "connected", vm: "svm", address: BUYER },
+    });
+    const seller = listingPassportBlocks({
+      ...lot,
+      account: { status: "connected", vm: "svm", address: SELLER },
+      isPassportHolder: true,
+    });
+    const evm = listingPassportBlocks({
+      ...lot,
+      account: {
+        status: "connected",
+        vm: "evm",
+        address: "0x1111111111111111111111111111111111111111",
+        namespace: SOLANA_NS as never,
+        chainId: 84532,
+      },
+    });
     assert.equal(guest.buy, "present");
     assert.equal(buyer.buy, "present");
     assert.equal(seller.buy, "absent");
@@ -921,22 +927,27 @@ describe("fixed-price-buy policy", () => {
     assert.equal(seller.manage, "present");
     assert.equal(guest.manage, "absent");
     assert.equal(
-      listingPassportBlocks({ ...listed, viewer: "buyer", paused: true }).pause,
+      listingPassportBlocks({
+        ...lot,
+        account: { status: "connected", vm: "svm", address: BUYER },
+        paused: true,
+      }).pause,
       "reason",
     );
-    assert.equal(guest.directPayment, "present");
-    assert.equal(seller.sellerMessaging, "present");
-    assert.equal(guest.messageSeller, "present");
-    assert.equal(seller.offers, "present");
-    assert.equal(guest.agent, "present");
-    assert.equal(seller.floor, "present");
-    assert.equal(seller.recall, "present");
+    assert.equal(guest.directPayment, "absent");
+    assert.equal(seller.sellerMessaging, "reason");
+    assert.equal(guest.messageSeller, "reason");
+    assert.equal(seller.offers, "absent");
+    assert.equal(guest.agent, "absent");
+    assert.equal(seller.floor, "absent");
+    assert.equal(seller.recall, "absent");
     assert.equal(seller.auctionHint, "present");
 
     const sellerManage = listingManageBlocks({
+      chainId: SOLANA_NS,
+      account: { status: "connected", vm: "svm", address: SELLER },
       listingActive: true,
       notListed: false,
-      viewer: "seller",
       isSeller: true,
       isOwner: true,
       canDelist: true,
@@ -949,9 +960,10 @@ describe("fixed-price-buy policy", () => {
     assert.equal(sellerManage.priceChange, "reason");
     assert.equal(sellerManage.paymentNote, "reason");
     const ownerUnlisted = listingManageBlocks({
+      chainId: SOLANA_NS,
+      account: { status: "connected", vm: "svm", address: BUYER },
       listingActive: false,
       notListed: true,
-      viewer: "buyer",
       isSeller: false,
       isOwner: true,
       canDelist: false,

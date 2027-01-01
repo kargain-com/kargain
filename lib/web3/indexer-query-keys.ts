@@ -81,10 +81,14 @@ export const NON_INDEXER_QUERY_KEY_PREFIXES = [
   "commons-review-attested-pubkeys",
   "svm-keyed-reads",
   "svm-native-balance",
+  "fixed-price-buy-plan",
 ] as const;
 
 /** Non-indexer prefixes that still embed a commercial namespace at `[1]`. */
-export const NETWORK_SCOPED_NON_INDEXER_PREFIXES = ["kar-pro-slug"] as const;
+export const NETWORK_SCOPED_NON_INDEXER_PREFIXES = [
+  "kar-pro-slug",
+  "fixed-price-buy-plan",
+] as const;
 
 export type IndexerQueryKeyPrefix = (typeof INDEXER_QUERY_KEY_PREFIXES)[number];
 
@@ -121,6 +125,7 @@ export const WRITE_READ_QUERY_PREFIXES = [
   "readContracts",
   "svm-keyed-reads",
   "svm-native-balance",
+  "fixed-price-buy-plan",
 ] as const;
 
 /**

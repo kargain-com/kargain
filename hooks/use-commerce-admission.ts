@@ -5,6 +5,8 @@
  * result — they do not compare VM or family.
  */
 
+import { useMemo } from "react";
+
 import { useActiveAccount } from "@/hooks/use-active-account";
 import {
   admitCommerce,
@@ -19,5 +21,8 @@ export function useCommerceAdmission(
   registry?: CommercialRegistry,
 ): CommerceAdmission {
   const { account } = useActiveAccount();
-  return admitCommerce(account, capability, namespace, registry);
+  return useMemo(
+    () => admitCommerce(account, capability, namespace, registry),
+    [account, capability, namespace, registry],
+  );
 }

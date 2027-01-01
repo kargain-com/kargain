@@ -12,8 +12,7 @@ import {
   parseCompensationForm,
   type CompensationForm,
 } from "@/lib/commerce/denomination";
-import { SVM_NATIVE_SETTLEMENT_ASSET } from "@/lib/commerce/listing-settlement-display";
-import { getAddress, zeroAddress } from "viem";
+import { hasListingAgent } from "@/lib/marketplace/listing-agent";
 
 const BPS_DENOM = 10_000n;
 
@@ -21,18 +20,6 @@ export type SellerShare =
   | { readonly status: "known"; readonly amount: bigint }
   | { readonly status: "before_fees"; readonly amount: bigint }
   | { readonly status: "unknown" };
-
-export function listingHasAgent(agent: string | null | undefined): boolean {
-  if (agent == null) return false;
-  const raw = agent.trim();
-  if (raw.length === 0) return false;
-  if (raw === SVM_NATIVE_SETTLEMENT_ASSET) return false;
-  try {
-    return getAddress(raw) !== zeroAddress;
-  } catch {
-    return true;
-  }
-}
 
 export function sellerShareFromLotFee(input: {
   price: bigint;
@@ -58,7 +45,7 @@ export function listingSellerShare(input: {
   compensationForm?: CompensationForm | number | null;
   commissionBps?: number | null;
 }): SellerShare {
-  if (!listingHasAgent(input.agent)) {
+  if (!hasListingAgent(input.agent)) {
     return sellerShareFromLotFee({
       price: input.price,
       platformFeeBps: input.platformFeeBps,

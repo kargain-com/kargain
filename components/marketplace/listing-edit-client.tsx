@@ -41,6 +41,7 @@ import {
   listingStateListedDetails,
 } from "@/lib/marketplace/listing-state";
 import { listingManageBlocks } from "@/lib/marketplace/listing-page-blocks";
+import { SVM_MESSAGING_UNAVAILABLE } from "@/lib/messaging/snapshot-ui";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
 import {
   AUCTION_REQUIRES_VERIFICATION_HINT,
@@ -526,12 +527,11 @@ export function ListingEditClient({
     );
   }
 
-  const manageViewer =
-    isSeller ? "seller" : isOwner ? "buyer" : "guest";
   const manageBlocks = listingManageBlocks({
+    chainId,
+    account,
     listingActive: active,
     notListed,
-    viewer: manageViewer,
     isSeller,
     isOwner,
     canDelist,
@@ -595,6 +595,9 @@ export function ListingEditClient({
       </section>
 
       {manageBlocks.sellerMessaging === "present" ? <SellerMessagingBanner /> : null}
+      {manageBlocks.sellerMessaging === "reason" ? (
+        <SellerMessagingBanner unavailableCopy={SVM_MESSAGING_UNAVAILABLE} />
+      ) : null}
 
       {manageBlocks.delist === "present" && (
         <section className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">

@@ -42,10 +42,10 @@ export function useListingBuyFunds(input: {
   );
   const svmBalance = useQuery({
     queryKey: ["svm-native-balance", chainId, connected ?? ""],
-    queryFn: async () => {
-      if (connected == null) return undefined;
+    queryFn: async (): Promise<bigint | null> => {
+      if (connected == null) return null;
       const result = await fetchProductSvmBalance(connected);
-      if (!result.ok) return undefined;
+      if (!result.ok) return null;
       return result.lamports;
     },
     enabled: svmNativeEnabled,

@@ -4,6 +4,7 @@ import { useActiveAccount, connectedAddress } from "@/hooks/use-active-account";
 
 import { CircleCheckIcon } from "@/components/ui/icons";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import { useReadContract } from "wagmi";
 import { erc20Abi } from "viem";
@@ -25,7 +26,6 @@ import {
 } from "@/lib/design/instrument-classes";
 import { DENOMINATION_KIND } from "@/lib/commerce/denomination";
 import { floorDisplayUnits } from "@/lib/commerce/floor-display";
-import { hasCommerceMode } from "@/lib/commerce/mode";
 import { isZeroAddress } from "@/lib/commerce/consignment";
 import { effectiveRecallRequestedAt } from "@/lib/commerce/recall";
 import { resolveSettlementAssetMeta } from "@/lib/commerce/settlement-asset-meta";
@@ -34,19 +34,18 @@ import {
   listingStateListedDetails,
 } from "@/lib/marketplace/listing-state";
 import { hasListingAgent } from "@/lib/marketplace/listing-agent";
-import {
-  listingPageViewer,
-  listingPassportBlocks,
-} from "@/lib/marketplace/listing-page-blocks";
+import { listingPassportBlocks } from "@/lib/marketplace/listing-page-blocks";
 import { attestedPubkeyForAddress } from "@/lib/nostr/resolve-attested-profile";
 import { getNostrPool } from "@/lib/nostr/nostr-client";
 import { usePassportHolder } from "@/hooks/use-passport-holder";
 import {
   isOnChainNftOwner,
   isPassportHolderFromFact,
+  isSessionHolder,
   passportHolderOwnerAddress,
 } from "@/lib/passport/passport-holder";
 import { isEvmHexAddress } from "@/lib/passport/passport-owner";
+import { SVM_MESSAGING_UNAVAILABLE } from "@/lib/messaging/snapshot-ui";
 import { presenceBlocksWrites } from "@/lib/passport/presence";
 import { commercialActive, nativeUnitOf } from "@/lib/web3/commercial-active";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
@@ -92,6 +91,11 @@ export function ListingDetailClientIsland({
 }: Props) {
   const { account } = useActiveAccount();
   const address = connectedAddress(account);
+  const router = useRouter();
+  const [purchaseOutcome, setPurchaseOutcome] = useState<{
+    sentence: string;
+    unknown: boolean;
+  } | null>(null);
   const [sellerNostrState, setSellerNostrState] = useState<{
     seller: string;
     pubkey: string | null;
@@ -144,22 +148,14 @@ export function ListingDetailClientIsland({
       String(listing.externalPaymentConfirmedAt) !== "0",
   );
 
-  const contactPeer: `0x${string}` | undefined = (() => {
+  const contactPeer: string | undefined = (() => {
     const peer = listingActive ? listingSeller : effectiveOwner;
-    if (peer == null || !isEvmHexAddress(peer)) return undefined;
+    if (peer == null || peer.length === 0) return undefined;
     return peer;
   })();
 
-  const isSeller = Boolean(
-    listingActive && isOnChainNftOwner(address, listingSeller, chainId),
-  );
-
   const agentAddress = chainAgent ?? effectiveListing?.agent ?? listing?.agent;
   const listingHasAgent = hasListingAgent(agentAddress);
-
-  const isAgent = Boolean(
-    listingHasAgent && isOnChainNftOwner(address, agentAddress, chainId),
-  );
 
   const isOwner = isOnChainNftOwner(address, effectiveOwner, chainId);
 
@@ -183,16 +179,13 @@ export function ListingDetailClientIsland({
     listingSeller,
   });
 
-  const canManageListing = Boolean(address && listingActive && isSeller);
-
-  const showRecallFlow = Boolean(isOwner && listingActive && listingHasAgent);
   const recallRequestedAt = effectiveRecallRequestedAt(
     listing?.returnRequestedAt,
     commerce.recallRequestedAt,
   );
 
   const needsErc20Decimals =
-    showRecallFlow &&
+    Boolean(isOwner && listingActive && listingHasAgent) &&
     commerce.denominationKind === DENOMINATION_KIND.Asset &&
     Boolean(commerce.asset) &&
     !isZeroAddress(commerce.asset);
@@ -219,56 +212,38 @@ export function ListingDetailClientIsland({
       asset: commerce.asset,
     }).label,
   });
-  const showOwnerFloor = Boolean(
-    showRecallFlow &&
-      commerce.compensationForm != null &&
-      floorUnits != null,
-  );
-
   const editHref = `/marketplace/${tokenId}/edit?chain=${chainId}`;
-  const showDelistBeforeAuctionHint = Boolean(
-    listingActive && isSeller && hasCommerceMode("ascending", chainId),
-  );
 
   const externalPaymentDate = formatChainTimestamp(listing?.externalPaymentConfirmedAt);
 
-  const viewer = listingPageViewer({ account, chainId, isSeller });
   const blocks = listingPassportBlocks({
+    chainId,
+    account,
     listingActive,
-    viewer,
+    seller: listingSeller ?? null,
+    agent: agentAddress,
+    passportOwner: effectiveOwner ?? null,
+    settlementNote: directPaymentNote,
     paused: paused === true,
-    hasDirectPayment,
-    listingHasAgent,
     locationBlocksWrites,
-    isOwner,
-    canManageListing,
-    showOwnerFloor: Boolean(
-      showOwnerFloor && floorUnits && commerce.compensationForm != null,
-    ),
-    showRecallFlow,
-    showDelistBeforeAuctionHint,
-    messageSeller: Boolean(contactPeer && !holder && !isSeller),
-    offers: Boolean(
-      !locationBlocksWrites &&
-        listingActive &&
-        hasDirectPayment &&
-        (isSeller || isAgent) &&
-        sellerNostrPubkey,
-    ),
-    agentAttribution: Boolean(
-      listingActive &&
-        listingHasAgent &&
-        agentAddress &&
-        isEvmHexAddress(agentAddress),
-    ),
-    makeOffer: Boolean(
-      !locationBlocksWrites &&
-        listingActive &&
-        hasDirectPayment &&
-        listingSeller &&
-        isEvmHexAddress(listingSeller),
-    ),
+    sellerNostrPubkey,
+    isPassportHolder: holder,
+    compensationFormKnown: commerce.compensationForm != null,
+    floorUnitsKnown: floorUnits != null,
   });
+
+  useEffect(() => {
+    if (purchaseOutcome?.unknown !== true) return;
+    if (!isSessionHolder(account, passportHolder, chainId)) return;
+    router.push(`/marketplace/${tokenId}/purchased?chain=${chainId}`);
+  }, [
+    purchaseOutcome,
+    account,
+    passportHolder,
+    chainId,
+    tokenId,
+    router,
+  ]);
 
   return (
     <div className="space-y-6">
@@ -288,8 +263,14 @@ export function ListingDetailClientIsland({
           vinCheck={vinCheck}
           hadDispute={hadDispute}
           directPaymentNote={directPaymentNote}
-          paused={paused}
+          pause={blocks.pause}
+          directPayment={blocks.directPayment}
+          onPurchaseOutcome={setPurchaseOutcome}
         />
+      ) : purchaseOutcome != null ? (
+        <p className="text-sm text-status-error" role="alert">
+          {purchaseOutcome.sentence}
+        </p>
       ) : (
         <p className="rounded-md border border-border-default bg-bg-surface p-4 text-sm text-text-secondary">
           {listingStateCopy(listingState)}
@@ -336,6 +317,9 @@ export function ListingDetailClientIsland({
       ) : null}
 
       {blocks.sellerMessaging === "present" ? <SellerMessagingBanner /> : null}
+      {blocks.sellerMessaging === "reason" ? (
+        <SellerMessagingBanner unavailableCopy={SVM_MESSAGING_UNAVAILABLE} />
+      ) : null}
 
       {blocks.offers === "present" && sellerNostrPubkey ? (
           <ListingOffersPanel
@@ -385,7 +369,8 @@ export function ListingDetailClientIsland({
         </div>
       ) : null}
 
-      {blocks.messageSeller === "present" && contactPeer ? (
+      {(blocks.messageSeller === "present" || blocks.messageSeller === "reason") &&
+      contactPeer ? (
         <div className="flex flex-wrap gap-2">
           {/* Entry point stays visible — the button names its own session cause. */}
           <SellerContactButton

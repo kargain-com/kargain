@@ -5,11 +5,12 @@ import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
 import { useListingSaleQuote } from "@/hooks/use-listing-sale-quote";
 import { useListingBuyFunds } from "@/hooks/use-listing-buy-funds";
 import { useFixedPriceBuy } from "@/hooks/use-fixed-price-buy";
+import { useFixedPriceBuyPlan } from "@/hooks/use-fixed-price-buy-plan";
 import { evmWagmiChain } from "@/lib/web3/supported-chains";
 import { eip155WhenWagmiOk, wagmiWriteUnionId } from "@/lib/web3/evm-wagmi-chrome";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { erc20Abi } from "viem";
 import { useSimulateContract } from "wagmi";
 
@@ -34,7 +35,9 @@ import {
   listingSellerShare,
 } from "@/lib/commerce/listing-seller-share";
 import { listingCheckoutAmount } from "@/lib/commerce/listing-sale-quote";
-import { planFixedPriceBuy, type FixedPriceBuyDisclosure } from "@/lib/commerce/fixed-price-buy";
+import { fixedPriceBuyStopNamesLotCause } from "@/lib/commerce/fixed-price-buy";
+import type { ListingBlockState } from "@/lib/marketplace/listing-page-blocks";
+import { writeConfirmStatusUnknownCopy } from "@/lib/web3/write-confirm-copy";
 import {
   commerceAdmissionEvmPacked,
   isCommerceAdmissionAvailable,
@@ -45,7 +48,7 @@ import { FixedPriceConsignmentAbi } from "@/lib/contracts/abis.generated";
 import type { ActiveEffectiveListing } from "@/lib/marketplace/effective-listing";
 import { useDisplayCurrency } from "@/lib/marketplace/display-currency-context";
 import { FIXED_PRICE_R1_DISCLOSURE } from "@/lib/marketplace/fixed-price-r1-disclosure";
-import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
+import { txErrorMessage, txRefusalCopy } from "@/lib/marketplace/tx-error-message";
 import { isOnChainNftOwner } from "@/lib/passport/passport-holder";
 import { isEvmHexAddress } from "@/lib/passport/passport-owner";
 import { needsBuyRiskAck } from "@/lib/passport/trust-signals";
@@ -67,7 +70,12 @@ type Props = {
   vinCheck: VinCheck;
   hadDispute: boolean;
   directPaymentNote: string;
-  paused: boolean | undefined;
+  pause: ListingBlockState;
+  directPayment: ListingBlockState;
+  onPurchaseOutcome?: (outcome: {
+    sentence: string;
+    unknown: boolean;
+  } | null) => void;
 };
 
 function DisclosureRow({
@@ -107,7 +115,9 @@ export function ListingBuyPanel({
   vinCheck,
   hadDispute,
   directPaymentNote,
-  paused: modePaused,
+  pause,
+  directPayment,
+  onPurchaseOutcome,
 }: Props) {
   const { account, switchChain } = useActiveAccount();
   const buyAdmission = useCommerceAdmission("fixed_price_buy", chainId);
@@ -122,10 +132,6 @@ export function ListingBuyPanel({
   const isPending = approvePending || buyPending;
   const [riskOpen, setRiskOpen] = useState(false);
   const [txError, setTxError] = useState<string | null>(null);
-  const [svmDisclosure, setSvmDisclosure] = useState<FixedPriceBuyDisclosure | null>(
-    null,
-  );
-  const [svmPlanError, setSvmPlanError] = useState<string | null>(null);
   const [pressedAmount, setPressedAmount] = useState<bigint | null>(null);
   const { runTx, awaitReceipt, phase, error, syncLagged } = useTxSync(chainId);
 
@@ -216,6 +222,36 @@ export function ListingBuyPanel({
         ? SELLER_RECEIVES_UNKNOWN
         : SELLER_RECEIVES_BEFORE_FEES;
   const isSeller = isOnChainNftOwner(address, listing.seller, chainId);
+  const svmCheckout = packed == null && isCommerceAdmissionAvailable(buyAdmission);
+  const buyPlan = useFixedPriceBuyPlan({
+    enabled: svmCheckout && checkoutAmount != null && address != null && !isSeller,
+    account,
+    chainId,
+    tokenId,
+    shownPrice: checkoutAmount ?? null,
+    shownSeller: listing.seller,
+    shownAsset: listing.asset,
+    buyer: address,
+  });
+  const svmDisclosure =
+    buyPlan.planned != null &&
+    buyPlan.planned.ok &&
+    "disclosure" in buyPlan.planned &&
+    checkoutAmount != null &&
+    buyPlan.planned.disclosure.price === checkoutAmount
+      ? buyPlan.planned.disclosure
+      : null;
+  const svmPlanError =
+    svmCheckout && buyPlan.planned != null && !buyPlan.planned.ok
+      ? svmWriteOwnerRefusalCopy(
+          new SvmWriteOwnerRefusal({
+            owner: "fixedPriceBuy",
+            cause: buyPlan.planned.cause,
+            price: buyPlan.planned.price,
+            namespace: chainId,
+          }),
+        )
+      : null;
 
   const needsApproval = useMemo(() => {
     if (packed == null || isNative || allowance == null || checkoutAmount == null) {
@@ -251,73 +287,6 @@ export function ListingBuyPanel({
     query: { enabled: canSimulate && wc != null },
   });
 
-  useEffect(() => {
-    if (
-      packed != null ||
-      !isCommerceAdmissionAvailable(buyAdmission) ||
-      checkoutAmount == null ||
-      address == null ||
-      isSeller
-    ) {
-      setSvmDisclosure(null);
-      setSvmPlanError(null);
-      return;
-    }
-    setSvmDisclosure(null);
-    let cancelled = false;
-    void planFixedPriceBuy({
-      account,
-      chainId,
-      tokenId,
-      shownPrice: checkoutAmount,
-      shownSeller: listing.seller,
-      shownAsset: listing.asset,
-    }).then((planned) => {
-      if (cancelled) return;
-      if (!planned.ok) {
-        setSvmDisclosure(null);
-        setSvmPlanError(
-          svmWriteOwnerRefusalCopy(
-            new SvmWriteOwnerRefusal({
-              owner: "fixedPriceBuy",
-              cause: planned.cause,
-              price: planned.price,
-              namespace: chainId,
-            }),
-          ),
-        );
-        return;
-      }
-      if (!("disclosure" in planned)) {
-        setSvmDisclosure(null);
-        setSvmPlanError(null);
-        return;
-      }
-      if (planned.disclosure.price !== checkoutAmount) {
-        setSvmDisclosure(null);
-        setSvmPlanError(null);
-        return;
-      }
-      setSvmDisclosure(planned.disclosure);
-      setSvmPlanError(null);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    packed,
-    buyAdmission,
-    checkoutAmount,
-    address,
-    isSeller,
-    account,
-    chainId,
-    tokenId,
-    listing.seller,
-    listing.asset,
-  ]);
-
-  const svmCheckout = packed == null && isCommerceAdmissionAvailable(buyAdmission);
   const disclosureReady =
     !svmCheckout ||
     (svmDisclosure != null &&
@@ -374,10 +343,18 @@ export function ListingBuyPanel({
         }),
       );
       if (result.ok) {
+        onPurchaseOutcome?.(null);
         router.push(`/marketplace/${tokenId}/purchased?chain=${chainId}`);
         return;
       }
-      if (result.refusal.kind !== "wallet_rejected") {
+      if (result.refusal.kind === "status_unknown") {
+        const sentence = writeConfirmStatusUnknownCopy();
+        setTxError(sentence);
+        onPurchaseOutcome?.({ sentence, unknown: true });
+        return;
+      }
+      let sentence = txRefusalCopy(result.refusal);
+      if (fixedPriceBuyStopNamesLotCause(result.refusal.kind)) {
         const named = await nameBuyStop({
           chainId,
           tokenId,
@@ -385,12 +362,10 @@ export function ListingBuyPanel({
           shownSeller: listing.seller,
           shownAsset: listing.asset,
         });
-        if (named != null) {
-          setTxError(
-            svmWriteOwnerRefusalCopy(named),
-          );
-        }
+        if (named != null) sentence = svmWriteOwnerRefusalCopy(named);
       }
+      setTxError(sentence);
+      onPurchaseOutcome?.({ sentence, unknown: false });
     } catch (err) {
       setTxError(txErrorMessage(err));
     }
@@ -417,6 +392,7 @@ export function ListingBuyPanel({
     router,
     switchAvail,
     eip155,
+    onPurchaseOutcome,
   ]);
 
   const handleBuyClick = () => {
@@ -449,7 +425,7 @@ export function ListingBuyPanel({
   })();
 
   const buyDisabled =
-    modePaused === true ||
+    pause === "reason" ||
     isPending ||
     phase !== "idle" ||
     checkoutAmount == null ||
@@ -485,12 +461,12 @@ export function ListingBuyPanel({
   );
 
   const pauseBlock =
-    modePaused === true ? (
+    pause === "reason" ? (
       <CommercePausedNotice mode="fixedPrice" chainId={chainId} />
     ) : null;
 
   const directPaymentBlock =
-    directPaymentNote.length > 0 ? (
+    directPayment === "present" ? (
       <DirectPaymentNote
         note={directPaymentNote}
         chainId={chainId}
@@ -669,7 +645,23 @@ export function ListingBuyPanel({
         vinCheck={vinCheck}
         hadDispute={hadDispute}
         tokenId={tokenId}
-        amountLabel={youPay !== "—" && youPay !== "Unavailable" ? youPay : undefined}
+        amountLabel={
+          pressedAmount != null && asking.status === "asset"
+            ? formatListingSettlementAmount(
+                chainId,
+                pressedAmount,
+                asking.decimals,
+                asking.unitLabel,
+              )
+            : pressedAmount != null && assetMeta.decimals != null
+              ? formatListingSettlementAmount(
+                  chainId,
+                  pressedAmount,
+                  assetMeta.decimals,
+                  assetMeta.symbol ?? assetMeta.nativeSymbol,
+                )
+              : undefined
+        }
         onConfirm={() => {
           setRiskOpen(false);
           if (pressedAmount == null) return;

@@ -58,6 +58,7 @@ import {
   txWriteAvailabilityForCapability,
   txWriteRefusalMessage,
 } from "@/lib/web3/tx-write-availability";
+import type { TxRefusal } from "@/lib/web3/tx-refusal";
 import type { WriteSubmission } from "@/lib/web3/write-outcome";
 
 const U64_MAX = (1n << 64n) - 1n;
@@ -155,6 +156,39 @@ export type FetchFeeFn = (
 
 export const FIXED_PRICE_BUY_PRIORITY_FEE_NOTE =
   "The wallet may add a priority fee on top of this total.";
+
+const FIXED_PRICE_BUY_PLAN_RETRYABLE_CAUSES = [
+  "lot_unavailable",
+  "config_unavailable",
+  "answers_unavailable",
+  "fee_unavailable",
+  "rent_unavailable",
+  "balance_unavailable",
+] as const satisfies readonly FixedPriceBuyCause[];
+
+/** Network did not answer — the plan may run again without a page reload. */
+export function isFixedPriceBuyPlanRetryable(
+  cause: FixedPriceBuyCause,
+): boolean {
+  return (FIXED_PRICE_BUY_PLAN_RETRYABLE_CAUSES as readonly string[]).includes(
+    cause,
+  );
+}
+
+/**
+ * Lot-derived stop causes are only for an outcome known to have failed.
+ * Unknown status is not a stop.
+ */
+export function fixedPriceBuyStopNamesLotCause(
+  kind: TxRefusal["kind"],
+): boolean {
+  return (
+    kind === "write_refused" ||
+    kind === "landed_with_error" ||
+    kind === "expired" ||
+    kind === "reverted"
+  );
+}
 
 export function buildEvmFixedPriceBuyCall(args: {
   address: `0x${string}`;
@@ -651,8 +685,9 @@ export async function executeFixedPriceBuy(input: {
 }
 
 /**
- * After a wallet or chain stop other than user rejection, re-read the lot
- * and name the cause that read finds. One path for both stops.
+ * After a known failure (wallet send refused, landed with an error, or
+ * expired), re-read the lot and name the cause that read finds.
+ * Unknown status is not a stop and does not call this.
  */
 export async function diagnoseFixedPriceBuyStop(input: {
   chainId: number;

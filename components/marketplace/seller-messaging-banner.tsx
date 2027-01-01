@@ -14,11 +14,24 @@ import {
 /**
  * Own-listing messaging surface: setup when incomplete; factual disclosure when
  * active but not publicly reachable. Never gates commerce controls.
+ * When messaging cannot run on this network, the block states that reason.
  */
-export function SellerMessagingBanner() {
+export function SellerMessagingBanner({
+  unavailableCopy,
+}: {
+  unavailableCopy?: string;
+} = {}) {
   const { snapshot, dispatch } = useMessagingSession();
   const needsMessagingCard = needsMessagingSetupCard(snapshot);
   const needsDisclosure = needsSellerUnreachableDisclosure(snapshot);
+
+  if (unavailableCopy != null) {
+    return (
+      <p className="text-sm text-text-secondary" role="status">
+        {unavailableCopy}
+      </p>
+    );
+  }
 
   if (needsMessagingCard) {
     return <MessagingSetupCard context="seller" variant="full" />;
