@@ -273,7 +273,7 @@ export function CreateAuctionPanel({
 
   return (
     <div className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
-      {modePaused === true ? <CommercePausedNotice mode="ascending" /> : null}
+      {modePaused === true ? <CommercePausedNotice mode="ascending" chainId={chainId} /> : null}
 
       {settlementPending && settlementDate && (
         <div className={elevatedAdvisoryPanel} role="status">

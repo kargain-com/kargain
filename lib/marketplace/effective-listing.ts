@@ -2,34 +2,49 @@ import { zeroAddress } from "viem";
 
 import {
   DENOMINATION_KIND,
+  type CompensationForm,
   type DenominationKind,
+  parseCompensationForm,
   parseDenominationKind,
 } from "@/lib/commerce/denomination";
 import { normalizeListingFiatCurrency } from "@/lib/marketplace/price-normalize";
 import type { OnChainListingRow } from "@/lib/marketplace/parse-on-chain-listing";
+import type { CommerceFact } from "@/lib/passport/commerce-fact";
+import type { FixedPriceLotDetails } from "@/lib/passport/passport-commerce-facts";
+import { CONSIGNMENT_PHASE } from "@/lib/commerce/consignment";
+import { isListingRowActive } from "@/lib/marketplace/parse-on-chain-listing";
 
 export type ChainListingRead = "pending" | "success" | "failure";
 
-/** Active listing facts for detail/buy — denomination-aware. */
+/** Active listing facts for detail/buy — denomination-aware. Seller and asset are hex or base58. */
 export type ActiveEffectiveListing = {
   active: true;
-  seller: `0x${string}`;
+  seller: string;
   price: string;
   denominationKind: DenominationKind;
-  asset: `0x${string}`;
+  asset: string;
   currencyCode: string;
   fiatCurrency: number;
+  /** Lot-snapshot platform fee when known; omitted when the chain cannot read it. */
+  platformFeeBps?: number;
+  /** Listing agent when known. Native / zero means a direct lot. */
+  agent?: string;
+  floor?: bigint;
+  compensationForm?: CompensationForm;
+  commissionBps?: number;
 };
 
 type PonderListing = {
   active: boolean;
-  seller: `0x${string}`;
+  seller: string;
   price?: string;
   fiatPrice1e8?: string;
   denominationKind?: number;
   asset?: string;
   currencyCode?: string;
   fiatCurrency: number;
+  platformFeeBps?: number;
+  agent?: string;
 };
 
 function activeChainListing(
@@ -44,6 +59,7 @@ function activeChainListing(
     asset: row.asset,
     currencyCode: row.currencyCode,
     fiatCurrency: normalizeListingFiatCurrency(row.fiatCurrency),
+    ...(row.platformFeeBps != null ? { platformFeeBps: row.platformFeeBps } : {}),
   };
 }
 
@@ -63,10 +79,7 @@ function activePonderListing(
     (denominationKind === DENOMINATION_KIND.Fiat
       ? (listing.fiatPrice1e8 ?? "0")
       : (listing.fiatPrice1e8 ?? "0"));
-  let asset: `0x${string}` = zeroAddress;
-  if (listing.asset) {
-    asset = listing.asset as `0x${string}`;
-  }
+  const asset = listing.asset && listing.asset.length > 0 ? listing.asset : zeroAddress;
   return {
     active: true,
     seller: listing.seller,
@@ -75,6 +88,12 @@ function activePonderListing(
     asset,
     currencyCode: listing.currencyCode ?? "",
     fiatCurrency: normalizeListingFiatCurrency(listing.fiatCurrency),
+    ...(listing.platformFeeBps != null
+      ? { platformFeeBps: listing.platformFeeBps }
+      : {}),
+    ...(listing.agent != null && listing.agent.length > 0
+      ? { agent: listing.agent }
+      : {}),
   };
 }
 
@@ -89,4 +108,45 @@ export function resolveEffectiveListing(
 ): ActiveEffectiveListing | null {
   if (chainRead === "success") return activeChainListing(chainRow);
   return activePonderListing(ponderListing);
+}
+
+/**
+ * SVM lot → listing row. Offered + real seller + positive price is active.
+ * Null lot (absent account) is not listed.
+ */
+export function activeListingFromSvmLot(
+  lot: FixedPriceLotDetails,
+): ActiveEffectiveListing | null {
+  const active = isListingRowActive(
+    lot.phase === CONSIGNMENT_PHASE.Offered,
+    lot.seller,
+    lot.price,
+  );
+  if (!active) return null;
+  return {
+    active: true,
+    seller: lot.seller,
+    price: String(lot.price),
+    denominationKind: lot.denominationKind,
+    asset: lot.asset,
+    currencyCode: lot.currencyCode,
+    fiatCurrency: 0,
+    platformFeeBps: lot.platformFeeBps,
+    agent: lot.agent,
+    floor: lot.floor,
+    compensationForm: parseCompensationForm(lot.form) ?? undefined,
+    commissionBps: lot.commissionBps,
+  };
+}
+
+export function svmLotListingFromFact(
+  fact: CommerceFact<FixedPriceLotDetails | null>,
+):
+  | { status: "pending" }
+  | { status: "refused"; cause: Extract<CommerceFact<unknown>, { status: "refused" }>["cause"] }
+  | { status: "known"; listing: ActiveEffectiveListing | null } {
+  if (fact.status === "pending") return { status: "pending" };
+  if (fact.status === "refused") return { status: "refused", cause: fact.cause };
+  if (fact.value == null) return { status: "known", listing: null };
+  return { status: "known", listing: activeListingFromSvmLot(fact.value) };
 }

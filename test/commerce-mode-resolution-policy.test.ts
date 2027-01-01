@@ -222,13 +222,20 @@ describe("commerce mode resolution policy", () => {
     assert.match(island, /auctionLotState\.status\s*===\s*["']mode_absent["']/);
   });
 
-  it("listing island ascending hint uses hasCommerceMode (registry, not hex)", () => {
-    const src = fs.readFileSync(
+  it("listing auction hint uses hasCommerceMode in the page-block owner", () => {
+    const owner = fs.readFileSync(
+      path.join(ROOT, "lib/marketplace/listing-page-blocks.ts"),
+      "utf8",
+    );
+    const island = fs.readFileSync(
       path.join(ROOT, "components/marketplace/listing-detail-client-island.tsx"),
       "utf8",
     );
-    assert.match(src, /hasCommerceMode\s*\(\s*["']ascending["']/);
-    assert.doesNotMatch(src, /\bcommerceModeAddress\s*\(/);
+    assert.match(owner, /hasCommerceMode\s*\(\s*["']ascending["']/);
+    assert.match(island, /listingPassportBlocks/);
+    assert.match(island, /blocks\.auctionHint/);
+    assert.doesNotMatch(island, /\bcommerceModeAddress\s*\(/);
+    assert.doesNotMatch(owner, /\bcommerceModeAddress\s*\(/);
     assert.equal(hasCommerceMode("ascending", SOLANA_NS), true);
   });
 });

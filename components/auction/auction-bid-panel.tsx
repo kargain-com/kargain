@@ -268,7 +268,7 @@ export function AuctionBidPanel({
 
   return (
     <div className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
-      {paused === true ? <CommercePausedNotice mode="ascending" /> : null}
+      {paused === true ? <CommercePausedNotice mode="ascending" chainId={chainId} /> : null}
 
       {isLeading && (
         <p className="font-sans text-sm font-medium text-text-primary">

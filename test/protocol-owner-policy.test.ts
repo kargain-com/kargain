@@ -190,32 +190,40 @@ if (isEvmHexAddress(owner)) {
     assert.match(hex, /^0x[0-9a-fA-F]{40}$/);
   });
 
-  it("listing messaging peer still narrows via isEvmHexAddress — plant drop turns red", () => {
-    const live = fs.readFileSync(LISTING_ISLAND, "utf8");
-    assert.match(
-      live,
-      /isEvmHexAddress\s*\(\s*peer\s*\)/,
-      "live listing island must narrow contact peer with isEvmHexAddress",
+  it("messaging leaf still narrows via isEvmHexAddress — plant drop turns red", () => {
+    const button = fs.readFileSync(
+      path.join(ROOT, "components/marketplace/seller-contact-button.tsx"),
+      "utf8",
     );
-    assert.match(live, /contactPeer:\s*`0x\$\{string\}`/);
+    const island = fs.readFileSync(LISTING_ISLAND, "utf8");
+    assert.match(
+      button,
+      /isEvmHexAddress\s*\(\s*peerAddress\s*\)/,
+      "SellerContactButton must narrow the peer before messaging",
+    );
+    assert.match(island, /peerAddress=\{contactPeer\}/);
+    assert.doesNotMatch(
+      island,
+      /contactPeer:\s*`0x\$\{string\}`/,
+      "the listing island keeps a Solana peer visible so the button can state the reason",
+    );
 
-    // Plant: assign peer to contactPeer without the narrow.
-    const planted = live.replace(
-      /if \(peer == null \|\| !isEvmHexAddress\(peer\)\) return undefined;\s*return peer;/,
-      "if (peer == null) return undefined;\n    return peer as `0x${string}`;",
+    const planted = button.replace(
+      /const evmPeer = isEvmHexAddress\(peerAddress\) \? peerAddress : undefined;/,
+      "const evmPeer = peerAddress as `0x${string}`;",
     );
     assert.notEqual(
       planted,
-      live,
+      button,
       "plant must rewrite the messaging peer narrow",
     );
     assert.equal(
-      /isEvmHexAddress\s*\(\s*peer\s*\)/.test(planted),
+      /isEvmHexAddress\s*\(\s*peerAddress\s*\)/.test(planted),
       false,
       "planted drop of isEvmHexAddress must turn the leaf pin red",
     );
     assert.equal(
-      /isEvmHexAddress\s*\(\s*peer\s*\)/.test(live),
+      /isEvmHexAddress\s*\(\s*peerAddress\s*\)/.test(button),
       true,
       "live must retain isEvmHexAddress narrow",
     );

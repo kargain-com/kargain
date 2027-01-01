@@ -1,11 +1,19 @@
 import { getAddress, zeroAddress } from "viem";
 
+import { SVM_NATIVE_SETTLEMENT_ASSET } from "@/lib/commerce/listing-settlement-display";
+
+/**
+ * True when the lot names an agent. Native / zero means a direct lot on
+ * either VM. A base58 agent is an agent; it is not treated as absent.
+ */
 export function hasListingAgent(agent: string | undefined | null): boolean {
   if (!agent?.trim()) return false;
+  const raw = agent.trim();
+  if (raw === SVM_NATIVE_SETTLEMENT_ASSET) return false;
   try {
-    return getAddress(agent) !== zeroAddress;
+    return getAddress(raw) !== zeroAddress;
   } catch {
-    return false;
+    return true;
   }
 }
 

@@ -79,6 +79,8 @@ const ENUMERATED_WRITE_FILES: readonly string[] = [
   "hooks/use-conclude-challenge.ts",
   "hooks/use-set-verification-fee.ts",
   "hooks/use-open-fixed-price-consignment.ts",
+  "hooks/use-fixed-price-buy.ts",
+  "hooks/use-fixed-price-owner-withdraw.ts",
 ].sort();
 
 function listTsFiles(dir: string): string[] {
@@ -137,7 +139,7 @@ describe("svm write census policy", () => {
     );
 
     // Compared objects: one sorted file path per write-site file.
-    assert.equal(detected.length, 44);
+    assert.equal(detected.length, 46);
     assert.ok(
       detected.includes("hooks/use-storage-deposit-ports.ts"),
       "turbo deposit ports hook must be in the write-file set",

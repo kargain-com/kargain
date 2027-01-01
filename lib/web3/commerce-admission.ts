@@ -125,6 +125,14 @@ export const COMMERCE_SVM_WRITE_OWNERS: {
     id: "openFixedPriceConsignment",
     names: ["openFixedPriceConsignment", "useOpenFixedPriceConsignment"],
   },
+  fixed_price_buy: {
+    id: "fixedPriceBuy",
+    names: ["fixedPriceBuy", "useFixedPriceBuy"],
+  },
+  fixed_price_owner_withdraw: {
+    id: "fixedPriceOwnerWithdraw",
+    names: ["fixedPriceOwnerWithdraw", "useFixedPriceOwnerWithdraw"],
+  },
 };
 
 export type CommerceAdmissionModeAbsent =

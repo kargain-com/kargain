@@ -1,21 +1,23 @@
 "use client";
 
-import { useMemo } from "react";
-import { useReadContract } from "wagmi";
-import { evmWagmiChain } from "@/lib/web3/supported-chains";
+/**
+ * Chain-sourced pause for one mode. Never reads the indexer — a lagging
+ * projection that says bidding is open into a paused contract is worse than
+ * silence. Dual-VM plan lives in the lib owner.
+ */
+
+import { useEffect, useState } from "react";
 
 import {
-  commerceModeAbi,
-  commerceModeEvmAddress,
-  type CommerceMode,
-} from "@/lib/commerce/mode";
+  planCommerceModePausedReads,
+  resolveCommerceModePaused,
+  type CommerceModePausedPlan,
+} from "@/lib/commerce/commerce-mode-paused";
+import type { CommerceMode } from "@/lib/commerce/mode";
+import { useKeyedReadContracts } from "@/lib/web3/keyed-multicall";
 
 const STALE_MS = 15_000;
 
-/**
- * Chain-sourced `paused()` for one mode. Never reads the indexer — a lagging
- * projection that says bidding is open into a paused contract is worse than silence.
- */
 export function useCommerceModePaused(input: {
   mode: CommerceMode;
   chainId: number;
@@ -26,22 +28,46 @@ export function useCommerceModePaused(input: {
   refetch: () => void;
 } {
   const { mode, chainId, enabled = true } = input;
-  const address = commerceModeEvmAddress(mode, chainId);
-  const wagmi = evmWagmiChain(chainId);
-  const wc = wagmi.ok ? wagmi.chainId : undefined
-  const readsEnabled = Boolean(enabled && address && wc != null);
+  const depsKey = `${mode}:${chainId}:${enabled ? "1" : "0"}`;
+  const [snapshot, setSnapshot] = useState<{
+    key: string;
+    plan: CommerceModePausedPlan;
+  } | null>(null);
 
-  const { data, isPending, refetch } = useReadContract({
-    address,
-    abi: commerceModeAbi(mode),
-    functionName: "paused",
-    chainId: wc,
-    query: { enabled: readsEnabled, staleTime: STALE_MS },
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    void planCommerceModePausedReads({ mode, chainId }).then((plan) => {
+      if (!cancelled) setSnapshot({ key: depsKey, plan });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [mode, chainId, depsKey, enabled]);
+
+  const planning = enabled && (snapshot == null || snapshot.key !== depsKey);
+  const plan = planning ? null : snapshot?.plan ?? null;
+  const contracts = plan != null && plan.ok ? plan.contracts : [];
+
+  const reads = useKeyedReadContracts({
+    contracts,
+    query: {
+      enabled: enabled && contracts.length > 0,
+      staleTime: STALE_MS,
+    },
+  });
+
+  const resolved = resolveCommerceModePaused({
+    plan,
+    planning,
+    entry: (key) => reads.entry(key),
   });
 
   return {
-    paused: !readsEnabled || data == null ? undefined : data === true,
-    isPending: readsEnabled && isPending,
-    refetch,
+    paused: resolved.paused,
+    isPending: resolved.isPending || reads.isPending,
+    refetch: () => {
+      void reads.refetch();
+    },
   };
 }

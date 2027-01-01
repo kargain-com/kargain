@@ -727,25 +727,7 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
   },
   {
     "file": "components/marketplace/listing-buy-panel.tsx",
-    "primitive": "awaitReceipt(",
-    "functionName": null,
-    "capability": "fixed_price_buy"
-  },
-  {
-    "file": "components/marketplace/listing-buy-panel.tsx",
     "primitive": "runTx(",
-    "functionName": null,
-    "capability": "erc20_approve"
-  },
-  {
-    "file": "components/marketplace/listing-buy-panel.tsx",
-    "primitive": "runTx(",
-    "functionName": null,
-    "capability": "fixed_price_buy"
-  },
-  {
-    "file": "components/marketplace/listing-buy-panel.tsx",
-    "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "erc20_approve"
   },
@@ -753,19 +735,13 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "file": "components/marketplace/listing-buy-panel.tsx",
     "primitive": "useCommerceAdmission",
     "functionName": null,
-    "capability": "fixed_price_buy"
+    "capability": "erc20_approve"
   },
   {
     "file": "components/marketplace/listing-buy-panel.tsx",
     "primitive": "writeContractAsync",
     "functionName": "approve",
     "capability": "erc20_approve"
-  },
-  {
-    "file": "components/marketplace/listing-buy-panel.tsx",
-    "primitive": "writeContractAsync",
-    "functionName": "buy",
-    "capability": "fixed_price_buy"
   },
   {
     "file": "components/marketplace/listing-detail-client-island.tsx",
@@ -777,12 +753,6 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "file": "components/marketplace/listing-edit-client.tsx",
     "primitive": "awaitReceipt(",
     "functionName": null,
-    "capability": "fixed_price_owner_withdraw"
-  },
-  {
-    "file": "components/marketplace/listing-edit-client.tsx",
-    "primitive": "awaitReceipt(",
-    "functionName": null,
     "capability": "fixed_price_set_price"
   },
   {
@@ -795,12 +765,6 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "file": "components/marketplace/listing-edit-client.tsx",
     "primitive": "runTx(",
     "functionName": null,
-    "capability": "fixed_price_owner_withdraw"
-  },
-  {
-    "file": "components/marketplace/listing-edit-client.tsx",
-    "primitive": "runTx(",
-    "functionName": null,
     "capability": "fixed_price_set_price"
   },
   {
@@ -813,12 +777,6 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "file": "components/marketplace/listing-edit-client.tsx",
     "primitive": "txWriteAvailability",
     "functionName": null,
-    "capability": "fixed_price_owner_withdraw"
-  },
-  {
-    "file": "components/marketplace/listing-edit-client.tsx",
-    "primitive": "txWriteAvailability",
-    "functionName": null,
     "capability": "fixed_price_set_price"
   },
   {
@@ -831,12 +789,6 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "file": "components/marketplace/listing-edit-client.tsx",
     "primitive": "useCommerceAdmission",
     "functionName": null,
-    "capability": "fixed_price_owner_withdraw"
-  },
-  {
-    "file": "components/marketplace/listing-edit-client.tsx",
-    "primitive": "useCommerceAdmission",
-    "functionName": null,
     "capability": "fixed_price_set_price"
   },
   {
@@ -844,12 +796,6 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "primitive": "useCommerceAdmission",
     "functionName": null,
     "capability": "fixed_price_set_settlement_note"
-  },
-  {
-    "file": "components/marketplace/listing-edit-client.tsx",
-    "primitive": "writeContractAsync",
-    "functionName": "ownerWithdraw",
-    "capability": "fixed_price_owner_withdraw"
   },
   {
     "file": "components/marketplace/listing-edit-client.tsx",
@@ -1162,18 +1108,6 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "primitive": "writeContractAsync",
     "functionName": "send",
     "capability": "bridge_send"
-  },
-  {
-    "file": "hooks/use-commerce-mode-paused.ts",
-    "primitive": "useReadContract",
-    "functionName": "paused",
-    "capability": "ascending_paused"
-  },
-  {
-    "file": "hooks/use-commerce-mode-paused.ts",
-    "primitive": "useReadContract",
-    "functionName": "paused",
-    "capability": "fixed_price_paused"
   },
   {
     "file": "hooks/use-commerce-pause-ops.ts",
@@ -1546,6 +1480,18 @@ export const SURFACE_CENSUS_PAIRS: SurfaceCensusPair[] = [
     "primitive": "useReadContract",
     "functionName": "holdProtectionEndsAt",
     "capability": "hold_protection_ends_at"
+  },
+  {
+    "file": "lib/commerce/fixed-price-buy.ts",
+    "primitive": "txWriteAvailability",
+    "functionName": null,
+    "capability": "fixed_price_buy"
+  },
+  {
+    "file": "lib/commerce/fixed-price-owner-withdraw.ts",
+    "primitive": "txWriteAvailability",
+    "functionName": null,
+    "capability": "fixed_price_owner_withdraw"
   },
   {
     "file": "lib/commerce/open-fixed-price-consignment.ts",
@@ -1994,15 +1940,15 @@ export const SURFACE_CENSUS_CAPABILITY_META: SurfaceCensusCapabilityMeta[] = [
     "kind": "write_action",
     "evmSource": "see consuming files",
     "evidence": null,
-    "svmReader": "owed",
-    "observedSvmBehaviour": "false_family_sentence"
+    "svmReader": "present",
+    "observedSvmBehaviour": "known"
   },
   {
     "id": "fixed_price_owner_withdraw",
     "kind": "write_action",
     "evmSource": "see consuming files",
     "evidence": null,
-    "svmReader": "owed",
+    "svmReader": "present",
     "observedSvmBehaviour": "known"
   },
   {
@@ -2299,7 +2245,7 @@ export const SURFACE_CENSUS_CAPABILITY_META: SurfaceCensusCapabilityMeta[] = [
       "source": "struct_field",
       "item": "ConsignmentRecord.price"
     },
-    "svmReader": "owed",
+    "svmReader": "present",
     "observedSvmBehaviour": "known"
   },
   {
@@ -2354,7 +2300,7 @@ export const SURFACE_CENSUS_CAPABILITY_META: SurfaceCensusCapabilityMeta[] = [
       "source": "struct_field",
       "item": "CommerceConfig.paused"
     },
-    "svmReader": "owed",
+    "svmReader": "present",
     "observedSvmBehaviour": "known"
   },
   {
@@ -2480,7 +2426,7 @@ export const SURFACE_CENSUS_CAPABILITY_META: SurfaceCensusCapabilityMeta[] = [
       "source": "chain",
       "item": "lamports"
     },
-    "svmReader": "owed",
+    "svmReader": "present",
     "observedSvmBehaviour": "known"
   },
   {

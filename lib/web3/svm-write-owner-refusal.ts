@@ -7,7 +7,12 @@ import {
   wrongVmActionCopy,
   type WalletFamilyWanted,
 } from "@/lib/web3/active-account";
-import { unresolvedNamespaceCopy } from "@/lib/web3/commercial-active";
+import {
+  commercialActive,
+  nativeUnitOf,
+  unresolvedNamespaceCopy,
+} from "@/lib/web3/commercial-active";
+import { formatNativeAmountLabeled } from "@/lib/web3/native-amount";
 import { surfaceSupportCauseCopy } from "@/lib/web3/surface-support";
 import {
   type SendSvmInstructionCause,
@@ -26,9 +31,11 @@ export type SvmWriteOwnerId =
   | "appendPassportAttestation"
   | "verifyPassport"
   | "setVerificationFee"
-  | "openFixedPriceConsignment";
+  | "openFixedPriceConsignment"
+  | "fixedPriceBuy"
+  | "fixedPriceOwnerWithdraw";
 
-/** Plan + send causes thrown by the eleven SVM write owners. */
+/** Plan + send causes thrown by the SVM write owners. */
 export type SvmWriteOwnerRefusalCause =
   | SendSvmInstructionCause
   | "disconnected"
@@ -54,7 +61,29 @@ export type SvmWriteOwnerRefusalCause =
   | "encumbrance_seed_required"
   | "config_unavailable"
   | "config_decode_failed"
-  | "send_failed";
+  | "send_failed"
+  | "lot_closed"
+  | "seller_changed"
+  | "became_agented"
+  | "asset_changed"
+  | "mode_paused"
+  | "price_above_shown"
+  | "price_raised"
+  | "agent_lot_not_supported"
+  | "token_lot_not_supported"
+  | "usd_price_not_supported"
+  | "insufficient_sol"
+  | "remainder_below_rent"
+  | "payout_below_rent"
+  | "lot_unavailable"
+  | "lot_decode_failed"
+  | "answers_unavailable"
+  | "answers_decode_failed"
+  | "funder_mismatch"
+  | "fee_unavailable"
+  | "rent_unavailable"
+  | "balance_unavailable"
+  | "not_seller";
 
 export class SvmWriteOwnerRefusal extends Error {
   readonly owner: SvmWriteOwnerId;
@@ -62,6 +91,8 @@ export class SvmWriteOwnerRefusal extends Error {
   readonly detail: string | undefined;
   readonly error: unknown | undefined;
   readonly wanted: WalletFamilyWanted | undefined;
+  readonly price: bigint | undefined;
+  readonly namespace: number | undefined;
 
   constructor(args: {
     owner: SvmWriteOwnerId;
@@ -69,6 +100,8 @@ export class SvmWriteOwnerRefusal extends Error {
     detail?: string;
     error?: unknown;
     wanted?: WalletFamilyWanted;
+    price?: bigint;
+    namespace?: number;
   }) {
     super(args.cause);
     this.name = "SvmWriteOwnerRefusal";
@@ -77,6 +110,8 @@ export class SvmWriteOwnerRefusal extends Error {
     this.detail = args.detail;
     this.error = args.error;
     this.wanted = args.wanted;
+    this.price = args.price;
+    this.namespace = args.namespace;
   }
 }
 
@@ -185,6 +220,58 @@ export function svmWriteOwnerRefusalCopy(
       return "Config on chain could not be decoded.";
     case "send_failed":
       return "The wallet could not send this transaction. Try again.";
+    case "lot_closed":
+      return "This lot is no longer listed.";
+    case "seller_changed":
+      return "The seller of this lot changed. Refresh and try again.";
+    case "became_agented":
+      return "This lot is now listed through an agent and cannot be bought here.";
+    case "asset_changed":
+      return "The settlement asset of this lot changed. Refresh and try again.";
+    case "mode_paused":
+      return "Buying is paused on this network.";
+    case "price_above_shown":
+    case "price_raised": {
+      if (refusal.price != null && refusal.namespace != null) {
+        const stack = commercialActive(refusal.namespace);
+        if (stack != null) {
+          return `The asking price is now ${formatNativeAmountLabeled(refusal.price, nativeUnitOf(stack))}.`;
+        }
+      }
+      return "The asking price rose. Refresh and try again.";
+    }
+    case "agent_lot_not_supported":
+      return refusal.owner === "fixedPriceOwnerWithdraw"
+        ? "Agent lots cannot be taken back on this network yet."
+        : "Agent lots cannot be bought on this network yet.";
+    case "token_lot_not_supported":
+      return "Token settlement is not supported on this network yet.";
+    case "usd_price_not_supported":
+      return "USD prices are not supported on this network yet.";
+    case "insufficient_sol":
+      return "Not enough SOL to cover the price, rent, and network fee.";
+    case "remainder_below_rent":
+      return "This purchase would leave a SOL remainder below the empty-account rent minimum.";
+    case "payout_below_rent":
+      return "A payout would leave an account below the empty-account rent minimum.";
+    case "lot_unavailable":
+      return "The lot could not be read. Try again.";
+    case "lot_decode_failed":
+      return "The lot on chain could not be decoded.";
+    case "answers_unavailable":
+      return "Encumbrance answers could not be read. Try again.";
+    case "answers_decode_failed":
+      return "Encumbrance answers on chain could not be decoded.";
+    case "funder_mismatch":
+      return "Encumbrance answers record different funders.";
+    case "fee_unavailable":
+      return "The network fee could not be read. Try again.";
+    case "rent_unavailable":
+      return "Account rent could not be read. Try again.";
+    case "balance_unavailable":
+      return "The SOL balance could not be read. Try again.";
+    case "not_seller":
+      return "Only the listing seller can delist this lot.";
     default: {
       const _never: never = refusal.cause;
       return _never;

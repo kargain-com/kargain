@@ -625,6 +625,9 @@ function paymentWritesForAllowance(
   for (const [consumer, text] of sources) {
     if (!text.includes(needle)) continue;
     for (const capability of paymentsOf(consumer)) found.add(capability);
+    if (/\buseFixedPriceBuy\b/.test(text) || /\bfixedPriceBuy\b/.test(text)) {
+      found.add("fixed_price_buy");
+    }
   }
   return [...found];
 }
@@ -892,6 +895,12 @@ export function capabilityFromMigratedOwnerSource(
   }
   if (file.includes("open-fixed-price-consignment")) {
     return "fixed_price_open_direct";
+  }
+  if (file.includes("fixed-price-buy")) {
+    return "fixed_price_buy";
+  }
+  if (file.includes("fixed-price-owner-withdraw")) {
+    return "fixed_price_owner_withdraw";
   }
   const m = text.match(
     /txWriteAvailabilityForCapability\s*\(\s*[^,]+,\s*"([a-z0-9_]+)"/,

@@ -79,10 +79,16 @@ export const NON_INDEXER_QUERY_KEY_PREFIXES = [
   "vincent-registry-publishers",
   "commons-confirmation-attested-pubkeys",
   "commons-review-attested-pubkeys",
+  "svm-keyed-reads",
+  "svm-native-balance",
+  "fixed-price-buy-plan",
 ] as const;
 
 /** Non-indexer prefixes that still embed a commercial namespace at `[1]`. */
-export const NETWORK_SCOPED_NON_INDEXER_PREFIXES = ["kar-pro-slug"] as const;
+export const NETWORK_SCOPED_NON_INDEXER_PREFIXES = [
+  "kar-pro-slug",
+  "fixed-price-buy-plan",
+] as const;
 
 export type IndexerQueryKeyPrefix = (typeof INDEXER_QUERY_KEY_PREFIXES)[number];
 
@@ -111,4 +117,28 @@ export async function invalidateIndexerQueries(
       queryClient.invalidateQueries({ queryKey: [prefix] }),
     ),
   );
+}
+
+/** Query prefixes {@link invalidateWriteReads} refreshes after a product write. */
+export const WRITE_READ_QUERY_PREFIXES = [
+  "readContract",
+  "readContracts",
+  "svm-keyed-reads",
+  "svm-native-balance",
+  "fixed-price-buy-plan",
+] as const;
+
+/**
+ * Invalidate chain and SVM reads after a write (success or a non-rejection stop).
+ * Sole list consumed by `useTxSync.syncReads`.
+ */
+export async function invalidateWriteReads(
+  queryClient: IndexerQueryClient,
+): Promise<void> {
+  await Promise.all(
+    WRITE_READ_QUERY_PREFIXES.map((prefix) =>
+      queryClient.invalidateQueries({ queryKey: [prefix] }),
+    ),
+  );
+  await invalidateIndexerQueries(queryClient);
 }

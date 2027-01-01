@@ -6,6 +6,7 @@ import {
   commercialActive,
   nativeUnitOf,
 } from "@/lib/web3/commercial-active";
+import { isEvmHexAddress } from "@/lib/passport/passport-owner";
 import { useKeyedReadContracts } from "@/lib/web3/keyed-multicall";
 import { shortAddress } from "@/lib/web3/wallet-display";
 
@@ -18,30 +19,31 @@ export type ClaimAssetMeta = {
 /** Read ERC-20 decimals/symbol from the asset itself; native uses commercial stack unit. */
 export function useClaimAssetMeta(params: {
   chainId: number;
-  asset: `0x${string}`;
+  asset: string;
   isNative: boolean;
 }): ClaimAssetMeta {
   const { chainId, asset, isNative } = params;
+  const evmAsset = isEvmHexAddress(asset) ? asset : null;
   const stack = commercialActive(chainId);
   const unit = stack ? nativeUnitOf(stack) : null;
   const nativeSymbol = unit?.symbol ?? (shortAddress(asset) || "native");
 
   const reads = useKeyedReadContracts({
     allowFailure: true,
-    query: { enabled: !isNative },
-    contracts: isNative
+    query: { enabled: !isNative && evmAsset != null },
+    contracts: isNative || evmAsset == null
       ? []
       : [
           {
             key: "decimals" as const,
-            address: asset,
+            address: evmAsset,
             abi: erc20Abi,
             functionName: "decimals",
             chainId,
           },
           {
             key: "symbol" as const,
-            address: asset,
+            address: evmAsset,
             abi: erc20Abi,
             functionName: "symbol",
             chainId,

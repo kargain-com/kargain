@@ -287,6 +287,20 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: ["open-fixed-price-consignment-policy.test.ts"],
   },
   {
+    id: "commerce-fixed-price-buy",
+    owner:
+      "lib/commerce/fixed-price-buy.ts · hooks/use-fixed-price-buy.ts · components/marketplace/listing-buy-panel.tsx",
+    rule: "Dual-VM FixedPrice buy: sole owner plans EVM buy(uint256) / SVM BuyWithLimit encode+PDAs+sendSvmInstruction; spending limit is the on-screen amount; re-read lot/config/answers before the wallet; native SOL only this unit",
+    guardTests: ["fixed-price-buy-policy.test.ts"],
+  },
+  {
+    id: "commerce-fixed-price-owner-withdraw",
+    owner:
+      "lib/commerce/fixed-price-owner-withdraw.ts · hooks/use-fixed-price-owner-withdraw.ts · components/marketplace/listing-edit-client.tsx",
+    rule: "Dual-VM FixedPrice owner-withdraw: sole owner plans EVM ownerWithdraw(uint256) / SVM OwnerWithdraw encode+PDAs+sendSvmInstruction; answer rent to the recorded funder; manage page admits via fixed_price_owner_withdraw",
+    guardTests: ["fixed-price-owner-withdraw-policy.test.ts"],
+  },
+  {
     id: "profile-subject",
     owner:
       "lib/profile/resolve-profile-subject.ts · lib/profile/profile-section-support.ts",

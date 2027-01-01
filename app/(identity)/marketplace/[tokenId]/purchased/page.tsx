@@ -84,7 +84,7 @@ async function MarketplacePurchasedInner({
             <div className="flex flex-col gap-1">
               <p className={commerceConfirmedLabel}>Purchase complete</p>
               <p className="font-sans text-sm leading-relaxed text-text-secondary">
-                The NFT is in your wallet. Passport history will update as the indexer catches up.
+                The NFT is in your wallet. You can open the passport from here.
               </p>
             </div>
           </div>

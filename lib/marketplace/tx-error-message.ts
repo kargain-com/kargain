@@ -31,6 +31,7 @@ import {
   isWalletRejection,
   walletRejectionCopy,
 } from "@/lib/web3/wallet-rejection";
+import type { TxRefusal } from "@/lib/web3/tx-refusal";
 import {
   isSvmWriteOwnerRefusal,
   svmWriteOwnerRefusalCopy,
@@ -193,6 +194,11 @@ export const REVERT_COPY: Readonly<Record<string, string>> = {
   PassportNotVerified:
     "Auction sales require a verified passport. Verify first, then open the auction.",
   NotOffered: "This lot is not open for bidding or withdrawal.",
+  BuyRetired: "This purchase path is retired. Refresh and try again.",
+  WrongSettlementAsset:
+    "The settlement asset does not match this lot. Refresh and try again.",
+  PurchaseLimitExceeded:
+    "The asking price is above the amount shown. Refresh and try again.",
   NotDirectConsignment:
     "Only a direct (unagented) seller can withdraw immediately — use recall when an agent is appointed.",
   BelowFloor:
@@ -358,6 +364,35 @@ function landedWithErrorCopy(
     if (staticCopy != null) return staticCopy;
   }
   return writeConfirmFailedCopy();
+}
+
+/**
+ * Chrome sentence for a typed {@link TxRefusal}. Same owners as
+ * {@link txErrorMessage}; the refusal carries no display message.
+ */
+export function txRefusalCopy(refusal: TxRefusal): string {
+  switch (refusal.kind) {
+    case "wallet_rejected":
+      return walletRejectionCopy();
+    case "guard_refused":
+      return txWriteGuardRefusalCopy(refusal.refusal);
+    case "write_refused":
+      return txErrorMessage(refusal.error);
+    case "expired":
+      return writeConfirmExpiredCopy();
+    case "status_unknown":
+      return writeConfirmStatusUnknownCopy();
+    case "landed_with_error":
+      return landedWithErrorCopy(refusal.landed);
+    case "reverted":
+      return evmLandedRevertCopy(refusal.revertData);
+    case "superseded":
+      return writeConfirmSupersededCopy();
+    default: {
+      const _never: never = refusal;
+      return _never;
+    }
+  }
 }
 
 /**

@@ -9,7 +9,7 @@ import {
   DENOMINATION_KIND,
   type DenominationKind,
 } from "@/lib/commerce/denomination";
-import { deriveListingAskingPrice } from "@/lib/commerce/listing-price-display";
+import { deriveListingAskingPriceForDisplay } from "@/lib/commerce/listing-settlement-display";
 import { instrumentReadoutPanel } from "@/lib/design/instrument-classes";
 import {
   detectPaymentIdentifiers,
@@ -102,7 +102,7 @@ export function DirectPaymentNote({
 
   const asking = useMemo(
     () =>
-      deriveListingAskingPrice({
+      deriveListingAskingPriceForDisplay({
         denominationKind,
         price,
         currencyCode,

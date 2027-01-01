@@ -139,6 +139,7 @@ describe("resolveSvmKeyedReads", () => {
     const account = {
       data: bytes,
       owner: "11111111111111111111111111111111",
+      lamports: 0n,
     };
     const { entries, cause } = await resolveSvmKeyedReads(
       [{ key: "a", account: "acct" }],

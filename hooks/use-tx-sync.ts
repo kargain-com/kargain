@@ -21,7 +21,7 @@ import {
   runWriteLifecycle,
   useWriteLifecycleConfig,
 } from "@/lib/web3/write-lifecycle";
-import { invalidateIndexerQueries } from "@/lib/web3/indexer-query-keys";
+import { invalidateWriteReads } from "@/lib/web3/indexer-query-keys";
 import { TX_SYNC_LAG_ADVISORY } from "@/lib/web3/tx-sync";
 import { type RunTxResult, type TxRefusal, txRefusalFromWriteFnError } from "@/lib/web3/tx-refusal";
 import { txWriteGuardRefusalCopy } from "@/lib/web3/tx-write-availability";
@@ -169,11 +169,7 @@ export function useTxSync(chainId: number) {
       revalidateOk = false;
     }
 
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["readContract"] }),
-      queryClient.invalidateQueries({ queryKey: ["readContracts"] }),
-      invalidateIndexerQueries(queryClient),
-    ]);
+    await invalidateWriteReads(queryClient);
     router.refresh();
 
     if (!revalidateOk) setSyncLagged(true);
@@ -207,14 +203,20 @@ export function useTxSync(chainId: number) {
         );
         return { ok: true, outcome: lifecycle };
       } catch (err) {
+        const refreshAfterStop = async () => {
+          const revalidate = await syncReads();
+          setSyncLagged(!revalidate.ok);
+        };
         if (isSvmConfirmRefusal(err)) {
           const refusal = txRefusalFromSvmConfirm(err.outcome);
           setError((options?.mapError ?? txErrorMessage)(err));
+          await refreshAfterStop();
           return { ok: false, refusal };
         }
         if (isEvmConfirmRefusal(err)) {
           const refusal = txRefusalFromEvmConfirm(err.outcome);
           setError((options?.mapError ?? txErrorMessage)(err));
+          await refreshAfterStop();
           return { ok: false, refusal };
         }
         const refusal = txRefusalFromWriteFnError(err);
@@ -229,6 +231,7 @@ export function useTxSync(chainId: number) {
         // Preserve the thrown value; display via mapError only — never
         // encode cause tokens into TxRefusal.message.
         setError((options?.mapError ?? txErrorMessage)(err));
+        await refreshAfterStop();
         return { ok: false, refusal };
       } finally {
         activeRunDepthRef.current -= 1;

@@ -2,6 +2,7 @@
 
 import { useActiveAccount, connectedAddress, evmSwitchChainAvailability } from "@/hooks/use-active-account";
 import { useOpenFixedPriceConsignment } from "@/hooks/use-open-fixed-price-consignment";
+import { useFixedPriceOwnerWithdraw } from "@/hooks/use-fixed-price-owner-withdraw";
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
@@ -18,7 +19,12 @@ import { TX_SYNC_LAG_ADVISORY, useTxSync } from "@/hooks/use-tx-sync";
 import { useOpenableTerms } from "@/hooks/use-openable-terms";
 import { useListingState } from "@/hooks/use-listing-state";
 import { useCommerceAdmission } from "@/hooks/use-commerce-admission";
-import { commerceAdmissionEvmPacked } from "@/lib/web3/commerce-admission";
+import {
+  commerceAdmissionEvmPacked,
+  isCommerceAdmissionAvailable,
+  isCommerceAdmissionRefusal,
+} from "@/lib/web3/commerce-admission";
+import { CommerceWriteRefusal } from "@/components/shell/commerce-write-refusal";
 import { useCommerceModeApproval } from "@/hooks/use-commerce-mode-approval";
 import { ZERO_ADDRESS } from "@/lib/commerce/consignment";
 import {
@@ -34,6 +40,8 @@ import {
   listingStateIsNotListed,
   listingStateListedDetails,
 } from "@/lib/marketplace/listing-state";
+import { listingManageBlocks } from "@/lib/marketplace/listing-page-blocks";
+import { SVM_MESSAGING_UNAVAILABLE } from "@/lib/messaging/snapshot-ui";
 import { txErrorMessage } from "@/lib/marketplace/tx-error-message";
 import {
   AUCTION_REQUIRES_VERIFICATION_HINT,
@@ -59,6 +67,10 @@ import { txWriteAvailability } from "@/lib/web3/tx-write-availability";
 /** Settlement note is EVM-only this unit — never invent an SVM path. */
 const SETTLEMENT_NOTE_SVM_REFUSAL =
   "Payment instructions are not available on this network yet.";
+
+/** Price change is EVM-only this unit (#180). */
+const PRICE_CHANGE_SVM_REFUSAL =
+  "Changing the asking price is not available on this network yet.";
 
 type Props = {
   tokenId: string;
@@ -87,6 +99,10 @@ export function ListingEditClient({
     openFixedPriceConsignment,
     isPending: openPending,
   } = useOpenFixedPriceConsignment();
+  const {
+    fixedPriceOwnerWithdraw,
+    isPending: withdrawPending,
+  } = useFixedPriceOwnerWithdraw();
   const { runTx, awaitReceipt, runFlow, busy, error, syncLagged } =
     useTxSync(chainId);
   const { options: openOptions, pending: openOptionsPending } =
@@ -106,7 +122,7 @@ export function ListingEditClient({
   const modeResolved = resolveCommerceMode("fixedPrice", chainId);
   const modeConfigured = modeResolved.status === "configured";
 
-  const { state: listingState, commerce } = useListingState({
+  const { state: listingState, commerce, paused } = useListingState({
     chainId,
     tokenId,
     ponderListing: null,
@@ -122,7 +138,7 @@ export function ListingEditClient({
     chainId,
   );
   const packedOpen = commerceAdmissionEvmPacked(openAdmission);
-  const packedDelist = commerceAdmissionEvmPacked(delistAdmission);
+  const delistAvailable = isCommerceAdmissionAvailable(delistAdmission);
   const packedPrice = commerceAdmissionEvmPacked(priceAdmission);
   const packedNote = commerceAdmissionEvmPacked(noteAdmission);
   const evmListingPath = commerce.evmReadsPlanned;
@@ -205,11 +221,12 @@ export function ListingEditClient({
   const isSeller = isOnChainNftOwner(address, seller as string | undefined, chainId);
   const isOwner = isOnChainNftOwner(address, effectiveOwner, chainId);
 
-  const canDelist = Boolean(active && isSeller && packedDelist);
+  const canDelist = Boolean(active && isSeller && delistAvailable);
   const approvalReady = packedOpen == null || isApproved === true;
   const canList = Boolean(notListed && isOwner && address && approvalReady);
 
-  const actionsPending = isPending || openPending || busy || approvalBusy;
+  const actionsPending =
+    isPending || openPending || withdrawPending || busy || approvalBusy;
   const auctionHint =
     passportStatus !== undefined && passportStatus !== "VERIFIED"
       ? AUCTION_REQUIRES_VERIFICATION_HINT
@@ -241,22 +258,28 @@ export function ListingEditClient({
   );
 
   const runDelist = useCallback(async () => {
-    if (!canDelist || !packedDelist) return;
+    if (!canDelist || seller == null) return;
     setLog("Delisting…");
     const result = await runTx(() =>
-      writeContractAsync({
-        address: packedDelist.modeAddress,
-        abi: FixedPriceConsignmentAbi,
-        functionName: "ownerWithdraw",
-        args: [tid],
-        chainId: wc ?? undefined,
+      fixedPriceOwnerWithdraw({
+        chainId,
+        tokenId,
+        shownSeller: seller,
       }),
     );
     if (result.ok) {
       await refetchListing();
       setLog("Delisted.");
     }
-  }, [canDelist, packedDelist, runTx, tid, wc, writeContractAsync, refetchListing]);
+  }, [
+    canDelist,
+    seller,
+    runTx,
+    fixedPriceOwnerWithdraw,
+    chainId,
+    tokenId,
+    refetchListing,
+  ]);
 
   const runApprove = useCallback(async () => {
     if (!address || !packedOpen) return;
@@ -504,6 +527,21 @@ export function ListingEditClient({
     );
   }
 
+  const manageBlocks = listingManageBlocks({
+    chainId,
+    account,
+    listingActive: active,
+    notListed,
+    isSeller,
+    isOwner,
+    canDelist,
+    delistAdmissionRefusal: isCommerceAdmissionRefusal(delistAdmission),
+    packedPrice: packedPrice != null,
+    packedNote: packedNote != null,
+    ascendingConfigured:
+      resolveCommerceMode("ascending", chainId).status === "configured",
+  });
+
   const panelShared = {
     openOptions,
     openOptionsPending,
@@ -556,12 +594,15 @@ export function ListingEditClient({
         )}
       </section>
 
-      {active && isSeller && <SellerMessagingBanner />}
+      {manageBlocks.sellerMessaging === "present" ? <SellerMessagingBanner /> : null}
+      {manageBlocks.sellerMessaging === "reason" ? (
+        <SellerMessagingBanner unavailableCopy={SVM_MESSAGING_UNAVAILABLE} />
+      ) : null}
 
-      {active && isSeller && evmListingPath && (
+      {manageBlocks.delist === "present" && (
         <section className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
           <h2 className="text-sm font-medium text-text-primary">Delist</h2>
-          {resolveCommerceMode("ascending", chainId).status === "configured" ? (
+          {manageBlocks.auctionHint === "present" ? (
             <p className="font-sans text-sm text-text-secondary" role="status">
               {auctionHint}
             </p>
@@ -578,7 +619,16 @@ export function ListingEditClient({
         </section>
       )}
 
-      {active && isSeller && evmListingPath && (
+      {manageBlocks.delistRefusal === "present" ? (
+        <CommerceWriteRefusal
+          admission={delistAdmission}
+          disconnectedTitle="Connect wallet to manage this listing."
+          actionLabel="Delist"
+          className="space-y-3 rounded-md border border-border-default bg-bg-surface p-4"
+        />
+      ) : null}
+
+      {manageBlocks.priceChange === "present" && packedPrice != null && (
         <section className="space-y-4 rounded-md border border-accent-warm/40 bg-bg-surface p-4">
           <h2 className="text-sm font-medium text-text-primary">Update asking price</h2>
           <p className="text-xs text-text-secondary">
@@ -605,7 +655,16 @@ export function ListingEditClient({
         </section>
       )}
 
-      {active && isSeller && evmListingPath && (
+      {manageBlocks.priceChange === "reason" && (
+        <section className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
+          <h2 className="text-sm font-medium text-text-primary">Update asking price</h2>
+          <p className="font-sans text-xs text-text-secondary" role="status">
+            {PRICE_CHANGE_SVM_REFUSAL}
+          </p>
+        </section>
+      )}
+
+      {manageBlocks.paymentNote === "present" && packedNote != null && (
         <section className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
           <h2 className="text-sm font-medium text-text-primary">Direct payment instructions</h2>
           <p className="text-xs text-text-secondary">
@@ -633,17 +692,26 @@ export function ListingEditClient({
         </section>
       )}
 
-      {notListed && isOwner && (
+      {manageBlocks.paymentNote === "reason" && (
+        <section className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
+          <h2 className="text-sm font-medium text-text-primary">Direct payment instructions</h2>
+          <p className="font-sans text-xs text-text-secondary" role="status">
+            {SETTLEMENT_NOTE_SVM_REFUSAL}
+          </p>
+        </section>
+      )}
+
+      {manageBlocks.listForSale === "present" && (
         <section className="space-y-4 rounded-md border border-border-default bg-bg-surface p-4">
           <h2 className="text-sm font-medium text-text-primary">List for sale</h2>
-          {commerce.paused === true ? (
-            <CommercePausedNotice mode="fixedPrice" />
+          {paused === true ? (
+            <CommercePausedNotice mode="fixedPrice" chainId={chainId} />
           ) : null}
           {packedOpen != null && isApproved !== true && (
             <Button
               type="button"
               variant="outline"
-              disabled={actionsPending || commerce.paused === true}
+              disabled={actionsPending || paused === true}
               onClick={() => void runApprove()}
             >
               {actionsPending ? "Confirming…" : "Approve fixed-price mode"}
@@ -665,7 +733,7 @@ export function ListingEditClient({
             onSettlementNoteChange={setSettlementNote}
             priceInputId="asking-price-new"
             showSettlementFields={evmListingPath}
-            disabled={actionsPending || commerce.paused === true}
+            disabled={actionsPending || paused === true}
           />
           {!evmListingPath && settlementNote.trim() ? (
             <p className="font-sans text-xs text-text-secondary" role="status">
@@ -677,7 +745,7 @@ export function ListingEditClient({
             disabled={
               actionsPending ||
               !approvalReady ||
-              commerce.paused === true ||
+              paused === true ||
               !openOptions.available ||
               (!evmListingPath && Boolean(settlementNote.trim()))
             }

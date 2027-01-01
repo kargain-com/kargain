@@ -11,6 +11,7 @@ import {
   ASC_MANDATE_KEY,
   CHALLENGE_ACCOUNT_KEY,
   FP_CONSIGNMENT_KEY,
+  FP_CONFIG_KEY,
   FP_MANDATE_KEY,
   PASSPORT_CONFIG_KEY,
   PASSPORT_STATE_KEY,
@@ -20,7 +21,9 @@ import {
 } from "../lib/passport/passport-commerce-facts.ts";
 import {
   challengeAccountLayout,
+  commerceConfigLayout,
   consignmentRecordLayout,
+  decodeConsignmentRecord,
   hexToBytes,
   mandateRecordLayout,
   passportConfigLayout,
@@ -34,7 +37,7 @@ type SvmOkPlan = Extract<PassportCommerceReadPlan, { ok: true; vm: "svm" }>;
 function success(data: Uint8Array): KeyedEntry {
   return {
     status: "success",
-    result: { data, owner: "11111111111111111111111111111111" },
+    result: { data, owner: "11111111111111111111111111111111" , lamports: 0n },
   };
 }
 
@@ -100,6 +103,7 @@ describe("S8-D1 9.3b SVM commerce facts", () => {
         ASC_MANDATE_KEY,
         CHALLENGE_ACCOUNT_KEY,
         FP_CONSIGNMENT_KEY,
+        FP_CONFIG_KEY,
         FP_MANDATE_KEY,
         PASSPORT_CONFIG_KEY,
         PASSPORT_STATE_KEY,
@@ -172,6 +176,7 @@ describe("S8-D1 9.3b SVM commerce facts", () => {
       planning: false,
       entry: entryMap({
         [FP_CONSIGNMENT_KEY]: success(golden),
+        [FP_CONFIG_KEY]: success(hexToBytes(commerceConfigLayout().goldenHex)),
         [ASC_CONSIGNMENT_KEY]: refused("account_not_found"),
         [FP_MANDATE_KEY]: refused("account_not_found"),
         [ASC_MANDATE_KEY]: refused("account_not_found"),
@@ -186,6 +191,18 @@ describe("S8-D1 9.3b SVM commerce facts", () => {
       namespace: SVM_NS,
     });
     assert.deepEqual(facts.fixedPrice.live, { status: "known", value: true });
+    const decodedLot = decodeConsignmentRecord(golden);
+    assert.equal(decodedLot.ok, true);
+    if (decodedLot.ok) {
+      assert.equal(facts.fixedPriceLot.status, "known");
+      if (facts.fixedPriceLot.status === "known") {
+        assert.ok(facts.fixedPriceLot.value);
+        assert.equal(facts.fixedPriceLot.value?.seller, decodedLot.value.seller);
+        assert.equal(facts.fixedPriceLot.value?.price, decodedLot.value.price);
+        assert.equal(facts.fixedPriceLot.value?.asset, decodedLot.value.asset);
+      }
+    }
+    assert.equal(facts.fixedPricePaused.status, "known");
     assert.deepEqual(facts.ascending.live, { status: "known", value: false });
     assert.deepEqual(facts.hasLiveConsignment, {
       status: "known",

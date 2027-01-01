@@ -2,13 +2,13 @@
 
 import { useDisplayCurrency } from "@/lib/marketplace/display-currency-context";
 import { browsePrice } from "@/lib/design/instrument-classes";
+import { askingSettlementDisclosure } from "@/lib/commerce/listing-price-display";
 import {
-  askingSettlementDisclosure,
-  deriveListingAskingPrice,
-  formatListingAssetAsking,
-  toAskingDisplaySource,
-} from "@/lib/commerce/listing-price-display";
-import { resolveSettlementAssetMeta } from "@/lib/commerce/settlement-asset-meta";
+  deriveListingAskingPriceForDisplay,
+  formatListingSettlementAmount,
+  listingSettlementUnitLabel,
+  toListingAskingDisplaySource,
+} from "@/lib/commerce/listing-settlement-display";
 import {
   DENOMINATION_KIND,
   type DenominationKind,
@@ -54,7 +54,7 @@ export function ListingDisplayPrice({
           ? DENOMINATION_KIND.Fiat
           : undefined;
 
-  const asking = deriveListingAskingPrice({
+  const asking = deriveListingAskingPriceForDisplay({
     denominationKind,
     price: facts.price,
     currencyCode: facts.currencyCode,
@@ -63,7 +63,7 @@ export function ListingDisplayPrice({
     erc20Decimals: facts.erc20Decimals,
   });
 
-  const displaySource = toAskingDisplaySource(asking, {
+  const displaySource = toListingAskingDisplaySource(asking, facts.chainId, {
     ethUsd1e8: ethUsd ?? null,
   });
 
@@ -73,7 +73,8 @@ export function ListingDisplayPrice({
   } else if (displaySource != null) {
     primary = convertPrice(displaySource.amount1e8, displaySource.listingCurrency);
   } else if (asking.status === "asset") {
-    primary = formatListingAssetAsking(
+    primary = formatListingSettlementAmount(
+      facts.chainId,
       asking.amount,
       asking.decimals,
       asking.unitLabel,
@@ -85,13 +86,10 @@ export function ListingDisplayPrice({
   const settlementUnit =
     asking.status === "asset"
       ? asking.unitLabel
-      : resolveSettlementAssetMeta({
-          chainId: facts.chainId,
-          asset: facts.asset,
-        }).label;
+      : listingSettlementUnitLabel(facts.chainId, facts.asset);
   const disclosure =
     asking.status === "asset" || asking.status === "fiat"
-      ? askingSettlementDisclosure(settlementUnit)
+      ? askingSettlementDisclosure(settlementUnit ?? "")
       : null;
 
   const labelText = label === "asking" ? "Asking price" : "Price";

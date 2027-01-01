@@ -5,29 +5,49 @@ import {
   type DenominationKind,
   parseDenominationKind,
 } from "@/lib/commerce/denomination";
+import { SVM_NATIVE_SETTLEMENT_ASSET } from "@/lib/commerce/listing-settlement-display";
 import {
   decodeCurrencyCode,
   legacyFiatFromCurrencyCode,
 } from "@/lib/marketplace/currency-code";
 
 export type OnChainListingRow = {
-  seller: `0x${string}`;
+  seller: string;
   /** Raw consignment price (fiat 1e8 or asset units). */
   price: bigint;
   denominationKind: DenominationKind;
-  asset: `0x${string}`;
+  asset: string;
   /** `bytes32` currency code from denomination (empty/zero when Asset). */
   currencyCode: string;
   /** Legacy fiat enum — meaningful when denomination is Fiat. */
   fiatCurrency: number;
   active: boolean;
+  platformFeeBps?: number;
 };
 
-function isZeroAddress(addr: string): boolean {
+function isAbsentSeller(addr: string): boolean {
+  const raw = addr.trim();
+  if (raw.length === 0) return true;
+  if (raw === SVM_NATIVE_SETTLEMENT_ASSET) return true;
   try {
-    return getAddress(addr) === zeroAddress;
+    return getAddress(raw) === zeroAddress;
   } catch {
-    return true;
+    return false;
+  }
+}
+
+function parseListingAddress(
+  raw: string | undefined,
+  fallbackNative: boolean,
+): string {
+  const trimmed = raw?.trim() ?? "";
+  if (trimmed.length === 0) {
+    return fallbackNative ? zeroAddress : "";
+  }
+  try {
+    return getAddress(trimmed as `0x${string}`);
+  } catch {
+    return trimmed;
   }
 }
 
@@ -49,7 +69,7 @@ export function isListingRowActive(
   price: bigint,
 ): boolean {
   if (!active) return false;
-  if (isZeroAddress(seller)) return false;
+  if (isAbsentSeller(seller)) return false;
   if (price <= 0n) return false;
   return true;
 }
@@ -63,12 +83,16 @@ export type FixedPriceListingFields = {
   currencyCode: unknown;
   denominationKind: DenominationKind | null | undefined;
   asset: string | undefined;
+  platformFeeBps?: number;
 };
 
 /**
  * Assemble the detail listing row from `FixedPriceConsignment` per-token
  * getters. Returns `null` while the phase read is unresolved so callers keep
  * commerce CTAs hidden (fail closed).
+ *
+ * A non-hex seller or asset is kept as written — it is never rewritten as
+ * the EVM zero address.
  */
 export function buildOnChainListing(
   fields: FixedPriceListingFields,
@@ -80,17 +104,8 @@ export function buildOnChainListing(
       ? fields.denominationKind
       : DENOMINATION_KIND.Asset;
   const price = fields.price ?? 0n;
-  const seller =
-    (fields.seller as `0x${string}` | undefined) ?? zeroAddress;
-  const asset = (() => {
-    const raw = fields.asset?.trim();
-    if (!raw) return zeroAddress;
-    try {
-      return getAddress(raw as `0x${string}`);
-    } catch {
-      return zeroAddress;
-    }
-  })();
+  const seller = parseListingAddress(fields.seller, true);
+  const asset = parseListingAddress(fields.asset, true);
   const currencyCode = asCurrencyCode(fields.currencyCode);
   return {
     seller,
@@ -100,6 +115,9 @@ export function buildOnChainListing(
     currencyCode,
     fiatCurrency: fiatCurrencyFromCode(currencyCode),
     active: isListingRowActive(fields.phase === 1, seller, price),
+    ...(fields.platformFeeBps != null
+      ? { platformFeeBps: fields.platformFeeBps }
+      : {}),
   };
 }
 
@@ -113,7 +131,7 @@ export function parseOnChainListing(raw: unknown): OnChainListingRow | null {
 
   if (typeof raw === "object" && !Array.isArray(raw) && "seller" in raw) {
     const o = raw as {
-      seller: `0x${string}`;
+      seller: string;
       fiatPrice1e8?: bigint;
       price?: bigint;
       active: boolean;
@@ -124,14 +142,7 @@ export function parseOnChainListing(raw: unknown): OnChainListingRow | null {
     const price = BigInt(o.price ?? o.fiatPrice1e8 ?? 0n);
     const denominationKind =
       parseDenominationKind(o.denominationKind) ?? DENOMINATION_KIND.Fiat;
-    let asset: `0x${string}` = zeroAddress;
-    if (o.asset) {
-      try {
-        asset = getAddress(o.asset as `0x${string}`);
-      } catch {
-        asset = zeroAddress;
-      }
-    }
+    const asset = parseListingAddress(o.asset, true);
     const currencyCode = asCurrencyCode(o.currencyCode);
     return {
       seller: o.seller,
@@ -145,7 +156,7 @@ export function parseOnChainListing(raw: unknown): OnChainListingRow | null {
   }
 
   if (Array.isArray(raw) && raw.length >= 3) {
-    const seller = raw[0] as `0x${string}`;
+    const seller = raw[0] as string;
     const price = BigInt(raw[1] as bigint);
     const currencyCode = asCurrencyCode(raw[6]);
     return {

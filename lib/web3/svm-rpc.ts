@@ -13,7 +13,8 @@ import {
 
 /**
  * Per-request bound for product Solana JSON-RPC reads (getLatestBlockhash,
- * getBlockHeight, getMultipleAccounts, getAccountInfo, getSignatureStatuses,
+ * getBlockHeight, getMultipleAccounts, getAccountInfo, getBalance,
+ * getMinimumBalanceForRentExemption, getFeeForMessage, getSignatureStatuses,
  * getTransaction).
  *
  * Bound rule: max(3_000, ceil_to_second(max(10 × p95, 3 × max))).
@@ -179,6 +180,8 @@ export type FetchSvmAccountDataCause =
 export type SvmAccountData = {
   data: Uint8Array;
   owner: string;
+  /** Account lamports from the same `getAccountInfo` / `getMultipleAccounts` read. */
+  lamports: bigint;
 };
 
 /** Bytes from a fetch / keyed success value (never invents empty). */
@@ -189,16 +192,32 @@ export function svmAccountDataBytes(account: SvmAccountData): Uint8Array {
 /** Type guard for keyed-multicall SVM success payloads. */
 export function isSvmAccountData(value: unknown): value is SvmAccountData {
   if (value == null || typeof value !== "object") return false;
-  const v = value as { data?: unknown; owner?: unknown };
-  return v.data instanceof Uint8Array && typeof v.owner === "string";
+  const v = value as { data?: unknown; owner?: unknown; lamports?: unknown };
+  return (
+    v.data instanceof Uint8Array &&
+    typeof v.owner === "string" &&
+    typeof v.lamports === "bigint"
+  );
 }
 
 /** Wrap raw account bytes with a program owner (tests / injects). */
 export function svmAccountData(
   data: Uint8Array,
   owner: string,
+  lamports: bigint = 0n,
 ): SvmAccountData {
-  return { data, owner };
+  return { data, owner, lamports };
+}
+
+function lamportsFromWire(value: unknown): bigint | null {
+  if (typeof value === "bigint") return value >= 0n ? value : null;
+  if (typeof value === "number" && Number.isFinite(value) && value >= 0) {
+    return BigInt(Math.trunc(value));
+  }
+  if (typeof value === "string" && /^\d+$/.test(value)) {
+    return BigInt(value);
+  }
+  return null;
 }
 
 export type FetchSvmAccountDataResult =
@@ -256,12 +275,20 @@ function decodeAccountInfoValue(
       detail: `account unexpected encoding: ${String(encoding)}`,
     };
   }
+  const lamports = lamportsFromWire(value.lamports);
+  if (lamports == null) {
+    return {
+      ok: false,
+      cause: "malformed_response",
+      detail: `account lamports missing for ${accountLabel}`,
+    };
+  }
   try {
     const binary =
       typeof atob === "function"
         ? Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))
         : Uint8Array.from(Buffer.from(b64, "base64"));
-    return { ok: true, value: { data: binary, owner } };
+    return { ok: true, value: { data: binary, owner, lamports } };
   } catch (err) {
     return {
       ok: false,
@@ -627,4 +654,160 @@ export async function fetchSvmTransactionStructuredPayloads(args: {
     followedPrograms: followedProgramsFromStack(args.stack),
   });
   return parsed.payloads;
+}
+
+export type FetchSvmLamportsCause = "rpc_unavailable" | "malformed_response";
+
+export type FetchSvmLamportsResult =
+  | { ok: true; lamports: bigint }
+  | { ok: false; cause: FetchSvmLamportsCause; detail: string };
+
+/** Product `getBalance` — lamports of one account. Missing account is 0. */
+export async function fetchProductSvmBalance(
+  account: string,
+): Promise<FetchSvmLamportsResult> {
+  const rpcUrl = productSvmRpcUrl();
+  if (!rpcUrl) {
+    return {
+      ok: false,
+      cause: "rpc_unavailable",
+      detail: productSvmRpcUrlRefusalCopy(),
+    };
+  }
+  try {
+    const result = await postSolanaJsonRpc<{ value?: unknown }>(
+      rpcUrl,
+      "getBalance",
+      [account, { commitment: "confirmed" }],
+      SVM_PRODUCT_RPC_TIMEOUT_MS,
+    );
+    const raw = result?.value;
+    if (typeof raw !== "number" && typeof raw !== "string" && typeof raw !== "bigint") {
+      return {
+        ok: false,
+        cause: "malformed_response",
+        detail: "getBalance returned no value",
+      };
+    }
+    return { ok: true, lamports: BigInt(raw) };
+  } catch (err) {
+    return {
+      ok: false,
+      cause: "rpc_unavailable",
+      detail: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export type FetchSvmRentCause = "rpc_unavailable" | "malformed_response";
+
+export type FetchSvmRentResult =
+  | { ok: true; lamports: bigint }
+  | { ok: false; cause: FetchSvmRentCause; detail: string };
+
+/** Product `getMinimumBalanceForRentExemption` for a given account space. */
+export async function fetchProductSvmRentExemption(
+  space: number,
+): Promise<FetchSvmRentResult> {
+  const rpcUrl = productSvmRpcUrl();
+  if (!rpcUrl) {
+    return {
+      ok: false,
+      cause: "rpc_unavailable",
+      detail: productSvmRpcUrlRefusalCopy(),
+    };
+  }
+  if (!Number.isInteger(space) || space < 0) {
+    return {
+      ok: false,
+      cause: "malformed_response",
+      detail: "rent space must be a non-negative integer",
+    };
+  }
+  try {
+    const result = await postSolanaJsonRpc<unknown>(
+      rpcUrl,
+      "getMinimumBalanceForRentExemption",
+      [space],
+      SVM_PRODUCT_RPC_TIMEOUT_MS,
+    );
+    if (
+      typeof result !== "number" &&
+      typeof result !== "string" &&
+      typeof result !== "bigint"
+    ) {
+      return {
+        ok: false,
+        cause: "malformed_response",
+        detail: "getMinimumBalanceForRentExemption returned no lamports",
+      };
+    }
+    return { ok: true, lamports: BigInt(result) };
+  } catch (err) {
+    return {
+      ok: false,
+      cause: "rpc_unavailable",
+      detail: err instanceof Error ? err.message : String(err),
+    };
+  }
+}
+
+export type FetchSvmFeeCause = "rpc_unavailable" | "malformed_response";
+
+export type FetchSvmFeeResult =
+  | { ok: true; lamports: bigint }
+  | { ok: false; cause: FetchSvmFeeCause; detail: string };
+
+/**
+ * Product `getFeeForMessage`. `messageBase64` is the compiled message bytes,
+ * base64-encoded — never a constant fee.
+ */
+export async function fetchProductSvmFeeForMessage(
+  messageBase64: string,
+): Promise<FetchSvmFeeResult> {
+  const rpcUrl = productSvmRpcUrl();
+  if (!rpcUrl) {
+    return {
+      ok: false,
+      cause: "rpc_unavailable",
+      detail: productSvmRpcUrlRefusalCopy(),
+    };
+  }
+  if (messageBase64.trim().length === 0) {
+    return {
+      ok: false,
+      cause: "malformed_response",
+      detail: "fee message is empty",
+    };
+  }
+  try {
+    const result = await postSolanaJsonRpc<{ value?: unknown }>(
+      rpcUrl,
+      "getFeeForMessage",
+      [messageBase64, { commitment: "confirmed" }],
+      SVM_PRODUCT_RPC_TIMEOUT_MS,
+    );
+    const raw = result?.value;
+    if (raw == null) {
+      return {
+        ok: false,
+        cause: "malformed_response",
+        detail: "getFeeForMessage returned no fee",
+      };
+    }
+    if (typeof raw !== "number" && typeof raw !== "string" && typeof raw !== "bigint") {
+      return {
+        ok: false,
+        cause: "malformed_response",
+        detail: "getFeeForMessage returned a non-numeric fee",
+      };
+    }
+    return { ok: true, lamports: BigInt(raw) };
+  } catch (err) {
+    return {
+      ok: false,
+      cause: "rpc_unavailable",
+      detail: err instanceof Error ? err.message : String(err),
+    };
+  }
 }

@@ -142,4 +142,14 @@ describe("pause confirmation and announcement copy", () => {
     );
     assert.match(UNPAUSE_HINT, /timelock owner/);
   });
+
+  it("Solana pause copy omits the EVM timelock owner", () => {
+    const solana = 2_000_040_168;
+    const copy = commercePausedAnnouncementForMode("fixedPrice", solana);
+    assert.match(copy, /until the owner unpauses/);
+    assert.doesNotMatch(copy, /timelock/);
+    const planted = commercePausedAnnouncementForMode("fixedPrice");
+    assert.match(planted, /timelock owner/);
+    assert.doesNotMatch(copy, /timelock owner/);
+  });
 });

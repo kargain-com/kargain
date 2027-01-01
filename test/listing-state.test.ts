@@ -12,7 +12,6 @@ import {
   resolveListingState,
 } from "../lib/marketplace/listing-state.ts";
 import { commerceFactKnown, commerceFactPending, commerceFactRefused } from "../lib/passport/commerce-fact.ts";
-import { surfaceSupportCauseCopy } from "../lib/web3/surface-support.ts";
 
 const BASE = 84532;
 const SOLANA = 2_000_040_168;
@@ -58,7 +57,17 @@ describe("resolveListingState", () => {
     assert.notEqual(listingStateCopy(state), LISTING_NOT_CURRENTLY_LISTED);
   });
 
-  it("Solana offered lot is listed with a named unread-details cause", () => {
+  it("Solana offered lot with decoded details is listed with details", () => {
+    const listing = {
+      active: true as const,
+      seller: "SellerPubkey1111111111111111111111111111111",
+      price: "1000000000",
+      denominationKind: 0 as const,
+      asset: "11111111111111111111111111111111",
+      currencyCode: "",
+      fiatCurrency: 0,
+      platformFeeBps: 250,
+    };
     const state = resolveListingState({
       mode: resolveCommerceMode("fixedPrice", SOLANA),
       evmChainReadsPlanned: false,
@@ -66,11 +75,28 @@ describe("resolveListingState", () => {
       chainRow: null,
       ponderListing: null,
       live: commerceFactKnown(true),
+      svmLot: commerceFactKnown(listing),
+    });
+    assert.equal(state.status, "listed_with_details");
+    if (state.status !== "listed_with_details") return;
+    assert.equal(state.listing.seller, listing.seller);
+    assert.equal(state.listing.asset, listing.asset);
+    assert.equal(listingStateCopy(state), "");
+  });
+
+  it("Solana offered lot with unread details names the lot cause", () => {
+    const state = resolveListingState({
+      mode: resolveCommerceMode("fixedPrice", SOLANA),
+      evmChainReadsPlanned: false,
+      chainRead: "pending",
+      chainRow: null,
+      ponderListing: null,
+      live: commerceFactKnown(true),
+      svmLot: commerceFactRefused("rpc_unavailable"),
     });
     assert.equal(state.status, "listed_details_unreadable");
     const copy = listingStateCopy(state);
     assert.match(copy, /^This lot is listed\./);
-    assert.ok(copy.includes(surfaceSupportCauseCopy("product_owner_owed")));
     assert.notEqual(copy, LISTING_NOT_CURRENTLY_LISTED);
   });
 

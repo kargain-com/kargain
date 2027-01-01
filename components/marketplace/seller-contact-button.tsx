@@ -24,9 +24,10 @@ import {
 } from "@/lib/messaging/snapshot-ui";
 import { evmSessionRefusalCopy } from "@/hooks/use-active-account";
 import { isMessageablePeerOnCommercialChains } from "@/lib/web3/wallet-account";
+import { isEvmHexAddress } from "@/lib/passport/passport-owner";
 
 type Props = {
-  peerAddress: `0x${string}`;
+  peerAddress: string;
   label: string;
   listingTokenId?: string | null;
 };
@@ -39,17 +40,26 @@ export function SellerContactButton({ peerAddress, label, listingTokenId }: Prop
   const router = useRouter();
   const { snapshot, dispatch, session } = useMessagingSession();
   const needsMessagingSetup = needsMessagingSetupCard(snapshot);
-  const { profile: peerProfile } = useNostrProfile(peerAddress);
-  const { reachable, message, isLoading } = usePeerMessagingReachability(peerAddress);
+  const evmPeer = isEvmHexAddress(peerAddress) ? peerAddress : undefined;
+  const { profile: peerProfile } = useNostrProfile(evmPeer);
+  const { reachable, message, isLoading } = usePeerMessagingReachability(evmPeer);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
   if (
     address &&
-    peerAddress &&
-    address.toLowerCase() === peerAddress.toLowerCase()
+    evmPeer &&
+    address.toLowerCase() === evmPeer.toLowerCase()
   ) {
     return null;
+  }
+
+  if (evmPeer == null || !isMessageablePeerOnCommercialChains(evmPeer)) {
+    return (
+      <p className="text-sm text-text-secondary" role="status">
+        This seller cannot receive messages.
+      </p>
+    );
   }
 
   if (!evm.ok) {
@@ -62,14 +72,6 @@ export function SellerContactButton({ peerAddress, label, listingTokenId }: Prop
         </p>
         <WalletLoginButton />
       </div>
-    );
-  }
-
-  if (!isMessageablePeerOnCommercialChains(peerAddress)) {
-    return (
-      <p className="text-sm text-text-secondary" role="status">
-        This seller cannot receive messages.
-      </p>
     );
   }
 
@@ -100,7 +102,7 @@ export function SellerContactButton({ peerAddress, label, listingTokenId }: Prop
       const conversation = await contactPeer({
         client: activeClient,
         ensureReady: async () => session.getXmtpClient(),
-        peerAddress,
+        peerAddress: evmPeer,
         nostrProfile: peerProfile,
         provider,
       });

@@ -189,7 +189,7 @@ export function AgentListOnBehalfPanel({
 
   return (
     <div className="mt-3 space-y-3 border-t border-border-default pt-3">
-      {modePaused === true ? <CommercePausedNotice mode="fixedPrice" /> : null}
+      {modePaused === true ? <CommercePausedNotice mode="fixedPrice" chainId={chainId} /> : null}
 
       <div className="space-y-2">
         <Label htmlFor={`list-price-${tokenId}`}>

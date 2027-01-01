@@ -993,7 +993,7 @@ pub fn read_owner() {
 
     const expected =
       owners.length * sessions.length * namespaces.length;
-    assert.equal(expected, 168, "matrix must remain 14 × 3 × 4");
+    assert.equal(expected, 192, "matrix must remain 16 × 3 × 4");
     assert.equal(
       comparisons,
       expected,
