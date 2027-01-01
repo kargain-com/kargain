@@ -10,7 +10,13 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { AccountRole, getBase58Decoder } from "@solana/kit";
+import {
+  AccountRole,
+  decompileTransactionMessage,
+  getBase58Decoder,
+  getCompiledTransactionMessageDecoder,
+  getTransactionDecoder,
+} from "@solana/kit";
 
 import {
   DENOMINATION_KIND,
@@ -20,16 +26,26 @@ import { ZERO_ADDRESS } from "@/lib/commerce/consignment";
 import {
   assembleOpenFixedPriceConsignmentAccounts,
   buildEvmOpenFixedPriceConsignmentCall,
-  encumbranceSeedPrefixForMode,
   executeOpenFixedPriceConsignment,
   planOpenFixedPriceConsignment,
 } from "@/lib/commerce/open-fixed-price-consignment";
+import { ENCUMBRANCE_INTENT } from "@/lib/commerce/consignment";
 import { commerceFactKnown } from "@/lib/passport/commerce-fact";
+import { simulatePassportMay } from "@/lib/passport/simulate-passport-may";
 import { deriveSellSurface } from "@/lib/passport/sell-surface";
-import type { EncumbranceSourceDecoded } from "@/lib/svm/decode-account-state";
 import {
+  encodePassportConfigWithSources,
+  hexToBytes,
+  passportConfigLayout,
+  type EncumbranceSourceDecoded,
+} from "@/lib/svm/decode-account-state";
+import {
+  deriveSvmPda,
   deriveSvmPdaForProgram,
 } from "@/lib/svm/derive-pda";
+import { tokenIdToBytes32 } from "@/lib/svm/event-payload-decode";
+import { svmPubkeyToBytes32 } from "@/lib/web3/protocol-address";
+import { svmAccountData } from "@/lib/web3/svm-rpc";
 import {
   mplCoreProgramId,
   systemProgramId,
@@ -82,6 +98,87 @@ const SELL_REL = "components/passport/passport-sell-panel.tsx";
 
 const MOCK_BLOCKHASH = getBase58Decoder().decode(new Uint8Array(32).fill(7));
 const tokenId = "42";
+
+function pubkeyBytes(base58: string): Uint8Array {
+  return hexToBytes(svmPubkeyToBytes32(base58).slice(2));
+}
+
+function sourceRow(
+  programId: string,
+  prefix: string,
+): {
+  programIdBytes: Uint8Array;
+  seedPrefixBytes: Uint8Array;
+} {
+  return {
+    programIdBytes: pubkeyBytes(programId),
+    seedPrefixBytes: new TextEncoder().encode(prefix),
+  };
+}
+
+async function expectedMayAnswers(
+  sources: readonly { programId: string; prefix: string }[],
+  intent: number,
+): Promise<string[]> {
+  const tokenBytes = tokenIdToBytes32(tokenId);
+  const answers: string[] = [];
+  for (const source of sources) {
+    const pda = await deriveSvmPda({
+      recipe: "kargain-encumbrance/answer",
+      programId: source.programId,
+      seeds: {
+        seed_prefix: new TextEncoder().encode(source.prefix),
+        token_id: tokenBytes,
+        intent,
+      },
+    });
+    assert.equal(pda.ok, true, JSON.stringify(pda));
+    if (!pda.ok) throw new Error(JSON.stringify(pda));
+    answers.push(pda.address);
+  }
+  return answers;
+}
+
+function decodedSource(programId: string, prefix: string): EncumbranceSourceDecoded {
+  const row = sourceRow(programId, prefix);
+  return {
+    programId,
+    seedPrefix: prefix,
+    programIdBytes: row.programIdBytes,
+    seedPrefixBytes: row.seedPrefixBytes,
+  };
+}
+
+async function fetchPassportConfigFor(
+  stack: SvmCommercialActiveStack,
+  sources: readonly { programIdBytes: Uint8Array; seedPrefixBytes: Uint8Array }[],
+  derivePda: typeof deriveSvmPda | typeof deriveSvmPdaForProgram,
+) {
+  const configPda = await derivePda({
+    recipe: "kar-passport/config",
+    programId: stack.karPassport,
+  });
+  if (!configPda.ok) {
+    throw new Error(`config pda: ${configPda.cause}:${configPda.detail}`);
+  }
+  const data = encodePassportConfigWithSources(
+    hexToBytes(passportConfigLayout().goldenHex),
+    sources,
+  );
+  return async (account: string) => {
+    if (account !== configPda.address) {
+      return {
+        ok: false as const,
+        cause: "account_not_found" as const,
+        detail: account,
+      };
+    }
+    return {
+      ok: true as const,
+      value: svmAccountData(data, stack.karPassport),
+    };
+  };
+}
 
 function ownerSource(): string {
   return readFileSync(path.join(ROOT, OWNER_REL), "utf8");
@@ -171,8 +268,9 @@ describe("open-fixed-price-consignment policy", () => {
     });
   });
 
-  it("assemble metas: seller + 13 slots; Open answer duplicated mid/end", () => {
+  it("assemble metas: one may answer per source, T-open-answers at the end", () => {
     const open = "OpenAnswer1111111111111111111111111111111";
+    const extra = "AscAnswer11111111111111111111111111111111";
     const metas = assembleOpenFixedPriceConsignmentAccounts({
       seller: "Seller111111111111111111111111111111111",
       config: "Config111111111111111111111111111111111",
@@ -180,7 +278,7 @@ describe("open-fixed-price-consignment policy", () => {
       passportConfig: "PassCfg1111111111111111111111111111111",
       asset: "Asset1111111111111111111111111111111111",
       challenge: "Challenge11111111111111111111111111111",
-      mayAnswerOpen: open,
+      mayAnswers: [open, extra],
       consign: "Consign1111111111111111111111111111111",
       custody: "Custody111111111111111111111111111111",
       system: systemProgramId(),
@@ -189,34 +287,15 @@ describe("open-fixed-price-consignment policy", () => {
       answerLeave: "Leave111111111111111111111111111111111",
       answerOpen: open,
     });
-    assert.equal(metas.length, 14);
+    assert.equal(metas.length, 15);
     assert.equal(metas[0]!.role, AccountRole.READONLY_SIGNER);
     assert.equal(metas[6]!.address, open);
     assert.equal(metas[6]!.role, AccountRole.READONLY);
-    assert.equal(metas[13]!.address, open);
-    assert.equal(metas[13]!.role, AccountRole.WRITABLE);
-    assert.equal(metas[10]!.role, AccountRole.WRITABLE_SIGNER);
-  });
-
-  it("encumbranceSeedPrefixForMode matches program id — never invents", () => {
-    const sources: EncumbranceSourceDecoded[] = [
-      {
-        programId: "ModeAaa111111111111111111111111111111111",
-        seedPrefix: "fp-ans",
-        programIdBytes: new Uint8Array(32),
-        seedPrefixBytes: new TextEncoder().encode("fp-ans"),
-      },
-    ];
-    const hit = encumbranceSeedPrefixForMode(
-      sources,
-      "ModeAaa111111111111111111111111111111111",
-    );
-    assert.ok(hit);
-    assert.equal(new TextDecoder().decode(hit!), "fp-ans");
-    assert.equal(
-      encumbranceSeedPrefixForMode(sources, "Other1111111111111111111111111111111111"),
-      null,
-    );
+    assert.equal(metas[7]!.address, extra);
+    assert.equal(metas[7]!.role, AccountRole.READONLY);
+    assert.equal(metas[14]!.address, open);
+    assert.equal(metas[14]!.role, AccountRole.WRITABLE);
+    assert.equal(metas[11]!.role, AccountRole.WRITABLE_SIGNER);
   });
 
   it("missing price / fiat / non-native refuse without send", async () => {
@@ -233,7 +312,6 @@ describe("open-fixed-price-consignment policy", () => {
       denominationKind: DENOMINATION_KIND.Asset,
       currencyCode: ZERO_CURRENCY_CODE,
       settlementAsset: ZERO_ADDRESS,
-      encumbranceSeedPrefix: new TextEncoder().encode("ans"),
     };
 
     const zero = await planOpenFixedPriceConsignment({
@@ -289,11 +367,16 @@ describe("open-fixed-price-consignment policy", () => {
     assert.equal(sent, false);
   });
 
-  it("SVM plan encodes OpenDirect with injected seed (no RPC)", async () => {
+  it("SVM plan encodes OpenDirect from the PassportConfig registry read", async () => {
     const ns = commercialSvmNamespaceIds()[0];
     assert.ok(ns != null);
     const stack = requireSvmCommercialActive(ns!);
     const account = svmActiveAccountFromAddress(stack.deployer);
+    const fetchAccountData = await fetchPassportConfigFor(
+      stack,
+      [sourceRow(stack.fixedPriceConsignment!, "fp-ans")],
+      deriveSvmPda,
+    );
     const planned = await planOpenFixedPriceConsignment({
       account,
       chainId: Number(stack.namespace),
@@ -302,7 +385,7 @@ describe("open-fixed-price-consignment policy", () => {
       currencyCode: ZERO_CURRENCY_CODE,
       settlementAsset: ZERO_ADDRESS,
       price: 2_000_000n,
-      encumbranceSeedPrefix: new TextEncoder().encode("fp-ans"),
+      fetchAccountData,
     });
     assert.equal(planned.ok, true, JSON.stringify(planned));
     if (!planned.ok || planned.vm !== "svm") return;
@@ -403,25 +486,212 @@ describe("open-fixed-price-consignment policy", () => {
       settlementAsset: ZERO_ADDRESS,
       price: 1_000_000n,
       registry,
-      encumbranceSeedPrefix: new TextEncoder().encode("fp-ans"),
     };
 
-    const red = await planOpenFixedPriceConsignment(base);
+    const redFetch = await fetchPassportConfigFor(
+      standStack,
+      [sourceRow(STAND_FP_PROGRAM, "fp-ans")],
+      deriveSvmPda,
+    );
+    const red = await planOpenFixedPriceConsignment({
+      ...base,
+      fetchAccountData: redFetch,
+    });
     assert.equal(red.ok, false, "registry gate must refuse stand program id");
     if (!red.ok) {
       assert.equal(red.cause, "pda_failed");
       assert.match(red.detail, /unregistered_program/);
     }
 
+    const fetchAccountData = await fetchPassportConfigFor(
+      standStack,
+      [sourceRow(STAND_FP_PROGRAM, "fp-ans")],
+      deriveSvmPdaForProgram,
+    );
     const green = await planOpenFixedPriceConsignment({
       ...base,
       derivePda: deriveSvmPdaForProgram,
+      fetchAccountData,
     });
     assert.equal(green.ok, true, JSON.stringify(green));
     if (!green.ok || green.vm !== "svm") return;
     assert.equal(green.plan.programId, STAND_FP_PROGRAM);
     assert.equal(green.plan.accounts.length, 14);
     assert.equal(green.plan.data[0], 7);
+  });
+
+  for (const n of [1, 2, 3] as const) {
+    it(`SVM plan lists ${n} registry-ordered may answers by position`, async () => {
+      const ns = commercialSvmNamespaceIds()[0]!;
+      const stack = requireSvmCommercialActive(ns);
+      const extras = [
+        stack.ascendingConsignment!,
+        stack.karProPass,
+      ];
+      const sourceSpecs = [
+        { programId: stack.fixedPriceConsignment!, prefix: "fp-ans" },
+        ...extras.slice(0, n - 1).map((programId, i) => ({
+          programId,
+          prefix: `src-${i + 1}`,
+        })),
+      ];
+      const fetchAccountData = await fetchPassportConfigFor(
+        stack,
+        sourceSpecs.map((s) => sourceRow(s.programId, s.prefix)),
+        deriveSvmPda,
+      );
+      const planned = await planOpenFixedPriceConsignment({
+        account: svmActiveAccountFromAddress(stack.deployer),
+        chainId: Number(stack.namespace),
+        tokenId,
+        denominationKind: DENOMINATION_KIND.Asset,
+        currencyCode: ZERO_CURRENCY_CODE,
+        settlementAsset: ZERO_ADDRESS,
+        price: 2_000_000n,
+        fetchAccountData,
+      });
+      assert.equal(planned.ok, true, JSON.stringify(planned));
+      if (!planned.ok || planned.vm !== "svm") return;
+
+      const expectedAnswers = await expectedMayAnswers(
+        sourceSpecs,
+        ENCUMBRANCE_INTENT.OpenConsignment,
+      );
+
+      assert.equal(planned.plan.accounts.length, 13 + n);
+      for (let i = 0; i < n; i++) {
+        assert.equal(planned.plan.accounts[6 + i]!.address, expectedAnswers[i]);
+        assert.equal(planned.plan.accounts[6 + i]!.role, AccountRole.READONLY);
+      }
+
+      const tokenBytes = tokenIdToBytes32(tokenId);
+      const fpPrefix = new TextEncoder().encode("fp-ans");
+      const seller = stack.deployer;
+      const named = async (
+        recipe: string,
+        programId: string,
+        seeds?: Record<string, Uint8Array | number>,
+      ) => {
+        const pda = await deriveSvmPda({ recipe, programId, seeds });
+        assert.equal(pda.ok, true, JSON.stringify(pda));
+        if (!pda.ok) throw new Error(JSON.stringify(pda));
+        return pda.address;
+      };
+      const full = [
+        seller,
+        await named("kargain-consignment-base/config", stack.fixedPriceConsignment!),
+        await named(
+          "kargain-consignment-base/passport_binding",
+          stack.fixedPriceConsignment!,
+        ),
+        await named("kar-passport/config", stack.karPassport),
+        await named("kar-passport/asset", stack.karPassport, {
+          token_id: tokenBytes,
+        }),
+        await named("kargain-bonded-challenge/challenge", stack.karPassport, {
+          subject_id: tokenBytes,
+        }),
+        ...expectedAnswers,
+        await named("kargain-consignment-base/consignment", stack.fixedPriceConsignment!, {
+          token_id: tokenBytes,
+        }),
+        await named(
+          "kargain-consignment-base/custody_authority",
+          stack.fixedPriceConsignment!,
+        ),
+        systemProgramId(),
+        seller,
+        mplCoreProgramId(),
+        await named("kargain-encumbrance/answer", stack.fixedPriceConsignment!, {
+          seed_prefix: fpPrefix,
+          token_id: tokenBytes,
+          intent: ENCUMBRANCE_INTENT.LeaveChain,
+        }),
+        await named("kargain-encumbrance/answer", stack.fixedPriceConsignment!, {
+          seed_prefix: fpPrefix,
+          token_id: tokenBytes,
+          intent: ENCUMBRANCE_INTENT.OpenConsignment,
+        }),
+      ];
+      assert.deepEqual(
+        planned.plan.accounts.map((meta) => meta.address),
+        full,
+      );
+    });
+  }
+
+  it("permission simulation and open produce the same may answers", async () => {
+    const ns = commercialSvmNamespaceIds()[0]!;
+    const stack = requireSvmCommercialActive(ns);
+    const sourceSpecs = [
+      { programId: stack.fixedPriceConsignment!, prefix: "fp-ans" },
+      { programId: stack.ascendingConsignment!, prefix: "asc-ans" },
+    ];
+    const sources = sourceSpecs.map((s) => decodedSource(s.programId, s.prefix));
+
+    let capturedWire: string | null = null;
+    const simulated = await simulatePassportMay({
+      stack,
+      tokenId,
+      intent: ENCUMBRANCE_INTENT.OpenConsignment,
+      feePayer: stack.deployer,
+      sources,
+      rpcUrl: "http://127.0.0.1:8899",
+      postRpc: (async (_url: string, method: string, params?: unknown) => {
+        if (method === "getLatestBlockhash") {
+          return {
+            value: {
+              blockhash: MOCK_BLOCKHASH,
+              lastValidBlockHeight: 1,
+            },
+          };
+        }
+        if (method === "simulateTransaction") {
+          capturedWire = (params as [string])[0] ?? null;
+          return { value: { err: null } };
+        }
+        throw new Error(`unexpected method ${method}`);
+      }) as typeof import("@/lib/svm/solana-json-rpc").postSolanaJsonRpc,
+    });
+    assert.equal(simulated.ok, true, JSON.stringify(simulated));
+    assert.ok(capturedWire, "simulateTransaction wire missing");
+    const tx = getTransactionDecoder().decode(
+      Buffer.from(capturedWire, "base64"),
+    );
+    const compiled = getCompiledTransactionMessageDecoder().decode(
+      tx.messageBytes,
+    );
+    const decompiled = decompileTransactionMessage(compiled);
+    const ix = decompiled.instructions[0];
+    assert.ok(ix?.accounts, "May instruction accounts missing");
+    const simulatedAnswers = ix!.accounts!.slice(3).map((meta) => meta.address);
+    const expectedAnswers = await expectedMayAnswers(
+      sourceSpecs,
+      ENCUMBRANCE_INTENT.OpenConsignment,
+    );
+    assert.deepEqual(simulatedAnswers, expectedAnswers);
+
+    const fetchAccountData = await fetchPassportConfigFor(
+      stack,
+      sourceSpecs.map((s) => sourceRow(s.programId, s.prefix)),
+      deriveSvmPda,
+    );
+    const planned = await planOpenFixedPriceConsignment({
+      account: svmActiveAccountFromAddress(stack.deployer),
+      chainId: Number(stack.namespace),
+      tokenId,
+      denominationKind: DENOMINATION_KIND.Asset,
+      currencyCode: ZERO_CURRENCY_CODE,
+      settlementAsset: ZERO_ADDRESS,
+      price: 2_000_000n,
+      fetchAccountData,
+    });
+    assert.equal(planned.ok, true, JSON.stringify(planned));
+    if (!planned.ok || planned.vm !== "svm") return;
+    assert.deepEqual(
+      planned.plan.accounts.slice(6, 8).map((m) => m.address),
+      expectedAnswers,
+    );
   });
 
   it("2000040168 chrome: disconnected / wrong_vm / available (observed)", () => {

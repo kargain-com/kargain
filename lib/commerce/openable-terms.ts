@@ -65,8 +65,8 @@ export type OpenableTermsInput = {
    * Distinct from mode unavailable — never invent pairings.
    */
   configResolved: boolean;
-  /** Native settlement — offered when mode + config allow. */
-  native: { label: string; decimals: number };
+  /** Native settlement — offered when mode + config allow. Empty/zero feed withholds Fiat. */
+  native: { label: string; decimals: number; feed: string };
   paymentTokens: readonly OpenPaymentTokenInput[];
   currencyFeeds: readonly OpenCurrencyFeedInput[];
 };
@@ -146,18 +146,22 @@ export function deriveOpenableTerms(input: OpenableTermsInput): OpenableTerms {
 
   const ascending = input.mode === "ascending";
 
+  const nativeHasFeed = !isZeroOrEmptyFeed(input.native.feed);
+  const nativeFiat = !ascending && nativeHasFeed;
   const assets: SettlementAssetOption[] = [
     {
       token: ZERO,
       label: input.native.label,
       decimals: input.native.decimals,
       assetDenomination: true,
-      fiatDenomination: !ascending,
+      fiatDenomination: nativeFiat,
       ...(ascending
         ? {
             fiatUnavailableReason: ASCENDING_ASSET_DENOMINATION_REQUIRED_REASON,
           }
-        : {}),
+        : nativeFiat
+          ? {}
+          : { fiatUnavailableReason: FIAT_TOKEN_FEED_REQUIRED_REASON }),
     },
   ];
 

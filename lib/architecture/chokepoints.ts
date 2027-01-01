@@ -283,7 +283,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     id: "commerce-open-fixed-price",
     owner:
       "lib/commerce/open-fixed-price-consignment.ts · hooks/use-open-fixed-price-consignment.ts · components/marketplace/listing-edit-client.tsx · components/passport/passport-sell-panel.tsx · components/shell/tx-write-refusal.tsx",
-    rule: "Dual-VM FixedPrice OpenDirect: sole owner plans EVM openDirect four-arg / SVM OpenDirect encode+PDAs+sendSvmInstruction; native Asset only on SVM (fiat/SPL refuse by name); seed prefix from PassportConfig sources; listing-edit is the write site (sell-panel navigates); both admit via txWriteAvailability + TxWriteRefusal; settlement note stays EVM-only",
+    rule: "Dual-VM FixedPrice OpenDirect: sole owner plans EVM openDirect four-arg / SVM OpenDirect encode+PDAs+sendSvmInstruction; native Asset only on SVM (fiat/SPL refuse by name); PassportConfig sources read once; one T-may answer per registered source in registry order from may-answer-accounts; listing-edit is the write site (sell-panel navigates); both admit via txWriteAvailability + TxWriteRefusal; settlement note stays EVM-only",
     guardTests: ["open-fixed-price-consignment-policy.test.ts"],
   },
   {
@@ -996,9 +996,18 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     ],
   },
   {
+    id: "passport-may-answers",
+    owner: "lib/passport/may-answer-accounts.ts",
+    rule: "Sole derivation of registry-ordered may-answer PDAs for a passport, intent, and decoded sources; empty prefix or PDA failure refuses by name; simulatePassportMay and FixedPrice open both consume this list",
+    guardTests: [
+      "open-fixed-price-consignment-policy.test.ts",
+      "simulate-passport-may-policy.test.ts",
+    ],
+  },
+  {
     id: "passport-may-simulate",
     owner: "lib/passport/simulate-passport-may.ts",
-    rule: "PassportIx::May outcome for SVM permissions only via simulatePassportMay (encode+kit wire+JSON-RPC sim); fee payer = connected SVM session; Custom(20)→not_carried_by_vm; never re-implement may.rs; sole product caller of the Solana transaction-simulation RPC method; maySimulateIdentityKey encodes sources+stack (not depsKey:feePayer alone); retainMaySimulateJob keeps prior job on equal key so the commerce-facts hook effect depends on one stable job (no eslint-disable)",
+    rule: "PassportIx::May outcome for SVM permissions only via simulatePassportMay (encode+kit wire+JSON-RPC sim); fee payer = connected SVM session; Custom(20)→not_carried_by_vm; never re-implement may.rs; sole product caller of the Solana transaction-simulation RPC method; may-answer accounts from may-answer-accounts; maySimulateIdentityKey encodes sources+stack (not depsKey:feePayer alone); retainMaySimulateJob keeps prior job on equal key so the commerce-facts hook effect depends on one stable job (no eslint-disable)",
     guardTests: [
       "simulate-passport-may-policy.test.ts",
       "product-eslint-disable-policy.test.ts",

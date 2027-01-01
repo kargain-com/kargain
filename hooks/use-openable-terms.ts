@@ -19,11 +19,13 @@ export const openableTermsQueryKey = (
   mode: CommerceMode,
 ) => indexerQueryKey("commerce-open-options", chainId, mode);
 
-function nativePairing(chainId: number): { label: string; decimals: number } | null {
+function nativePairing(
+  chainId: number,
+): { label: string; decimals: number; feed: string } | null {
   const stack = commercialActive(chainId);
   if (stack == null) return null;
   const u = nativeUnitOf(stack);
-  return { label: u.symbol, decimals: u.decimals };
+  return { label: u.symbol, decimals: u.decimals, feed: stack.nativeFeed };
 }
 
 const EMPTY_UNAVAILABLE = (mode: CommerceMode): OpenableTerms =>
@@ -32,7 +34,7 @@ const EMPTY_UNAVAILABLE = (mode: CommerceMode): OpenableTerms =>
     modeAvailable: false,
     configResolved: true,
     // Placeholder only — mode unavailable so pairings are never offered.
-    native: { label: "—", decimals: 0 },
+    native: { label: "—", decimals: 0, feed: "" },
     paymentTokens: [],
     currencyFeeds: [],
   });

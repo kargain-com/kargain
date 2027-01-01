@@ -43,12 +43,13 @@ import { useEvmWriteContract } from "@/lib/web3/evm-write-adapter";
 
 /** Native-only stub so the settlement-note chrome can render without open pairings. */
 function settlementNoteOnlyOptions(chainId: number) {
-  const unit = nativeUnitOf(commercialActive(chainId)!);
+  const stack = commercialActive(chainId)!;
+  const unit = nativeUnitOf(stack);
   return deriveOpenableTerms({
     mode: "fixedPrice",
     modeAvailable: true,
     configResolved: true,
-    native: { label: unit.symbol, decimals: unit.decimals },
+    native: { label: unit.symbol, decimals: unit.decimals, feed: stack.nativeFeed },
     paymentTokens: [],
     currencyFeeds: [],
   });

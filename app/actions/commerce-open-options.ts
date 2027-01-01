@@ -45,11 +45,15 @@ type CurrencyFeedsResponse = {
   }>;
 };
 
-function nativeFromChain(chainId: number): { label: string; decimals: number } {
+function nativeFromChain(chainId: number): {
+  label: string;
+  decimals: number;
+  feed: string;
+} {
   const stack = commercialActive(chainId);
   if (!stack) throw new Error(`nativeFromChain: no commercial stack for ${chainId}`);
   const u = nativeUnitOf(stack);
-  return { label: u.symbol, decimals: u.decimals };
+  return { label: u.symbol, decimals: u.decimals, feed: stack.nativeFeed };
 }
 
 function parsePaymentTokens(

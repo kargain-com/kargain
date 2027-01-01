@@ -25,6 +25,7 @@ import {
   commerceModeEvmAddress,
   resolveCommerceMode,
 } from "@/lib/commerce/mode";
+import { deriveMayAnswerAccounts } from "@/lib/passport/may-answer-accounts";
 import {
   decodePassportConfig,
   type EncumbranceSourceDecoded,
@@ -126,7 +127,7 @@ export type WriteEvmContractFn = (
   args: OpenFixedPriceConsignmentEvmCall,
 ) => Promise<`0x${string}`>;
 
-/** Injectable account-data fetch for PassportConfig seed (tests / stand). */
+/** Injectable account-data fetch for PassportConfig (tests / stand). */
 export type FetchSvmAccountDataFn = (
   account: string,
 ) => Promise<FetchSvmAccountDataResult>;
@@ -140,19 +141,6 @@ export type OpenFixedPriceDerivePda = (input: {
   programId: string;
   seeds?: Record<string, PdaSeedValue>;
 }) => Promise<DeriveSvmPdaResult>;
-
-/**
- * Seed prefix for a mode program from PassportConfig encumbrance sources.
- * Null when the mode is not registered — never invent.
- */
-export function encumbranceSeedPrefixForMode(
-  sources: readonly EncumbranceSourceDecoded[],
-  modeProgramId: string,
-): Uint8Array | null {
-  const hit = sources.find((s) => s.programId === modeProgramId);
-  if (hit == null || hit.seedPrefixBytes.length === 0) return null;
-  return Uint8Array.from(hit.seedPrefixBytes);
-}
 
 /**
  * Build the EVM write args. Sole construction site for the behavioural pin.
@@ -182,11 +170,11 @@ export function buildEvmOpenFixedPriceConsignmentCall(args: {
 }
 
 /**
- * Assemble OpenDirect metas in processor / stand order:
- * seller, config, binding, passportConfig, asset, challenge, mayAnswerOpen,
+ * Assemble OpenDirect metas in processor / ADR 0026 order:
+ * seller, config, binding, passportConfig, asset, challenge, answer[i]...,
  * consign, custody, system, payer, core, answerLeave, answerOpen.
- * Native path only (no paymentTok). mayAnswerOpen and answerOpen are the same
- * OpenConsignment answer PDA (readonly mid-list, writable at end).
+ * Native path only (no paymentTok). answer[i] is one T-may OpenConsignment
+ * account per registered source, registry order. T-open-answers stay at the end.
  */
 export function assembleOpenFixedPriceConsignmentAccounts(args: {
   seller: string;
@@ -195,7 +183,7 @@ export function assembleOpenFixedPriceConsignmentAccounts(args: {
   passportConfig: string;
   asset: string;
   challenge: string;
-  mayAnswerOpen: string;
+  mayAnswers: readonly string[];
   consign: string;
   custody: string;
   system: string;
@@ -211,7 +199,10 @@ export function assembleOpenFixedPriceConsignmentAccounts(args: {
     { address: args.passportConfig, role: AccountRole.READONLY },
     { address: args.asset, role: AccountRole.WRITABLE },
     { address: args.challenge, role: AccountRole.READONLY },
-    { address: args.mayAnswerOpen, role: AccountRole.READONLY },
+    ...args.mayAnswers.map((address) => ({
+      address,
+      role: AccountRole.READONLY,
+    })),
     { address: args.consign, role: AccountRole.WRITABLE },
     { address: args.custody, role: AccountRole.READONLY },
     { address: args.system, role: AccountRole.READONLY },
@@ -231,8 +222,6 @@ export async function planOpenFixedPriceConsignment(input: {
   settlementAsset: `0x${string}`;
   price: bigint;
   registry?: CommercialRegistry;
-  /** Optional inject — when omitted, SVM arm loads PassportConfig. */
-  encumbranceSeedPrefix?: Uint8Array;
   fetchAccountData?: FetchSvmAccountDataFn;
   /**
    * Stand inject — local FixedPrice/passport ids are not in COMMERCIAL_ACTIVE.
@@ -344,7 +333,6 @@ export async function planOpenFixedPriceConsignment(input: {
     settlementAsset: input.settlementAsset,
     price: input.price,
     modeProgramId: mode.address,
-    encumbranceSeedPrefix: input.encumbranceSeedPrefix,
     fetchAccountData: input.fetchAccountData ?? fetchProductSvmAccountData,
     derivePda: input.derivePda ?? deriveSvmPda,
   });
@@ -359,7 +347,6 @@ async function planSvmOpenFixedPriceConsignment(args: {
   settlementAsset: `0x${string}`;
   price: bigint;
   modeProgramId: string;
-  encumbranceSeedPrefix?: Uint8Array;
   fetchAccountData: FetchSvmAccountDataFn;
   derivePda: OpenFixedPriceDerivePda;
 }): Promise<PlanOpenFixedPriceConsignmentResult> {
@@ -409,21 +396,20 @@ async function planSvmOpenFixedPriceConsignment(args: {
     };
   }
 
-  let seedPrefixBytes: Uint8Array | null =
-    args.encumbranceSeedPrefix != null && args.encumbranceSeedPrefix.length > 0
-      ? new Uint8Array(args.encumbranceSeedPrefix)
-      : null;
-  if (seedPrefixBytes == null) {
-    const loaded = await loadEncumbranceSeedPrefix({
-      stack: args.stack,
-      modeProgramId: args.modeProgramId,
-      fetchAccountData: args.fetchAccountData,
-      derivePda: args.derivePda,
-    });
-    if (!loaded.ok) return loaded;
-    seedPrefixBytes = new Uint8Array(loaded.seedPrefix);
+  const loaded = await loadPassportEncumbranceSources({
+    stack: args.stack,
+    fetchAccountData: args.fetchAccountData,
+    derivePda: args.derivePda,
+  });
+  if (!loaded.ok) return loaded;
+  const seedPrefix = seedPrefixForMode(loaded.sources, args.modeProgramId);
+  if (seedPrefix == null) {
+    return {
+      ok: false,
+      cause: "encumbrance_seed_required",
+      detail: `FixedPrice ${args.modeProgramId} not in PassportConfig sources`,
+    };
   }
-  const seedPrefix = seedPrefixBytes;
 
   const encoded = encodeSvmInstruction({
     program: "kar-fixed-price",
@@ -544,6 +530,20 @@ async function planSvmOpenFixedPriceConsignment(args: {
     return { ok: false, cause: "pda_failed", detail: "unreachable" };
   }
 
+  const mayAnswers = await deriveMayAnswerAccounts({
+    tokenId: args.tokenId,
+    intent: ENCUMBRANCE_INTENT.OpenConsignment,
+    sources: loaded.sources,
+    derivePda: derive,
+  });
+  if (!mayAnswers.ok) {
+    return {
+      ok: false,
+      cause: mayAnswers.cause,
+      detail: mayAnswers.detail,
+    };
+  }
+
   const accounts = assembleOpenFixedPriceConsignmentAccounts({
     seller,
     config: configPda.address,
@@ -551,7 +551,7 @@ async function planSvmOpenFixedPriceConsignment(args: {
     passportConfig: passportConfigPda.address,
     asset: assetPda.address,
     challenge: challengePda.address,
-    mayAnswerOpen: answerOpenPda.address,
+    mayAnswers: mayAnswers.answers,
     consign: consignPda.address,
     custody: custodyPda.address,
     system: systemProgramId(),
@@ -573,13 +573,21 @@ async function planSvmOpenFixedPriceConsignment(args: {
   };
 }
 
-async function loadEncumbranceSeedPrefix(args: {
+function seedPrefixForMode(
+  sources: readonly EncumbranceSourceDecoded[],
+  modeProgramId: string,
+): Uint8Array | null {
+  const hit = sources.find((s) => s.programId === modeProgramId);
+  if (hit == null || hit.seedPrefixBytes.length === 0) return null;
+  return Uint8Array.from(hit.seedPrefixBytes);
+}
+
+async function loadPassportEncumbranceSources(args: {
   stack: SvmCommercialActiveStack;
-  modeProgramId: string;
   fetchAccountData: FetchSvmAccountDataFn;
   derivePda: OpenFixedPriceDerivePda;
 }): Promise<
-  | { ok: true; seedPrefix: Uint8Array }
+  | { ok: true; sources: readonly EncumbranceSourceDecoded[] }
   | {
       ok: false;
       cause: OpenFixedPriceConsignmentCause;
@@ -613,18 +621,7 @@ async function loadEncumbranceSeedPrefix(args: {
       detail: `${decoded.cause}:${decoded.detail}`,
     };
   }
-  const seedPrefix = encumbranceSeedPrefixForMode(
-    decoded.value.encumbranceSources,
-    args.modeProgramId,
-  );
-  if (seedPrefix == null) {
-    return {
-      ok: false,
-      cause: "encumbrance_seed_required",
-      detail: `FixedPrice ${args.modeProgramId} not in PassportConfig sources`,
-    };
-  }
-  return { ok: true, seedPrefix };
+  return { ok: true, sources: decoded.value.encumbranceSources };
 }
 
 export async function executeOpenFixedPriceConsignment(input: {
@@ -637,7 +634,6 @@ export async function executeOpenFixedPriceConsignment(input: {
   price: bigint;
   writeEvmContract: WriteEvmContractFn;
   registry?: CommercialRegistry;
-  encumbranceSeedPrefix?: Uint8Array;
   fetchAccountData?: FetchSvmAccountDataFn;
   derivePda?: OpenFixedPriceDerivePda;
   svmPort?: SvmSignAndSendPort;
@@ -652,7 +648,6 @@ export async function executeOpenFixedPriceConsignment(input: {
     settlementAsset: input.settlementAsset,
     price: input.price,
     registry: input.registry,
-    encumbranceSeedPrefix: input.encumbranceSeedPrefix,
     fetchAccountData: input.fetchAccountData,
     derivePda: input.derivePda,
   });
