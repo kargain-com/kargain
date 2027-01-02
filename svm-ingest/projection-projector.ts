@@ -17,6 +17,7 @@ import {
   emptyProjectionReplayState,
 } from "../lib/svm/project-raw-to-projection.js";
 import { replayProjectionFromRaw } from "./projection-rebuild.js";
+import { reportProjectionSaleOwnerRefusals } from "./projection-refusal-report.js";
 import type { SvmProjectionWriter } from "./svm-projection-writer.js";
 
 export type InlineProjectionState = {
@@ -52,6 +53,7 @@ export async function projectPayloadsIntoWriter(
     }
     const batch = projectStructuredPayload(raw, inline.replay, inline.entity);
     if (batch) {
+      reportProjectionSaleOwnerRefusals(batch.refusals);
       await writer.insertPassportRecords(batch.passportRecords);
       await writer.insertPassportUriHistoryRows(batch.uriHistory);
       await writer.insertCustodyDeterminingEvents(batch.custodyEvents);

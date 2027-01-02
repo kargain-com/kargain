@@ -21,6 +21,8 @@ import {
 
 /** Test fixture program id — kar-passport stand-in for invoke-stack tests. */
 export const FIXTURE_PASSPORT_PROGRAM = "11111111111111111111111111111112";
+export const FIXTURE_FIXED_PRICE_PROGRAM = "11111111111111111111111111111113";
+export const FIXTURE_ASCENDING_PROGRAM = "11111111111111111111111111111114";
 
 export const FIXTURE_NAMESPACE = 2_000_040_168;
 
@@ -29,6 +31,22 @@ export const FIXTURE_FOLLOWED_PROGRAMS = [
     slug: "kar-passport",
     programId: FIXTURE_PASSPORT_PROGRAM,
     evidenceKey: "kar_passport",
+    deploySlot: 500_000,
+  },
+] as const;
+
+export const FIXTURE_SALE_FOLLOWED_PROGRAMS = [
+  ...FIXTURE_FOLLOWED_PROGRAMS,
+  {
+    slug: "kar-fixed-price",
+    programId: FIXTURE_FIXED_PRICE_PROGRAM,
+    evidenceKey: "kar_fixed_price",
+    deploySlot: 500_000,
+  },
+  {
+    slug: "kar-ascending",
+    programId: FIXTURE_ASCENDING_PROGRAM,
+    evidenceKey: "kar_ascending",
     deploySlot: 500_000,
   },
 ] as const;

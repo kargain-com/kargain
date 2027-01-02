@@ -79,10 +79,16 @@ export type PassportEntityProjectionDraft = {
 export type EntityProjectionReplayState = {
   entities: Map<string, PassportEntityProjectionDraft>;
   uriByToken: Map<string, string>;
+  /** Latest AscendingConsignment ConsignmentOpened.seller per tokenId. */
+  lastAscendingSellerByToken: Map<string, string>;
 };
 
 export function emptyEntityProjectionReplayState(): EntityProjectionReplayState {
-  return { entities: new Map(), uriByToken: new Map() };
+  return {
+    entities: new Map(),
+    uriByToken: new Map(),
+    lastAscendingSellerByToken: new Map(),
+  };
 }
 
 function uriStateKey(namespace: number, tokenId: string): string {

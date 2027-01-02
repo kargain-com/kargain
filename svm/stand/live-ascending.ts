@@ -84,6 +84,10 @@ import { standBlockTimeUnix } from "./stand-block-time.ts";
 import { isStandValidatorReadyNow } from "./stand-validator-ready.ts";
 import { associatedTokenAddress, createAssociatedTokenIx } from "./stand-ata.ts";
 import { expectStandTransactionRefusal } from "./stand-tx-refusal.ts";
+import {
+  assertStandProjectedOwner,
+  createStandProjectedOwnerLedger,
+} from "./stand-projected-owner.ts";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.resolve(__dirname, "../lab/package.json"));
@@ -1038,6 +1042,7 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
   const passProgram = loadProgramId("kar_pro_pass");
 
   const stack = await ensurePassportCommerceStack(conn);
+  const projected = createStandProjectedOwnerLedger(conn);
   await setPassportStakingProgram(conn, stack, stakingProgram);
 
   const payer = Keypair.generate();
@@ -1556,6 +1561,18 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
   // EVM parity: answers absent during live auction (open must not create them).
   // Core is in custody so gateway.Send is not the owner probe; May with registry tail is.
   await assertAnswersClosed(conn, lotA.answers.leave, lotA.answers.open, "lotA after open (pre-settle)");
+  assert.equal(
+    coreOwner((await conn.getAccountInfo(lotA.asset))!.data as Buffer).toBase58(),
+    custodyPda.toBase58(),
+  );
+  await assertStandProjectedOwner({
+    conn,
+    ledger: projected,
+    asset: lotA.asset,
+    tokenId: lotA.tokenId,
+    expectedProjectedOwner: seller.publicKey.toBase58(),
+    label: "lotA after open",
+  });
   {
     const mayTx = new Transaction().add(
       ix(
@@ -1809,6 +1826,14 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
   assert.ok(auctionClosed);
   assert.ok(holdAfterSettle.active);
   assert.equal(assetAfterSettleOwner.toBase58(), bidder3.publicKey.toBase58());
+  await assertStandProjectedOwner({
+    conn,
+    ledger: projected,
+    asset: lotA.asset,
+    tokenId: lotA.tokenId,
+    expectedProjectedOwner: bidder3.publicKey.toBase58(),
+    label: "lotA after settle",
+  });
   assert.equal(escrowDeltaSettle, 0n);
   assert.equal(holdAfterSettle.gross, bid3Amt);
   // Settle creates hold + both answer PDAs from payer; auction rent returns via payer.
@@ -2247,6 +2272,14 @@ export async function runLiveAscending(opts?: { rpc?: string }): Promise<{
   ).phase;
   assert.equal(phaseAfterRev, PHASE.Returned);
   assert.equal(assetAfterRevOwner.toBase58(), seller.publicKey.toBase58());
+  await assertStandProjectedOwner({
+    conn,
+    ledger: projected,
+    asset: lotB.asset,
+    tokenId: lotB.tokenId,
+    expectedProjectedOwner: seller.publicKey.toBase58(),
+    label: "lotB after reversal",
+  });
   assert.equal(balBuyerAfterRev - balBuyerBeforeRev, bid3B);
   assert.equal(balEscrowBeforeRev - balEscrowAfterRev, bid3B);
 

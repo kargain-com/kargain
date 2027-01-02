@@ -1,0 +1,41 @@
+# Isolated svm-ingest evidence for ADR 0027. Project: kargain-202-svm-owner.
+# Never the developer `kargain` project.
+name: kargain-202-svm-owner
+
+services:
+  postgres:
+    image: ${POSTGRES_IMAGE:?set POSTGRES_IMAGE from postgres-pin}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evidence -d kargain_evidence"]
+      interval: 2s
+      timeout: 5s
+      retries: 20
+    environment:
+      POSTGRES_DB: kargain_evidence
+      POSTGRES_USER: evidence
+      POSTGRES_PASSWORD: evidence
+    ports:
+      - "127.0.0.1:55434:5432"
+    volumes:
+      - evidence_pg:/var/lib/postgresql/data
+
+  svm-ingest:
+    image: ${SVM_INGEST_IMAGE:?set SVM_INGEST_IMAGE}
+    build:
+      context: ../..
+      dockerfile: Dockerfile.svm-ingest
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SVM_INGEST_DATABASE_URL: postgresql://evidence:evidence@postgres:5432/kargain_evidence
+      SOLANA_RPC_URL: https://api.devnet.solana.com
+      SVM_INGEST_EID: "40168"
+      SVM_INGEST_MAX_RPS: "3"
+      SVM_INGEST_POLL_MS: "2000"
+      SVM_INGEST_PORT: "42100"
+    ports:
+      - "127.0.0.1:42102:42100"
+
+volumes:
+  evidence_pg:

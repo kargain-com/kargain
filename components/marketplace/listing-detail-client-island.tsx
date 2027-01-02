@@ -372,10 +372,10 @@ export function ListingDetailClientIsland({
       {(blocks.messageSeller === "present" || blocks.messageSeller === "reason") &&
       contactPeer ? (
         <div className="flex flex-wrap gap-2">
-          {/* Entry point stays visible — the button names why this seller cannot be messaged, or the viewer's session cause. */}
+          {/* Entry point stays visible — the button names why this peer cannot be messaged, or the viewer's session cause. */}
           <SellerContactButton
             peerAddress={contactPeer}
-            label="Message seller"
+            label={listingActive ? "Message seller" : "Message owner"}
             listingTokenId={listingActive ? tokenId : null}
           />
         </div>

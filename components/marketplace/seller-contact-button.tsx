@@ -33,6 +33,9 @@ type Props = {
 };
 
 export function SellerContactButton({ peerAddress, label, listingTokenId }: Props) {
+  const unreachableCopy = listingTokenId
+    ? "This seller cannot receive messages."
+    : "This owner cannot receive messages.";
   const { account, signingBinding } = useActiveAccount();
   const evm = requireEvmSession(account);
   const address = evm.ok ? evm.address : undefined;
@@ -57,7 +60,7 @@ export function SellerContactButton({ peerAddress, label, listingTokenId }: Prop
   if (evmPeer == null || !isMessageablePeerOnCommercialChains(evmPeer)) {
     return (
       <p className="text-sm text-text-secondary" role="status">
-        This seller cannot receive messages.
+        {unreachableCopy}
       </p>
     );
   }

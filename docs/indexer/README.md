@@ -17,7 +17,7 @@ Separate Node service — **not** inside the Ponder image. Append-only Postgres 
 | Item | Value |
 |------|--------|
 | Health | `GET /live` (liveness) · `GET /ready` (readiness; 503 during bootstrap catch-up, startup retention refusal, or post-bootstrap catch-up incident) on **:42100** |
-| Programs | Six production BPF slugs from S7a manifest (`kar-passport`, `kar-pro-staking`, `kar-pro-pass`, `kar-fixed-price`, `kar-ascending`, `kar-gateway`) — IDs from `deployments/svm-{eid}.json` |
+| Programs | Six production BPF slugs from S7a manifest (`kar-passport`, `kar-pro-staking`, `kar-pro-pass`, `kar-fixed-price`, `kar-ascending`, `kar-gateway`) — IDs from [`lib/web3/commercial-active.ts`](../../lib/web3/commercial-active.ts) |
 | Start slot | `min(COMMERCIAL_ACTIVE.blocks.*)` over the six commercial programs on the Solana registry row |
 | Ordering key | `(slot, tx_index_in_block, log_index)` — writer-local total order |
 | Refusal kinds | `log_truncated` · `unknown_discriminator` · `payload_malformed` · `sequence_gap` |
@@ -35,7 +35,9 @@ Materialized schema **`kargain_svm_projection`** — tables `passport_record`, `
 | Namespace filter | [`src/lib/ponder-read-namespaces.ts`](../../src/lib/ponder-read-namespaces.ts) `indexerReadNamespaceIds()` — commercial stacks plus localhost when `PONDER_ENABLE_LOCAL=1`. Query shape does **not** depend on adding or removing a Solana `COMMERCIAL_ACTIVE` row. |
 | Replay proof | `pnpm svm-projection:replay-digest` (requires `SVM_INGEST_RPC_URL` unset) |
 
-**S7c-2 non-goals:** no `passport` entity UNION; no custody fold; no production VPS action until **S9**.
+**S7c-2 non-goals (historical):** custody fold lived in S7c-3; the `passport` entity UNION is S7c-4.
+
+**Solana projected owner (ADR 0027):** while a lot is open, `kargain_svm_projection.passport.owner` stays the seller. EVM stores the sale contract as owner during a live lot. Sale events that change the Solana projected owner are `Bought`, `ExternalPaymentConfirmed`, `Settled`, and `ReversalCompleted`.
 
 ## Contract addresses for indexer
 

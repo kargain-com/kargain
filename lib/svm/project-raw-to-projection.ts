@@ -21,6 +21,15 @@ import {
   type PassportEntityProjectionDraft,
 } from "./passport-entity-projection.js";
 import {
+  applySaleOwnerTableEvent,
+  isAscendingConsignmentOpened,
+  isSaleOwnerTableEvent,
+  needsSaleOwnerDecode,
+  recordAscendingConsignmentOpenedSeller,
+  undecodableSaleOwnerRefusal,
+  type ProjectionSaleOwnerRefusal,
+} from "./passport-sale-owner-projection.js";
+import {
   type RawPayloadForProjection,
   provenanceTimestampFromSlot,
   sortRawPayloadsOrdered,
@@ -29,6 +38,10 @@ import {
 export type { PassportEntityProjectionDraft } from "./passport-entity-projection.js";
 export type { RawPayloadForProjection } from "./projection-common.js";
 export { provenanceTimestampFromSlot } from "./projection-common.js";
+export type {
+  ProjectionSaleOwnerRefusal,
+  ProjectionSaleOwnerRefusalCause,
+} from "./passport-sale-owner-projection.js";
 
 export type PassportRecordProjectionDraft = {
   id: string;
@@ -66,6 +79,7 @@ export type ProjectionBatch = {
   uriHistory: PassportUriHistoryProjectionDraft[];
   custodyEvents: CustodyDeterminingProjectionDraft[];
   passports: PassportEntityProjectionDraft[];
+  refusals: ProjectionSaleOwnerRefusal[];
 };
 
 export type ProjectionReplayState = {
@@ -177,6 +191,7 @@ function emptyBatch(): ProjectionBatch {
     uriHistory: [],
     custodyEvents: [],
     passports: [],
+    refusals: [],
   };
 }
 
@@ -186,11 +201,15 @@ export function projectStructuredPayload(
   entityState?: ReturnType<typeof emptyEntityProjectionReplayState>,
 ): ProjectionBatch | null {
   let decoded: DecodedEventPayload | null = null;
+  const saleDecode =
+    entityState != null &&
+    needsSaleOwnerDecode(raw.contractName, raw.eventName);
   const needsDecode =
-    raw.contractName === "KarPassport" &&
-    (PROVENANCE_EVENTS.has(raw.eventName) ||
-      CUSTODY_EVENTS.has(raw.eventName) ||
-      entityState != null);
+    (raw.contractName === "KarPassport" &&
+      (PROVENANCE_EVENTS.has(raw.eventName) ||
+        CUSTODY_EVENTS.has(raw.eventName) ||
+        entityState != null)) ||
+    saleDecode;
 
   if (needsDecode) {
     try {
@@ -230,11 +249,30 @@ export function projectStructuredPayload(
     }
   }
 
+  if (entityState && saleDecode) {
+    if (decoded == null) {
+      if (isSaleOwnerTableEvent(raw.contractName, raw.eventName)) {
+        batch.refusals.push(undecodableSaleOwnerRefusal(raw.id));
+      }
+    } else if (isAscendingConsignmentOpened(raw.contractName, raw.eventName)) {
+      recordAscendingConsignmentOpenedSeller(decoded, entityState);
+    } else if (isSaleOwnerTableEvent(raw.contractName, raw.eventName)) {
+      const applied = applySaleOwnerTableEvent(raw, decoded, entityState);
+      if (applied.kind === "refused") {
+        batch.refusals.push(applied.refusal);
+      } else {
+        const row = entityState.entities.get(applied.tokenId);
+        if (row) batch.passports.push(row);
+      }
+    }
+  }
+
   if (
     batch.passportRecords.length === 0 &&
     batch.uriHistory.length === 0 &&
     batch.custodyEvents.length === 0 &&
-    batch.passports.length === 0
+    batch.passports.length === 0 &&
+    batch.refusals.length === 0
   ) {
     return null;
   }
@@ -247,6 +285,7 @@ export type OrderedProjectionWithState = {
   entity: ReturnType<typeof emptyEntityProjectionReplayState>;
   /** Inclusive high-water of payloads folded into this state (raw order). */
   lastFoldedPayloadId: string | null;
+  refusals: ProjectionSaleOwnerRefusal[];
 };
 
 /**
@@ -262,6 +301,7 @@ export function projectStructuredPayloadsOrderedWithState(
   const passportRecords: PassportRecordProjectionDraft[] = [];
   const uriHistory: PassportUriHistoryProjectionDraft[] = [];
   const custodyEvents: CustodyDeterminingProjectionDraft[] = [];
+  const refusals: ProjectionSaleOwnerRefusal[] = [];
 
   const ordered = sortRawPayloadsOrdered(rows);
   for (const raw of ordered) {
@@ -270,16 +310,24 @@ export function projectStructuredPayloadsOrderedWithState(
     passportRecords.push(...batch.passportRecords);
     uriHistory.push(...batch.uriHistory);
     custodyEvents.push(...batch.custodyEvents);
+    refusals.push(...batch.refusals);
   }
 
   const passports = finalizeEntityProjectionState(entity);
   const last = ordered[ordered.length - 1];
 
   return {
-    batch: { passportRecords, uriHistory, custodyEvents, passports },
+    batch: {
+      passportRecords,
+      uriHistory,
+      custodyEvents,
+      passports,
+      refusals,
+    },
     replay,
     entity,
     lastFoldedPayloadId: last?.id ?? null,
+    refusals,
   };
 }
 

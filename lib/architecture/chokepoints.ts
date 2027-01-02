@@ -740,7 +740,6 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
     guardTests: [
       "network-explorer-owner-policy.test.ts",
       "network-data-layer.test.ts",
-      "passport-instrument-readouts-policy.test.ts",
       "s8-1-consumer-wiring-policy.test.ts",
     ],
   },
@@ -1037,7 +1036,7 @@ export const ARCHITECTURAL_CHOKEPOINTS: readonly ArchitecturalChokepoint[] = [
   {
     id: "passport-detail-svm-chrome",
     owner:
-      "components/passport/passport-detail-view.tsx · components/passport/passport-actions-panel.tsx · lib/marketplace/passport-custody.ts · lib/passport/passport-owner.ts · lib/web3/protocol-address.ts · lib/web3/supported-chains.ts · lib/passport/passport-commerce-facts.ts",
+      "components/passport/passport-detail-view.tsx · components/passport/passport-data-strip.tsx · components/passport/passport-actions-panel.tsx · lib/passport/passport-holder.ts · lib/passport/passport-owner.ts · lib/web3/protocol-address.ts · lib/web3/supported-chains.ts · lib/passport/passport-commerce-facts.ts",
     rule: "Marketplace passport detail route: no deleted wagmiChainId / eip155WagmiChainId in the import-graph components/hooks (N1: evmWagmiChain soft chrome + branded doors); entity owner is ProtocolOwner (type wall — not text scanners for as 0x / getAddress); escrow custody is namespace-scoped via protocol-address; actions session chrome is txWriteAvailability + TxWriteRefusal only",
     guardTests: [
       "passport-detail-svm-chrome-policy.test.ts",
