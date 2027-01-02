@@ -16,7 +16,10 @@ POSTGRES_IMAGE="$(
 )"
 export POSTGRES_IMAGE
 export SVM_EVIDENCE_DATABASE_URL="postgresql://evidence:evidence@127.0.0.1:55434/kargain_evidence"
-RPC_URL="https://api.devnet.solana.com"
+RPC_URL="$(
+  node --import tsx -e 'import { providerById } from "./lib/architecture/providers.ts"; const base = providerById("rpc-solana-devnet-public")?.base; if (base == null || base.length === 0) { console.error("rpc-solana-devnet-public base missing"); process.exit(1); } process.stdout.write(base);'
+)"
+export SOLANA_RPC_URL="$RPC_URL"
 
 cleaned=0
 cleanup() {

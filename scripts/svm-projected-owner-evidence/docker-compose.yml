@@ -29,7 +29,7 @@ services:
         condition: service_healthy
     environment:
       SVM_INGEST_DATABASE_URL: postgresql://evidence:evidence@postgres:5432/kargain_evidence
-      SOLANA_RPC_URL: https://api.devnet.solana.com
+      SOLANA_RPC_URL: ${SOLANA_RPC_URL:?set SOLANA_RPC_URL}
       SVM_INGEST_EID: "40168"
       SVM_INGEST_MAX_RPS: "3"
       SVM_INGEST_POLL_MS: "2000"
