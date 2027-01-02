@@ -10,6 +10,7 @@ Never accept on the report alone. Verify against the committed tree on the PR he
 - [ ] Claims verified in the tree, not in the description ([evidence.md](./evidence.md)).
 - [ ] Invariants from [`AGENTS.md`](../../AGENTS.md) hold for the change class.
 - [ ] Docs updated per the [documentation map](../../AGENTS.md#documentation-map-single-sources).
+- [ ] **Decided earlier** is stated ([`AGENTS.md`](../../AGENTS.md#before-any-decision--three-questions)).
 - [ ] Reindex / on-chain / VPS impact stated (template Impact checkboxes).
 
 ## Accepting a report — order of suspicion

@@ -4,6 +4,8 @@
 
 Why a decision is needed. Cite the invariant, the code or SPEC that forces the choice, and what breaks without a recorded answer.
 
+**Decided earlier:** the earlier decision with its source and date, or "none found" with the places searched. See [`AGENTS.md`](../../AGENTS.md#before-any-decision--three-questions).
+
 ## Decision
 
 The choice, in force. Name the owner and the enforcement path.
