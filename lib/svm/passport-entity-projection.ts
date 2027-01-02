@@ -81,6 +81,11 @@ export type EntityProjectionReplayState = {
   uriByToken: Map<string, string>;
   /** Latest AscendingConsignment ConsignmentOpened.seller per tokenId. */
   lastAscendingSellerByToken: Map<string, string>;
+  /**
+   * True after an Ascending ConsignmentOpened that could not name its seller.
+   * A later reversal must not take an earlier auction's seller.
+   */
+  unreadableAscendingOpen: boolean;
 };
 
 export function emptyEntityProjectionReplayState(): EntityProjectionReplayState {
@@ -88,6 +93,7 @@ export function emptyEntityProjectionReplayState(): EntityProjectionReplayState 
     entities: new Map(),
     uriByToken: new Map(),
     lastAscendingSellerByToken: new Map(),
+    unreadableAscendingOpen: false,
   };
 }
 

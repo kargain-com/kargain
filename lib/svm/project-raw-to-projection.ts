@@ -251,11 +251,24 @@ export function projectStructuredPayload(
 
   if (entityState && saleDecode) {
     if (decoded == null) {
-      if (isSaleOwnerTableEvent(raw.contractName, raw.eventName)) {
+      if (
+        isSaleOwnerTableEvent(raw.contractName, raw.eventName) ||
+        isAscendingConsignmentOpened(raw.contractName, raw.eventName)
+      ) {
         batch.refusals.push(undecodableSaleOwnerRefusal(raw.id));
+        if (isAscendingConsignmentOpened(raw.contractName, raw.eventName)) {
+          entityState.unreadableAscendingOpen = true;
+        }
       }
     } else if (isAscendingConsignmentOpened(raw.contractName, raw.eventName)) {
-      recordAscendingConsignmentOpenedSeller(decoded, entityState);
+      const recorded = recordAscendingConsignmentOpenedSeller(
+        raw,
+        decoded,
+        entityState,
+      );
+      if (recorded.kind === "refused") {
+        batch.refusals.push(recorded.refusal);
+      }
     } else if (isSaleOwnerTableEvent(raw.contractName, raw.eventName)) {
       const applied = applySaleOwnerTableEvent(raw, decoded, entityState);
       if (applied.kind === "refused") {

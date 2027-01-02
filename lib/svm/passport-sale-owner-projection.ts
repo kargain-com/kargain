@@ -81,26 +81,38 @@ function readTokenId(decoded: DecodedEventPayload): string {
   return tokenIdFromBytes32(fieldBytes32(decoded.fields, "tokenId"));
 }
 
-/**
- * Record the latest Ascending seller. A payload that cannot name tokenId
- * or seller is skipped: reversal later refuses if no seller was stored.
- */
-export function recordAscendingConsignmentOpenedSeller(
-  decoded: DecodedEventPayload,
-  state: EntityProjectionReplayState,
-): void {
-  try {
-    const tokenId = readTokenId(decoded);
-    const seller = readOwnerField(decoded, "seller");
-    state.lastAscendingSellerByToken.set(tokenId, seller);
-  } catch {
-    /* keep prior seller; reversal refuses if none was stored */
-  }
-}
-
 export type SaleOwnerApplyResult =
   | { kind: "updated"; tokenId: string }
   | { kind: "refused"; refusal: ProjectionSaleOwnerRefusal };
+
+/**
+ * Record the latest Ascending seller. A payload that cannot name tokenId
+ * or seller refuses. When tokenId is readable, the prior seller is cleared
+ * so a later reversal cannot take an earlier auction's seller.
+ */
+export function recordAscendingConsignmentOpenedSeller(
+  raw: RawPayloadForProjection,
+  decoded: DecodedEventPayload,
+  state: EntityProjectionReplayState,
+): SaleOwnerApplyResult {
+  let tokenId: string | null = null;
+  try {
+    tokenId = readTokenId(decoded);
+    const seller = readOwnerField(decoded, "seller");
+    state.lastAscendingSellerByToken.set(tokenId, seller);
+    state.unreadableAscendingOpen = false;
+    return { kind: "updated", tokenId };
+  } catch {
+    if (tokenId != null) {
+      state.lastAscendingSellerByToken.delete(tokenId);
+    }
+    state.unreadableAscendingOpen = true;
+    return {
+      kind: "refused",
+      refusal: saleOwnerRefusal(raw.id, "owner_field_absent"),
+    };
+  }
+}
 
 /**
  * Apply a decoded table sale event. Missing owner fields refuse; last
@@ -128,7 +140,9 @@ export function applySaleOwnerTableEvent(
     raw.contractName === "AscendingConsignment" &&
     raw.eventName === "ReversalCompleted"
   ) {
-    const seller = state.lastAscendingSellerByToken.get(tokenId);
+    const seller = state.unreadableAscendingOpen
+      ? undefined
+      : state.lastAscendingSellerByToken.get(tokenId);
     if (seller == null || seller === "") {
       return {
         kind: "refused",

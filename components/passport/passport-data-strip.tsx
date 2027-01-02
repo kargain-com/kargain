@@ -4,22 +4,31 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { ListingDisplayPrice } from "@/components/marketplace/listing-display-price";
 import { EnsWalletLink } from "@/components/ui/ens-wallet-link";
+import { useAuctionDetail } from "@/hooks/use-auction-detail";
+import { useListingState } from "@/hooks/use-listing-state";
 import { usePassportHolder } from "@/hooks/use-passport-holder";
 import type { AuctionRow } from "@/lib/auction/map-ponder-auction";
 import {
   monoLink,
   serialLabel,
 } from "@/lib/design/instrument-classes";
+import { listingStateListedDetails } from "@/lib/marketplace/listing-state";
 import type { FixedPriceListingDetailProp } from "@/lib/passport/fetch-passport-detail";
 import { formatMileage } from "@/lib/passport/format-mileage";
 import {
   passportHeldByModeCustody,
   type ModeCustodyHold,
+  type PassportHolder,
 } from "@/lib/passport/passport-holder";
 import type { PassportStatus } from "@/lib/types/ponder";
 
 export const PASSPORT_OWNER_CHAIN_PENDING_COPY =
   "Waiting for the chain to answer who owns this passport.";
+export const PASSPORT_OWNER_CHAIN_REFUSED_COPY =
+  "The chain refused to answer who owns this passport.";
+export const PASSPORT_OWNER_IN_TRANSIT_COPY =
+  "This passport is in transit.";
+export const PASSPORT_SALE_HOLDS_COPY = "A sale holds this passport.";
 
 type Props = {
   tokenId: string;
@@ -42,21 +51,34 @@ type DataStripCell = {
 
 const ZERO_ADDRESS = "0x0000000000000000000000000000000000000000";
 
-function saleSellerAddress(
-  listing: FixedPriceListingDetailProp | null | undefined,
-  auction: AuctionRow | null | undefined,
-): string | null {
-  if (listing?.active && listing.seller.trim() !== "") {
-    return listing.seller;
+function namedSeller(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const trimmed = value.trim();
+  if (trimmed === "" || trimmed === ZERO_ADDRESS) return null;
+  return trimmed;
+}
+
+function ownerStatusCopy(holder: PassportHolder): string | null {
+  switch (holder.status) {
+    case "pending":
+      return PASSPORT_OWNER_CHAIN_PENDING_COPY;
+    case "projection":
+      return holder.reason === "chain_refused"
+        ? PASSPORT_OWNER_CHAIN_REFUSED_COPY
+        : PASSPORT_OWNER_CHAIN_PENDING_COPY;
+    case "refused":
+      return PASSPORT_OWNER_CHAIN_REFUSED_COPY;
+    case "in_transit":
+      return PASSPORT_OWNER_IN_TRANSIT_COPY;
+    case "absent":
+      return PASSPORT_OWNER_CHAIN_REFUSED_COPY;
+    case "known":
+      return null;
+    default: {
+      const _exhaustive: never = holder;
+      return _exhaustive;
+    }
   }
-  if (
-    auction?.active &&
-    auction.seller.trim() !== "" &&
-    auction.seller !== ZERO_ADDRESS
-  ) {
-    return auction.seller;
-  }
-  return null;
 }
 
 export function PassportDataStrip({
@@ -76,6 +98,17 @@ export function PassportDataStrip({
     tokenId,
     projectionOwner,
     transitActive,
+  });
+  const { state: listingState } = useListingState({
+    chainId: holderNamespace,
+    tokenId,
+    ponderListing: listing ?? null,
+  });
+  const auctionDetail = useAuctionDetail({
+    chainId: holderNamespace,
+    tokenId,
+    initialAuction: auction ?? null,
+    passportStatus: status,
   });
   const knownOwner = holder.status === "known" ? holder.owner : null;
   const holdKey =
@@ -101,6 +134,13 @@ export function PassportDataStrip({
 
   const hold =
     holdKey != null && holdSnapshot?.key === holdKey ? holdSnapshot.hold : null;
+
+  const lotSeller = namedSeller(listingStateListedDetails(listingState)?.seller);
+  const auctionSeller =
+    auctionDetail.auction?.active === true
+      ? namedSeller(auctionDetail.auction.seller)
+      : null;
+  const saleSeller = lotSeller ?? auctionSeller;
 
   const cells = useMemo<DataStripCell[]>(() => {
     const next: DataStripCell[] = [];
@@ -150,19 +190,31 @@ export function PassportDataStrip({
       });
     }
 
-    const seller = saleSellerAddress(listing, auction);
+    const statusCopy = ownerStatusCopy(holder);
+    if (statusCopy != null) {
+      next.push({
+        key: "custody",
+        label: "Owner",
+        value: (
+          <p className="font-sans text-sm text-text-secondary" role="status">
+            {statusCopy}
+          </p>
+        ),
+      });
+      return next;
+    }
+
     const saleHolds = hold?.status === "held";
     const chainAnswered = knownOwner != null && hold?.status === "not_held";
-    const sellerReady = saleHolds && seller != null;
 
-    if (sellerReady) {
+    if (saleHolds && saleSeller != null) {
       next.push({
         key: "custody",
         label: "Seller",
         value: (
           <EnsWalletLink
-            address={seller}
-            href={`/profile/${seller}`}
+            address={saleSeller}
+            href={`/profile/${saleSeller}`}
             className={`${monoLink} text-fluid-sm tabular-nums text-text-primary`}
           />
         ),
@@ -179,13 +231,25 @@ export function PassportDataStrip({
           />
         ),
       });
+    } else if (saleHolds) {
+      next.push({
+        key: "custody",
+        label: "Owner",
+        value: (
+          <p className="font-sans text-sm text-text-secondary" role="status">
+            {PASSPORT_SALE_HOLDS_COPY}
+          </p>
+        ),
+      });
     } else {
       next.push({
         key: "custody",
         label: "Owner",
         value: (
           <p className="font-sans text-sm text-text-secondary" role="status">
-            {PASSPORT_OWNER_CHAIN_PENDING_COPY}
+            {hold?.status === "refused"
+              ? PASSPORT_OWNER_CHAIN_REFUSED_COPY
+              : PASSPORT_OWNER_CHAIN_PENDING_COPY}
           </p>
         ),
       });
@@ -193,12 +257,13 @@ export function PassportDataStrip({
 
     return next;
   }, [
-    auction,
     chainId,
     hold,
+    holder,
     knownOwner,
     listing,
     mileageKm,
+    saleSeller,
     status,
     verifier,
   ]);

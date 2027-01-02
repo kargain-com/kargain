@@ -147,13 +147,6 @@ export const DOCKER_OWNED_SCRIPTS: readonly DockerOwnedScript[] = [
     imageRepositories: ["kargain-writer-start-ponder"],
   },
   {
-    script: "scripts/svm-projected-owner-evidence.sh",
-    class: "harness",
-    composeProject: "kargain-202-svm-owner",
-    containerNames: [],
-    imageRepositories: ["kargain-202-svm-owner-svm-ingest"],
-  },
-  {
     script: "scripts/dev-local.sh",
     class: "developer_stack",
     composeProject: DEVELOPER_STACK_PROJECT,

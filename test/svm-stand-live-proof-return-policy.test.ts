@@ -12,6 +12,7 @@
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -146,7 +147,8 @@ describe("svm-stand-live-proof-return-policy", () => {
   });
 
   it("constructed violation fails the scanner (both directions)", () => {
-    const tmp = path.join(STAND_DIR, "_policy-dirty-fixture.ts");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-stand-proof-"));
+    const tmp = path.join(dir, "_policy-dirty-fixture.ts");
     fs.writeFileSync(tmp, DIRTY_FIXTURE);
     try {
       const hits = scanProofReturns(tmp);
@@ -158,12 +160,13 @@ describe("svm-stand-live-proof-return-policy", () => {
         "must catch ERR/PHASE catalog",
       );
     } finally {
-      fs.unlinkSync(tmp);
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 
   it("compliant observation return is accepted", () => {
-    const tmp = path.join(STAND_DIR, "_policy-clean-fixture.ts");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kargain-stand-proof-"));
+    const tmp = path.join(dir, "_policy-clean-fixture.ts");
     fs.writeFileSync(
       tmp,
       `
@@ -178,7 +181,7 @@ export async function runCleanProof() {
     try {
       assert.deepEqual(scanProofReturns(tmp), []);
     } finally {
-      fs.unlinkSync(tmp);
+      fs.rmSync(dir, { recursive: true, force: true });
     }
   });
 });

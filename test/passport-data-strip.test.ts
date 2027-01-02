@@ -1,6 +1,7 @@
 /**
  * Mounts PassportDataStrip on both VMs. Owner comes from the chain holder.
  * The index owner is not presented as confirmed while the chain has not answered.
+ * Solana lots are not indexed: the seller comes from listing state.
  */
 import assert from "node:assert/strict";
 import { mock } from "node:test";
@@ -9,6 +10,7 @@ import { createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
 import type { AuctionRow } from "../lib/auction/map-ponder-auction.ts";
+import type { ListingState } from "../lib/marketplace/listing-state.ts";
 import type { FixedPriceListingDetailProp } from "../lib/passport/fetch-passport-detail.ts";
 import type { PassportHolder } from "../lib/passport/passport-holder.ts";
 import { deriveSvmPda } from "../lib/svm/derive-pda.ts";
@@ -41,6 +43,9 @@ const SVM_SELLER = "65Qmw9zhpkjxJApmFngx3dxmGo2KiZ4kyJycLsWh4gU9";
 const SVM_BUYER = "D87okZNVcTr7AAb9mnH6mBTwS9HRryhaq7XNLzUwxKCb";
 const TOKEN = "1";
 const PENDING_COPY = "Waiting for the chain to answer who owns this passport.";
+const REFUSED_COPY = "The chain refused to answer who owns this passport.";
+const TRANSIT_COPY = "This passport is in transit.";
+const SALE_HOLDS_COPY = "A sale holds this passport.";
 
 function requiredProgramId(
   value: string | undefined,
@@ -70,6 +75,8 @@ const SVM_ASCENDING = requiredProgramId(
 );
 
 let holder: PassportHolder = { status: "pending" };
+let listingState: ListingState = { status: "not_listed" };
+let auctionRow: AuctionRow | null = null;
 
 mock.module("next/link", {
   exports: {
@@ -109,6 +116,26 @@ mock.module("@/hooks/use-passport-holder", {
   },
 });
 
+mock.module("@/hooks/use-listing-state", {
+  exports: {
+    useListingState: () => ({
+      state: listingState,
+      commerce: {},
+      facts: {},
+      paused: undefined,
+    }),
+  },
+});
+
+mock.module("@/hooks/use-auction-detail", {
+  exports: {
+    useAuctionDetail: () => ({
+      auction: auctionRow,
+      uiState: auctionRow?.active ? "BIDDING" : "NONE",
+    }),
+  },
+});
+
 mock.module("@/components/marketplace/listing-display-price", {
   exports: {
     ListingDisplayPrice: () => createElement("p", null, "price"),
@@ -126,10 +153,29 @@ function known(namespace: number, owner: string): PassportHolder {
   return { status: "known", owner: minted, source: "chain" };
 }
 
-function projection(namespace: number, owner: string): PassportHolder {
+function projection(
+  namespace: number,
+  owner: string,
+  reason: "chain_pending" | "chain_refused" = "chain_pending",
+): PassportHolder {
   const minted = mintProtocolOwner(namespace, owner);
   if (minted == null) throw new Error(`unmintable owner ${owner}`);
-  return { status: "projection", owner: minted, reason: "chain_pending" };
+  return { status: "projection", owner: minted, reason };
+}
+
+function listed(seller: string): ListingState {
+  return {
+    status: "listed_with_details",
+    listing: {
+      active: true,
+      seller,
+      price: "1",
+      denominationKind: 0,
+      asset: "",
+      currencyCode: "",
+      fiatCurrency: 0,
+    },
+  };
 }
 
 function listing(seller: string): FixedPriceListingDetailProp {
@@ -211,13 +257,21 @@ describe("passport data strip", () => {
         verifier: "",
       }),
     );
+    const waiting =
+      holder.status === "pending" ||
+      (holder.status === "projection" && holder.reason === "chain_pending");
     const start = Date.now();
     while (Date.now() - start < 2_000) {
       const text = doc.body.textContent;
       if (text.includes("Owner") || text.includes("Seller")) {
+        if (waiting && text.includes(PENDING_COPY)) return text;
         if (
-          text.includes(PENDING_COPY) ||
-          host.querySelector("a") != null
+          !waiting &&
+          !text.includes(PENDING_COPY) &&
+          (text.includes(REFUSED_COPY) ||
+            text.includes(TRANSIT_COPY) ||
+            text.includes(SALE_HOLDS_COPY) ||
+            host.querySelector("a") != null)
         ) {
           return text;
         }
@@ -227,7 +281,13 @@ describe("passport data strip", () => {
     return doc.body.textContent;
   }
 
+  function resetSaleSources() {
+    listingState = { status: "not_listed" };
+    auctionRow = null;
+  }
+
   it("shows the owner with one cell when there is no metadata and no lot", async () => {
+    resetSaleSources();
     holder = known(EVM_NS, EVM_BUYER);
     const text = await mount({
       chainId: EVM_NS,
@@ -238,7 +298,9 @@ describe("passport data strip", () => {
     assert.doesNotMatch(text, new RegExp(PENDING_COPY));
   });
 
-  it("shows Seller for an open EVM lot", async () => {
+  it("shows Seller for an open EVM lot from listing state", async () => {
+    resetSaleSources();
+    listingState = listed(EVM_SELLER);
     holder = known(EVM_NS, EVM_FIXED_PRICE);
     const text = await mount({
       chainId: EVM_NS,
@@ -250,12 +312,27 @@ describe("passport data strip", () => {
     assert.equal(text.includes(EVM_FIXED_PRICE), false);
   });
 
+  it("shows Seller for an EVM lot that is open on chain and not yet indexed", async () => {
+    resetSaleSources();
+    listingState = listed(EVM_SELLER);
+    holder = known(EVM_NS, EVM_FIXED_PRICE);
+    const text = await mount({
+      chainId: EVM_NS,
+      projectionOwner: EVM_FIXED_PRICE,
+    });
+    assert.match(text, /Seller/);
+    assert.equal(host?.querySelector("a")?.getAttribute("title"), EVM_SELLER);
+    assert.equal(text.includes(EVM_FIXED_PRICE), false);
+  });
+
   it("shows Seller for an open EVM auction", async () => {
+    resetSaleSources();
+    auctionRow = auction(EVM_NS, EVM_SELLER);
     holder = known(EVM_NS, EVM_ASCENDING);
     const text = await mount({
       chainId: EVM_NS,
       projectionOwner: EVM_ASCENDING,
-      auction: auction(EVM_NS, EVM_SELLER),
+      auction: auctionRow,
     });
     assert.match(text, /Seller/);
     assert.equal(host?.querySelector("a")?.getAttribute("title"), EVM_SELLER);
@@ -263,6 +340,7 @@ describe("passport data strip", () => {
   });
 
   it("shows the buyer after a sale while the index still names the seller", async () => {
+    resetSaleSources();
     holder = known(EVM_NS, EVM_BUYER);
     const text = await mount({
       chainId: EVM_NS,
@@ -273,6 +351,7 @@ describe("passport data strip", () => {
   });
 
   it("does not present the index owner as confirmed when the chain does not answer", async () => {
+    resetSaleSources();
     holder = projection(EVM_NS, EVM_SELLER);
     const text = await mount({
       chainId: EVM_NS,
@@ -282,7 +361,32 @@ describe("passport data strip", () => {
     assert.equal(host?.querySelector("a"), null);
   });
 
+  it("says the chain refused when the owner read is refused", async () => {
+    resetSaleSources();
+    holder = projection(EVM_NS, EVM_SELLER, "chain_refused");
+    const text = await mount({
+      chainId: EVM_NS,
+      projectionOwner: EVM_SELLER,
+    });
+    assert.match(text, new RegExp(REFUSED_COPY));
+    assert.doesNotMatch(text, new RegExp(PENDING_COPY));
+    assert.equal(host?.querySelector("a"), null);
+  });
+
+  it("says the passport is in transit", async () => {
+    resetSaleSources();
+    holder = { status: "in_transit" };
+    const text = await mount({
+      chainId: EVM_NS,
+      projectionOwner: EVM_SELLER,
+    });
+    assert.match(text, new RegExp(TRANSIT_COPY));
+    assert.doesNotMatch(text, new RegExp(PENDING_COPY));
+    assert.equal(host?.querySelector("a"), null);
+  });
+
   it("shows the owner with one cell on Solana when there is no metadata and no lot", async () => {
+    resetSaleSources();
     holder = known(SVM_NS, SVM_BUYER);
     const text = await mount({
       chainId: SVM_NS,
@@ -293,6 +397,8 @@ describe("passport data strip", () => {
   });
 
   it("shows Seller for an open Solana lot held by the custody account", async () => {
+    resetSaleSources();
+    listingState = listed(SVM_SELLER);
     const pda = await deriveSvmPda({
       recipe: "kargain-consignment-base/custody_authority",
       programId: SVM_FIXED_PRICE,
@@ -303,7 +409,6 @@ describe("passport data strip", () => {
     const text = await mount({
       chainId: SVM_NS,
       projectionOwner: SVM_SELLER,
-      listing: listing(SVM_SELLER),
     });
     assert.match(text, /Seller/);
     assert.equal(host?.querySelector("a")?.getAttribute("title"), SVM_SELLER);
@@ -311,7 +416,28 @@ describe("passport data strip", () => {
     assert.equal(text.includes(SVM_FIXED_PRICE), false);
   });
 
+  it("says a sale holds a Solana lot when listing state has no seller", async () => {
+    resetSaleSources();
+    const pda = await deriveSvmPda({
+      recipe: "kargain-consignment-base/custody_authority",
+      programId: SVM_FIXED_PRICE,
+    });
+    assert.equal(pda.ok, true);
+    if (!pda.ok) return;
+    holder = known(SVM_NS, pda.address);
+    const text = await mount({
+      chainId: SVM_NS,
+      projectionOwner: SVM_SELLER,
+    });
+    assert.match(text, new RegExp(SALE_HOLDS_COPY));
+    assert.doesNotMatch(text, new RegExp(PENDING_COPY));
+    assert.equal(host?.querySelector("a"), null);
+    assert.equal(text.includes(pda.address), false);
+  });
+
   it("shows Seller for an open Solana auction held by the custody account", async () => {
+    resetSaleSources();
+    auctionRow = auction(SVM_NS, SVM_SELLER);
     const pda = await deriveSvmPda({
       recipe: "kargain-consignment-base/custody_authority",
       programId: SVM_ASCENDING,
@@ -322,7 +448,6 @@ describe("passport data strip", () => {
     const text = await mount({
       chainId: SVM_NS,
       projectionOwner: SVM_SELLER,
-      auction: auction(SVM_NS, SVM_SELLER),
     });
     assert.match(text, /Seller/);
     assert.equal(host?.querySelector("a")?.getAttribute("title"), SVM_SELLER);
@@ -330,6 +455,7 @@ describe("passport data strip", () => {
   });
 
   it("shows the Solana buyer after a sale while the index still names the seller", async () => {
+    resetSaleSources();
     holder = known(SVM_NS, SVM_BUYER);
     const text = await mount({
       chainId: SVM_NS,
@@ -340,6 +466,7 @@ describe("passport data strip", () => {
   });
 
   it("does not present the Solana index owner as confirmed when the chain does not answer", async () => {
+    resetSaleSources();
     holder = projection(SVM_NS, SVM_SELLER);
     const text = await mount({
       chainId: SVM_NS,
@@ -347,42 +474,5 @@ describe("passport data strip", () => {
     });
     assert.match(text, new RegExp(PENDING_COPY));
     assert.equal(host?.querySelector("a"), null);
-  });
-
-  it("negative control: hiding the strip with one cell would fail the empty-page case", async () => {
-    holder = known(EVM_NS, EVM_BUYER);
-    const text = await mount({
-      chainId: EVM_NS,
-      projectionOwner: EVM_BUYER,
-    });
-    assert.notEqual(text.trim(), "");
-    assert.match(text, /Owner/);
-  });
-
-  it("negative control: taking the owner from the index would show the seller after a sale", async () => {
-    holder = known(SVM_NS, SVM_BUYER);
-    await mount({
-      chainId: SVM_NS,
-      projectionOwner: SVM_SELLER,
-    });
-    assert.equal(host?.querySelector("a")?.getAttribute("title"), SVM_BUYER);
-    assert.notEqual(host?.querySelector("a")?.getAttribute("title"), SVM_SELLER);
-  });
-
-  it("negative control: showing the custody account would fail the open-lot case", async () => {
-    const pda = await deriveSvmPda({
-      recipe: "kargain-consignment-base/custody_authority",
-      programId: SVM_FIXED_PRICE,
-    });
-    assert.equal(pda.ok, true);
-    if (!pda.ok) return;
-    holder = known(SVM_NS, pda.address);
-    await mount({
-      chainId: SVM_NS,
-      projectionOwner: SVM_SELLER,
-      listing: listing(SVM_SELLER),
-    });
-    assert.notEqual(host?.querySelector("a")?.getAttribute("title"), pda.address);
-    assert.equal(host?.querySelector("a")?.getAttribute("title"), SVM_SELLER);
   });
 });

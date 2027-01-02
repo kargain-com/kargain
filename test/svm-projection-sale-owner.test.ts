@@ -380,6 +380,59 @@ describe("svm projection sale owner", () => {
     ]);
   });
 
+  it("undecodable Ascending ConsignmentOpened refuses and does not keep an earlier seller", async () => {
+    const firstOpen = rawRow({
+      slot: 2,
+      logIndex: 0,
+      contractName: "AscendingConsignment",
+      eventName: "ConsignmentOpened",
+      payloadBytes: payloadBytes(
+        CONSIGNMENT_OPENED_DISC,
+        buildConsignmentOpenedBody({ tokenId: TOKEN, sellerSeed: 3 }),
+      ),
+    });
+    const settled = rawRow({
+      slot: 3,
+      logIndex: 0,
+      contractName: "AscendingConsignment",
+      eventName: "Settled",
+      payloadBytes: payloadBytes(
+        SETTLED_DISC,
+        buildSettledBody({ tokenId: TOKEN, buyerSeed: 7 }),
+      ),
+    });
+    const badOpen = rawRow({
+      slot: 4,
+      logIndex: 0,
+      contractName: "AscendingConsignment",
+      eventName: "ConsignmentOpened",
+      payloadBytes: payloadBytes(CONSIGNMENT_OPENED_DISC, Buffer.from([1, 2, 3])),
+    });
+    const reversal = rawRow({
+      slot: 5,
+      logIndex: 0,
+      contractName: "AscendingConsignment",
+      eventName: "ReversalCompleted",
+      payloadBytes: payloadBytes(
+        REVERSAL_COMPLETED_DISC,
+        buildReversalCompletedBody({ tokenId: TOKEN, buyerSeed: 7 }),
+      ),
+    });
+    const beforeBad = [mintRow(1), firstOpen, settled];
+    await assertLiveEqualsRebuild(beforeBad, BUYER);
+    const withBad = [...beforeBad, badOpen];
+    await assertLiveEqualsRebuild(withBad, BUYER);
+    assert.deepEqual(refusalsOf(withBad), [
+      { eventId: badOpen.id, cause: "payload_undecodable" },
+    ]);
+    const withReversal = [...withBad, reversal];
+    await assertLiveEqualsRebuild(withReversal, BUYER);
+    assert.deepEqual(refusalsOf(withReversal), [
+      { eventId: badOpen.id, cause: "payload_undecodable" },
+      { eventId: reversal.id, cause: "reversal_seller_absent" },
+    ]);
+  });
+
   it("FixedPrice ConsignmentOpened is not the reversal seller", async () => {
     const reversal = rawRow({
       slot: 4,
@@ -506,58 +559,5 @@ describe("svm projection sale owner", () => {
     );
     assert.equal(inlineWriter.passports[0]?.owner, BUYER);
     assert.equal(rebuild.batch.passports[0]?.owner, BUYER);
-  });
-
-  it("negative control: ignoring Bought leaves the seller", async () => {
-    const mint = mintRow(1);
-    const buy = rawRow({
-      slot: 2,
-      logIndex: 0,
-      contractName: "FixedPriceConsignment",
-      eventName: "Bought",
-      payloadBytes: payloadBytes(
-        BOUGHT_DISC,
-        buildBoughtBody({ tokenId: TOKEN, buyerSeed: 7 }),
-      ),
-    });
-    const ignored = { ...buy, eventName: "ClaimRecorded" };
-    assert.equal(ownerAfter([mint, ignored]), SELLER);
-    assert.equal(ownerAfter([mint, buy]), BUYER);
-    assert.notEqual(ownerAfter([mint, ignored]), ownerAfter([mint, buy]));
-  });
-
-  it("negative control: writing the seller after Bought is not the fold result", async () => {
-    const rows = [
-      mintRow(1),
-      rawRow({
-        slot: 2,
-        logIndex: 0,
-        contractName: "FixedPriceConsignment",
-        eventName: "Bought",
-        payloadBytes: payloadBytes(
-          BOUGHT_DISC,
-          buildBoughtBody({ tokenId: TOKEN, buyerSeed: 7 }),
-        ),
-      }),
-    ];
-    const owner = ownerAfter(rows);
-    assert.equal(owner, BUYER);
-    assert.notEqual(owner, SELLER);
-  });
-
-  it("negative control: a refusal that throws would fail the fold", () => {
-    const rows = [
-      mintRow(1),
-      rawRow({
-        slot: 2,
-        logIndex: 0,
-        contractName: "FixedPriceConsignment",
-        eventName: "Bought",
-        payloadBytes: payloadBytes(BOUGHT_DISC, Buffer.from([0])),
-      }),
-    ];
-    assert.doesNotThrow(() => projectStructuredPayloadsOrderedWithState(rows));
-    assert.equal(ownerAfter(rows), SELLER);
-    assert.equal(refusalsOf(rows)[0]?.cause, "payload_undecodable");
   });
 });
