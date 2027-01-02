@@ -17,7 +17,7 @@ Head SHA:
 
 ## Negative controls
 
-<!-- For each new or changed rule: the failing assertion text when the defect is planted, then green after the fix. -->
+<!-- Full path: for each new or changed rule, the failing assertion text when the defect is planted, then green after the fix. Short path ([AGENTS.md](../AGENTS.md#pause-classes-adr-first)): write that the tests are the negative controls. -->
 
 -
 
@@ -41,4 +41,4 @@ Head SHA:
 
 ## Found outside scope
 
-<!-- Defects noticed outside the brief; do not fix them in this PR. Or "none". -->
+<!-- Defects and follow-up noticed outside the brief, reported here and never left unsaid ([AGENTS.md](../AGENTS.md#engineering-rules)). Or "none". -->

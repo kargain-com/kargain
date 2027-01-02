@@ -40,6 +40,8 @@ Wrong operator or scope produces confident false statements.
 
 An enumerated search list is a floor, never a ceiling. Before writing "N places do X", count with this method or make establishing N part of the task.
 
+Before proposing work, search [earlier decisions](../adr/earlier-decisions.md) as [`AGENTS.md`](../../AGENTS.md#before-any-decision--three-questions) requires.
+
 ## Empty results and readiness
 
 - An empty result has three explanations — nothing to observe, nothing to observe with, nobody to call. Exclude the last two before concluding the first.

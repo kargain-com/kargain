@@ -2,7 +2,9 @@
 
 Short, numbered, immutable records of decisions that shape the codebase.
 
-**When required.** Before product work in any [pause class](../../AGENTS.md#pause-classes-adr-first) in `AGENTS.md`, open an ADR as its own PR and get maintainer approval first.
+**When required.** Pause-class work follows [`AGENTS.md` § Pause classes](../../AGENTS.md#pause-classes-adr-first).
+
+Decisions made before the numbered log: [earlier-decisions.md](./earlier-decisions.md).
 
 **Statuses.** `Proposed` · `Accepted` · `Superseded by NNNN`.
 

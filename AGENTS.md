@@ -6,7 +6,7 @@ Decentralized peer-to-peer marketplace for used vehicles. Multi-VM (EVM + SVM): 
 
 ## How work flows
 
-One issue → one branch → one PR. The brief is the issue body plus its comments. If the brief conflicts with the code or a merged ADR, stop and report before writing code. While working on an issue, a contributor does not create, edit, close, label or comment on any issue. Follow-up work goes under **Found outside scope** in the PR; the maintainer decides whether and how to file it. An ADR describes follow-up work by content; it cites an issue number only if the maintainer has filed that issue. Answers to a review go in the PR. Branch `<N>-<short-slug>` from a fresh `master`. Never delete, move, or overwrite untracked or gitignored files. For the [pause classes](#pause-classes-adr-first) below, design first: open an ADR PR and get maintainer approval before product code. A change to a Dockerfile, runtime dependencies, service start-up, or environment ships with a local Docker run of the service and its output in the PR. **Evidence** (PR section) holds what CI does not produce: measurements and red/green output named in the issue's Acceptance, the local Docker run when required, and gates that are not yet in CI — each command run on the PR head with the tail of its output; do not paste CI job results. `pnpm gates:pr` is green on the head before every push. Nobody pushes to `master`; only the maintainer merges, deploys, and runs on-chain operations. Never read, print, or commit `.env*` files (except `.env.example`) or keypairs. The report is the PR URL and head SHA; CI is read at review.
+One issue → one branch → one PR. The brief is the issue body plus its comments. If the brief conflicts with the code or a merged ADR, stop and report before writing code. While working on an issue, a contributor does not create, edit, close, label or comment on any issue. Follow-up work goes under **Found outside scope** in the PR; the engineering rules say how a defect in or outside the brief is handled. An ADR describes follow-up work by content; it cites an issue number only if the maintainer has filed that issue. Answers to a review go in the PR. Branch `<N>-<short-slug>` from a fresh `master`. Never delete, move, or overwrite untracked or gitignored files. For the [pause classes](#pause-classes-adr-first) below, follow that section. A change to a Dockerfile, runtime dependencies, service start-up, or environment ships with a local Docker run of the service and its output in the PR. **Evidence** (PR section) holds what CI does not produce: measurements and red/green output named in the issue's Acceptance, the local Docker run when required, and gates that are not yet in CI — each command run on the PR head with the tail of its output, in the description; do not paste CI job results. A script, Compose file, or test that exists only to produce that output is not committed. `pnpm gates:pr` is green on the head before every push. Nobody pushes to `master`; only the maintainer merges, deploys, and runs on-chain operations. Never read, print, or commit `.env*` files (except `.env.example`) or keypairs. The report is the PR URL and head SHA; CI is read at review.
 
 ## Before any decision — three questions
 
@@ -15,6 +15,8 @@ One issue → one branch → one PR. The brief is the issue body plus its commen
 3. What breaks on the second VM or at 10×?
 
 If code or docs do not answer, ask one question — do not guess.
+
+Search earlier decisions before proposing work: [`docs/adr/earlier-decisions.md`](docs/adr/earlier-decisions.md), the ADR index, SPEC (including Accepted risks and Named divergences), design-spec, KIP-1, and open and closed issues. Every issue and ADR has a line **Decided earlier**: the decision, its source and its date, or **none found** with the places searched. Finding no ADR does not mean there is no decision. A decision is reopened only with a new fact.
 
 ## Pause classes (ADR first)
 
@@ -28,7 +30,9 @@ Stop and file an ADR before changing:
 - Commercial network registry, deploys, program upgrades, capacity extension
 - Auth, sessions, Nostr keys, denylist / resolver
 
-After the ADR, the verification harness lands in its own PR, proven on reference and planted cases. The implementation PR binds the real code to the merged harness and does not weaken it.
+**Full path.** After the ADR, the verification harness lands in its own PR, proven on reference and planted cases. The implementation PR binds the real code to the merged harness and does not weaken it. The ADR is its own PR; the maintainer's merge of that PR accepts it.
+
+**Short path.** A rule of the SVM projection that changes no table or column and needs no Ponder reindex may take this path when the change touches no other pause class: no contract, program, money flow, verification, bridge, network registry, deploy, auth, or key. The ADR is written in the same pull request as the code. There is no separate harness pull request. The issue names the decision before work starts, and the merge accepts the ADR. Every other pause class keeps the full path. A change that leaves these limits during work stops and returns to the full path. On this path the tests are the negative controls; planting the defects is part of the review ([`docs/engineering/review.md`](docs/engineering/review.md), [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md)).
 
 ## Engineering rules
 
@@ -38,10 +42,11 @@ After the ADR, the verification harness lands in its own PR, proven on reference
 - Minimal diff without architectural debt.
 - Invariants expressed as types at the boundary.
 - The product key is the commercial namespace, never `chainId`.
-- No VM forks in `app/`, `components/`, `hooks/` — the fork lives in the owner.
-- Fix the defect, not the symptom; every fix ships with a test that reproduces the failure.
-- Delete dead code; never keep an old mechanism beside a new one.
-- A measurement must be able to fail — negative control red before green; never green over an empty set.
+- No VM forks in `app/`, `components/`, `hooks/` — the fork lives in the owner. EVM and Solana fill the same model of facts. A page is built on shared functions and does not know the VM. There is no layer or patch for one network.
+- A change that alters a fact lists every place that shows or checks this fact, on both VMs, before the work starts.
+- A defect that belongs to the brief is fixed in the pull request, at its cause, in the owner of the fact; every fix ships with a test that reproduces the failure. A defect outside the brief is reported under **Found outside scope** in the pull request; the maintainer files and orders it. It is never left unsaid. A defect may wait only with a named reason and a line in an open issue, and never when a user can meet it.
+- A change removes what it replaces, in the same pull request. Delete dead code.
+- A measurement must be able to fail — negative control red before green; never green over an empty set. A test fails without the change it covers; a test that only repeats another one is not a control.
 - Scope is set by reading; a list in an issue is a floor.
 - Never invent a value where absence must be named (no empty-string address, no `null` for an unknown network, no `??` with a namespace on the right).
 - A third patch in one subsystem means stop and redesign.
@@ -126,7 +131,7 @@ A result counts only on the commit being accepted. Never quote a fixed test coun
 | Env | [`.env.example`](.env.example) |
 | On-chain operations | [`docs/ops/deploys/`](docs/ops/deploys/) |
 | Commercial RPC | [ADR 0025](docs/adr/0025-commercial-rpc-layer.md) |
-| Decisions | [`docs/adr/`](docs/adr/) |
+| Decisions | [`docs/adr/`](docs/adr/) · [earlier decisions](docs/adr/earlier-decisions.md) |
 | Engineering method | [`docs/engineering/`](docs/engineering/) |
 
 Tool- or editor-specific configuration stays out of the repository. This file and the docs it links are the only rule files.

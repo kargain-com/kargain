@@ -25,8 +25,8 @@ and does not restate it.
 4. Only the maintainer merges.
 
 Useful labels: `good first issue`, `area:*` (`app`, `contracts`, `svm`,
-`indexer`, `ci`, `docs`), `needs-adr` (pause-class work that needs an ADR PR
-first — see [`AGENTS.md` § Pause classes](AGENTS.md#pause-classes-adr-first)).
+`indexer`, `ci`, `docs`), `needs-adr` (pause-class work — see
+[`AGENTS.md` § Pause classes](AGENTS.md#pause-classes-adr-first)).
 
 ## Picking an issue
 
