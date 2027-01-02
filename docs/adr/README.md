@@ -38,4 +38,4 @@ Short, numbered, immutable records of decisions that shape the codebase.
 | [0023](./0023-kargain-history-archive.md) | Kargain history archive | Superseded by [0025](./0025-commercial-rpc-layer.md) |
 | [0025](./0025-commercial-rpc-layer.md) | Commercial RPC layer | Accepted |
 | [0026](./0026-svm-account-loading.md) | One owner loads Solana program accounts; a purchase carries a spending limit | Accepted |
-| [0027](./0027-svm-projected-owner-from-sale-events.md) | Solana projected passport owner follows stored sale events | Proposed |
+| [0027](./0027-svm-projected-owner-from-sale-events.md) | Solana projected passport owner follows stored sale events | Accepted |
