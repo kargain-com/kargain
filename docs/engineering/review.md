@@ -7,6 +7,7 @@ Never accept on the report alone. Verify against the committed tree on the PR he
 - [ ] Commit under review; CI green on that head ([`AGENTS.md` § Gates](../../AGENTS.md#gates) for *Where* / *When*).
 - [ ] Tools the issue named, with their output attached (local-only gates: paste command + tail — see [`.github/PULL_REQUEST_TEMPLATE.md`](../../.github/PULL_REQUEST_TEMPLATE.md)).
 - [ ] Negative controls red before green ([`AGENTS.md`](../../AGENTS.md#engineering-rules)).
+- [ ] On a short-path pull request, plant the defects ([`AGENTS.md` § Pause classes](../../AGENTS.md#pause-classes-adr-first)).
 - [ ] Claims verified in the tree, not in the description ([evidence.md](./evidence.md)).
 - [ ] Invariants from [`AGENTS.md`](../../AGENTS.md) hold for the change class.
 - [ ] Docs updated per the [documentation map](../../AGENTS.md#documentation-map-single-sources).

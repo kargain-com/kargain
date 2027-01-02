@@ -54,6 +54,7 @@ Start here. Each area has **one canonical document**; other files link in — th
 | Document | Purpose |
 |----------|---------|
 | [adr/README.md](./adr/README.md) | Architecture decision records — when required, statuses, template, index |
+| [adr/earlier-decisions.md](./adr/earlier-decisions.md) | Decisions made before the numbered ADR log |
 
 ## Product onboarding
 
