@@ -11,6 +11,7 @@ import {
   projectStructuredPayloadsOrderedWithState,
   type ProjectionReplayState,
 } from "../lib/svm/project-raw-to-projection.js";
+import { reportProjectionSaleOwnerRefusals } from "./projection-refusal-report.js";
 import {
   rebuildProjectionSchemaAndFill,
   replaceProjectionRowsForNamespace,
@@ -27,6 +28,7 @@ export type ReplayProjectionResult = ReplayedProjectionState & {
   uriCount: number;
   passportCount: number;
   custodyCount: number;
+  refusalCount: number;
 };
 
 function mapRawRows(
@@ -59,9 +61,10 @@ export async function replayProjectionFromRaw(
   // only replaces rows for this namespace.
 
   const rawRows = await fetchStructuredPayloadsOrdered(pool, namespace);
-  const { batch, replay, entity, lastFoldedPayloadId } =
+  const { batch, replay, entity, lastFoldedPayloadId, refusals } =
     projectStructuredPayloadsOrderedWithState(mapRawRows(rawRows));
 
+  reportProjectionSaleOwnerRefusals(refusals);
   await replaceProjectionRowsForNamespace(pool, namespace, batch);
 
   return {
@@ -72,6 +75,7 @@ export async function replayProjectionFromRaw(
     uriCount: batch.uriHistory.length,
     passportCount: batch.passports.length,
     custodyCount: batch.custodyEvents.length,
+    refusalCount: refusals.length,
   };
 }
 
@@ -87,12 +91,14 @@ export async function rebuildProjectionFromRaw(
   uriCount: number;
   passportCount: number;
   custodyCount: number;
+  refusalCount: number;
 }> {
   const rawRows = await fetchStructuredPayloadsOrdered(pool, namespace);
-  const { batch } = projectStructuredPayloadsOrderedWithState(
+  const { batch, refusals } = projectStructuredPayloadsOrderedWithState(
     mapRawRows(rawRows),
   );
 
+  reportProjectionSaleOwnerRefusals(refusals);
   await rebuildProjectionSchemaAndFill(pool, batch);
 
   return {
@@ -100,5 +106,6 @@ export async function rebuildProjectionFromRaw(
     uriCount: batch.uriHistory.length,
     passportCount: batch.passports.length,
     custodyCount: batch.custodyEvents.length,
+    refusalCount: refusals.length,
   };
 }

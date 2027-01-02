@@ -69,6 +69,10 @@ import {
   type Conn,
   type Kp,
 } from "./stand-passport-commerce.ts";
+import {
+  assertStandProjectedOwner,
+  createStandProjectedOwnerLedger,
+} from "./stand-projected-owner.ts";
 
 const require = createRequire(
   path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../lab/package.json"),
@@ -443,6 +447,7 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
     seller.publicKey,
     "ar://product-fp-stand",
   );
+  const projected = createStandProjectedOwnerLedger(conn);
   const tokenId = tokenIdFromBytes32(new Uint8Array(minted.tokenId));
   const [custodyPda] = pda(programId, [SEED.custody]);
   const [consignPda] = pda(programId, [SEED.consignment, minted.tokenId]);
@@ -520,6 +525,14 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
   assertComputeHeadroom("OpenDirect", openMeasure.computeUnits, openExtraTries);
   const afterOpenOwner = await coreOwnerOf(conn, minted.asset);
   assert.equal(afterOpenOwner, custodyPda.toBase58());
+  await assertStandProjectedOwner({
+    conn,
+    ledger: projected,
+    asset: minted.asset,
+    tokenId: minted.tokenId,
+    expectedProjectedOwner: seller.publicKey.toBase58(),
+    label: "after first product open",
+  });
   await assertAnswersOpen(
     conn,
     answers.leave,
@@ -559,6 +572,14 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
   assertComputeHeadroom("OwnerWithdraw", withdrawMeasure.computeUnits, WITHDRAW_EXTRA_TRIES);
   const withdrawOwner = await coreOwnerOf(conn, minted.asset);
   assert.equal(withdrawOwner, seller.publicKey.toBase58());
+  await assertStandProjectedOwner({
+    conn,
+    ledger: projected,
+    asset: minted.asset,
+    tokenId: minted.tokenId,
+    expectedProjectedOwner: seller.publicKey.toBase58(),
+    label: "after product withdraw",
+  });
   await assertAnswersClosed(
     conn,
     answers.leave,
@@ -584,6 +605,16 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
   }
 
   await openLot(seller);
+  const afterReopenOwner = await coreOwnerOf(conn, minted.asset);
+  assert.equal(afterReopenOwner, custodyPda.toBase58());
+  await assertStandProjectedOwner({
+    conn,
+    ledger: projected,
+    asset: minted.asset,
+    tokenId: minted.tokenId,
+    expectedProjectedOwner: seller.publicKey.toBase58(),
+    label: "after product reopen",
+  });
 
   const closedPlan = await planFixedPriceBuy({
     account: buyerAccount,
@@ -879,6 +910,14 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
   assert.equal(buyerDelta, disclosureTotal);
   const buyOwner = await coreOwnerOf(conn, minted.asset);
   assert.equal(buyOwner, buyer.publicKey.toBase58());
+  await assertStandProjectedOwner({
+    conn,
+    ledger: projected,
+    asset: minted.asset,
+    tokenId: minted.tokenId,
+    expectedProjectedOwner: buyer.publicKey.toBase58(),
+    label: "after product buy",
+  });
   const sellerLamportsAfterBuy = await balanceOf(conn, seller.publicKey);
   const platformLamportsAfterBuy = await balanceOf(conn, platformPk);
   const funderLamportsAfterBuy = await balanceOf(conn, buyFunderPk);
@@ -900,6 +939,16 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
   await assertAnswersClosed(conn, answers.leave, answers.open, "after product buy");
 
   await openLot(buyer);
+  const afterSecondOpenOwner = await coreOwnerOf(conn, minted.asset);
+  assert.equal(afterSecondOpenOwner, custodyPda.toBase58());
+  await assertStandProjectedOwner({
+    conn,
+    ledger: projected,
+    asset: minted.asset,
+    tokenId: minted.tokenId,
+    expectedProjectedOwner: buyer.publicKey.toBase58(),
+    label: "after second product open",
+  });
   const escrowLamportsBefore = await accountLamports(conn, escrowPda);
   assert.ok(escrowLamportsBefore > 0n, "escrow vault must already exist");
 
@@ -974,6 +1023,14 @@ export async function runLiveProductFixedPrice(): Promise<LiveProductFixedPriceP
   assertComputeHeadroom("BuyWithLimit second", secondMeasure.computeUnits, BUY_EXTRA_TRIES);
   const secondOwner = await coreOwnerOf(conn, minted.asset);
   assert.equal(secondOwner, secondBuyer.publicKey.toBase58());
+  await assertStandProjectedOwner({
+    conn,
+    ledger: projected,
+    asset: minted.asset,
+    tokenId: minted.tokenId,
+    expectedProjectedOwner: secondBuyer.publicKey.toBase58(),
+    label: "after second product buy",
+  });
   const secondBuyerAfter = await balanceOf(conn, secondBuyer.publicKey);
   const secondBuyerDelta = secondBuyerBefore - secondBuyerAfter;
   assert.equal(secondBuyerDelta, secondPlan.disclosure.total);

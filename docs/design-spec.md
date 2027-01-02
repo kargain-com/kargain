@@ -601,17 +601,17 @@ Watchlist embeds [`WatchlistClient`](../components/watchlist/watchlist-client.ts
 
 ### 4.14 Passport detail
 
-Implementation: [`passport-detail-view.tsx`](../components/passport/passport-detail-view.tsx), [`passport-detail-tabs.tsx`](../components/passport/passport-detail-tabs.tsx), [`listing-comments-provider.tsx`](../components/passport/listing-comments-provider.tsx), [`passport-custody.ts`](../lib/marketplace/passport-custody.ts).
+Implementation: [`passport-detail-view.tsx`](../components/passport/passport-detail-view.tsx), [`passport-detail-tabs.tsx`](../components/passport/passport-detail-tabs.tsx), [`listing-comments-provider.tsx`](../components/passport/listing-comments-provider.tsx), [`passport-data-strip.tsx`](../components/passport/passport-data-strip.tsx), [`passport-holder.ts`](../lib/passport/passport-holder.ts).
 
 **IA:** full-width shell (`max-w-7xl` / `xl:max-w-[80rem]`). **No** bottom action bar. **No** modals for History/Actions/Discussion. **Not** the narrow `760px` prototype column.
 
-**Shared header (always):** title + two-line seal; serial; dispute one-liner; MRZ; advisories; constrained gallery photo plate (§13.7).
+**Shared header (always):** title + two-line seal; serial; dispute one-liner; advisories; constrained gallery photo plate (§13.7); always-on owner cell ([`passport-data-strip.tsx`](../components/passport/passport-data-strip.tsx)). Owner comes from [`usePassportHolder`](../hooks/use-passport-holder.ts) with the projected owner as the named fallback. While the chain has not answered, the cell shows waiting copy and does not present the index owner as confirmed. While a sale holds the passport ([`passportHeldByModeCustody`](../lib/passport/passport-holder.ts) — EVM mode contracts and SVM custody PDAs, both modes), the cell says **Seller** and names the listing seller or the auction seller. A contract, program, or custody account is never named as the owner. The strip always renders, including when the owner cell is the only cell.
 
 **Sticky tabs** ([`passport-detail-tabs.tsx`](../components/passport/passport-detail-tabs.tsx)): `Overview` | `History & records` | `Actions` — URL `?tab=overview|records|actions` (overview omits `tab`). History/Actions **lazy-mounted** on first visit (kept mounted after to preserve form state). Lighter than dialogs (no portal/overlay). After a successful owner **Add record** (`appendRecord` via Actions), the panel calls [`revealPassportRecordsTab`](../lib/passport/passport-tab-url.ts) so the new History row is visible (`?tab=records`) — confirmation is the timeline, not an Actions-only flash.
 
 **Overview tab:** description, attributes; **mobile:** commerce then **compact Discussion at bottom**; **desktop:** main column only (commerce + Discussion in right rail).
 
-**Desktop (`md+`):** `grid` starts at the **header** (title/MRZ/gallery/tabs in the left column) so `#passport-commerce` aligns with the title, not below the photo plate. Right rail (`22rem`, sticky `top-24`) — commerce + always-on compact Discussion ([`passport-discussion-rail.tsx`](../components/passport/passport-discussion-rail.tsx)).
+**Desktop (`md+`):** `grid` starts at the **header** (title/gallery/tabs in the left column) so `#passport-commerce` aligns with the title, not below the photo plate. Right rail (`22rem`, sticky `top-24`) — commerce + always-on compact Discussion ([`passport-discussion-rail.tsx`](../components/passport/passport-discussion-rail.tsx)).
 
 **Mobile (`< md`):** tabs + Overview ends with commerce + compact Discussion ([`passport-mobile-discussion.tsx`](../components/passport/passport-mobile-discussion.tsx)).
 
@@ -621,9 +621,9 @@ Implementation: [`passport-detail-view.tsx`](../components/passport/passport-det
 - Progressive Nostr paint (partial flush before EOSE; limit 100; timeout 2s) — [`use-listing-comments.ts`](../hooks/use-listing-comments.ts)
 - Deep link `?e=` scrolls to comment id; notifications use `marketplaceCommentHref` without `panel=`
 
-**Header details:** seal `sublabel` (DISPUTED → `under review`; VERIFIED → short verifier); dispute line → `?tab=records`; MRZ all breakpoints. VIN in attributes uses `InstrumentFrame` with `w-fit max-w-full` (brackets hug the VIN string, not the full section width).
+**Header details:** seal `sublabel` (DISPUTED → `under review`; VERIFIED → short verifier); dispute line → `?tab=records`. VIN in attributes uses `InstrumentFrame` with `w-fit max-w-full` (brackets hug the VIN string, not the full section width).
 
-**Presence** ([`lib/passport/presence.ts`](../lib/passport/presence.ts)): sole chain-relative answer to “is this passport here?” (`here` \| `away` \| `unresolved`) from on-chain `custodyLocked` + Ponder `custodyChain`. Distinct from escrow custody ([`passport-custody.ts`](../lib/marketplace/passport-custody.ts) — selling mode holds the NFT). Fail closed when the lock is unread. Away copy names the location and what restores the action.
+**Presence** ([`lib/passport/presence.ts`](../lib/passport/presence.ts)): sole chain-relative answer to “is this passport here?” (`here` \| `away` \| `unresolved`) from on-chain `custodyLocked` + Ponder `custodyChain`. Distinct from escrow custody ([`passportHeldByModeCustody`](../lib/passport/passport-holder.ts) — selling mode holds the NFT). Fail closed when the lock is unread. Away copy names the location and what restores the action.
 
 **Encumbrance permission** ([`lib/passport/encumbrance-permission.ts`](../lib/passport/encumbrance-permission.ts)): sole answer to `may(OpenConsignment)` / `may(LeaveChain)`. Outcomes are available, or blocked with named causes `refused` · `source_unanswerable` · `reads_unresolved` · `fee_payer_required` · `construction` · `simulation_unavailable` · `unmapped_program_error` · `not_in_program` · `product_owner_owed` · `authority_only`. `source_unanswerable` may carry a known source address (EVM) or `not_carried_by_vm` (SVM Custom(20) — never invent an address). Decoded from keyed multicall / May simulate, never message strings. Unresolved is waiting copy — never presented as a definite refusal. Sell and bridge consume this gate and do not invent permission copy. Refusal chrome follows §4.21 (wait ≠ refusal; no empty region for a blocked gate).
 
@@ -1270,7 +1270,7 @@ High-salience indexer/client signals that are **not** DISPUTED FSM but must not 
 
 | Signal | Trigger | Surfaces |
 |--------|---------|----------|
-| Duplicate VIN | API `vinCheck` = `duplicate` | [`listing-card.tsx`](../components/marketplace/listing-card.tsx) chip; [`passport-instrument-readouts.tsx`](../components/passport/passport-instrument-readouts.tsx); [`passport-actions-panel.tsx`](../components/passport/passport-actions-panel.tsx) |
+| Duplicate VIN | API `vinCheck` = `duplicate` | [`listing-card.tsx`](../components/marketplace/listing-card.tsx) chip; [`passport-actions-panel.tsx`](../components/passport/passport-actions-panel.tsx) |
 
 Chip: `border-status-error/40`, `bg-status-error/10`, `text-status-error`. Panel: same border + tint fill. Buy-time acknowledgment remains gated in `BuyRiskModal` only (table above) — display surfaces use full error chroma; the modal list keeps `border-status-error/30` + neutral body text.
 
@@ -1601,12 +1601,12 @@ Consolidate VERIFIED / KarPro into one stamp pattern: mono caps, hairline border
 
 ### 12.6 IL-4 — Page restructuring — shipped
 
-**IL-4 shipped (July 2026):** [`passport-instrument-readouts.tsx`](../components/passport/passport-instrument-readouts.tsx) Level B panel under title (serial, custody, chain banner, verifier, UNVERIFIED hint, ancillary trust); passport detail grid split into commerce / main / ancillary columns (single `ListingDetailClientIsland`); `PassportTrustBanner` UNVERIFIED branch removed (readout hint + badge only); attributes + log Level A shells `p-4 sm:p-6` on mobile; profile tab classes centralized; attestations feed `divide-y` + dispute/attestation `serialLabel` eyebrows.
+**IL-4 shipped (July 2026):** passport detail grid split into commerce / main / ancillary columns (single `ListingDetailClientIsland`); `PassportTrustBanner` UNVERIFIED branch removed (readout hint + badge only); attributes + log Level A shells `p-4 sm:p-6` on mobile; profile tab classes centralized; attestations feed `divide-y` + dispute/attestation `serialLabel` eyebrows. The always-on owner cell lives in [`passport-data-strip.tsx`](../components/passport/passport-data-strip.tsx) (§4.14).
 
 #### Passport / marketplace detail (`passport-detail-view.tsx`)
 
-1. **Commerce island** — `WatchlistButton` + buy/offers/agent/return in `order-1` column; sticky right on `lg+`; after readouts panel on `< lg`.
-2. **Instrument readouts** — grouped Level B panel under title (`instrumentReadoutPanel`).
+1. **Commerce island** — `WatchlistButton` + buy/offers/agent/return in `order-1` column; sticky right on `lg+`; after the owner cell on `< lg`.
+2. **Owner cell** — always-on strip under the title (`passport-data-strip.tsx`).
 3. **Trust dedup** — one primary status readout per viewport; UNVERIFIED full trust card removed.
 
 #### Profile (`profile-page.tsx`)

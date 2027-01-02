@@ -24,7 +24,6 @@ import {
   elevatedAdvisoryPanel,
   elevatedAdvisoryText,
 } from "@/lib/design/instrument-classes";
-import { resolvePassportCustody } from "@/lib/marketplace/passport-custody";
 import type { PassportMetadata } from "@/lib/passport/fetch-arweave-metadata";
 import type { FixedPriceListingDetailProp } from "@/lib/passport/fetch-passport-detail";
 import { formatKarPassportTitle } from "@/lib/passport/passport-token-id";
@@ -111,13 +110,6 @@ export function PassportDetailView(props: Props) {
       "Community review in progress: one or more discrepancy reports were submitted for this passport.",
   });
   const showG2Banner = showFixedAfterDisputeBanner(passport);
-  const custody = resolvePassportCustody({
-    chainId,
-    passportOwner: passport.owner,
-    listing: listing
-      ? { active: listing.active, seller: listing.seller }
-      : listing,
-  });
   const statusSublabel = sealSublabel(passport.status, passport.verifier);
 
   const commerce = (
@@ -255,12 +247,16 @@ export function PassportDetailView(props: Props) {
 
             <div className="mt-5">
               <PassportDataStrip
+                tokenId={tokenId}
                 listing={listing}
+                auction={auction}
                 chainId={chainId}
+                holderNamespace={props.commerceChainId ?? chainId}
+                projectionOwner={passport.owner}
+                transitActive={props.commerceChainId == null}
                 mileageKm={metadata?.mileageKm ?? null}
                 status={passport.status}
                 verifier={passport.verifier}
-                custody={custody}
               />
             </div>
 

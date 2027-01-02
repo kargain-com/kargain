@@ -1074,7 +1074,7 @@ On every commercial chain: native gas token carries gas, verifier stake, challen
 
 #### 13.12 Indexer projection rebuild
 
-A non-EVM projection is rebuilt from the indexer’s own append-only **raw** layer, never from chain history depth (public endpoints are not a production history guarantee; shipping model remains schema change → full reindex). Catch-up applies only within a bounded lag window; exceeding it is an incident. The raw layer has exactly one writer and is never rewritten.
+A non-EVM projection is rebuilt from the indexer’s own append-only **raw** layer, never from chain history depth (public endpoints are not a production history guarantee; shipping model remains schema change → full reindex). Catch-up applies only within a bounded lag window; exceeding it is an incident. The raw layer has exactly one writer and is never rewritten. Solana projected `passport.owner` follows the stored sale events in [ADR 0027](../adr/0027-svm-projected-owner-from-sale-events.md). Sale-program behaviour is unchanged.
 
 **Usable-copy location (I1).** Derive at read from guid-linked crossings across the EVM and SVM append-only streams (§12.8). Do not compare `block.timestamp` to Solana `Clock` to decide custody. Incomplete chain → unresolved (same fail-closed class as a missing `custodyChain` on the HTTP passport), not origin. One module owns the fold; routes do not recompute it.
 

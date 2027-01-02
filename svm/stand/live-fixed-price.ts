@@ -122,6 +122,10 @@ import {
   standRequestAirdropAndConfirm,
   confirmStandSentSignature,
 } from "./stand-tx-confirm.ts";
+import {
+  assertStandProjectedOwner,
+  createStandProjectedOwnerLedger,
+} from "./stand-projected-owner.ts";
 import { isStandValidatorReadyNow } from "./stand-validator-ready.ts";
 import { associatedTokenAddress, createAssociatedTokenIx } from "./stand-ata.ts";
 
@@ -668,6 +672,7 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
   }
 
   const stack = await ensurePassportCommerceStack(conn);
+  const projected = createStandProjectedOwnerLedger(conn);
   const feeBps = 250;
   const configPda = await initMode(conn, programId, payer, authority, platform, guardian, feeBps);
   const [custodyPda] = pda(programId, [SEED.custody]);
@@ -946,6 +951,18 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
   const priceN = 1000n;
   await openDirectNative(conn, ctx, lotN, priceN);
   await assertAnswersOpen(conn, lotN.answers.leave, lotN.answers.open, programId, "lotN after open");
+  await assertStandProjectedOwner({
+    conn,
+    ledger: projected,
+    asset: lotN.asset,
+    tokenId: lotN.tokenId,
+    expectedProjectedOwner: seller.publicKey.toBase58(),
+    label: "lotN after open",
+  });
+  assert.equal(
+    coreOwner((await conn.getAccountInfo(lotN.asset))!.data as Buffer).toBase58(),
+    custodyPda.toBase58(),
+  );
 
   {
     const buyerBeforeLimit = BigInt(await conn.getBalance(buyer.publicKey));
@@ -1169,6 +1186,14 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
   const buyerOwnsN = coreOwner((await conn.getAccountInfo(lotN.asset))!.data as Buffer).toBase58();
   assert.equal(closedN.phase, PHASE.Closed);
   assert.equal(buyerOwnsN, buyer.publicKey.toBase58());
+  await assertStandProjectedOwner({
+    conn,
+    ledger: projected,
+    asset: lotN.asset,
+    tokenId: lotN.tokenId,
+    expectedProjectedOwner: buyer.publicKey.toBase58(),
+    label: "lotN after buy",
+  });
   const balP1 = BigInt(await conn.getBalance(platform.publicKey));
   const balS1 = BigInt(await conn.getBalance(seller.publicKey));
   const balA1 = BigInt(await conn.getBalance(agent.publicKey));
@@ -1264,6 +1289,18 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
       [seller, payer],
     );
     await assertAnswersClosed(conn, lotLc.answers.leave, lotLc.answers.open, "lotLc after withdraw");
+    await assertStandProjectedOwner({
+      conn,
+      ledger: projected,
+      asset: lotLc.asset,
+      tokenId: lotLc.tokenId,
+      expectedProjectedOwner: seller.publicKey.toBase58(),
+      label: "lotLc after withdraw",
+    });
+    assert.equal(
+      coreOwner((await conn.getAccountInfo(lotLc.asset))!.data as Buffer).toBase58(),
+      seller.publicKey.toBase58(),
+    );
     const funderAfterWd = BigInt(await conn.getBalance(lotLc.answerFunder));
     // Fee payer is first signer (seller) — funder reclaim is exact 2× rent.
     assert.equal(funderAfterWd - funderBeforeWd, answerRentExempt * 2n);
@@ -1378,6 +1415,14 @@ export async function runLiveFixedPrice(opts?: { rpc?: string }): Promise<{
   const extBuyerOwns = coreOwner((await conn.getAccountInfo(lotE.asset))!.data as Buffer).toBase58();
   assert.equal(closedE.phase, PHASE.Closed);
   assert.equal(extBuyerOwns, buyer.publicKey.toBase58());
+  await assertStandProjectedOwner({
+    conn,
+    ledger: projected,
+    asset: lotE.asset,
+    tokenId: lotE.tokenId,
+    expectedProjectedOwner: buyer.publicKey.toBase58(),
+    label: "lotE after confirm_external",
+  });
   await assertAnswersClosed(conn, lotE.answers.leave, lotE.answers.open, "lotE after confirm_external");
   const extP1 = BigInt(await conn.getBalance(platform.publicKey));
   const extS1 = BigInt(await conn.getBalance(seller.publicKey));

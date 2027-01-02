@@ -22,7 +22,8 @@ const HEX_SELLER = "0x2222222222222222222222222222222222222222";
 const EVM_VIEWER = "0x1111111111111111111111111111111111111111";
 const SVM_VIEWER = "D87okZNVcTr7AAb9mnH6mBTwS9HRryhaq7XNLzUwxKCb";
 
-const unreachable = "This seller cannot receive messages.";
+const unreachableSeller = "This seller cannot receive messages.";
+const unreachableOwner = "This owner cannot receive messages.";
 const connect = "Connect a wallet to continue.";
 const svmSession = "Private messages need an Ethereum wallet.";
 
@@ -122,7 +123,7 @@ describe("seller contact button", () => {
     root?.unmount();
   });
 
-  function mount(peerAddress: string) {
+  function mount(peerAddress: string, listingTokenId?: string | null) {
     root?.unmount();
     doc.body.replaceChildren();
     host = doc.createElement("div");
@@ -131,7 +132,8 @@ describe("seller contact button", () => {
     root.render(
       createElement(SellerContactButton, {
         peerAddress,
-        label: "Message seller",
+        label: listingTokenId ? "Message seller" : "Message owner",
+        listingTokenId: listingTokenId ?? null,
       }),
     );
   }
@@ -141,11 +143,12 @@ describe("seller contact button", () => {
     return doc.body.textContent;
   }
 
-  it("names an unreachable seller for a guest, an Ethereum wallet, and a Solana wallet", async () => {
+  it("names an unreachable owner for a guest, an Ethereum wallet, and a Solana wallet", async () => {
     account = DISCONNECTED_ACCOUNT;
     mount(SOLANA_SELLER);
-    assert.match(await shown(), new RegExp(unreachable));
+    assert.match(await shown(), new RegExp(unreachableOwner));
     assert.doesNotMatch(doc.body.textContent, /Connect a wallet/);
+    assert.doesNotMatch(doc.body.textContent, /seller/);
 
     account = {
       status: "connected",
@@ -155,13 +158,20 @@ describe("seller contact button", () => {
       chainId: 84532,
     };
     mount(SOLANA_SELLER);
-    assert.match(await shown(), new RegExp(unreachable));
+    assert.match(await shown(), new RegExp(unreachableOwner));
     assert.doesNotMatch(doc.body.textContent, /Ethereum wallet/);
 
     account = { status: "connected", vm: "svm", address: SVM_VIEWER };
     mount(SOLANA_SELLER);
-    assert.match(await shown(), new RegExp(unreachable));
+    assert.match(await shown(), new RegExp(unreachableOwner));
     assert.doesNotMatch(doc.body.textContent, /Ethereum wallet/);
+  });
+
+  it("names an unreachable seller while a lot is open", async () => {
+    account = DISCONNECTED_ACCOUNT;
+    mount(SOLANA_SELLER, "1");
+    assert.match(await shown(), new RegExp(unreachableSeller));
+    assert.doesNotMatch(doc.body.textContent, new RegExp(unreachableOwner));
   });
 
   it("keeps the viewer's session refusal for a seller who can be reached", async () => {
@@ -169,12 +179,12 @@ describe("seller contact button", () => {
     mount(HEX_SELLER);
     const guest = await shown();
     assert.match(guest, new RegExp(connect));
-    assert.doesNotMatch(guest, new RegExp(unreachable));
+    assert.doesNotMatch(guest, new RegExp(unreachableOwner));
 
     account = { status: "connected", vm: "svm", address: SVM_VIEWER };
     mount(HEX_SELLER);
     const svm = await shown();
     assert.match(svm, new RegExp(svmSession));
-    assert.doesNotMatch(svm, new RegExp(unreachable));
+    assert.doesNotMatch(svm, new RegExp(unreachableOwner));
   });
 });

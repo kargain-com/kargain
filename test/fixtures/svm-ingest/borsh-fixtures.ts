@@ -82,6 +82,16 @@ function u64LE(value: bigint | number): Buffer {
   return out;
 }
 
+function u16LE(value: number): Buffer {
+  const out = Buffer.alloc(2);
+  out.writeUInt16LE(value, 0);
+  return out;
+}
+
+export function fixturePubkey(seed: number): Buffer {
+  return pubkey32FromSeed(seed);
+}
+
 export function buildPassportVerifiedBody(args: {
   tokenId: bigint;
   verifierSeed?: number;
@@ -151,6 +161,75 @@ export function buildVerificationResetBody(args: {
   ]);
 }
 
+export function buildConsignmentOpenedBody(args: {
+  tokenId: bigint;
+  sellerSeed?: number;
+}): Buffer {
+  return Buffer.concat([
+    tokenIdBytes32(args.tokenId),
+    pubkey32FromSeed(args.sellerSeed ?? 3),
+    pubkey32FromSeed(0),
+    pubkey32FromSeed(0),
+    Buffer.from([0]),
+    Buffer.alloc(32),
+    u64LE(0),
+    Buffer.from([0]),
+    u16LE(0),
+    u64LE(0),
+    u16LE(0),
+    u64LE(1),
+  ]);
+}
+
+export function buildBoughtBody(args: {
+  tokenId: bigint;
+  buyerSeed?: number;
+}): Buffer {
+  return Buffer.concat([
+    tokenIdBytes32(args.tokenId),
+    pubkey32FromSeed(args.buyerSeed ?? 7),
+    pubkey32FromSeed(0),
+    u64LE(1),
+  ]);
+}
+
+export function buildExternalPaymentConfirmedBody(args: {
+  tokenId: bigint;
+  buyerSeed?: number;
+}): Buffer {
+  return Buffer.concat([
+    tokenIdBytes32(args.tokenId),
+    pubkey32FromSeed(args.buyerSeed ?? 7),
+    pubkey32FromSeed(3),
+  ]);
+}
+
+export function buildSettledBody(args: {
+  tokenId: bigint;
+  buyerSeed?: number;
+}): Buffer {
+  return Buffer.concat([
+    tokenIdBytes32(args.tokenId),
+    pubkey32FromSeed(args.buyerSeed ?? 7),
+    u64LE(1),
+    u64LE(1),
+  ]);
+}
+
+export function buildReversalCompletedBody(args: {
+  tokenId: bigint;
+  buyerSeed?: number;
+}): Buffer {
+  return Buffer.concat([
+    tokenIdBytes32(args.tokenId),
+    pubkey32FromSeed(args.buyerSeed ?? 7),
+  ]);
+}
+
+export function buildConsignmentClosedBody(args: { tokenId: bigint }): Buffer {
+  return Buffer.concat([tokenIdBytes32(args.tokenId), Buffer.from([0])]);
+}
+
 export const RECORD_APPENDED_DISC = "a4a50441bfe85272";
 export const PASSPORT_URI_UPDATED_DISC = "51eaab4a9af303ff";
 export const PASSPORT_MINTED_DISC = "c432456ccb330992";
@@ -159,6 +238,12 @@ export const PASSPORT_DISPUTED_DISC = "42e954d90b80c360";
 export const CHALLENGE_OPENED_DISC = "2a53a53e50113fb5";
 export const CHALLENGE_JUDGED_DISC = "414586645cb541ec";
 export const VERIFICATION_RESET_DISC = "e44e1273c64b0447";
+export const CONSIGNMENT_OPENED_DISC = "3819bb573e230845";
+export const CONSIGNMENT_CLOSED_DISC = "07e7e56ee7afc884";
+export const BOUGHT_DISC = "c138d7189c4c2a68";
+export const EXTERNAL_PAYMENT_CONFIRMED_DISC = "308cb1c99be72fc9";
+export const SETTLED_DISC = "e8d228118e7c91ee";
+export const REVERSAL_COMPLETED_DISC = "5893f5a90cae6091";
 
 export function globalTokenId(namespace: number, localSeq: number): bigint {
   return (BigInt(namespace) << 128n) | BigInt(localSeq);
